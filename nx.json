@@ -5,6 +5,11 @@
     "default": ["{projectRoot}/**/*", "sharedGlobals"],
     "production": ["default"],
     "sharedGlobals": [],
+    "cargo": [
+      "{workspaceRoot}/Cargo.toml",
+      "{workspaceRoot}/Cargo.lock",
+      "{workspaceRoot}/rust-toolchain.toml"
+    ],
     "uv": [
       "{workspaceRoot}/pyproject.toml",
       "{workspaceRoot}/uv.lock",

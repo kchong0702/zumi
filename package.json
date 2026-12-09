@@ -27,7 +27,8 @@
     "*.py": [
       "uv run ruff check --fix",
       "uv run ruff format"
-    ]
+    ],
+    "*.rs": "rustfmt --edition 2024"
   },
   "devDependencies": {
     "husky": "^9.1.7",
