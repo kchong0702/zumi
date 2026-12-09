@@ -1,0 +1,35 @@
+{
+  "name": "keycloak-auth",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "tags": ["type:lib", "scope:backend"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo test -p keycloak-auth"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo clippy -p keycloak-auth --all-targets -- -D warnings"
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p keycloak-auth"
+      }
+    },
+    "format:check": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo fmt -p keycloak-auth --check"
+      }
+    }
+  }
+}

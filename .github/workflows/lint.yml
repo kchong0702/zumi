@@ -30,7 +30,7 @@ jobs:
           pnpm install --frozen-lockfile
           uv sync --all-packages --locked
 
-      - name: Check formatting (Prettier + Ruff)
+      - name: Check formatting (Prettier + Ruff + rustfmt)
         run: pnpm run format:check
 
   lint:
@@ -52,12 +52,15 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
           uv sync --all-packages --locked
 
-      - name: Lint (ESLint + Ruff)
+      - name: Lint (ESLint + Ruff + Clippy)
         run: pnpm exec nx run-many -t lint
 
       - name: Typecheck (TypeScript + Pyright)
