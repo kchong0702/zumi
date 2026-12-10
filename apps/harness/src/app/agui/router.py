@@ -15,14 +15,17 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.exceptions import RequestValidationError
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.agents.enums import Mode
 from src.app.agui.runner import Runner, RunnerFull
 from src.app.agui.served_agent import ServedAgent
-from src.app.auth import verified_claims
+from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.infrastructure.persistence import (
     RunExists,
@@ -81,6 +84,15 @@ class NewThread(BaseModel):
         return self
 
 
+class ForwardedProps(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    mode: Mode = Mode.normal
+    """How the user asked for the message to be answered"""
+
+
 def served_agent(agent: str, request: Request) -> ServedAgent:
     """The agent the path names; 404 when the harness serves none by that name"""
     served = request.app.state.agents.get(agent)
@@ -115,6 +127,19 @@ def user_message(run: RunAgentInput) -> UserMessage:
             status.HTTP_422_UNPROCESSABLE_CONTENT, "A run needs a user message"
         )
     return message
+
+
+def forwarded_props(run: RunAgentInput) -> ForwardedProps:
+    """The run's forwardedProps; 422 for anything but a known mode"""
+    try:
+        return ForwardedProps.model_validate(run.forwarded_props or {})
+    except ValidationError as error:
+        raise RequestValidationError(
+            [
+                {**detail, "loc": ("body", "forwardedProps", *detail["loc"])}
+                for detail in error.errors()
+            ]
+        ) from error
 
 
 def user_text(message: UserMessage) -> str:
@@ -161,12 +186,15 @@ async def started_run(
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
     message: Annotated[UserMessage, Depends(user_message)],
+    props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the client's last user message as a run on the thread it names, or finds
-    that thread's run with the id; 409 for a taken id or busy thread, 503 when full"""
+    """Starts the client's last user message, in its mode, as a run on the thread it
+    names, or finds that thread's run with the id; 409 for a taken id or busy thread,
+    503 when full"""
     found = await get_run(engine, served.name, claims.user_id, run.run_id)
     if found is not None and found.thread_id == thread.id:
         return run.run_id
@@ -181,9 +209,17 @@ async def started_run(
         thread_id=str(thread.id),
         run_id=run.run_id,
         messages=[UserMessage(id=run.run_id, content=message.content)],
+        forwarded_props=props.model_dump(mode="json"),
     )
     try:
-        await runs.start(served, thread.id, claims.client_id, turn, user_text(message))
+        await runs.start(
+            served,
+            thread.id,
+            claims.client_id,
+            turn,
+            user_text(message),
+            credentials.credentials,
+        )
     except RunnerFull as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -8,16 +8,21 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 
 Examples in this codebase:
 
-| Need                                     | Convention used                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| Offer a tool only after a skill is read  | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`         |
-| Serve an agent's graph over AG-UI        | `ag-ui-langgraph`'s `LangGraphAgent`                                           |
-| Continue a resumed run from a checkpoint | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`              |
-| Keep a conversation across turns         | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver` |
-| Use an MCP server's tools                | `langchain-mcp-adapters`' `load_mcp_tools`                                     |
-| Count a run's tokens and tool calls      | A LangChain `AsyncCallbackHandler`                                             |
-| Check a Keycloak token                   | PyJWT with its `PyJWKClient`                                                   |
-| Wire singletons and dependencies         | `dependency-injector` containers                                               |
+| Need                                               | Convention used                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`               |
+| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                 |
+| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                    |
+| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`       |
+| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                           |
+| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input          |
+| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])` |
+| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                         |
+| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                |
+| Call another service as the user                   | Keycloak's standard token exchange, as the harness's own client                      |
+| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                   |
+| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                         |
+| Wire singletons and dependencies                   | `dependency-injector` containers                                                     |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
 
@@ -28,7 +33,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 - An agent owns all its tools and skills. Keep them in its own `tools/` and `skills/` folders.
 - A tool that only one skill uses is a skill tool. List it under `metadata.include_tools` in that skill's `SKILL.md`, and pass it to `build_agent` in `skill_tools`, so the agent is offered it only after it reads the skill.
 - To give an agent a subagent, such as Zumi handing a question to Sothoth, add a tool to the agent that runs the subagent's graph, opened with its container's `open_graph`: the task's description as its only message, none of the caller's state, and only its final message back. This departs on purpose from deepagents' `task`, which passes the caller's state in and merges the subagent's changed keys back. Doing neither means parallel tasks can't clash on a shared key. Turn any error from the subagent's run, except LangGraph's `GraphBubbleUp`, into a `ToolException`, so a failed task fails only its own step. Build the subagent before the agent whose tool runs it.
-- Build each agent once, in its container, and use that build wherever it runs, served on its own or as a subagent. Change what it is offered per run with config and middleware, not with a second instance. Build it per run, in its `open_graph`, only when its tools come from something the run holds open, as Sothoth's browser tools do.
+- Build each agent once, in its container, and use that build wherever it runs, served on its own or as a subagent. Change what it is offered per run with config and middleware, not with a second instance. Build it per run, in its `open_graph`, only when its tools depend on the run: when they come from something the run holds open, as Sothoth's browser tools do, or when they are loaded with the caller's token, as Zumi's hub tools are.
 
 ## Simplicity
 

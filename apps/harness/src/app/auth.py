@@ -8,10 +8,13 @@ from pydantic import ValidationError
 from src.app.types import Claims
 from src.core.config import AuthSettings
 
+bearer = HTTPBearer()
+"""Reads the request's bearer token; 401 without one"""
+
 
 def verified_claims(
     request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())],
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
 ) -> Claims:
     """The claims of the request's bearer access token, checked against the realm's
     signing keys, issuer, audience and lifetime; 401 when it fails any check"""

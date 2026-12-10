@@ -104,8 +104,10 @@ class Runner:
         turn: RunAgentInput,
         started_at: datetime,
         resumed: bool,
+        access_token: str | None,
     ) -> None:
-        """Starts the task that records the turn's run on the agent"""
+        """Starts the task that records the turn's run on the agent as the caller with
+        access_token"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
@@ -114,6 +116,7 @@ class Runner:
                 turn,
                 started_at,
                 resumed,
+                access_token,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
             )
@@ -129,9 +132,11 @@ class Runner:
         client_id: str,
         turn: RunAgentInput,
         user_text: str,
+        access_token: str,
     ) -> None:
         """Records the turn's new run on the agent, sent by client_id, with its
-        RUN_STARTED and works on it; raises RunnerFull while it works on max_workers"""
+        RUN_STARTED and works on it as the caller with access_token; raises RunnerFull
+        while it works on max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
@@ -148,7 +153,9 @@ class Runner:
             )
         finally:
             self._starting -= 1
-        self._work(served, turn, datetime.now(UTC), resumed=False)
+        self._work(
+            served, turn, datetime.now(UTC), resumed=False, access_token=access_token
+        )
 
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
@@ -194,7 +201,9 @@ class Runner:
             if ending is not None:
                 await end_run(self._upkeep, self.owner, served, run, ending)
             elif isinstance(run, StaleRun):
-                self._work(served, run.input, run.created_at, resumed=True)
+                self._work(
+                    served, run.input, run.created_at, resumed=True, access_token=None
+                )
 
     async def _listen(self) -> None:
         """Wakes the readers of runs that record events and cancels the runs someone

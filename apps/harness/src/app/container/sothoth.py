@@ -9,6 +9,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agents import Agent, build_agent
+from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.tools import exa_search_tool, open_browser, web_search_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
@@ -17,6 +18,7 @@ from src.core.config import BrowserCommand, BrowserServer, Settings
 
 @asynccontextmanager
 async def open_sothoth(
+    access_token: str | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
@@ -33,6 +35,7 @@ async def open_sothoth(
             recursion_limit=recursion_limit,
             tools=browser_tools,
             skill_tools=skill_tools,
+            middleware=[require_deep_research],
             checkpointer=checkpointer(),
         )
 

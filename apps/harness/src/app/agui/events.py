@@ -16,6 +16,7 @@ from ag_ui.core import (
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
     RunStartedEvent,
+    SubagentFinishedEvent,
     SubagentStartedEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
@@ -79,7 +80,11 @@ async def _resumed(
 
 
 async def _agent_events(
-    served: ServedAgent, turn: RunAgentInput, usage: RunUsage, resumed: bool
+    served: ServedAgent,
+    turn: RunAgentInput,
+    usage: RunUsage,
+    resumed: bool,
+    access_token: str | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, without thread snapshots, ending with
     one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed"""
@@ -87,16 +92,32 @@ async def _agent_events(
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        async with served.open_graph() as graph:
+        async with served.open_graph(access_token) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
                 message_id = goes_on.id or str(uuid4())
-                if goes_on.text:
-                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
-                    yield TextMessageContentEvent(
-                        message_id=message_id, delta=goes_on.text
+                subagent = None if goes_on.name == served.name else goes_on.name
+                subagent_run_id = message_id if subagent else None
+                if subagent:
+                    yield SubagentStartedEvent(
+                        subagent_run_id=message_id, name=subagent
                     )
-                    yield TextMessageEndEvent(message_id=message_id)
+                if goes_on.text:
+                    yield TextMessageStartEvent(
+                        message_id=message_id,
+                        role="assistant",
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageContentEvent(
+                        message_id=message_id,
+                        delta=goes_on.text,
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageEndEvent(
+                        message_id=message_id, subagent_run_id=subagent_run_id
+                    )
+                if subagent:
+                    yield SubagentFinishedEvent(subagent_run_id=message_id)
                 finished = True
                 yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
                 return
@@ -148,6 +169,7 @@ class _RunTally:
         self._first_token_at: datetime | None = None
         self._subagents: dict[str, str] = {}
         self._texts: dict[str, str] = {}
+        self._last_text_id = ""
 
     def _ms_since_start(self, at: datetime) -> int:
         """Milliseconds from the run's start to at"""
@@ -169,10 +191,10 @@ class _RunTally:
         agent = self._agent(event)
         if isinstance(event, TextMessageContentEvent):
             self._first_token_at = self._first_token_at or datetime.now(UTC)
-            if agent == self.agent:
-                self._texts[event.message_id] = (
-                    self._texts.get(event.message_id, "") + event.delta
-                )
+            self._texts[event.message_id] = (
+                self._texts.get(event.message_id, "") + event.delta
+            )
+            self._last_text_id = event.message_id
         metadata = {**(event.metadata or {}), "agent": agent}
         update: dict[str, object] = {"timestamp": round(time.time() * 1000)}
         if isinstance(event, RunFinishedEvent | RunErrorEvent):
@@ -212,7 +234,7 @@ class _RunTally:
             event=event,
             first_token_at=self._first_token_at,
             finished_at=datetime.now(UTC),
-            answer=next(reversed(self._texts.values()), "")
+            answer=self._texts.get(self._last_text_id, "")
             if status == RunStatus.finished
             else "",
             model_usage=self.usage.model_usage(),
@@ -309,17 +331,19 @@ async def record_run(
     turn: RunAgentInput,
     started_at: datetime,
     resumed: bool,
+    access_token: str | None,
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs the turn on the agent, recording each event while owner holds the run and
-    calling ended once it ends; a cancel of a run in cancels ends it as cancelled"""
+    """Runs the turn on the agent as the caller with access_token, recording each event
+    while owner holds the run and calling ended once it ends; a cancel of a run in
+    cancels ends it as cancelled"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     connection = await engine.connect()
     try:
         async with aclosing(
-            _agent_events(served, turn, tally.usage, resumed)
+            _agent_events(served, turn, tally.usage, resumed, access_token)
         ) as events:
             async for event in events:
                 if isinstance(event, RunFinishedEvent | RunErrorEvent):

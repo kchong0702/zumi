@@ -16,6 +16,6 @@ class ServedAgent(BaseModel):
     model_provider: str
     """The provider the agent's models run on, which its usage names, such as openai"""
 
-    open_graph: Callable[[], AbstractAsyncContextManager[CompiledStateGraph]]
+    open_graph: Callable[[str | None], AbstractAsyncContextManager[CompiledStateGraph]]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, and closes them when the run ends"""
+    browser, given the caller's access token, none for a run taken over"""

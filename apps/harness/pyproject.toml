@@ -54,6 +54,7 @@ markers = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"src/agents/zumi/tools/mcp_hub.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/app/agui/runner.py" = ["BLE001"]
 
