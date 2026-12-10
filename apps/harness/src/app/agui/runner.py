@@ -108,18 +108,20 @@ class Runner:
         self,
         served: ServedAgent,
         turn: RunAgentInput,
+        user_id: UUID,
         started_at: datetime,
         resumed: bool,
         access_token: str | None,
     ) -> None:
-        """Starts the task that records the turn's run on the agent as the caller with
-        access_token"""
+        """Starts the task that records the turn's run on the agent for user_id as the
+        caller with access_token"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
                 self.owner,
                 served,
                 turn,
+                user_id,
                 started_at,
                 resumed,
                 access_token,
@@ -136,14 +138,15 @@ class Runner:
         self,
         served: ServedAgent,
         thread: UUID,
+        user_id: UUID,
         client_id: str,
         turn: RunAgentInput,
         user_text: str,
         access_token: str,
     ) -> None:
-        """Records the turn's new run on the agent, sent by client_id, with its
-        RUN_STARTED and works on it as the caller with access_token; raises RunnerFull
-        while it works on max_workers"""
+        """Records the turn's new run on the agent, on user_id's thread, sent by
+        client_id, with its RUN_STARTED and works on it as the caller with access_token;
+        raises RunnerFull while it works on max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
@@ -161,7 +164,12 @@ class Runner:
         finally:
             self._starting -= 1
         self._work(
-            served, turn, datetime.now(UTC), resumed=False, access_token=access_token
+            served,
+            turn,
+            user_id,
+            datetime.now(UTC),
+            resumed=False,
+            access_token=access_token,
         )
 
     def _cancel(self, run_id: str) -> None:
@@ -213,7 +221,12 @@ class Runner:
                     task.add_done_callback(self._tasks.discard)
             elif isinstance(run, StaleRun):
                 self._work(
-                    served, run.input, run.created_at, resumed=True, access_token=None
+                    served,
+                    run.input,
+                    run.user_id,
+                    run.created_at,
+                    resumed=True,
+                    access_token=None,
                 )
 
     async def _listen(self) -> None:

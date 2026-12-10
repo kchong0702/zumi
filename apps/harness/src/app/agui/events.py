@@ -3,7 +3,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import aclosing
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anyio
 import structlog
@@ -83,14 +83,15 @@ async def _resumed(
 async def _agent_events(
     served: ServedAgent,
     turn: RunAgentInput,
+    user_id: UUID,
     usage: RunUsage,
     resumed: bool,
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, without thread snapshots, ending with
-    one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed, and a run with
-    the caller's access_token is first registered with the Zumi API"""
+    """The turn's AG-UI events after RUN_STARTED for user_id, without thread snapshots,
+    ending with one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed,
+    and a run with the caller's access_token is first registered with the Zumi API"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -103,7 +104,7 @@ async def _agent_events(
         async with served.open_graph(
             None
             if zumi_api is None
-            else RunTokenAuth(zumi_api, turn.run_id, registered)
+            else RunTokenAuth(zumi_api, turn.run_id, user_id, registered)
         ) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
@@ -343,6 +344,7 @@ async def record_run(
     owner: str,
     served: ServedAgent,
     turn: RunAgentInput,
+    user_id: UUID,
     started_at: datetime,
     resumed: bool,
     access_token: str | None,
@@ -350,16 +352,18 @@ async def record_run(
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs the turn on the agent, registered as the caller with access_token, recording
-    each event while owner holds the run and calling ended once it ends, then ends it at
-    the Zumi API; a cancel of a run in cancels ends it as cancelled"""
+    """Runs user_id's turn on the agent, registered as the caller with access_token,
+    recording each event while owner holds the run and calling ended once it ends, then
+    ends it at the Zumi API; a cancel of a run in cancels ends it as cancelled"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False
     connection = await engine.connect()
     try:
         async with aclosing(
-            _agent_events(served, turn, tally.usage, resumed, access_token, zumi_api)
+            _agent_events(
+                served, turn, user_id, tally.usage, resumed, access_token, zumi_api
+            )
         ) as events:
             async for event in events:
                 if isinstance(event, RunFinishedEvent | RunErrorEvent):

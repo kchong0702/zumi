@@ -103,8 +103,8 @@ def _harness(realm: Realm, request: Request) -> bool:
 
 
 def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
-    """A Zumi API that registers runs as their user, ends them and issues their run
-    tokens to the harness, as the contract in #84 says"""
+    """A Zumi API that registers runs as their user, ends them and issues the harness
+    the run tokens of a run of the user it names, as the contract in #84 says"""
     app = FastAPI()
 
     @app.put("/api/runs/{run_id}")
@@ -134,14 +134,15 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
     async def run_token(request: Request) -> Response:
         if not _harness(api.realm, request):
             return Response(status_code=403)
-        run_id = UUID((await request.json())["runId"])
+        asked = await request.json()
+        run_id = UUID(asked["runId"])
         api.asked.append(str(run_id))
         if api.refusal is not None:
             return JSONResponse(
                 {"code": api.refusal, "message": "Refused"},
                 REFUSAL_STATUSES[api.refusal],
             )
-        if str(run_id) not in api.runs:
+        if api.runs.get(str(run_id), ("",))[0] != asked["userId"]:
             return JSONResponse({"code": "not_found", "message": "No run"}, 404)
         if str(run_id) in api.ended:
             return JSONResponse({"code": "run_ended", "message": "Ended"}, 409)
@@ -1228,7 +1229,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
-            RunTokenAuth(zumi_api, RUN_ID, registered=True),
+            RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,
             recursion_limit=settings.recursion_limit,
@@ -1300,4 +1301,59 @@ def test_a_run_the_zumi_api_wont_register_asks_for_no_run_token_and_may_not_brow
     assert result.text == (
         "This run may not use browser_navigate: This run could not be registered to"
         " act for the user"
+    )
+
+
+def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
+    database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub
+):
+    api.runs[RUN_ID] = (SOMEONE_ELSE, "zumi")
+    opened: list[str] = []
+    research = ScriptedChatModel(
+        replies=[
+            _call("browser_navigate", url="https://example.org"),
+            AIMessage("The page couldn't be opened."),
+        ]
+    )
+
+    for url in _serve(_navigating_browser(opened)):
+        browser = BrowserServer(transport="streamable_http", url=url)
+        with _app(UncallableChatModel(replies=[]), research, browser) as client:
+            _run(client, realm, "Open example.org", RUN_ID, mode="research")
+        with database.begin() as connection:
+            for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                connection.execute(text(f"DELETE FROM {table}"))
+            connection.execute(
+                text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'")
+            )
+            connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+            connection.execute(
+                text(
+                    "UPDATE runs SET status = 'running', finished_at = NULL,"
+                    " heartbeat_at = NULL"
+                )
+            )
+        api.ended.clear()
+        research = ScriptedChatModel(
+            replies=[
+                _call("browser_navigate", url="https://example.org"),
+                AIMessage("The page couldn't be opened."),
+            ]
+        )
+        with _app(UncallableChatModel(replies=[]), research, browser) as other:
+            events = [
+                event
+                for _, event in _events(
+                    other.get(f"/zumi/runs/{RUN_ID}/events", headers=realm.headers())
+                )
+            ]
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert any(e.get("name") == "run_resumed" for e in events)
+    assert set(api.asked) == {RUN_ID}
+    assert (api.issued, hub.seen, opened) == ([], [], [])
+    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
+    assert (result.status, result.text) == (
+        "error",
+        f"This run may not use browser_navigate: {UNAVAILABLE}",
     )

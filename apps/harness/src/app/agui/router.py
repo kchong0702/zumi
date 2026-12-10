@@ -215,6 +215,7 @@ async def started_run(
         await runs.start(
             served,
             thread.id,
+            claims.user_id,
             claims.client_id,
             turn,
             user_text(message),
