@@ -1,51 +1,84 @@
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 import httpx
 import structlog
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
-from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_session
+from langchain_mcp_adapters.interceptors import MCPToolCallRequest
+from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.types import Command
 from mcp import McpError
+from mcp.types import CallToolResult, TextContent
 from pydantic import SecretStr, ValidationError
 
 from src.clients.keycloak import exchange_token
 from src.core.config import AuthSettings, McpHubSettings
 
 
-@asynccontextmanager
-async def open_mcp_hub(
+async def _call_as_caller(
+    hub: McpHubSettings,
+    auth: AuthSettings,
+    client_secret: SecretStr,
+    access_token: str,
+    request: MCPToolCallRequest,
+    handler: Callable[
+        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
+    ],
+) -> CallToolResult | ToolMessage | Command:
+    """Calls a hub tool with access_token exchanged anew for the hub's audience, and
+    turns a failed exchange or hub request into a tool error the model reads"""
+    try:
+        token = await exchange_token(
+            auth, client_secret, access_token, hub.audience, hub.timeout_s
+        )
+        return await handler(
+            request.override(headers={"Authorization": f"Bearer {token}"})
+        )
+    except* (httpx.HTTPError, McpError, ValidationError):
+        structlog.stdlib.get_logger().warning(
+            "the hub failed a tool call", tool=request.name, exc_info=True
+        )
+    return CallToolResult(
+        isError=True,
+        content=[
+            TextContent(
+                type="text",
+                text=f"The hub could not run {request.name}: it failed or refused the request.",
+            )
+        ],
+    )
+
+
+async def load_hub_tools(
     hub: McpHubSettings,
     auth: AuthSettings,
     client_secret: SecretStr | None,
     access_token: str | None,
-) -> AsyncIterator[list[BaseTool]]:
-    """Yields the hub's read-only tools, from an MCP session as the caller with their
-    access_token exchanged for the hub's audience; none when that can't be done"""
+) -> list[BaseTool]:
+    """The hub's read-only tools, each called in its own MCP session as the caller
+    with access_token; none when the hub can't be reached"""
     if hub.url is None or client_secret is None or access_token is None:
-        yield []
-        return
-    session_stack = AsyncExitStack()
+        return []
     tools: list[BaseTool] = []
     try:
         token = await exchange_token(
             auth, client_secret, access_token, hub.audience, hub.timeout_s
         )
-        async with AsyncExitStack() as opening:
-            session = await opening.enter_async_context(
-                create_session(
-                    StreamableHttpConnection(
-                        transport="streamable_http",
-                        url=hub.url,
-                        headers={"Authorization": f"Bearer {token}"},
-                        timeout=hub.timeout_s,
-                        sse_read_timeout=hub.timeout_s,
-                    )
-                )
-            )
-            await session.initialize()
-            tools = await load_mcp_tools(session)
-            session_stack = opening.pop_all()
+        tools = await load_mcp_tools(
+            None,
+            connection=StreamableHttpConnection(
+                transport="streamable_http",
+                url=hub.url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=hub.timeout_s,
+                sse_read_timeout=hub.timeout_s,
+            ),
+            tool_interceptors=[
+                partial(_call_as_caller, hub, auth, client_secret, access_token)
+            ],
+        )
     except* (httpx.HTTPError, McpError, ValidationError):
         structlog.stdlib.get_logger().warning(
             "zumi runs without the hub's tools", exc_info=True
@@ -57,5 +90,4 @@ async def open_mcp_hub(
         structlog.stdlib.get_logger().info(
             "zumi runs without the hub's tools that write", tools=withheld
         )
-    async with session_stack:
-        yield [tool for tool in tools if tool.name not in withheld]
+    return [tool for tool in tools if tool.name not in withheld]

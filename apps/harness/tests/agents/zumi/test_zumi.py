@@ -10,12 +10,12 @@ import pytest
 import uvicorn
 from dependency_injector import providers
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
 from src.app.app import create_app
@@ -67,6 +67,31 @@ class _BearerCheck:
             await send({"type": "http.response.body", "body": b""})
             return
         await self.app(scope, receive, send)
+
+
+class _RefuseToolCalls:
+    def __init__(self, app: ASGIApp) -> None:
+        """Answers every MCP tools/call request with 401, as a hub does once the
+        caller's token has expired, and lets every other request through"""
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        received = [await receive()]
+        while received[-1].get("more_body"):
+            received.append(await receive())
+        if b'"tools/call"' in b"".join(m.get("body", b"") for m in received):
+            await send({"type": "http.response.start", "status": 401, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+        replayed = iter(received)
+
+        async def replay() -> Message:
+            return next(replayed, None) or await receive()
+
+        await self.app(scope, replay, send)
 
 
 def _serve(app: ASGIApp) -> Iterator[str]:
@@ -344,15 +369,52 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     assert ran == ["list_events"]
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
-    assert seen and set(seen) == {realm.exchanged[0]}
+    assert seen and set(seen) <= set(realm.exchanged)
+    assert len(realm.exchanged) == 2
     claims = jwt.decode(
-        realm.exchanged[0],
+        seen[-1],
         realm.key.public_key(),
         algorithms=["RS256"],
         audience="zumi-connectors",
     )
     assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
     assert _text(events) == "You see the dentist at 9."
+
+
+def test_a_hub_that_refuses_a_call_fails_only_that_call(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = FastMCP("hub")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_events(day: str) -> str:
+        """Lists the user's calendar events on a day"""
+        return json.dumps(EVENTS)
+
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("I couldn't reach your calendar."),
+        ]
+    )
+    for url in _serve(_RefuseToolCalls(server.streamable_http_app())):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+        get_settings.cache_clear()
+        with _app(zumi, zumi, browser) as client:
+            events = _run(client, realm, "What's on today?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
+    assert [(m.status, m.text) for m in tool_results] == [
+        (
+            "error",
+            "The hub could not run list_events: it failed or refused the request.",
+        )
+    ]
+    assert _text(events) == "I couldn't reach your calendar."
 
 
 def test_a_hub_write_tool_is_withheld_and_the_thread_keeps_answering(

@@ -16,7 +16,7 @@ from src.agents.prompt import read_prompt
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import (
     OpenResearchAgent,
-    open_mcp_hub,
+    load_hub_tools,
     research_agent_tool,
 )
 from src.app.agui import ServedAgent
@@ -43,28 +43,28 @@ async def open_zumi(
     client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools as the caller with access_token, closing the hub's session when it ends"""
-    async with open_mcp_hub(hub, auth, client_secret, access_token) as hub_tools:
-        chat_model = model()
-        yield create_agent(
-            chat_model,
-            [
-                described(tool, agent.profile.tool_description_overrides)
-                for tool in [research_agent_tool(open_research_agent), *hub_tools]
-            ],
-            system_prompt=read_prompt(agent.system_prompt),
-            middleware=[
-                SummarizationMiddleware(
-                    chat_model,
-                    trigger=("tokens", summarization.trigger_tokens),
-                    keep=("messages", summarization.keep_messages),
-                ),
-                PatchToolCallsMiddleware(),
-                ResearchModeMiddleware(open_research_agent),
-            ],
-            checkpointer=checkpointer(),
-            name=agent.name,
-        ).with_config(recursion_limit=recursion_limit)
+    tools as the caller with access_token"""
+    hub_tools = await load_hub_tools(hub, auth, client_secret, access_token)
+    chat_model = model()
+    yield create_agent(
+        chat_model,
+        [
+            described(tool, agent.profile.tool_description_overrides)
+            for tool in [research_agent_tool(open_research_agent), *hub_tools]
+        ],
+        system_prompt=read_prompt(agent.system_prompt),
+        middleware=[
+            SummarizationMiddleware(
+                chat_model,
+                trigger=("tokens", summarization.trigger_tokens),
+                keep=("messages", summarization.keep_messages),
+            ),
+            PatchToolCallsMiddleware(),
+            ResearchModeMiddleware(open_research_agent),
+        ],
+        checkpointer=checkpointer(),
+        name=agent.name,
+    ).with_config(recursion_limit=recursion_limit)
 
 
 class ZumiContainer(containers.DeclarativeContainer):
