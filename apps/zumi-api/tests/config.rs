@@ -96,6 +96,7 @@ fn refuses_a_bad_config() {
     ];
     for (name, env, want) in cases {
         Jail::expect_with(|jail| {
+            jail.clear_env();
             jail.create_file("config.toml", CONFIG)?;
             if name != "no client secret" {
                 jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
