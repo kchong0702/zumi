@@ -334,6 +334,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
         frozen=True,
         validate_default=True,
+        use_attribute_docstrings=True,
     )
 
     app: AppSettings = Field(default_factory=AppSettings)
