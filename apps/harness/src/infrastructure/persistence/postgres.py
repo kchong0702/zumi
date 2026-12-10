@@ -74,7 +74,7 @@ async def open_postgres(
             )
 
 
-async def run_notifications(
+async def listen_run_notifications(
     settings: DatabaseSettings, keepalive_s: int
 ) -> AsyncIterator[tuple[RunChannel, str]]:
     """Each notification on the harness schema's run channels, as its channel and run

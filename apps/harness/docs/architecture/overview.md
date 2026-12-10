@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                   |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`     |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                   |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry and `build_agent` |
-| `src/clients`        | The LLM providers and the web search services                                                                           |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`   |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                             |
+| Folder               | Holds                                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                    |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                  |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt` |
+| `src/clients`        | The LLM providers and the web search services                                                                                          |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                  |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                            |
 
 ## Agents
 

@@ -47,7 +47,9 @@ def do_run_migrations(connection: Connection) -> None:
     )
 
     with context.begin_transaction():
-        connection.execute(text("SELECT pg_advisory_xact_lock(10000)"))
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('harness migrations'))")
+        )
         connection.execute(
             text(f'CREATE SCHEMA IF NOT EXISTS "{settings.schema_name}"')
         )

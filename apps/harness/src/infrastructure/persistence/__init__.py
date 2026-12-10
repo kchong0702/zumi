@@ -7,8 +7,8 @@ from src.infrastructure.persistence.enums import (
 from src.infrastructure.persistence.postgres import (
     create_engine,
     create_pool,
+    listen_run_notifications,
     open_postgres,
-    run_notifications,
 )
 from src.infrastructure.persistence.runs import (
     Heartbeat,
@@ -65,10 +65,10 @@ __all__ = [
     "get_run",
     "list_run_events",
     "list_thread_messages",
+    "listen_run_notifications",
     "metadata",
     "open_postgres",
     "release",
-    "run_notifications",
     "update_cancel_requested",
     "update_heartbeats",
     "update_run_end",

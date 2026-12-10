@@ -41,12 +41,12 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Layout
 
-- Name folders and files in snake_case. Hyphens appear only in app folders under `apps/` and in skill folders.
+- Name Python packages and modules in snake_case. Hyphens appear only in app folders under `apps/`, skill folders, and the names of Markdown, config and migration files.
 - Group related files into a folder.
 - Put a helper above the function that uses it. Put the file's main item at the bottom.
 - Start a file with its imports: no module docstring and no comment at the top.
 - Let `__init__.py` only re-export.
-- Put data types in `types.py`, enums in `enums.py` and editable text in `values.py`, unless only one place uses them.
+- Put plain data types (models that hold only data) that several modules import in `types.py`, enums in `enums.py` and editable text in `values.py`. Keep one that only one place uses in that place.
 - Keep an exception that one package uses inside that package.
 - Put tests under `tests/`, mirroring `src/`.
 - Take settings such as URLs, limits and model names from config. Never hardcode them.
@@ -71,7 +71,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 - A name says exactly what the thing is or does. Rename a misleading name.
 - A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
-- Start the name of each public function in `src/infrastructure/persistence/` that reads or writes the database with the CRUD verb for what it does: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, or `claim_*` and `release` for run leases.
+- Start the name of each public function in `src/infrastructure/persistence/` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `listen_*` for LISTEN, or `claim_*` and `release` for run leases.
 
 ## Docstrings and comments
 
@@ -83,8 +83,11 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Migrations
 
+Migration files and `env.py` follow Alembic's own output, so the layout and comment rules above don't apply to them.
+
 - Generate every migration with `alembic revision --autogenerate`. Keep the file as Alembic and its ruff post-write hooks write it, its comments included.
-- `env.py` and `script.py.mako` come from `alembic init -t async`. Leave `script.py.mako` as Alembic's template. Change `env.py` only where the app needs it, such as its database URL, engine, metadata, the tables it manages and its schema. It also takes a Postgres advisory lock (`pg_advisory_xact_lock(10000)`, as in alembic#633) at the start of the migration transaction, before creating the schema, so containers starting together migrate one at a time.
+- `env.py` and `script.py.mako` start from `alembic init -t async`. Leave `script.py.mako` as Alembic's template. Change `env.py` only where the app needs it, such as its database URL, engine, metadata, the tables it manages and its schema. It also takes a Postgres advisory lock keyed to the app (`pg_advisory_xact_lock(hashtext('harness migrations'))`, as in alembic#633) at the start of the migration transaction, before creating the schema, so migrations started together run one at a time.
+- Don't use `autocommit_block()` in a migration. It commits the migration transaction early and so releases the lock.
 - Write each migration so the previous release still works on the new schema. An older image can't upgrade a newer database, so roll back past a migration by downgrading first.
 - When autogenerate misses something, fix the table in `tables.py` so that it generates it. Don't edit the migration.
 - If a migration needs a line autogenerate can't write, list each such line in the PR and say why.

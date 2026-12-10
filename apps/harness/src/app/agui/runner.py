@@ -20,8 +20,8 @@ from src.infrastructure.persistence import (
     claim_stale,
     create_run,
     list_run_events,
+    listen_run_notifications,
     release,
-    run_notifications,
     update_heartbeats,
 )
 
@@ -196,7 +196,7 @@ class Runner:
         backoff_s = 1.0
         while True:
             try:
-                async for channel, run_id in run_notifications(
+                async for channel, run_id in listen_run_notifications(
                     self._database, math.ceil(self._settings.heartbeat_s)
                 ):
                     backoff_s = 1.0

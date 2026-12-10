@@ -24,7 +24,9 @@ def _undocumented(models: list[type[BaseModel]]) -> list[str]:
 def test_every_model_takes_its_field_descriptions_from_docstrings():
     modules = [
         importlib.import_module(
-            ".".join(path.relative_to(SRC.parent).with_suffix("").parts)
+            ".".join(path.relative_to(SRC.parent).with_suffix("").parts).removesuffix(
+                ".__init__"
+            )
         )
         for path in sorted(SRC.rglob("*.py"))
     ]
@@ -36,6 +38,7 @@ def test_every_model_takes_its_field_descriptions_from_docstrings():
         and issubclass(value, BaseModel)
         and value.__module__ == module.__name__
     ]
+    assert models
     offenders = _undocumented(models)
 
     assert offenders == [], "\n".join(["models without docstrings:", *offenders])
