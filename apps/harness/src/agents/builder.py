@@ -36,12 +36,10 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
-    interrupt_on: Mapping[str, bool] = {},
     checkpointer: BaseCheckpointSaver | None = None,
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills, is
-    offered skill_tools by skill, waits for approval before the tools interrupt_on
-    names and stops after recursion_limit steps"""
+    offered skill_tools by skill and stops after recursion_limit steps"""
     backend = CompositeBackend(
         default=FilesystemBackend(root_dir=agent.skills, virtual_mode=True),
         routes={"/conversation_history/": StateBackend()},
@@ -79,7 +77,6 @@ def build_agent(
             FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")
         ],
         backend=backend,
-        interrupt_on=dict(interrupt_on),
         checkpointer=checkpointer,
         name=agent.name,
     )

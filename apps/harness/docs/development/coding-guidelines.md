@@ -18,7 +18,6 @@ Examples in this codebase:
 | Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input          |
 | Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])` |
 | Send text from graph code as the agent's message   | `ag-ui-langgraph`'s `manually_emit_message` custom event                             |
-| Wait for the user's approval before a tool runs    | `HumanInTheLoopMiddleware`, through `build_agent`'s `interrupt_on`                   |
 | Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                |
 | Call another service as the user                   | Keycloak's standard token exchange, as the harness's own client                      |
 | Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                   |

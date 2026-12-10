@@ -16,6 +16,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine
 from starlette.types import ASGIApp, Receive, Scope, Send
+from structlog.testing import capture_logs
 
 from src.app.app import create_app
 from src.app.container import Container
@@ -335,7 +336,7 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "What's on today?")
 
-    assert {"list_events", "send_email", "ask_research_agent"} <= zumi.offered_tools[0]
+    assert {"list_events", "ask_research_agent"} <= zumi.offered_tools[0]
     assert ran == ["list_events"]
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
@@ -350,7 +351,7 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     assert _text(events) == "You see the dentist at 9."
 
 
-def test_a_hub_write_tool_waits_for_the_users_approval(
+def test_a_hub_write_tool_is_withheld_and_the_thread_keeps_answering(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -358,20 +359,23 @@ def test_a_hub_write_tool_waits_for_the_users_approval(
 ):
     _, ran = hub
     zumi = ScriptedChatModel(
-        replies=[_call("send_email", to="ada@example.org", body="Hello")]
+        replies=[
+            _call("send_email", to="ada@example.org", body="Hello"),
+            AIMessage("I can't send email yet."),
+            AIMessage("Hi again."),
+        ]
     )
 
-    with _app(zumi, zumi, browser) as client:
-        events = _run(client, realm, "Email Ada hello")
+    with _app(zumi, zumi, browser) as client, capture_logs() as logs:
+        first = _run(client, realm, "Email Ada hello")
+        second = _run(client, realm, "hi")
 
-    approval = json.loads(
-        str(next(e["value"] for e in events if e.get("name") == "on_interrupt"))
-    )
+    assert "send_email" not in zumi.offered_tools[0]
     assert ran == []
-    assert [request["name"] for request in approval["action_requests"]] == [
-        "send_email"
-    ]
-    assert events[-1]["type"] == "RUN_FINISHED"
+    assert {"send_email"} in [set(log.get("tools", ())) for log in logs]
+    assert not any(e.get("name") == "on_interrupt" for e in first + second)
+    assert (first[-1]["type"], second[-1]["type"]) == ("RUN_FINISHED", "RUN_FINISHED")
+    assert _text(second) == "Hi again."
 
 
 def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(

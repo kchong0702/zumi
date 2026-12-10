@@ -57,11 +57,6 @@ async def open_zumi(
                     keep=("messages", summarization.keep_messages),
                 ),
             ],
-            interrupt_on={
-                tool.name: True
-                for tool in hub_tools
-                if not (tool.metadata or {}).get("readOnlyHint")
-            },
             checkpointer=checkpointer(),
         )
 

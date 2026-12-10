@@ -21,8 +21,8 @@ async def open_mcp_hub(
     access_token: str | None,
 ) -> AsyncIterator[list[BaseTool]]:
     """Opens an MCP session on the hub as the caller, with their access_token
-    exchanged for the hub's audience, and yields its tools; none when the hub is not
-    set, there is no caller's token, or the exchange or the hub fails"""
+    exchanged for the hub's audience, and yields its read-only tools; none when the
+    hub is not set, there is no caller's token, or the exchange or the hub fails"""
     if hub.url is None or client_secret is None or access_token is None:
         yield []
         return
@@ -51,5 +51,12 @@ async def open_mcp_hub(
         structlog.stdlib.get_logger().warning(
             "zumi runs without the hub's tools", exc_info=True
         )
+    withheld = [
+        tool.name for tool in tools if not (tool.metadata or {}).get("readOnlyHint")
+    ]
+    if withheld:
+        structlog.stdlib.get_logger().info(
+            "zumi runs without the hub's tools that write", tools=withheld
+        )
     async with session_stack:
-        yield tools
+        yield [tool for tool in tools if tool.name not in withheld]
