@@ -955,8 +955,18 @@ def test_a_run_without_a_user_message_is_refused_before_anything_is_recorded(
     assert model.requests == []
 
 
-def test_a_run_id_that_isnt_a_uuid_is_refused_before_anything_is_recorded(
-    database: Engine, realm: Realm
+@pytest.mark.parametrize(
+    "run_id",
+    [
+        "run-1",
+        "00000000-0000-4000-8000-00000000000A",
+        RUN_1.replace("-", ""),
+        f"{{{RUN_1}}}",
+    ],
+    ids=["not_a_uuid", "uppercase", "no_hyphens", "braces"],
+)
+def test_a_run_id_that_isnt_a_canonical_uuid_is_refused_before_anything_is_recorded(
+    database: Engine, realm: Realm, run_id: str
 ):
     model = ScriptedChatModel(replies=[AIMessage("Hello!")])
 
@@ -964,11 +974,13 @@ def test_a_run_id_that_isnt_a_uuid_is_refused_before_anything_is_recorded(
         response = client.post(
             "/greeter",
             headers=realm.headers(),
-            json=_body(_thread(client, realm), "run-1"),
+            json=_body(_thread(client, realm), run_id),
         )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "A run id must be a UUID"
+    assert (
+        response.json()["detail"] == "A run id must be a UUID, lowercase with hyphens"
+    )
     assert _rows(database, "SELECT id FROM runs") == []
     assert model.requests == []
 
