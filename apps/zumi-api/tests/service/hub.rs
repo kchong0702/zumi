@@ -7,12 +7,16 @@ use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
-use zumi_api::{TOOL_CALL_ID, config::Search, schema::Schema};
+use zumi_api::{RUN_ID, TOOL_CALL_ID, config::Search, schema::Schema};
 
 use crate::fakes::{self, FakeKeycloak, FakeProviders};
 
 const ME: Uuid = Uuid::from_u128(1);
 const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
+const MY_RUN: Uuid = Uuid::from_u128(11);
+const THEIR_RUN: Uuid = Uuid::from_u128(12);
+const MY_ENDED_RUN: Uuid = Uuid::from_u128(13);
+const MY_OLD_RUN: Uuid = Uuid::from_u128(14);
 
 struct Hub {
     keycloak: Arc<FakeKeycloak>,
@@ -39,6 +43,27 @@ impl Hub {
             .migrate()
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO zumi_api.runs (id, user_id, agent, scope, created_at, ended_at) VALUES \
+             ($1, $2, 'zumi', 'search', now(), NULL), ($3, $4, 'zumi', 'search', now(), NULL), \
+             ($5, $2, 'zumi', 'search', now(), now()), \
+             ($6, $2, 'zumi', 'search', now() - interval '2 hours', NULL) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(MY_RUN)
+        .bind(ME)
+        .bind(THEIR_RUN)
+        .bind(SOMEONE_ELSE)
+        .bind(MY_ENDED_RUN)
+        .bind(MY_OLD_RUN)
+        .execute(
+            &PgPoolOptions::new()
+                .connect_with(options.clone())
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
         let router = zumi_api::app(
             fakes::config(&keycloak, "http://127.0.0.1:9", search),
             Schema::connect(app_options, "zumi_api", Duration::from_secs(1)).pool(),
@@ -56,12 +81,13 @@ impl Hub {
     }
 
     fn token(&self, user: Uuid) -> String {
-        self.keycloak.app_token(user, |_| {})
+        self.keycloak.run_token(user, "openid search")
     }
 
     async fn post(
         &self,
         token: Option<&str>,
+        run: Option<&str>,
         call_id: Option<&str>,
         body: &Value,
     ) -> (StatusCode, HeaderMap, Value) {
@@ -71,6 +97,9 @@ impl Hub {
             .json(body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
+        }
+        if let Some(run) = run {
+            request = request.header(RUN_ID, run);
         }
         if let Some(call_id) = call_id {
             request = request.header(TOOL_CALL_ID, call_id);
@@ -90,6 +119,7 @@ impl Hub {
         let (status, _, body) = self
             .post(
                 Some(&self.token(user)),
+                Some(&if user == ME { MY_RUN } else { THEIR_RUN }.to_string()),
                 call_id,
                 &json!({
                     "jsonrpc": "2.0",
@@ -141,6 +171,7 @@ async fn lists_web_search_as_a_read_only_tool(_: PgPoolOptions, options: PgConne
     let (status, _, body) = hub
         .post(
             Some(&hub.token(ME)),
+            Some(&MY_RUN.to_string()),
             None,
             &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
         )
@@ -645,28 +676,18 @@ async fn searches_and_answers_when_tool_results_cannot_be_read_or_written(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
-    for (case, app_options, break_storage) in [
-        ("Postgres unreachable", options.clone().port(9), None),
-        (
-            "no tool_results table",
-            options.clone(),
-            Some("DROP TABLE zumi_api.tool_results"),
-        ),
+    for (case, break_storage) in [
+        ("no tool_results table", "DROP TABLE zumi_api.tool_results"),
         (
             "inserts refused",
-            options.clone(),
-            Some(
-                "ALTER TABLE zumi_api.tool_results ADD CONSTRAINT refused CHECK (false) NOT VALID",
-            ),
+            "ALTER TABLE zumi_api.tool_results ADD CONSTRAINT refused CHECK (false) NOT VALID",
         ),
     ] {
-        let hub = Hub::start_on(options.clone(), app_options, keyed).await;
-        if let Some(break_storage) = break_storage {
-            sqlx::query(break_storage)
-                .execute(&hub.db().await)
-                .await
-                .unwrap();
-        }
+        let hub = Hub::start(options.clone(), keyed).await;
+        sqlx::query(break_storage)
+            .execute(&hub.db().await)
+            .await
+            .unwrap();
 
         let started = Instant::now();
         let body = hub
@@ -692,34 +713,90 @@ async fn searches_and_answers_when_tool_results_cannot_be_read_or_written(
 }
 
 #[sqlx::test(migrations = false)]
-async fn accepts_only_a_user_token_for_the_zumi_api(_: PgPoolOptions, options: PgConnectOptions) {
+async fn accepts_only_a_run_token_for_an_open_run_of_its_user(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
     let hub = Hub::start(options, keyed).await;
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
-    let harness_audience = hub.keycloak.app_token(ME, |claims| {
-        claims["aud"] = json!("zumi-harness");
-    });
-    let exchanged_by_the_harness = hub.keycloak.app_token(ME, |claims| {
-        claims["aud"] = json!("zumi-api");
-        claims["azp"] = json!("zumi-harness");
-    });
+    let run_token = hub.token(ME);
+    let app_token = hub.keycloak.app_token(ME, |_| {});
+    let (my_run, their_run, ended, old, unknown) = (
+        MY_RUN.to_string(),
+        THEIR_RUN.to_string(),
+        MY_ENDED_RUN.to_string(),
+        MY_OLD_RUN.to_string(),
+        Uuid::from_u128(99).to_string(),
+    );
 
-    for (case, token, expected) in [
-        ("no token", None, StatusCode::UNAUTHORIZED),
-        ("not a JWT", Some("garbage"), StatusCode::UNAUTHORIZED),
+    for (case, token, run, expected, code) in [
         (
-            "audience zumi-harness",
-            Some(harness_audience.as_str()),
+            "no token",
+            None,
+            Some(&my_run),
             StatusCode::UNAUTHORIZED,
+            None,
         ),
         (
-            "exchanged by the harness",
-            Some(exchanged_by_the_harness.as_str()),
+            "not a JWT",
+            Some("garbage"),
+            Some(&my_run),
+            StatusCode::UNAUTHORIZED,
+            None,
+        ),
+        (
+            "an app token for zumi-api",
+            Some(app_token.as_str()),
+            Some(&my_run),
+            StatusCode::UNAUTHORIZED,
+            None,
+        ),
+        (
+            "no Run-Id",
+            Some(run_token.as_str()),
+            None,
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+        ),
+        (
+            "another user's run",
+            Some(run_token.as_str()),
+            Some(&their_run),
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+        ),
+        (
+            "an unknown run",
+            Some(run_token.as_str()),
+            Some(&unknown),
+            StatusCode::FORBIDDEN,
+            Some("forbidden"),
+        ),
+        (
+            "an ended run",
+            Some(run_token.as_str()),
+            Some(&ended),
+            StatusCode::FORBIDDEN,
+            Some("run_ended"),
+        ),
+        (
+            "a run older than runs.max_age",
+            Some(run_token.as_str()),
+            Some(&old),
+            StatusCode::FORBIDDEN,
+            Some("run_ended"),
+        ),
+        (
+            "the user's open run",
+            Some(run_token.as_str()),
+            Some(&my_run),
             StatusCode::OK,
+            None,
         ),
     ] {
-        let (status, headers, _) = hub.post(token, None, &list).await;
+        let (status, headers, body) = hub.post(token, run.map(String::as_str), None, &list).await;
 
-        assert_eq!(status, expected, "{case}");
+        assert_eq!(status, expected, "{case}: {body}");
         if expected == StatusCode::UNAUTHORIZED {
             assert!(
                 headers["www-authenticate"]
@@ -729,6 +806,56 @@ async fn accepts_only_a_user_token_for_the_zumi_api(_: PgPoolOptions, options: P
                 "{case}"
             );
         }
+        if let Some(code) = code {
+            assert_eq!(body["code"], code, "{case}");
+        }
     }
     assert_eq!(hub.providers.asked_providers(), Vec::<&str>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_web_search_to_a_run_token_without_the_search_scope(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, keyed).await;
+
+    let (status, _, body) = hub
+        .post(
+            Some(&hub.keycloak.run_token(ME, "openid browse")),
+            Some(&MY_RUN.to_string()),
+            None,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "web_search", "arguments": { "query": "engine" } },
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["error"]["code"], -32600, "{body}");
+    assert_eq!(body["error"]["message"], "This run may not use the tool.");
+    assert_eq!(hub.providers.asked_providers(), Vec::<&str>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_every_call_while_postgres_is_unreachable(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start_on(options.clone(), options.port(9), keyed).await;
+
+    let (status, _, body) = hub
+        .post(
+            Some(&hub.token(ME)),
+            Some(&MY_RUN.to_string()),
+            None,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "unavailable");
 }

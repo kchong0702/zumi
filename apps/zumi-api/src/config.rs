@@ -125,6 +125,8 @@ pub struct Search {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hub {
+    /// The audience a run token needs, such as `zumi-hub`.
+    pub audience: String,
     /// The `Host` values the hub answers, such as `localhost`; any other gets 403.
     pub allowed_hosts: Vec<String>,
     /// The longest `Idempotency-Key`, in bytes, the hub stores a result under; a longer one is
@@ -204,6 +206,7 @@ impl Config {
             ("auth.client_secret is required", &self.auth.client_secret),
             ("harness.url is required", &self.harness.url),
             ("harness.audience is required", &self.harness.audience),
+            ("hub.audience is required", &self.hub.audience),
             ("sign_in.client_id is required", &self.sign_in.client_id),
             (
                 "sign_in.client_secret is required",

@@ -7,11 +7,12 @@ flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
   app -- "GET /api/..., app token" --> history
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
-  harness -- "MCP at /api/mcp, token exchanged for zumi-api" --> hub
+  harness -- "MCP at /api/mcp, run token and Run-Id" --> hub
   subgraph api[Zumi API]
     auth[auth]
     history[history]
     hub[hub] --> search[search]
+    hub -- "run check" --> auth
   end
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
@@ -36,7 +37,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations           |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get              |
 | `history`       | The chat history routes, the thread and message wire types, and the calls to the harness             |
-| `hub`           | The MCP server at `/api/mcp`: its token check, its tools and the rerun dedupe in `tool_results`      |
+| `hub`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`        |
 | `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text    |
 | `keycloak-auth` | The workspace crate that checks app tokens (its `User` extractor) and exchanges them for the harness |
 
@@ -129,6 +130,7 @@ sequenceDiagram
   participant K as Keycloak
   participant P as Zumi API auth
   participant H as Harness (zumi-harness)
+  participant B as Zumi API hub
   A->>K: system browser: zumi-app, PKCE, scope openid offline_access app search browse
   K-->>A: code
   A->>P: POST /api/auth/session {code, codeVerifier, redirectUri}
@@ -149,6 +151,9 @@ sequenceDiagram
   alt the user can still act
     K-->>P: run token aud=zumi-hub, scope search, sub=user, 5 minutes
     P-->>H: accessToken, expiresIn, scope
+    H->>B: tools/call web_search, Bearer run token, Run-Id
+    B->>B: check the token (aud zumi-hub), the run is the user's and open, search is in scope
+    B-->>H: CallToolResult
   else disabled user or revoked access
     K-->>P: invalid_grant
     P-->>H: 403 agent_access_ended
@@ -158,7 +163,7 @@ sequenceDiagram
 
 ## Tokens
 
-`keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-api` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer` and that `sub` is a UUID, the user's Keycloak id. The app token, which the app gets from `/api/auth/session` and `/api/auth/token`, carries both `zumi-channel` and `zumi-api` as audiences, so one token works for both services.
+`keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-api` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer` and that `sub` is a UUID, the user's Keycloak id. The app token, which the app gets from `/api/auth/session` and `/api/auth/token`, carries both `zumi-channel` and `zumi-api` as audiences, so one token works for both services. The hub checks run tokens the same way, but for the audience `zumi-hub` (`[hub] audience`), with a second checker that shares the realm's cached keys.
 
 For each request, the service exchanges the app token with `Keycloak::exchange` as `zumi-api`, for `audience=zumi-harness` (`[harness] audience`). The harness sees the user as `sub` and `zumi-api` as `azp`, and refuses another user's thread with 404, which the service passes on. The app's token stays valid until it expires, even after the user signs out, but Keycloak then refuses to exchange it. Keycloak answers `400 invalid_request` for that and for a misconfigured exchange alike, so the service tells them apart by `error_description` (`Invalid token`, read by `ExchangeError::token_invalid`). A signed-out user gets 401 with `WWW-Authenticate: Bearer error="invalid_token"`, and any other refusal stays 502. Nothing billing-related goes in the token; billing will live in the service's own tables.
 
@@ -186,7 +191,9 @@ sequenceDiagram
 
 The hub serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. It runs stateless: it keeps no MCP session, answers each request on its own, as JSON, and needs no `initialize` before a call. Clients such as the harness open a session for each call anyway.
 
-- **Tokens.** Every request needs a Keycloak bearer token that `keycloak-auth` accepts, as for `/api`: audience `zumi-api`, issued to a user. The app's own token works, and so does one the harness exchanges as `zumi-harness` for `audience=zumi-api`. Either way the caller is the user, its `sub`. A request without one gets the `keycloak-auth` extractor's 401, the same as `/api`'s first 401 row, before MCP sees it.
+- **Tokens.** Every request needs a run token from `/api/run-tokens`: a Keycloak token for the audience `zumi-hub`, issued to a user, who is the caller. The app's token, for `zumi-api`, is refused. A request without a valid run token gets the `keycloak-auth` extractor's 401, the same as `/api`'s first 401 row, before MCP sees it; the harness then gets a fresh run token and retries once.
+- **Runs.** Every request also needs a `Run-Id` header naming a run in `runs` that belongs to the token's user, has not ended and started less than `[runs] max_age` ago. Otherwise the hub answers 403 before MCP sees it: `{"code":"forbidden"}` for a missing, malformed, unknown or another user's run, `{"code":"run_ended"}` for an ended or too-old one. While Postgres can't be reached the hub can't check the run, and answers 503 `{"code":"unavailable"}`.
+- **Scopes.** Each hub tool needs a scope in the run token's `scope` claim: `web_search` needs `search`. A call without it is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
 - **Hosts.** The hub answers only the `Host` values in `[hub] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers its agents only the tools marked read-only until approval cards exist (#20).
 - **Names.** The hub's own tools, such as `web_search`, have no prefix. When the hub re-serves a user's installed MCP servers (#22), each of their tools is named `<server>__<tool>`, by the server's catalog id, so one server can't shadow another's tool or the hub's own.
@@ -195,7 +202,7 @@ The hub serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. It runs
 
 ### Rerun dedupe
 
-The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. The harness takes over a run without the caller's token today, so it has no hub tools then; the key starts to matter once taken-over runs can call the hub. The hub stores each call's result in `tool_results`, keyed by the user and that id:
+The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. A run the harness takes over gets run tokens the same way, so its repeated calls reach the hub. The hub stores each call's result in `tool_results`, keyed by the user and that id:
 
 | Column         | Holds                                    |
 | -------------- | ---------------------------------------- |
@@ -208,21 +215,18 @@ The harness sends each call's LangChain tool call id in the `Idempotency-Key` HT
 
 `call_tool` looks up the user and id first and returns the stored result without running the tool, when the stored call was to the same tool with the same arguments. A call with an id already stored for another tool or other arguments, as from a model that numbers its tool calls per turn, runs and is not stored. Otherwise it runs the tool and stores what it returned, unless the result is an error: a failed call did nothing worth keeping, and a rerun may succeed. Another user's call with the same id runs the tool for them. A call without the header, with an empty one, or with one over `[hub] max_tool_call_id_bytes` (255) always runs and is not stored. There is no status column: a row exists only once its result does.
 
-Every hub tool reads only today, so `tool_results` failing never fails a call. When the lookup fails, such as while Postgres is down, the tool runs as if nothing were stored, and when the result can't be stored, it is logged and returned anyway. A rerun then searches again rather than failing. `[database] acquire_timeout` (2s) bounds each wait for a connection, so a down Postgres adds at most two waits to a call.
+Every hub tool reads only today, so `tool_results` failing never fails a call. When the lookup fails, such as when the table is missing, the tool runs as if nothing were stored, and when the result can't be stored, it is logged and returned anyway. A Postgres that can't be reached at all stops the call earlier, at the run check. A rerun then searches again rather than failing. `[database] acquire_timeout` (2s) bounds each wait for a connection, so a down Postgres adds at most two waits to a call.
 
 Search has no side effects, but its result is stored too, so a rerun gets the same sources. A tool that writes to the database stores its result in the same transaction as its write, so the write and the row commit together. The lookup takes no lock, so two reruns of the same call at once would both write; the first write tool must claim the row before it writes, such as by inserting it first and updating it with the result, and must fail without writing when it can't. A tool whose effect is outside, such as sending an email, records it in an outbox in that transaction, or passes the tool call id to the provider as its idempotency key. No write tool exists yet. Nothing deletes old rows yet; a rerun comes within the harness's `[runs] resume_within_s`, so rows older than that can be dropped.
 
 ```mermaid
 sequenceDiagram
   participant H as Harness (zumi-harness)
-  participant K as Keycloak
   participant P as Zumi API hub
   participant D as tool_results
   participant S as Search providers
-  H->>K: exchange the caller's harness token (audience=zumi-api)
-  K-->>H: token aud=zumi-api, azp=zumi-harness, sub=user
-  H->>P: tools/call web_search, Bearer token, Idempotency-Key: call id
-  P->>P: check the token (aud zumi-api), the user is sub
+  H->>P: tools/call web_search, Bearer run token, Run-Id, Idempotency-Key: call id
+  P->>P: check the token (aud zumi-hub), the user is sub, the run is theirs and open, search in scope
   P->>D: result for (user, call id)?
   alt stored
     D-->>P: result

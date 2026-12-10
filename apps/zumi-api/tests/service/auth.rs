@@ -7,9 +7,9 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use uuid::Uuid;
-use zumi_api::schema::Schema;
+use zumi_api::{RUN_ID, schema::Schema};
 
-use crate::fakes::{self, FakeKeycloak, REDIRECT_URI, claims};
+use crate::fakes::{self, FakeKeycloak, FakeProviders, REDIRECT_URI, claims};
 
 const ME: Uuid = Uuid::from_u128(1);
 const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
@@ -18,6 +18,7 @@ const RUN: Uuid = Uuid::from_u128(21);
 
 struct Api {
     keycloak: Arc<FakeKeycloak>,
+    providers: Arc<FakeProviders>,
     address: String,
     db: PgPool,
 }
@@ -25,13 +26,14 @@ struct Api {
 impl Api {
     async fn start(options: PgConnectOptions) -> Self {
         let keycloak = FakeKeycloak::start().await;
+        let providers = FakeProviders::start().await;
         let schema = Schema::connect(options.clone(), "zumi_api", Duration::from_secs(5));
         schema.migrate().await.unwrap();
         let router = zumi_api::app(
             fakes::config(
                 &keycloak,
                 "http://127.0.0.1:9",
-                fakes::search("http://127.0.0.1:9"),
+                fakes::search(&providers.url),
             ),
             schema.pool(),
         )
@@ -41,6 +43,7 @@ impl Api {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Self {
             keycloak,
+            providers,
             address,
             db: PgPoolOptions::new().connect_with(options).await.unwrap(),
         }
@@ -468,4 +471,48 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(api.end_run(&user, RUN).await, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_token_searches_at_the_hub_until_the_run_ends(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    api.sign_in(ME).await;
+    api.start_run(ME, RUN, "zumi").await;
+    let (_, token) = api.run_token(&api.harness(), RUN).await;
+    let token = token["accessToken"].as_str().unwrap().to_owned();
+    let search = || async {
+        let response = reqwest::Client::new()
+            .post(format!("http://{}/api/mcp", api.address))
+            .header("accept", "application/json, text/event-stream")
+            .header(RUN_ID, RUN.to_string())
+            .bearer_auth(&token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "web_search", "arguments": { "query": "engine" } },
+            }))
+            .send()
+            .await
+            .unwrap();
+        (response.status(), response.json::<Value>().await.unwrap())
+    };
+
+    let (status, searched) = search().await;
+    api.end_run(&api.harness(), RUN).await;
+    let (after_end, refused) = search().await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(searched["result"]["isError"], false, "{searched}");
+    assert_eq!(after_end, StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], "run_ended");
+    assert_eq!(
+        api.providers.asked_providers().len(),
+        5,
+        "{:?}",
+        api.providers.asked_providers()
+    );
 }

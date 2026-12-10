@@ -216,6 +216,25 @@ impl Auth {
     }
 }
 
+/// Whether the user's run may act: `Some(true)` while it is open, `Some(false)` once it ended or is
+/// older than `max_age`, and `None` when the user has no such run.
+pub(crate) async fn run_active(
+    pool: &PgPool,
+    run: Uuid,
+    user: Uuid,
+    max_age: Duration,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT ended_at IS NULL AND created_at > now() - $3 FROM runs \
+         WHERE id = $1 AND user_id = $2",
+    )
+    .bind(run)
+    .bind(user)
+    .bind(max_age)
+    .fetch_optional(pool)
+    .await
+}
+
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)

@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 use crate::{auth::Auth, config::Config, history::History, search::Search};
 
 pub use error::Error;
-pub use hub::TOOL_CALL_ID;
+pub use hub::{RUN_ID, TOOL_CALL_ID};
 
 /// Builds the service's routes on `pool`, the service's schema. Call it inside a Tokio runtime.
 ///
@@ -53,10 +53,11 @@ pub fn app(config: Config, pool: PgPool) -> Result<Router, Error> {
             harness,
         )))
         .merge(hub::router(
-            Arc::clone(&keycloak),
+            Arc::new(keycloak.for_audience(&hub.audience)?),
             pool.clone(),
             Search::new(client().timeout(search.timeout).build()?, search),
             hub,
+            runs.max_age,
         ))
         .merge(auth::router(Auth::new(
             keycloak, pool, http, endpoint, sign_in, runs,

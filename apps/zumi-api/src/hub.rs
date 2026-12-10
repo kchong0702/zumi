@@ -1,10 +1,10 @@
 mod error;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Router,
-    extract::Request,
+    extract::{FromRef, Request, State},
     http::request::Parts,
     middleware::{self, Next},
     response::Response,
@@ -23,14 +23,20 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use sqlx::{PgPool, types::Json};
+use uuid::Uuid;
 
-use crate::{config, search::Search};
+use crate::{auth, config, search::Search};
 
-use error::Error;
+use error::{Error, Refusal};
 
 /// The header that carries the caller's id for a tool call, so a repeated call returns the
 /// stored result.
 pub const TOOL_CALL_ID: &str = "idempotency-key";
+
+/// The header that names the run a hub call belongs to.
+pub const RUN_ID: &str = "run-id";
+
+const TOOL_SCOPES: [(&str, &str); 1] = [("web_search", "search")];
 
 #[derive(Deserialize, JsonSchema)]
 struct WebSearchArgs {
@@ -103,8 +109,13 @@ impl ServerHandler for Hub {
         let parts = context.extensions.get::<Parts>();
         let user = parts
             .and_then(|parts| parts.extensions.get::<User>())
-            .map(|user| user.id)
             .ok_or(Error::NoUser)?;
+        if !TOOL_SCOPES.iter().any(|(tool, scope)| {
+            request.name == *tool && user.scopes.iter().any(|granted| granted == scope)
+        }) {
+            return Err(Error::OutOfScope.into());
+        }
+        let user = user.id;
         let call_id = parts
             .and_then(|parts| parts.headers.get(TOOL_CALL_ID))
             .and_then(|value| value.to_str().ok())
@@ -157,9 +168,38 @@ impl ServerHandler for Hub {
     }
 }
 
-async fn authenticated(user: User, mut request: Request, next: Next) -> Response {
+#[derive(Clone)]
+struct Gate {
+    keycloak: Arc<Keycloak>,
+    pool: PgPool,
+    run_max_age: Duration,
+}
+
+impl FromRef<Gate> for Arc<Keycloak> {
+    fn from_ref(gate: &Gate) -> Self {
+        Arc::clone(&gate.keycloak)
+    }
+}
+
+async fn authenticated(
+    State(gate): State<Gate>,
+    user: User,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, Refusal> {
+    let run = request
+        .headers()
+        .get(RUN_ID)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or(Refusal::NoRun)?;
+    match auth::run_active(&gate.pool, run, user.id, gate.run_max_age).await? {
+        Some(true) => {}
+        Some(false) => return Err(Refusal::Ended),
+        None => return Err(Refusal::NoRun),
+    }
     request.extensions_mut().insert(user);
-    next.run(request).await
+    Ok(next.run(request).await)
 }
 
 pub(crate) fn router(
@@ -167,6 +207,7 @@ pub(crate) fn router(
     pool: PgPool,
     search: Search,
     config: config::Hub,
+    run_max_age: Duration,
 ) -> Router {
     let mut tool_router = Hub::tool_router();
     if let Some(count) = tool_router
@@ -178,6 +219,11 @@ pub(crate) fn router(
         count["minimum"] = 1.into();
         count["maximum"] = search.config.max_results.into();
     }
+    let gate = Gate {
+        keycloak,
+        pool: pool.clone(),
+        run_max_age,
+    };
     let hub = Hub {
         search: Arc::new(search),
         pool,
@@ -194,5 +240,5 @@ pub(crate) fn router(
     );
     Router::new()
         .route_service("/api/mcp", service)
-        .route_layer(middleware::from_fn_with_state(keycloak, authenticated))
+        .route_layer(middleware::from_fn_with_state(gate, authenticated))
 }
