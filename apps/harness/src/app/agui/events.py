@@ -320,20 +320,17 @@ async def end_run(
     served: ServedAgent,
     run: StaleRun | UnreadableRun,
     event: RunFinishedEvent | RunErrorEvent,
-    zumi_api: ZumiApi | None,
-) -> None:
-    """Ends a run no process works on with event, while owner holds it, and then at
-    the Zumi API"""
+) -> bool:
+    """Ends a run no process works on with event, while owner holds it, and says
+    whether it ended"""
     async with engine.connect() as connection:
-        ended = await _end(
+        return await _end(
             connection,
             owner,
             run.id,
             _RunTally(served.name, served.model_provider, run.created_at),
             event,
         )
-    if ended and zumi_api is not None:
-        await zumi_api.end_run(run.id)
 
 
 async def record_run(

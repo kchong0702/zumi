@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import override
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -47,6 +47,7 @@ pytestmark = [
 ]
 
 EVENTS = [{"title": "Dentist", "starts": "09:00"}]
+RUN_ID = "7d3c9a1e-2f4b-4c6d-8e0a-1b3c5d7e9f2a"
 SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
 
 
@@ -98,7 +99,7 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
     app = FastAPI()
 
     @app.put("/api/runs/{run_id}")
-    async def register(run_id: str, request: Request) -> Response:
+    async def register(run_id: UUID, request: Request) -> Response:
         claims = _claims(api.realm, request)
         if claims is None:
             return Response(status_code=401)
@@ -107,32 +108,32 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
                 {"code": "sign_in_needed", "message": "Sign in again"}, 409
             )
         agent = (await request.json())["agent"]
-        api.runs[run_id] = (claims["sub"], agent)
-        api.registered.append((run_id, agent, claims["sub"]))
+        api.runs[str(run_id)] = (claims["sub"], agent)
+        api.registered.append((str(run_id), agent, claims["sub"]))
         return Response(status_code=204)
 
     @app.delete("/api/runs/{run_id}")
-    async def end(run_id: str, request: Request) -> Response:
+    async def end(run_id: UUID, request: Request) -> Response:
         if not _harness(api.realm, request):
             return Response(status_code=403)
-        api.ended.add(run_id)
+        api.ended.add(str(run_id))
         return Response(status_code=204)
 
     @app.post("/api/run-tokens")
     async def run_token(request: Request) -> Response:
         if not _harness(api.realm, request):
             return Response(status_code=403)
-        run_id = (await request.json())["runId"]
+        run_id = UUID((await request.json())["runId"])
         if api.refusal is not None:
             return JSONResponse(
                 {"code": api.refusal, "message": "Refused"},
                 403 if api.refusal == "agent_access_ended" else 409,
             )
-        if run_id not in api.runs:
+        if str(run_id) not in api.runs:
             return JSONResponse({"code": "not_found", "message": "No run"}, 404)
-        if run_id in api.ended:
+        if str(run_id) in api.ended:
             return JSONResponse({"code": "run_ended", "message": "Ended"}, 409)
-        user, agent = api.runs[run_id]
+        user, agent = api.runs[str(run_id)]
         token = api.realm.token(
             aud=["zumi-hub"],
             azp="zumi-app",
@@ -378,7 +379,7 @@ def _run(client: TestClient, realm: Realm, text: str, **props: object) -> list[E
         headers=realm.headers(),
         json={
             "threadId": _thread(client, realm, "zumi"),
-            "runId": f"run-{uuid4()}",
+            "runId": str(uuid4()),
             "messages": [{"id": "m", "role": "user", "content": text}],
             "forwardedProps": props,
         },
@@ -1179,7 +1180,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     api.scopes["sothoth"] = scope
     api.refusal = refusal
-    api.runs["run-1"] = (USER, "sothoth")
+    api.runs[RUN_ID] = (USER, "sothoth")
     zumi_api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
     assert zumi_api is not None
     research = ScriptedChatModel(
@@ -1191,7 +1192,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     for url in _serve(browser.streamable_http_app()):
         async with open_sothoth(
-            RunTokenAuth(zumi_api, "run-1"),
+            RunTokenAuth(zumi_api, RUN_ID),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,
             recursion_limit=settings.recursion_limit,

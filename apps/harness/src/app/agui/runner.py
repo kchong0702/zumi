@@ -81,7 +81,8 @@ class Runner:
         """The task recording each run this process works on, until the run ends"""
 
         self._tasks: set[asyncio.Task[None]] = set()
-        """Every worker task until it stops, closing what its run held included"""
+        """Every worker task until it stops, closing what its run held included, and
+        every run the sweep ended until the Zumi API hears of it"""
 
         self._cancels: set[str] = set()
         """The runs whose workers this process cancelled because someone asked"""
@@ -205,9 +206,11 @@ class Runner:
             served = self._agents[run.agent]
             ending = stale_end(run, self._settings.max_attempts)
             if ending is not None:
-                await end_run(
-                    self._upkeep, self.owner, served, run, ending, self._zumi_api
-                )
+                ended = await end_run(self._upkeep, self.owner, served, run, ending)
+                if ended and self._zumi_api is not None:
+                    task = asyncio.create_task(self._zumi_api.end_run(run.id))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
             elif isinstance(run, StaleRun):
                 self._work(
                     served, run.input, run.created_at, resumed=True, access_token=None
