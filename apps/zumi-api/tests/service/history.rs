@@ -1,4 +1,7 @@
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -50,7 +53,11 @@ impl Env {
     async fn serve(harness: Arc<FakeHarness>, harness_url: String) -> Self {
         let keycloak = FakeKeycloak::start().await;
         let config = fakes::config(&keycloak, &harness_url, fakes::search("http://127.0.0.1:9"));
-        let unused = Schema::connect("postgresql://localhost/unused".parse().unwrap(), "zumi_api");
+        let unused = Schema::connect(
+            "postgresql://localhost/unused".parse().unwrap(),
+            "zumi_api",
+            Duration::from_secs(1),
+        );
         let router = zumi_api::app(config, unused.pool()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();

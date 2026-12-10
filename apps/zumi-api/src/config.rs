@@ -73,6 +73,9 @@ pub struct Database {
     pub url: String,
     /// The schema that holds the service's tables.
     pub schema_name: String,
+    /// Longest wait for a connection, after which the query fails.
+    #[serde(with = "humantime_serde")]
+    pub acquire_timeout: Duration,
 }
 
 /// Where the harness is and whose threads the app may read.
@@ -175,6 +178,10 @@ impl Config {
             (
                 self.app.request_timeout.is_zero(),
                 "app.request_timeout must be positive",
+            ),
+            (
+                self.database.acquire_timeout.is_zero(),
+                "database.acquire_timeout must be positive",
             ),
             (
                 self.observability.tracing_enabled && self.observability.otlp_endpoint.is_empty(),

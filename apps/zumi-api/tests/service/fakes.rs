@@ -319,6 +319,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
         database: Database {
             url: String::new(),
             schema_name: "zumi_api".into(),
+            acquire_timeout: Duration::from_secs(1),
         },
         auth: keycloak_auth::Config {
             url: keycloak.url.parse().unwrap(),

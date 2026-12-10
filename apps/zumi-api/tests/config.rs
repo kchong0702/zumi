@@ -107,6 +107,11 @@ fn refuses_a_bad_config() {
             "app.request_timeout must be positive",
         ),
         (
+            "a zero acquire timeout",
+            Some(("ZUMI_API_DATABASE__ACQUIRE_TIMEOUT", "0s")),
+            "database.acquire_timeout must be positive",
+        ),
+        (
             "a zero search timeout",
             Some(("ZUMI_API_SEARCH__TIMEOUT", "0s")),
             "search.timeout must be positive",

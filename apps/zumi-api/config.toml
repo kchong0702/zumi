@@ -15,6 +15,7 @@ otlp_endpoint = "http://localhost:4318"
 [database]
 url = "postgresql://zumi:zumi@localhost:5433/zumi"
 schema_name = "zumi_api"
+acquire_timeout = "2s"
 
 [auth]
 url = "http://localhost:8180"

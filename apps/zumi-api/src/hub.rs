@@ -117,7 +117,7 @@ impl ServerHandler for Hub {
         };
         let tool = request.name.to_string();
         let arguments = Json(request.arguments.clone());
-        let stored: Option<Json<CallToolResult>> = sqlx::query_scalar(
+        let stored = sqlx::query_scalar(
             "SELECT result FROM tool_results \
              WHERE user_id = $1 AND tool_call_id = $2 AND tool = $3 AND arguments = $4",
         )
@@ -126,10 +126,11 @@ impl ServerHandler for Hub {
         .bind(&tool)
         .bind(&arguments)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(Error::from)?;
-        if let Some(Json(result)) = stored {
-            return Ok(result.into());
+        .await;
+        match stored {
+            Ok(Some(Json::<CallToolResult>(result))) => return Ok(result.into()),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "a stored tool result could not be read"),
         }
         let response = self
             .tool_router
@@ -137,8 +138,7 @@ impl ServerHandler for Hub {
             .await?;
         if let CallToolResponse::Complete(result) = &response
             && result.is_error != Some(true)
-        {
-            sqlx::query(
+            && let Err(error) = sqlx::query(
                 "INSERT INTO tool_results (user_id, tool_call_id, tool, arguments, result) \
                  VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
             )
@@ -149,7 +149,8 @@ impl ServerHandler for Hub {
             .bind(Json(result))
             .execute(&self.pool)
             .await
-            .map_err(Error::from)?;
+        {
+            tracing::warn!(%error, "a tool result could not be stored");
         }
         Ok(response)
     }

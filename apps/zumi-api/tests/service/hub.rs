@@ -23,15 +23,25 @@ struct Hub {
 
 impl Hub {
     async fn start(options: PgConnectOptions, edit: impl FnOnce(&mut Search)) -> Self {
+        Self::start_on(options.clone(), options, edit).await
+    }
+
+    async fn start_on(
+        options: PgConnectOptions,
+        app_options: PgConnectOptions,
+        edit: impl FnOnce(&mut Search),
+    ) -> Self {
         let keycloak = FakeKeycloak::start().await;
         let providers = FakeProviders::start().await;
         let mut search = fakes::search(&providers.url);
         edit(&mut search);
-        let schema = Schema::connect(options.clone(), "zumi_api");
-        schema.migrate().await.unwrap();
+        Schema::connect(options.clone(), "zumi_api", Duration::from_secs(5))
+            .migrate()
+            .await
+            .unwrap();
         let router = zumi_api::app(
             fakes::config(&keycloak, "http://127.0.0.1:9", search),
-            schema.pool(),
+            Schema::connect(app_options, "zumi_api", Duration::from_secs(1)).pool(),
         )
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -97,11 +107,15 @@ impl Hub {
         self.call_as(ME, None, json!({ "query": query })).await["result"].clone()
     }
 
-    async fn stored(&self) -> Vec<(Uuid, String, String)> {
-        let db = PgPoolOptions::new()
+    async fn db(&self) -> sqlx::PgPool {
+        PgPoolOptions::new()
             .connect_with(self.options.clone())
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn stored(&self) -> Vec<(Uuid, String, String)> {
+        let db = self.db().await;
         sqlx::query_as(
             "SELECT user_id, tool_call_id, tool FROM zumi_api.tool_results ORDER BY created_at",
         )
@@ -606,6 +620,57 @@ async fn keeps_no_failed_search_so_a_rerun_searches_again(
         2
     );
     assert_eq!(hub.stored().await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn searches_and_answers_when_tool_results_cannot_be_read_or_written(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    for (case, app_options, break_storage) in [
+        ("Postgres unreachable", options.clone().port(9), None),
+        (
+            "no tool_results table",
+            options.clone(),
+            Some("DROP TABLE zumi_api.tool_results"),
+        ),
+        (
+            "inserts refused",
+            options.clone(),
+            Some(
+                "ALTER TABLE zumi_api.tool_results ADD CONSTRAINT refused CHECK (false) NOT VALID",
+            ),
+        ),
+    ] {
+        let hub = Hub::start_on(options.clone(), app_options, keyed).await;
+        if let Some(break_storage) = break_storage {
+            sqlx::query(break_storage)
+                .execute(&hub.db().await)
+                .await
+                .unwrap();
+        }
+
+        let started = Instant::now();
+        let body = hub
+            .call_as(ME, Some("call-1"), json!({ "query": "engine" }))
+            .await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{case}: took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(body["result"]["isError"], false, "{case}: {body}");
+        assert_eq!(
+            body["result"]["structuredContent"]["provider"], "exa",
+            "{case}"
+        );
+        assert_eq!(hub.providers.asked_providers(), ["exa"], "{case}");
+        sqlx::query("DROP SCHEMA zumi_api CASCADE")
+            .execute(&hub.db().await)
+            .await
+            .unwrap();
+    }
 }
 
 #[sqlx::test(migrations = false)]

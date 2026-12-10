@@ -43,7 +43,11 @@ async fn serve(config: Config, schema: Schema) -> Result<(), Error> {
 async fn run(config: Config, command: &[String]) -> Result<(), Error> {
     let schema = || -> Result<Schema, Error> {
         let options: PgConnectOptions = config.database.url.parse()?;
-        Ok(Schema::connect(options, &config.database.schema_name))
+        Ok(Schema::connect(
+            options,
+            &config.database.schema_name,
+            config.database.acquire_timeout,
+        ))
     };
     match command {
         [] => {
