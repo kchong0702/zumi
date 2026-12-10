@@ -173,7 +173,7 @@ pub struct Runs {
     /// How long after it starts a run may still get tokens and call the hub.
     #[serde(with = "humantime_serde")]
     pub max_age: Duration,
-    /// The Keycloak scopes each agent's runs get, such as `zumi = ["search"]`.
+    /// The Keycloak scopes each agent's runs get, such as `zumi = ["search", "browse"]`.
     pub scopes: BTreeMap<String, Vec<String>>,
 }
 
