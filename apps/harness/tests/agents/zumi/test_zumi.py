@@ -62,7 +62,7 @@ class ZumiApiStandIn:
     realm: Realm
     scopes: dict[str, str] = field(
         default_factory=lambda: {
-            "zumi": "openid search",
+            "zumi": "openid search browse",
             "sothoth": "openid search browse",
         }
     )
@@ -284,6 +284,19 @@ def _calendar(seconds: float = 0) -> ASGIApp:
         """Lists the user's calendar events on a day"""
         await asyncio.sleep(seconds)
         return json.dumps(EVENTS)
+
+    return server.streamable_http_app()
+
+
+def _navigating_browser(opened: list[str]) -> ASGIApp:
+    """A Playwright MCP stand-in whose browser_navigate records each URL in opened"""
+    server = FastMCP("browser")
+
+    @server.tool()
+    def browser_navigate(url: str) -> str:
+        """Opens url"""
+        opened.append(url)
+        return "Example Domain"
 
     return server.streamable_http_app()
 
@@ -634,7 +647,7 @@ def test_zumi_registers_its_run_calls_the_hub_with_the_run_token_and_ends_the_ru
         algorithms=["RS256"],
         audience="zumi-hub",
     )
-    assert (claims["sub"], claims["scope"]) == (USER, "openid search")
+    assert (claims["sub"], claims["scope"]) == (USER, "openid search browse")
     assert _text(events) == "You see the dentist at 9."
     assert api.ended == {run_id}
 
@@ -1170,14 +1183,6 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 ):
     settings = get_settings()
     opened: list[str] = []
-    browser = FastMCP("browser")
-
-    @browser.tool()
-    def browser_navigate(url: str) -> str:
-        """Opens url"""
-        opened.append(url)
-        return "Example Domain"
-
     api.scopes["sothoth"] = scope
     api.refusal = refusal
     api.runs[RUN_ID] = (USER, "sothoth")
@@ -1190,7 +1195,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
         ]
     )
 
-    for url in _serve(browser.streamable_http_app()):
+    for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
             RunTokenAuth(zumi_api, RUN_ID),
             agent=load_agents(settings.agents)["sothoth"],
@@ -1212,3 +1217,25 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
     else:
         assert opened == []
         assert (result.status, result.text) == ("error", error)
+
+
+def test_the_research_agent_browses_inside_a_zumi_run(
+    database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub
+):
+    opened: list[str] = []
+    research = ScriptedChatModel(
+        replies=[
+            _call("browser_navigate", url="https://example.org"),
+            AIMessage("Example Domain."),
+        ]
+    )
+
+    for url in _serve(_navigating_browser(opened)):
+        browser = BrowserServer(transport="streamable_http", url=url)
+        with _app(UncallableChatModel(replies=[]), research, browser) as client:
+            events = _run(client, realm, "Open example.org", mode="research")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert opened == ["https://example.org"]
+    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
+    assert result.status == "success"
