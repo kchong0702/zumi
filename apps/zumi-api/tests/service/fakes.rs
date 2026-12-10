@@ -55,6 +55,7 @@ pub struct FakeKeycloak {
     issued: Mutex<HashMap<String, Uuid>>,
     codes: Mutex<HashMap<String, (Uuid, String, String)>>,
     offline: Mutex<HashMap<String, Uuid>>,
+    refreshed_with: Mutex<Vec<String>>,
     disabled: Mutex<HashSet<Uuid>>,
     revoked: Mutex<Vec<String>>,
     scopes_asked: Mutex<Vec<String>>,
@@ -152,6 +153,7 @@ impl FakeKeycloak {
             issued: Mutex::default(),
             codes: Mutex::default(),
             offline: Mutex::default(),
+            refreshed_with: Mutex::default(),
             disabled: Mutex::default(),
             revoked: Mutex::default(),
             scopes_asked: Mutex::default(),
@@ -229,6 +231,10 @@ impl FakeKeycloak {
     fn refresh(&self, form: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
         let scope = form["scope"].clone();
         self.scopes_asked.lock().unwrap().push(scope.clone());
+        self.refreshed_with
+            .lock()
+            .unwrap()
+            .push(form["refresh_token"].clone());
         let user = self
             .offline
             .lock()
@@ -272,6 +278,10 @@ impl FakeKeycloak {
 
     pub fn revoked(&self) -> Vec<String> {
         self.revoked.lock().unwrap().clone()
+    }
+
+    pub fn refreshed_with(&self) -> Vec<String> {
+        self.refreshed_with.lock().unwrap().clone()
     }
 
     pub fn scopes_asked(&self) -> Vec<String> {

@@ -394,6 +394,31 @@ async fn gives_the_harness_a_run_token_with_only_the_run_scope_long_after_the_us
 }
 
 #[sqlx::test(migrations = false)]
+async fn refreshes_with_the_offline_token_keycloak_handed_back_last(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    let session_token = api.sign_in(ME).await["sessionToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    api.start_run(ME, RUN, "zumi").await;
+
+    let (app_status, _) = api.app_token(&session_token).await;
+    let (run_status, _) = api.run_token(&api.harness(), RUN).await;
+    let (again_status, _) = api.app_token(&session_token).await;
+
+    assert_eq!([app_status, run_status, again_status], [StatusCode::OK; 3]);
+    let used = api.keycloak.refreshed_with();
+    let last = &used[used.len() - 3..];
+    assert!(
+        last[0] != last[1] && last[1] != last[2] && last[0] != last[2],
+        "{used:?}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
     _: PgPoolOptions,
     options: PgConnectOptions,

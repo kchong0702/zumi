@@ -216,6 +216,31 @@ impl Auth {
             }),
         }
     }
+
+    /// Stores the offline token Keycloak handed back with a refresh, unless a sign-in replaced the
+    /// one it came from.
+    async fn keep(&self, user: Uuid, stored: &[u8], refreshed: Option<&str>) {
+        let Some(refreshed) = refreshed else {
+            return;
+        };
+        let Ok((ciphertext, nonce)) = self.broker.seal(user, refreshed) else {
+            tracing::error!(%user, "a refreshed offline token could not be encrypted");
+            return;
+        };
+        if let Err(error) = sqlx::query(
+            "UPDATE offline_tokens SET ciphertext = $3, nonce = $4, updated_at = now() \
+             WHERE user_id = $1 AND ciphertext = $2",
+        )
+        .bind(user)
+        .bind(stored)
+        .bind(ciphertext)
+        .bind(nonce.as_slice())
+        .execute(&self.pool)
+        .await
+        {
+            tracing::warn!(%error, %user, "a refreshed offline token could not be stored");
+        }
+    }
 }
 
 /// Whether the user's run may act: `Some(true)` while it is open, `Some(false)` once it ended or is
@@ -368,13 +393,16 @@ async fn app_token(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<
     .bind(digest(session_token))
     .fetch_optional(&auth.pool)
     .await?;
-    let offline_token = found
-        .and_then(|(user, ciphertext, nonce)| broker.open(user, &ciphertext, &nonce))
+    let (user, ciphertext, nonce) = found.ok_or(Error::Unauthorized)?;
+    let offline_token = broker
+        .open(user, &ciphertext, &nonce)
         .ok_or(Error::Unauthorized)?;
     let app = broker
         .refresh(&offline_token, &broker.app_scope)
         .await
         .map_err(|error| error.refused_as(Error::Unauthorized))?;
+    auth.keep(user, &ciphertext, app.refresh_token.as_deref())
+        .await;
     Ok(Json(AppToken {
         access_token: app.access_token,
         expires_in: app.expires_in,
@@ -455,15 +483,16 @@ async fn run_token(
     if !run.active {
         return Err(Error::RunEnded);
     }
-    let offline_token = run
-        .ciphertext
-        .zip(run.nonce)
-        .and_then(|(ciphertext, nonce)| broker.open(run.user_id, &ciphertext, &nonce))
+    let (ciphertext, nonce) = run.ciphertext.zip(run.nonce).ok_or(Error::AccessEnded)?;
+    let offline_token = broker
+        .open(run.user_id, &ciphertext, &nonce)
         .ok_or(Error::AccessEnded)?;
     let token = broker
         .refresh(&offline_token, &format!("openid {}", run.scope))
         .await
         .map_err(|error| error.refused_as(Error::AccessEnded))?;
+    auth.keep(run.user_id, &ciphertext, token.refresh_token.as_deref())
+        .await;
     Ok(Json(RunToken {
         access_token: token.access_token,
         expires_in: token.expires_in,
