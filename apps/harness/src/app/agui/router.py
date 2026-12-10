@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.app.agui.runner import Runner, RunnerFull
 from src.app.agui.served_agent import ServedAgent
-from src.app.auth import Claims, verified_claims
+from src.app.auth import verified_claims
+from src.app.types import Claims
 from src.infrastructure.persistence import (
     RunExists,
     RunView,

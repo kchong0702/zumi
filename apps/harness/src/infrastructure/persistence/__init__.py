@@ -12,17 +12,10 @@ from src.infrastructure.persistence.postgres import (
 )
 from src.infrastructure.persistence.runs import (
     Heartbeat,
-    ModelUsage,
     RecordedEvent,
-    RunEnd,
     RunExists,
     RunLost,
-    RunView,
-    StaleRun,
     ThreadBusy,
-    ThreadMessage,
-    ToolUsage,
-    UnreadableRun,
     claim_stale,
     create_run,
     create_run_event,
@@ -36,6 +29,15 @@ from src.infrastructure.persistence.runs import (
     update_run_end,
 )
 from src.infrastructure.persistence.tables import metadata
+from src.infrastructure.persistence.types import (
+    ModelUsage,
+    RunEnd,
+    RunView,
+    StaleRun,
+    ThreadMessage,
+    ToolUsage,
+    UnreadableRun,
+)
 
 __all__ = [
     "Heartbeat",

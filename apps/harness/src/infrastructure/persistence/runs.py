@@ -5,12 +5,9 @@ from uuid import UUID, uuid4
 from ag_ui.core import (
     BaseEvent,
     RunAgentInput,
-    RunErrorEvent,
-    RunFinishedEvent,
     RunStartedEvent,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
-from pydantic.alias_generators import to_camel
 from sqlalchemy import Row, Text, and_, cast, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from src.infrastructure.persistence.enums import (
     MessageRole,
     RunChannel,
-    RunErrorCode,
     RunStatus,
 )
 from src.infrastructure.persistence.tables import (
@@ -29,6 +25,13 @@ from src.infrastructure.persistence.tables import (
     run_tool_usage,
     runs,
     threads,
+)
+from src.infrastructure.persistence.types import (
+    RunEnd,
+    RunView,
+    StaleRun,
+    ThreadMessage,
+    UnreadableRun,
 )
 
 
@@ -53,132 +56,6 @@ class ThreadBusy(Exception):
         self.running_run_id = running_run_id
 
 
-class ModelUsage(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    agent: str
-    """The agent that called the model, such as sothoth or a subagent"""
-
-    provider: str
-    """The provider the agent's model family runs on: openai, anthropic or gateway"""
-
-    model: str | None
-    """The model, such as gpt-6-luna, when its chat model names it"""
-
-    input_tokens: int
-    """Every prompt token charged, cached ones included"""
-
-    output_tokens: int
-    """Every generated token, reasoning included"""
-
-    reasoning_tokens: int
-    """Output tokens spent on reasoning"""
-
-    cached_input_tokens: int
-    """Input tokens read from the provider's cache"""
-
-    cache_write_input_tokens: int
-    """Input tokens written to the provider's cache"""
-
-
-class ToolUsage(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    agent: str
-    """The agent that called the tool"""
-
-    tool: str
-    """The tool's name, such as web_search"""
-
-    provider: str | None
-    """The service that answered, for a tool that reports one, such as tavily"""
-
-    calls: int
-    """Times the agent called the tool"""
-
-    failures: int
-    """Calls that raised or returned an error to the model"""
-
-    duration_ms: int
-    """Time spent in all the calls, in milliseconds"""
-
-
-class RunEnd(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    status: RunStatus
-    """How the run ended"""
-
-    error_code: RunErrorCode | None
-    """Why the run failed, when it did"""
-
-    error: str | None
-    """The error the run failed with, for a person to read"""
-
-    event: RunFinishedEvent | RunErrorEvent
-    """The terminal event the run sent"""
-
-    first_token_at: datetime | None
-    """When the run streamed its first text"""
-
-    finished_at: datetime
-    """When the run ended"""
-
-    answer: str
-    """The agent's final text, empty when it gave none"""
-
-    model_usage: list[ModelUsage]
-    """Tokens each agent spent on each model"""
-
-    tool_usage: list[ToolUsage]
-    """Each agent's calls to each tool"""
-
-
-class RunView(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    id: str
-    """The run's id, the client's runId"""
-
-    status: RunStatus
-    """Where the run is"""
-
-    error_code: RunErrorCode | None
-    """Why the run failed, when it did"""
-
-    error: str | None
-    """The error the run failed with, for a person to read"""
-
-    created_at: datetime
-    """When the run started"""
-
-    first_token_at: datetime | None
-    """When the run streamed its first text"""
-
-    finished_at: datetime | None
-    """When the run ended"""
-
-
 class RecordedEvent(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -191,51 +68,6 @@ class RecordedEvent(BaseModel):
     """The AG-UI event as JSON"""
 
 
-class StaleRun(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    id: str
-    """The run's id"""
-
-    agent: str
-    """The agent the run's thread is with"""
-
-    input: RunAgentInput
-    """The turn the run runs"""
-
-    created_at: datetime
-    """When the run started"""
-
-    resumable: bool
-    """Whether the run started recently enough to resume, by the database's clock"""
-
-    cancel_requested: bool
-    """Whether someone asked to cancel the run"""
-
-    attempts: int
-    """Times a process took the run over, this time included"""
-
-
-class UnreadableRun(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    id: str
-    """The run's id"""
-
-    agent: str
-    """The agent the run's thread is with"""
-
-    created_at: datetime
-    """When the run started"""
-
-    error: str
-    """Why the run's stored turn could not be read"""
-
-
 class Heartbeat(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -246,31 +78,6 @@ class Heartbeat(BaseModel):
 
     cancel_requested: frozenset[str]
     """The owner's running runs someone asked to cancel"""
-
-
-class ThreadMessage(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    id: UUID
-    """The message's id"""
-
-    run_id: str
-    """The run the message belongs to"""
-
-    role: MessageRole
-    """Who wrote it"""
-
-    content: str
-    """Its text"""
-
-    created_at: datetime
-    """When it was written"""
 
 
 async def get_or_create_thread(

@@ -1,28 +1,12 @@
-from typing import Annotated, Literal
-from uuid import UUID
+from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
+from src.app.types import Claims
 from src.core.config import AuthSettings
-
-
-class Claims(BaseModel):
-    model_config = ConfigDict(
-        extra="ignore", frozen=True, use_attribute_docstrings=True
-    )
-
-    user_id: UUID = Field(alias="sub")
-    """The user the token speaks for, its sub claim"""
-
-    client_id: str = Field(alias="azp")
-    """The client calling the harness, its azp claim, such as zumi-channel"""
-
-    token_type: Literal["Bearer"] = Field(alias="typ")
-    """The token's typ claim, Bearer on a Keycloak access token and ID on an ID
-    token, which is refused"""
 
 
 def verified_claims(
