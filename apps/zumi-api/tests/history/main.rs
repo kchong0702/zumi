@@ -345,6 +345,31 @@ async fn answers_502_with_a_plain_message_when_the_harness_fails() {
 }
 
 #[tokio::test]
+async fn asks_the_app_to_sign_in_again_when_keycloak_says_the_session_ended() {
+    let env = Env::start().await;
+    let token = env.keycloak.app_token(ME, |_| {});
+    env.keycloak.sign_out(ME);
+
+    let response = reqwest::Client::new()
+        .get(format!("http://{}/api/zumi/threads", env.address))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({
+            "code": "unauthorized",
+            "message": "Your session has ended. Sign in again.",
+        })
+    );
+    assert!(env.harness.requests().is_empty());
+}
+
+#[tokio::test]
 async fn health_answers_without_a_token() {
     let env = Env::start().await;
 

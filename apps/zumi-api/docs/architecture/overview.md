@@ -56,20 +56,21 @@ The harness is the only store of threads and messages. The Zumi API keeps no cop
 - **Agents.** Only the agents in `[harness] agents` (`zumi`, `sothoth`) can be read. Any other agent is 404 before the harness is called.
 - **Query.** The service parses the query into types and sends only the fields the app sent. A query it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
 
-Errors are JSON `{"code","message"}` with a fixed message, never the harness's text:
+Errors are JSON `{"code","message"}` with a fixed message, never the harness's text. Both 401s carry `WWW-Authenticate: Bearer`, so the app signs in again:
 
-| Status | `code`                | When                                                                                   |
-| ------ | --------------------- | -------------------------------------------------------------------------------------- |
-| 401    | none                  | No bearer token, or one that fails the check                                           |
-| 404    | `not_found`           | An agent not in the list, a thread id that isn't a UUID, or a thread that isn't theirs |
-| 422    | `invalid_request`     | A query the service or the harness can't accept                                        |
-| 502    | `harness_unavailable` | The exchange fails, or the harness can't be reached, times out or answers otherwise    |
+| Status | `code`                | When                                                                                        |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------- |
+| 401    | none                  | No bearer token, or one that fails the check                                                |
+| 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out  |
+| 404    | `not_found`           | An agent not in the list, a thread id that isn't a UUID, or a thread that isn't theirs      |
+| 422    | `invalid_request`     | A query the service or the harness can't accept                                             |
+| 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise |
 
 ## Tokens
 
 `keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-api` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer` and that `sub` is a UUID, the user's Keycloak id. The `zumi-app` token carries both `zumi-channel` and `zumi-api` as audiences, so one token works for both services.
 
-For each request, the service exchanges the app token with `Keycloak::exchange` as `zumi-api`, for `audience=zumi-harness` (`[harness] audience`). The harness sees the user as `sub` and `zumi-api` as `azp`, and refuses another user's thread with 404, which the service passes on. Nothing billing-related goes in the token; billing will live in the service's own tables.
+For each request, the service exchanges the app token with `Keycloak::exchange` as `zumi-api`, for `audience=zumi-harness` (`[harness] audience`). The harness sees the user as `sub` and `zumi-api` as `azp`, and refuses another user's thread with 404, which the service passes on. The app's token stays valid until it expires, even after the user signs out, but Keycloak then refuses to exchange it. Keycloak answers `400 invalid_request` for that and for a misconfigured exchange alike, so the service tells them apart by `error_description` (`Invalid token`, read by `ExchangeError::token_invalid`). A signed-out user gets 401 with `WWW-Authenticate: Bearer`, and any other refusal stays 502. Nothing billing-related goes in the token; billing will live in the service's own tables.
 
 ```mermaid
 sequenceDiagram

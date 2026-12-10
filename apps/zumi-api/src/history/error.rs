@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::rejection::QueryRejection,
-    http::StatusCode,
+    http::{StatusCode, header::WWW_AUTHENTICATE},
     response::{IntoResponse, Response},
 };
 use keycloak_auth::ExchangeError;
@@ -29,6 +29,19 @@ impl From<QueryRejection> for Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        if let Self::Exchange(error) = &self
+            && error.token_invalid()
+        {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(WWW_AUTHENTICATE, "Bearer")],
+                Json(json!({
+                    "code": "unauthorized",
+                    "message": "Your session has ended. Sign in again.",
+                })),
+            )
+                .into_response();
+        }
         let (status, code, message) = match self {
             Self::NotFound => (
                 StatusCode::NOT_FOUND,

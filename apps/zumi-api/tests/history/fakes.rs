@@ -90,9 +90,16 @@ async fn exchange(
                 Json(json!({ "access_token": token, "token_type": "Bearer" })),
             )
         }
-        _ => (
+        Some(_) => (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "invalid_request" })),
+            Json(json!({
+                "error": "invalid_request",
+                "error_description": "Requested audience not available: zumi-harness",
+            })),
+        ),
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_request", "error_description": "Invalid token" })),
         ),
     }
 }
@@ -136,6 +143,13 @@ impl FakeKeycloak {
             &EncodingKey::from_rsa_pem(TEST_KEY).unwrap(),
         )
         .unwrap()
+    }
+
+    pub fn sign_out(&self, user: Uuid) {
+        self.issued
+            .lock()
+            .unwrap()
+            .retain(|_, owner| *owner != user);
     }
 
     pub fn app_token(&self, user: Uuid, edit: impl FnOnce(&mut Value)) -> String {
