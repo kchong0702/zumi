@@ -24,6 +24,15 @@ def _label(metadata: Mapping[str, object] | None, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _provider(artifact: object) -> str | None:
+    """The provider an MCP tool's artifact names in its structured content"""
+    if not isinstance(artifact, Mapping):
+        return None
+    content = artifact.get("structured_content")
+    provider = content.get("provider") if isinstance(content, Mapping) else None
+    return provider if isinstance(provider, str) else None
+
+
 class RunUsage(AsyncCallbackHandler):
     def __init__(self, agent: str, provider: str) -> None:
         """Counts the tokens and tool calls of one run of agent, whose models run on
@@ -123,14 +132,12 @@ class RunUsage(AsyncCallbackHandler):
     async def on_tool_end(
         self, output: object, *, run_id: UUID, **kwargs: object
     ) -> None:
-        """Counts the call, as failed when it returned an error to the model; a
-        tool's string artifact names the service that answered"""
+        """Counts the call, as failed when it returned an error to the model; an MCP
+        tool's structured content names the service that answered as its provider"""
         message = output if isinstance(output, ToolMessage) else None
         self._count_tool(
             run_id,
-            message.artifact
-            if message is not None and isinstance(message.artifact, str)
-            else None,
+            _provider(message.artifact) if message is not None else None,
             message is not None and message.status == "error",
         )
 

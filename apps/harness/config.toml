@@ -53,18 +53,9 @@ client_id = "zumi-harness"
 [browser]
 transport = "stdio"
 command = "npx"
-args = ["-y", "@playwright/mcp@0.0.85", "--headless", "--isolated", "--snapshot-mode", "none"]
-
-[search]
-tavily_url = "https://api.tavily.com"
-exa_url = "https://api.exa.ai"
-searxng_url = "http://127.0.0.1:8310"
-max_results = 5
-max_content_chars = 4000
-timeout_s = 20
 
 [mcp_hub]
-audience = "zumi-connectors"
+audience = "zumi-api"
 timeout_s = 30
 
 [summarization]

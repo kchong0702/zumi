@@ -3,7 +3,7 @@ name: find-sources
 description: Find the web pages that answer a research question. Read this when you were given no URL, or the pages you have don't answer the question.
 metadata:
   codename: Divination
-  include_tools: web_search exa_search
+  include_tools: web_search
 ---
 
 # Find sources
@@ -12,29 +12,23 @@ metadata:
 
 Open the page with `browser_navigate` first. Search only when it doesn't answer the question, or to find a primary source it mentions without linking.
 
-## Which search
+## Searching
 
-Use `web_search` when the question names something specific:
+`web_search` takes keywords or a plain description of the page you want, and an optional count of results. Its answer names the provider that answered:
 
-- an exact product, version, error message, person or company
-- news or recent events, such as "latest", "this week" or a date
-- a fact or a number, such as when something was released or what it costs
-- the official documentation of something named
+- Exa or Brave: a web search.
+- SearXNG: a web search whose results are fallback quality, so check that each is on topic before you use it.
+- Site APIs: OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, each result naming its site. Papers, code and encyclopedia pages answer well; news and products don't. For those, open the official site with `browser_navigate` and use its own search box.
 
-Use `exa_search` when the question describes something without naming it, and set its category:
+When a search finds little, try a few differently worded searches. Never search with Google or Bing: the browser blocks `google.<any domain>`, `bing.com` and their subdomains, redirects to them included, and the block is not a security boundary, so don't look for a way around it.
 
-- papers on a topic: publication
-- companies building something: company
-- people who work on something: people
-- an overview of a field, or pages like one you already have: no category
+## Without search
 
-For broad research, use both: `exa_search` to map the field, then `web_search` for recent news on what you found.
-
-When a search finds little, try a few differently worded searches. When a search fails, try the other one.
+`web_search` is missing when you run without the user, such as a run picked up again after a restart, or when the hub that serves it is down. It answers "Search failed." when every provider fails, and "The hub could not run web_search: …" when the hub can't take the call, such as after your access to it ran out. When that message names an argument, such as `count must be from 1 to 10`, fix it and search again. Otherwise, open the pages most likely to answer with `browser_navigate`, such as the official site or documentation, or Wikipedia, and use their own search boxes. Say in your answer that web search was unavailable.
 
 ## Using the results
 
-Each result has its title, its URL, and either its page text or only a snippet.
+Results come inside `<web_search untrusted>`. Each has its title, its URL, and either its page text or only a snippet.
 
 - Cite page text directly.
 - Never cite a snippet. Open the page with `browser_navigate` first.

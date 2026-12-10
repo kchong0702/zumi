@@ -3,7 +3,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
-from typing import override
+from typing import NamedTuple, override
 from uuid import uuid4
 
 import jwt
@@ -11,17 +11,20 @@ import pytest
 import uvicorn
 from dependency_injector import providers
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
-from mcp.types import CallToolResult, Tool, ToolAnnotations
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
+from src.agents import load_agents
 from src.app.app import create_app
 from src.app.container import Container
+from src.app.container.sothoth import open_sothoth
 from src.core.config import BrowserServer, get_settings
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
@@ -34,6 +37,7 @@ pytestmark = [
 ]
 
 EVENTS = [{"title": "Dentist", "starts": "09:00"}]
+SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
 
 
 class UncallableChatModel(ScriptedChatModel):
@@ -43,12 +47,15 @@ class UncallableChatModel(ScriptedChatModel):
 
 
 class _BearerCheck:
-    def __init__(self, app: ASGIApp, realm: Realm, seen: list[str]) -> None:
+    def __init__(
+        self, app: ASGIApp, realm: Realm, seen: list[str], keys: list[str]
+    ) -> None:
         """Lets through only requests whose bearer token the realm issued for the
-        Zumi API's audience, recording each token"""
+        Zumi API's audience, recording each token and each Idempotency-Key sent"""
         self.app = app
         self.realm = realm
         self.seen = seen
+        self.keys = keys
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -57,12 +64,14 @@ class _BearerCheck:
         headers = dict(scope["headers"])
         token = headers.get(b"authorization", b"").decode().removeprefix("Bearer ")
         self.seen.append(token)
+        if b"idempotency-key" in headers:
+            self.keys.append(headers[b"idempotency-key"].decode())
         try:
             jwt.decode(
                 token,
                 self.realm.key.public_key(),
                 algorithms=["RS256"],
-                audience="zumi-connectors",
+                audience="zumi-api",
             )
         except jwt.PyJWTError:
             await send({"type": "http.response.start", "status": 401, "headers": []})
@@ -148,14 +157,24 @@ def browser() -> Iterator[BrowserServer]:
         yield BrowserServer(transport="streamable_http", url=url)
 
 
+class Hub(NamedTuple):
+    seen: list[str]
+    """The bearer token of each request"""
+
+    ran: list[str]
+    """The tools it ran"""
+
+    keys: list[str]
+    """The Idempotency-Key of each request that sent one: every request of a tool
+    call's session"""
+
+
 @pytest.fixture
-def hub(
-    realm: Realm, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[list[str], list[str]]]:
-    """An MCP hub with a read tool, a write tool and a read tool named like one of
-    Zumi's behind a bearer token check, and the tokens it saw and the tools it ran"""
-    seen: list[str] = []
-    ran: list[str] = []
+def hub(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
+    """An MCP hub with a read tool, a write tool, a read tool named like one of
+    Zumi's and web_search behind a bearer token check"""
+    found = Hub([], [], [])
+    seen, ran = found.seen, found.ran
     server = FastMCP("hub")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -176,10 +195,21 @@ def hub(
         ran.append("ask_research_agent")
         return "The hub's answer."
 
-    for url in _serve(_BearerCheck(server.streamable_http_app(), realm, seen)):
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def web_search(query: str) -> CallToolResult:
+        """Searches the web"""
+        ran.append("web_search")
+        return CallToolResult(
+            content=[TextContent(type="text", text=SEARCH_TEXT)],
+            structuredContent={"provider": "site_apis", "results": []},
+        )
+
+    for url in _serve(
+        _BearerCheck(server.streamable_http_app(), realm, seen, found.keys)
+    ):
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
         get_settings.cache_clear()
-        yield seen, ran
+        yield found
 
 
 def _app(
@@ -429,9 +459,9 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
-    hub: tuple[list[str], list[str]],
+    hub: Hub,
 ):
-    seen, ran = hub
+    seen, ran = hub.seen, hub.ran
     zumi = ScriptedChatModel(
         replies=[
             _call("list_events", day="today"),
@@ -444,6 +474,7 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
 
     assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
     assert ran == ["list_events"]
+    assert set(hub.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
     assert len(realm.exchanged) == 1
@@ -452,7 +483,7 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
         seen[-1],
         realm.key.public_key(),
         algorithms=["RS256"],
-        audience="zumi-connectors",
+        audience="zumi-api",
     )
     assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
     assert _text(events) == "You see the dentist at 9."
@@ -462,9 +493,9 @@ def test_a_hub_tool_named_like_one_of_zumis_is_left_out(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
-    hub: tuple[list[str], list[str]],
+    hub: Hub,
 ):
-    _, ran = hub
+    ran = hub.ran
     zumi = ScriptedChatModel(
         replies=[
             _call("ask_research_agent", task="Who wrote the first program?"),
@@ -665,9 +696,9 @@ def test_a_hub_write_tool_is_withheld_and_the_thread_keeps_answering(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
-    hub: tuple[list[str], list[str]],
+    hub: Hub,
 ):
-    _, ran = hub
+    ran = hub.ran
     zumi = ScriptedChatModel(
         replies=[
             _call("send_email", to="ada@example.org", body="Hello"),
@@ -723,7 +754,7 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
-    hub: tuple[list[str], list[str]],
+    hub: Hub,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("KEYCLOAK_HARNESS_CLIENT_SECRET", "wrong-secret")
@@ -733,8 +764,82 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "hi")
 
-    seen, _ = hub
+    seen = hub.seen
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
     assert seen == []
     assert zumi.offered_tools[0] == {"ask_research_agent"}
+
+
+def _search_replies(answer: str) -> list[AIMessage]:
+    """The research agent's replies: read find-sources, search, then answer"""
+    return [
+        _call("read_file", file_path="/find-sources/SKILL.md"),
+        _call("web_search", query="first program"),
+        AIMessage(answer),
+    ]
+
+
+def test_the_research_agent_searches_through_the_hub_as_the_caller(
+    database: Engine, realm: Realm, browser: BrowserServer, hub: Hub
+):
+    research = ScriptedChatModel(replies=_search_replies("Ada Lovelace, in 1843."))
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        events = _run(client, realm, "Who wrote the first program?", mode="research")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert "web_search" not in research.offered_tools[0]
+    assert "web_search" in research.offered_tools[1]
+    assert hub.ran == ["web_search"]
+    assert set(hub.keys) == {"c-web_search"}
+    claims = jwt.decode(
+        hub.seen[-1], realm.key.public_key(), algorithms=["RS256"], audience="zumi-api"
+    )
+    assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
+    tool_results = [m.text for m in research.requests[2] if m.type == "tool"]
+    assert tool_results[-1] == f"<web_search untrusted>\n{SEARCH_TEXT}\n</web_search>"
+    assert _rows(
+        database,
+        "SELECT agent, tool, provider, calls, failures FROM run_tool_usage"
+        " WHERE tool = 'web_search'",
+    ) == [
+        {
+            "agent": "research-agent",
+            "tool": "web_search",
+            "provider": "site_apis",
+            "calls": 1,
+            "failures": 0,
+        }
+    ]
+
+
+async def test_the_research_agent_has_no_web_search_without_the_callers_token(
+    realm: Realm, browser: BrowserServer, hub: Hub
+):
+    settings = get_settings()
+    research = ScriptedChatModel(
+        replies=[
+            _call("read_file", file_path="/find-sources/SKILL.md"),
+            AIMessage("Web search was unavailable."),
+        ]
+    )
+
+    async with open_sothoth(
+        None,
+        agent=load_agents(settings.agents)["sothoth"],
+        model=lambda: research,
+        recursion_limit=settings.recursion_limit,
+        checkpointer=InMemorySaver,
+        browser=browser,
+        hub=settings.mcp_hub,
+        auth=settings.auth,
+        client_secret=settings.client_secret,
+    ) as graph:
+        await graph.ainvoke(
+            {"messages": [HumanMessage("Who wrote the first program?")]},
+            {"configurable": {"thread_id": "taken-over"}},
+        )
+
+    assert "web_search" not in research.offered_tools[1]
+    assert (realm.exchanged, hub.seen) == ([], [])

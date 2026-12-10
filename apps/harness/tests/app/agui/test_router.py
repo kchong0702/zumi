@@ -66,9 +66,10 @@ REGISTRY_ANSWERS = threading.Event()
 
 
 @tool(response_format="content_and_artifact")
-def look_up_name(person: str) -> tuple[str, str]:
-    """Looks up a person's first name"""
-    return "Ada", "registry"
+def look_up_name(person: str) -> tuple[str, dict[str, object]]:
+    """Looks up a person's first name, naming the registry as its provider the way an
+    MCP tool's structured content does"""
+    return "Ada", {"structured_content": {"provider": "registry"}}
 
 
 @tool

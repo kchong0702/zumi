@@ -1,11 +1,16 @@
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
 
 import structlog
 from langchain.agents.middleware import ToolCallRequest
+from langchain.tools import ToolRuntime
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
+from langchain_mcp_adapters.interceptors import MCPToolCallRequest, ToolCallInterceptor
 from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.types import Command
+from mcp.types import CallToolResult
 from pydantic import SecretStr
 
 from src.clients.keycloak import exchange_token
@@ -27,15 +32,30 @@ def hub_tool_error(error: Exception, request: ToolCallRequest) -> str:
     return f"The hub could not run {request.tool_call['name']}: {_reason(error)}"
 
 
+async def _send_tool_call_id(
+    request: MCPToolCallRequest,
+    handler: Callable[
+        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
+    ],
+) -> CallToolResult | ToolMessage | Command:
+    """Calls the tool with its LangChain tool call id as the Idempotency-Key header"""
+    if isinstance(request.runtime, ToolRuntime) and request.runtime.tool_call_id:
+        request = request.override(
+            headers={"Idempotency-Key": request.runtime.tool_call_id}
+        )
+    return await handler(request)
+
+
 async def load_hub_tools(
     hub: McpHubSettings,
     auth: AuthSettings,
     client_secret: SecretStr | None,
     access_token: str | None,
     taken: Collection[str],
+    interceptors: Sequence[ToolCallInterceptor] = (),
 ) -> list[BaseTool]:
-    """The hub's read-only tools not named in taken, listed and called with access_token
-    exchanged once for the hub; none when the hub can't be reached"""
+    """The hub's read-only tools not named in taken, called through interceptors as
+    the caller with access_token; none when the hub or the caller's token is missing"""
     if hub.url is None or client_secret is None or access_token is None:
         return []
     tools: list[BaseTool] = []
@@ -55,22 +75,23 @@ async def load_hub_tools(
                     "read_timeout_seconds": timedelta(seconds=hub.timeout_s)
                 },
             ),
+            tool_interceptors=[_send_tool_call_id, *interceptors],
         )
     except* Exception:
         structlog.stdlib.get_logger().warning(
-            "zumi runs without the hub's tools", exc_info=True
+            "the agent runs without the hub's tools", exc_info=True
         )
     withheld = [
         tool.name for tool in tools if not (tool.metadata or {}).get("readOnlyHint")
     ]
     if withheld:
         structlog.stdlib.get_logger().info(
-            "zumi runs without the hub's tools that write", tools=withheld
+            "the agent runs without the hub's tools that write", tools=withheld
         )
     clashing = [tool.name for tool in tools if tool.name in taken]
     if clashing:
         structlog.stdlib.get_logger().warning(
-            "zumi runs without the hub's tools named like its own", tools=clashing
+            "the agent runs without the hub's tools named like its own", tools=clashing
         )
     return [
         tool for tool in tools if tool.name not in withheld and tool.name not in taken
