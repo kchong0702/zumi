@@ -232,6 +232,50 @@ async fn refuses_a_sign_in_keycloak_refuses_or_that_is_malformed(
 }
 
 #[sqlx::test(migrations = false)]
+async fn revokes_the_offline_token_of_a_sign_in_it_refuses(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    let (no_browse, no_browse_verifier) = api
+        .keycloak
+        .authorize_scope(ME, "openid offline_access app search");
+    let (disabled, disabled_verifier) = api.keycloak.authorize(SOMEONE_ELSE);
+    api.keycloak.disable(SOMEONE_ELSE);
+
+    for (case, code, verifier, revoked) in [
+        (
+            "a sign-in without a scope an agent needs",
+            no_browse,
+            no_browse_verifier,
+            1,
+        ),
+        (
+            "a user Keycloak no longer refreshes",
+            disabled,
+            disabled_verifier,
+            2,
+        ),
+    ] {
+        let (status, _, body) = api
+            .send(
+                Method::POST,
+                "/api/auth/session",
+                None,
+                Some(
+                    json!({ "code": code, "codeVerifier": verifier, "redirectUri": REDIRECT_URI }),
+                ),
+            )
+            .await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
+        assert_eq!(body["code"], "invalid_grant", "{case}");
+        assert_eq!(api.keycloak.revoked().len(), revoked, "{case}");
+    }
+    assert_eq!(api.keycloak.revoked()[1], api.keycloak.refreshed_with()[0]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_new_sign_in_replaces_the_offline_token_and_revokes_the_old_one(
     _: PgPoolOptions,
     options: PgConnectOptions,

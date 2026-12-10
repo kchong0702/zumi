@@ -142,6 +142,18 @@ impl Broker {
         .await
     }
 
+    async fn revoke(&self, offline_token: &str) -> Result<(), KeycloakError> {
+        self.post(
+            "revoke",
+            &[
+                ("token", offline_token),
+                ("token_type_hint", "refresh_token"),
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
     fn seal(&self, user: Uuid, offline_token: &str) -> Result<(Vec<u8>, [u8; 12]), Error> {
         let nonce: [u8; 12] = rand::random();
         let ciphertext = self
@@ -289,22 +301,13 @@ impl FromRequestParts<Auth> for Harness {
     }
 }
 
-async fn sign_in(
-    State(auth): State<Auth>,
-    request: Result<Json<SignInRequest>, JsonRejection>,
+async fn keep_sign_in(
+    auth: &Auth,
+    scope: &str,
+    offline_token: &str,
 ) -> Result<Json<SignedIn>, Error> {
-    let Json(request) = request?;
     let broker = &auth.broker;
-    let signed_in = broker
-        .tokens(&[
-            ("grant_type", "authorization_code"),
-            ("code", &request.code),
-            ("code_verifier", &request.code_verifier),
-            ("redirect_uri", &request.redirect_uri),
-        ])
-        .await
-        .map_err(|error| error.refused_as(Error::CodeRefused))?;
-    let granted: Vec<&str> = signed_in.scope.split_whitespace().collect();
+    let granted: Vec<&str> = scope.split_whitespace().collect();
     if !broker
         .runs
         .scopes
@@ -316,11 +319,8 @@ async fn sign_in(
     {
         return Err(Error::CodeRefused);
     }
-    let offline_token = signed_in
-        .refresh_token
-        .ok_or(KeycloakError::NoRefreshToken)?;
     let app = broker
-        .refresh(&offline_token, &broker.app_scope)
+        .refresh(offline_token, &broker.app_scope)
         .await
         .map_err(|error| error.refused_as(Error::CodeRefused))?;
     let user = auth
@@ -329,7 +329,7 @@ async fn sign_in(
         .await
         .map_err(Error::AppToken)?
         .id;
-    let (ciphertext, nonce) = broker.seal(user, &offline_token)?;
+    let (ciphertext, nonce) = broker.seal(user, offline_token)?;
     let session_token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
     let mut transaction = auth.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
@@ -361,12 +361,7 @@ async fn sign_in(
     transaction.commit().await?;
     if let Some(replaced) =
         replaced.and_then(|(ciphertext, nonce)| broker.open(user, &ciphertext, &nonce))
-        && let Err(error) = broker
-            .post(
-                "revoke",
-                &[("token", &replaced), ("token_type_hint", "refresh_token")],
-            )
-            .await
+        && let Err(error) = broker.revoke(&replaced).await
     {
         tracing::warn!(%error, %user, "the replaced offline token could not be revoked");
     }
@@ -375,6 +370,33 @@ async fn sign_in(
         access_token: app.access_token,
         expires_in: app.expires_in,
     }))
+}
+
+async fn sign_in(
+    State(auth): State<Auth>,
+    request: Result<Json<SignInRequest>, JsonRejection>,
+) -> Result<Json<SignedIn>, Error> {
+    let Json(request) = request?;
+    let signed_in = auth
+        .broker
+        .tokens(&[
+            ("grant_type", "authorization_code"),
+            ("code", &request.code),
+            ("code_verifier", &request.code_verifier),
+            ("redirect_uri", &request.redirect_uri),
+        ])
+        .await
+        .map_err(|error| error.refused_as(Error::CodeRefused))?;
+    let offline_token = signed_in
+        .refresh_token
+        .ok_or(KeycloakError::NoRefreshToken)?;
+    let kept = keep_sign_in(&auth, &signed_in.scope, &offline_token).await;
+    if kept.is_err()
+        && let Err(error) = auth.broker.revoke(&offline_token).await
+    {
+        tracing::warn!(%error, "the offline token of a refused sign-in could not be revoked");
+    }
+    kept
 }
 
 async fn app_token(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<AppToken>, Error> {
