@@ -340,7 +340,7 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "What's on today?")
 
-    assert {"list_events", "ask_research_agent"} <= zumi.offered_tools[0]
+    assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
     assert ran == ["list_events"]
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
@@ -391,7 +391,7 @@ def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(
         _run(client, realm, "hi")
 
     assert realm.exchanged == []
-    assert {"list_events", "send_email"}.isdisjoint(zumi.offered_tools[0])
+    assert zumi.offered_tools[0] == {"ask_research_agent"}
 
 
 @pytest.mark.parametrize("mode", ["normal", "research"])
@@ -432,4 +432,4 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
     assert seen == []
-    assert {"list_events", "send_email"}.isdisjoint(zumi.offered_tools[0])
+    assert zumi.offered_tools[0] == {"ask_research_agent"}

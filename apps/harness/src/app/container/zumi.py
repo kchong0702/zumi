@@ -2,14 +2,17 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 
+from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from dependency_injector import containers, providers
+from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import SecretStr
 
-from src.agents import Agent, build_agent
+from src.agents import Agent, described
+from src.agents.prompt import read_prompt
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import (
     OpenResearchAgent,
@@ -44,21 +47,25 @@ async def open_zumi(
     access_token, whose session closes when the run ends"""
     async with open_mcp_hub(hub, auth, client_secret, access_token) as hub_tools:
         chat_model = model()
-        yield build_agent(
-            agent,
-            model=chat_model,
-            recursion_limit=recursion_limit,
-            tools=[research_agent_tool(open_research_agent), *hub_tools],
+        yield create_agent(
+            chat_model,
+            [
+                described(tool, agent.profile.tool_description_overrides)
+                for tool in [research_agent_tool(open_research_agent), *hub_tools]
+            ],
+            system_prompt=read_prompt(agent.system_prompt),
             middleware=[
-                ResearchModeMiddleware(open_research_agent),
                 SummarizationMiddleware(
                     chat_model,
                     trigger=("tokens", summarization.trigger_tokens),
                     keep=("messages", summarization.keep_messages),
                 ),
+                PatchToolCallsMiddleware(),
+                ResearchModeMiddleware(open_research_agent),
             ],
             checkpointer=checkpointer(),
-        )
+            name=agent.name,
+        ).with_config(recursion_limit=recursion_limit)
 
 
 class ZumiContainer(containers.DeclarativeContainer):

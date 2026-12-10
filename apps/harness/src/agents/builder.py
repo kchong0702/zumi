@@ -16,7 +16,7 @@ from src.agents.prompt import read_prompt
 from src.agents.registry import Agent
 
 
-def _described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
+def described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
     """tool with the agent profile's description, when the profile has one for it"""
     if tool.name in descriptions:
         return tool.model_copy(update={"description": descriptions[tool.name]})
@@ -48,7 +48,7 @@ def build_agent(
 
     built = create_deep_agent(
         model=model,
-        tools=[_described(tool, descriptions) for tool in tools],
+        tools=[described(tool, descriptions) for tool in tools],
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
             FilesystemMiddleware(
@@ -63,7 +63,7 @@ def build_agent(
                         tools=partial(
                             _skill_tool,
                             {
-                                tool.name: _described(tool, descriptions)
+                                tool.name: described(tool, descriptions)
                                 for tool in skill_tools
                             },
                         ),
