@@ -29,7 +29,7 @@ let keycloak = Arc::new(Keycloak::new(config, http)?);
 let app = Router::new().route("/me", get(me)).with_state(keycloak);
 ```
 
-- **Handlers.** Take `user: User` as an argument. The extractor reads `Authorization: Bearer <token>`, verifies it and rejects with `401` and `WWW-Authenticate: Bearer` when it fails. `User` holds the user's `id` and the `token` that proved it.
+- **Handlers.** Take `user: User` as an argument. The extractor reads `Authorization: Bearer <token>`, verifies it and rejects with `401` and `WWW-Authenticate: Bearer` when it fails. `User` holds the user's `id`, the `token` that proved it and its `expires_at`.
 - **Socket messages.** Call `keycloak.verify(token).await` on a token that arrived in a message instead of a header.
 - **Exchange.** `keycloak.exchange(&user, "zumi-harness").await` posts a token-exchange request as the service's client, with its credentials in the form body, and returns an `AccessToken` for that audience. Send it with `as_str()`. `AccessToken` prints as `AccessToken(..)`, so logs never hold a token.
 

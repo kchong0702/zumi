@@ -1,0 +1,252 @@
+mod fakes;
+mod relay;
+mod runs;
+mod socket;
+
+use std::{num::NonZeroUsize, ops::RangeInclusive, sync::Arc, time::Duration};
+
+use channel_service::{
+    config::{
+        App, Config, Database, Environment, Harness, LogFormat, Observability, Relay, WebSocket,
+    },
+    relay::Relays,
+    runs::Runs,
+};
+use fakes::{CLIENT_SECRET, FakeHarness, FakeKeycloak};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use tokio::{net::TcpStream, time::timeout};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{
+        self, Message,
+        client::IntoClientRequest,
+        http::{HeaderName, HeaderValue},
+    },
+};
+use uuid::Uuid;
+
+const WAIT: Duration = Duration::from_secs(5);
+
+fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
+    Config {
+        app: App {
+            env: Environment::Dev,
+            version: "test".into(),
+            host: "127.0.0.1".into(),
+            port: 0,
+            header_timeout: WAIT,
+            shutdown_timeout: WAIT,
+        },
+        observability: Observability {
+            service_name: "channel-service".into(),
+            log_level: "info".into(),
+            log_format: LogFormat::Text,
+            tracing_enabled: false,
+            otlp_endpoint: String::new(),
+        },
+        database: Database {
+            url: String::new(),
+            schema_name: "channel".into(),
+        },
+        auth: keycloak_auth::Config {
+            url: keycloak.url.parse().unwrap(),
+            public_url: keycloak.url.parse().unwrap(),
+            realm: "zumi".into(),
+            client_id: "zumi-channel".into(),
+            client_secret: CLIENT_SECRET.into(),
+        },
+        harness: Harness {
+            url: format!("{}/", harness.url),
+            agent: "sothoth".into(),
+            audience: "zumi-harness".into(),
+            idle_timeout: WAIT,
+            max_event_bytes: NonZeroUsize::new(1 << 20).unwrap(),
+            cancel_timeout: WAIT,
+        },
+        relay: Relay {
+            reconnect_initial: Duration::from_millis(10),
+            reconnect_max: Duration::from_millis(40),
+            give_up_after: WAIT,
+            persist_interval: Duration::from_secs(3600),
+        },
+        websocket: WebSocket {
+            allowed_origins: vec!["tauri://localhost".into()],
+            auth_timeout: Duration::from_millis(200),
+            send_buffer: NonZeroUsize::new(64).unwrap(),
+            write_timeout: WAIT,
+            ping_interval: Duration::from_secs(3600),
+            max_unauthenticated: NonZeroUsize::new(64).unwrap(),
+        },
+    }
+}
+
+struct Env {
+    keycloak: Arc<FakeKeycloak>,
+    harness: Arc<FakeHarness>,
+    db: PgPool,
+    relays: Arc<Relays>,
+    address: String,
+}
+
+impl Env {
+    async fn start(
+        options: PgConnectOptions,
+        harness: Arc<FakeHarness>,
+        adjust: impl FnOnce(&mut Config),
+    ) -> Self {
+        let keycloak = FakeKeycloak::start().await;
+        let mut config = config(&keycloak, &harness);
+        adjust(&mut config);
+        let runs = Runs::connect(options.clone(), "channel");
+        runs.migrate().await.unwrap();
+        let (router, relays) = channel_service::app(config, runs).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let db = PgPoolOptions::new()
+            .connect_with(options.options([("search_path", "channel")]))
+            .await
+            .unwrap();
+        Self {
+            keycloak,
+            harness,
+            db,
+            relays,
+            address,
+        }
+    }
+
+    async fn dial(&self, headers: &[(&str, &str)]) -> Result<Client, tungstenite::Error> {
+        let mut request = format!("ws://{}/ws", self.address)
+            .into_client_request()
+            .unwrap();
+        for (name, value) in headers {
+            request.headers_mut().insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        let (socket, _) = timeout(WAIT, connect_async(request)).await.unwrap()?;
+        Ok(Client { socket })
+    }
+
+    async fn connect(&self, user: Uuid) -> Client {
+        let bearer = format!("Bearer {}", self.keycloak.token(user, |_| {}));
+        let mut client = self.dial(&[("authorization", &bearer)]).await.unwrap();
+        client.expect("ready").await;
+        client
+    }
+
+    async fn run(&self, id: Uuid) -> StoredRun {
+        sqlx::query_as("SELECT user_id, agent, source, status, last_event_id, owner FROM agent_runs WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
+    async fn wait_for(&self, what: &str, done: impl AsyncFn() -> bool) {
+        timeout(WAIT, async {
+            while !done().await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct StoredRun {
+    user_id: Uuid,
+    agent: String,
+    source: String,
+    status: String,
+    last_event_id: i64,
+    owner: Option<Uuid>,
+}
+
+#[derive(Debug)]
+enum Frame {
+    Message(Value),
+    Closed(Option<u16>),
+}
+
+struct Client {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+}
+
+impl Client {
+    async fn send_text(&mut self, text: &str) {
+        self.socket.send(Message::text(text)).await.unwrap();
+    }
+
+    async fn send(&mut self, message: Value) {
+        self.send_text(&message.to_string()).await;
+    }
+
+    async fn next_within(&mut self, wait: Duration) -> Option<Frame> {
+        timeout(wait, async {
+            loop {
+                match self.socket.next().await {
+                    Some(Ok(Message::Text(text))) => {
+                        return Frame::Message(serde_json::from_str(&text).unwrap());
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        return Frame::Closed(frame.map(|frame| frame.code.into()));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => return Frame::Closed(None),
+                }
+            }
+        })
+        .await
+        .ok()
+    }
+
+    async fn next(&mut self) -> Frame {
+        self.next_within(WAIT).await.expect("a message within 5 s")
+    }
+
+    async fn expect_message(&mut self) -> Value {
+        match self.next().await {
+            Frame::Message(message) => message,
+            frame @ Frame::Closed(_) => panic!("got {frame:?}, want a message"),
+        }
+    }
+
+    async fn expect(&mut self, kind: &str) -> Value {
+        match self.next().await {
+            Frame::Message(message) if message["type"] == kind => message,
+            frame => panic!("got {frame:?}, want a {kind} message"),
+        }
+    }
+
+    async fn expect_events(&mut self, run_id: Uuid, ids: RangeInclusive<i64>) {
+        for id in ids {
+            let message = self.expect("event").await;
+            assert_eq!(
+                (&message["runId"], &message["eventId"]),
+                (&Value::from(run_id.to_string()), &Value::from(id)),
+                "got {message}, want event {id} of run {run_id}",
+            );
+        }
+    }
+
+    async fn expect_closed(&mut self, code: u16) {
+        loop {
+            match self.next().await {
+                Frame::Message(_) => {}
+                Frame::Closed(got) => {
+                    assert_eq!(got, Some(code), "socket closed with {got:?}, want {code}");
+                    return;
+                }
+            }
+        }
+    }
+}

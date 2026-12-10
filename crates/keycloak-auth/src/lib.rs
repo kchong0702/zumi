@@ -12,6 +12,7 @@ use axum_keycloak_auth::{
     validation::{Algorithm, ValidationPolicy},
 };
 use serde::Deserialize;
+use time::OffsetDateTime;
 use url::Url;
 use uuid::Uuid;
 
@@ -64,6 +65,8 @@ impl fmt::Debug for AccessToken {
 pub struct User {
     pub id: Uuid,
     pub token: AccessToken,
+    /// When the token expires, from its `exp` claim.
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +141,7 @@ impl Keycloak {
         Ok(User {
             id,
             token: AccessToken(token.to_owned()),
+            expires_at: verified.expires_at,
         })
     }
 

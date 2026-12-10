@@ -1,0 +1,377 @@
+mod error;
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use keycloak_auth::{AccessToken, Keycloak};
+use serde_json::json;
+use time::OffsetDateTime;
+use tokio::time::{Instant, sleep, timeout};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tracing::{Instrument, error, info_span, warn};
+use uuid::Uuid;
+
+use crate::{
+    config,
+    harness::{self, EventId, Events, Harness},
+    runs::{Run, RunId, RunStatus, Runs, Source},
+    socket::{ErrorCode, ServerMessage, StreamState},
+    users::Users,
+};
+
+pub(crate) use error::Error;
+
+const TIMED_OUT: &str = "The assistant stopped responding. Send your message again.";
+const MALFORMED: &str =
+    "The assistant sent a reply that could not be read. Send your message again.";
+
+pub(crate) enum Begin {
+    Post(String),
+    After(EventId),
+}
+
+struct RelayHandle {
+    cancel: CancellationToken,
+    generation: u64,
+}
+
+struct Relay {
+    run: Run,
+    text: Option<String>,
+    last: EventId,
+    saved: EventId,
+    saved_at: Option<Instant>,
+}
+
+enum Flow {
+    Ended,
+    Stopped,
+    Lost,
+    Dropped(Error),
+}
+
+/// Starts, replaces and stops the relay of every run in this process, one Tokio task each.
+pub struct Relays {
+    running: Mutex<HashMap<RunId, RelayHandle>>,
+    generations: AtomicU64,
+    pub(crate) tasks: TaskTracker,
+    shutdown: CancellationToken,
+    harness: Harness,
+    keycloak: Arc<Keycloak>,
+    runs: Runs,
+    users: Arc<Users>,
+    config: config::Relay,
+    audience: String,
+    cancel_timeout: Duration,
+    owner: Uuid,
+}
+
+impl Relays {
+    pub(crate) fn new(
+        http: reqwest::Client,
+        keycloak: Arc<Keycloak>,
+        runs: Runs,
+        users: Arc<Users>,
+        harness: &config::Harness,
+        config: config::Relay,
+        shutdown: CancellationToken,
+    ) -> Self {
+        Self {
+            running: Mutex::default(),
+            generations: AtomicU64::default(),
+            tasks: TaskTracker::new(),
+            shutdown,
+            harness: Harness::new(http, harness),
+            keycloak,
+            runs,
+            users,
+            config,
+            audience: harness.audience.clone(),
+            cancel_timeout: harness.cancel_timeout,
+            owner: Uuid::new_v4(),
+        }
+    }
+
+    fn running(&self) -> MutexGuard<'_, HashMap<RunId, RelayHandle>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn start(self: &Arc<Self>, run: Run, begin: Begin) {
+        self.spawn(run, begin, false);
+    }
+
+    pub(crate) fn resume(self: &Arc<Self>, run: Run, after: EventId) {
+        self.spawn(run, Begin::After(after), true);
+    }
+
+    fn spawn(self: &Arc<Self>, run: Run, begin: Begin, replace: bool) {
+        let cancel = match run.source {
+            Source::App => match self.users.relay_token(run.user_id) {
+                Some(cancel) => cancel,
+                None => return,
+            },
+            Source::Channel | Source::Schedule => self.shutdown.child_token(),
+        };
+        let mut running = self.running();
+        if self.shutdown.is_cancelled() {
+            return;
+        }
+        if let Some(current) = running.get(&run.id) {
+            if !replace {
+                return;
+            }
+            current.cancel.cancel();
+        }
+        let generation = self.generations.fetch_add(1, Ordering::Relaxed);
+        running.insert(
+            run.id,
+            RelayHandle {
+                cancel: cancel.clone(),
+                generation,
+            },
+        );
+        let span = info_span!("relay run", run_id = %run.id, agent = %run.agent);
+        let (text, last) = match begin {
+            Begin::Post(text) => (Some(text), EventId::default()),
+            Begin::After(last) => (None, last),
+        };
+        let relay = Relay {
+            run,
+            text,
+            last,
+            saved: last,
+            saved_at: None,
+        };
+        self.tasks.spawn(
+            Arc::clone(self)
+                .relay(relay, cancel, generation)
+                .instrument(span),
+        );
+    }
+
+    /// Closes every socket, stops every relay and waits for them to record where they got to; the
+    /// harness keeps running the runs.
+    pub async fn shutdown(&self) {
+        self.shutdown.cancel();
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
+    async fn token(&self, user_id: Uuid) -> Result<AccessToken, Error> {
+        let user = self.users.freshest(user_id).ok_or(Error::NoSocket)?;
+        Ok(self.keycloak.exchange(&user, &self.audience).await?)
+    }
+
+    pub(crate) async fn cancel(&self, run: &Run) -> Result<(), Error> {
+        let token = self.token(run.user_id).await?;
+        Ok(self.harness.cancel(&token, run).await?)
+    }
+
+    async fn relay(self: Arc<Self>, mut relay: Relay, cancel: CancellationToken, generation: u64) {
+        self.follow(&mut relay, &cancel).await;
+        {
+            let mut running = self.running();
+            if running
+                .get(&relay.run.id)
+                .is_some_and(|handle| handle.generation == generation)
+            {
+                running.remove(&relay.run.id);
+            }
+        }
+        if relay.last > relay.saved {
+            self.save(&mut relay).await;
+        }
+    }
+
+    async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
+        if relay.text.is_none()
+            && let Err(error) = self.runs.claim(relay.run.id, self.owner).await
+        {
+            error!(%error, "could not claim a run");
+            let internal = ServerMessage::error(Some(relay.run.id), ErrorCode::Internal);
+            self.users.send(relay.run.user_id, &internal);
+            return;
+        }
+        let mut attempt = 0;
+        let mut dropped_at = None;
+        loop {
+            let relayed = relay.last;
+            let error = match self.stream(relay, attempt, stop).await {
+                Flow::Ended | Flow::Stopped | Flow::Lost => return,
+                Flow::Dropped(error) => error,
+            };
+            if relay.last > relayed {
+                attempt = 0;
+                dropped_at = None;
+            }
+            if let Error::Harness(harness::Error::Malformed(reason)) = error {
+                error!(reason, "the harness sent an event that can't be read");
+                self.fail(relay, "malformed_event", MALFORMED, stop).await;
+                return;
+            }
+            if error.refused() {
+                warn!(%error, "the harness refused the run");
+                let (code, message) = error.reply();
+                let refusal = ServerMessage::Error {
+                    run_id: Some(relay.run.id),
+                    code,
+                    message,
+                };
+                self.users.send(relay.run.user_id, &refusal);
+                return;
+            }
+            warn!(attempt, %error, "lost the run's stream");
+            let dropped_at = *dropped_at.get_or_insert_with(Instant::now);
+            let delay = self.delay(attempt);
+            if dropped_at.elapsed() + delay > self.config.give_up_after {
+                error!(after = ?self.config.give_up_after, "gave up reconnecting to the run");
+                self.fail(relay, "timeout", TIMED_OUT, stop).await;
+                return;
+            }
+            attempt += 1;
+            let reconnecting = ServerMessage::Status {
+                run_id: relay.run.id,
+                state: StreamState::Reconnecting {
+                    attempt,
+                    retry_at: OffsetDateTime::now_utc() + delay,
+                },
+            };
+            self.users.send(relay.run.user_id, &reconnecting);
+            if stop.run_until_cancelled(sleep(delay)).await.is_none() {
+                return;
+            }
+        }
+    }
+
+    fn delay(&self, attempt: u32) -> Duration {
+        let base = self
+            .config
+            .reconnect_initial
+            .saturating_mul(2_u32.saturating_pow(attempt))
+            .min(self.config.reconnect_max);
+        base.mul_f64(fastrand::f64().mul_add(0.4, 0.8))
+    }
+
+    async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
+        let token = self.token(relay.run.user_id).await?;
+        Ok(match &relay.text {
+            Some(text) => self.harness.post_run(&token, &relay.run, text).await?,
+            None => self.harness.events(&token, &relay.run, relay.last).await?,
+        })
+    }
+
+    async fn stream(&self, relay: &mut Relay, attempt: u32, stop: &CancellationToken) -> Flow {
+        let mut events = match stop.run_until_cancelled(self.connect(relay)).await {
+            None => return Flow::Stopped,
+            Some(Err(error)) => return Flow::Dropped(error),
+            Some(Ok(events)) => events,
+        };
+        if relay.text.take().is_some()
+            && let Err(error) = self.runs.insert(&relay.run, self.owner).await
+        {
+            error!(%error, "could not record a run");
+        }
+        if attempt > 0 {
+            let reconnected = ServerMessage::Status {
+                run_id: relay.run.id,
+                state: StreamState::Reconnected,
+            };
+            self.users.send(relay.run.user_id, &reconnected);
+        }
+        loop {
+            let event = match stop.run_until_cancelled(events.next()).await {
+                None => return Flow::Stopped,
+                Some(None) => return Flow::Dropped(Error::Ended),
+                Some(Some(Err(error))) => return Flow::Dropped(error.into()),
+                Some(Some(Ok(event))) => event,
+            };
+            if event.id <= relay.last {
+                continue;
+            }
+            relay.last = event.id;
+            let held = match event.end {
+                Some(status) => self.finish(relay, status).await,
+                None if relay
+                    .saved_at
+                    .is_none_or(|at| at.elapsed() >= self.config.persist_interval) =>
+                {
+                    self.save(relay).await
+                }
+                None => true,
+            };
+            if !held {
+                warn!("another process took over the run");
+                return Flow::Lost;
+            }
+            let message = ServerMessage::Event {
+                run_id: relay.run.id,
+                event_id: Some(event.id),
+                event: event.data,
+            };
+            self.users.send(relay.run.user_id, &message);
+            if event.end.is_some() {
+                return Flow::Ended;
+            }
+        }
+    }
+
+    async fn save(&self, relay: &mut Relay) -> bool {
+        relay.saved = relay.last;
+        relay.saved_at = Some(Instant::now());
+        self.runs
+            .relayed(relay.run.id, relay.last, self.owner)
+            .await
+            .unwrap_or_else(|error| {
+                error!(%error, event_id = ?relay.last, "could not record a relayed event");
+                true
+            })
+    }
+
+    async fn finish(&self, relay: &mut Relay, status: RunStatus) -> bool {
+        relay.saved = relay.last;
+        self.runs
+            .finish(relay.run.id, status, relay.last, self.owner)
+            .await
+            .unwrap_or_else(|error| {
+                error!(%error, event_id = ?relay.last, "could not record a run's end");
+                true
+            })
+    }
+
+    async fn fail(&self, relay: &mut Relay, code: &str, message: &str, stop: &CancellationToken) {
+        if !self.finish(relay, RunStatus::Error).await {
+            return;
+        }
+        let now = OffsetDateTime::now_utc();
+        let event = json!({
+            "type": "RUN_ERROR",
+            "code": code,
+            "message": message,
+            "timestamp": now.unix_timestamp() * 1000 + i64::from(now.millisecond()),
+            "metadata": { "agent": relay.run.agent },
+        });
+        match serde_json::value::to_raw_value(&event) {
+            Ok(event) => {
+                let message = ServerMessage::Event {
+                    run_id: relay.run.id,
+                    event_id: None,
+                    event,
+                };
+                self.users.send(relay.run.user_id, &message);
+            }
+            Err(error) => error!(%error, "could not encode a RUN_ERROR"),
+        }
+        let cancelled = timeout(self.cancel_timeout, self.cancel(&relay.run));
+        match stop.run_until_cancelled(cancelled).await {
+            Some(Ok(Err(error))) => warn!(%error, "could not cancel the run at the harness"),
+            Some(Err(_)) => warn!("cancelling the run at the harness timed out"),
+            Some(Ok(Ok(()))) | None => {}
+        }
+    }
+}

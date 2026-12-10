@@ -30,6 +30,9 @@ jobs:
           pnpm install --frozen-lockfile
           uv sync --all-packages --locked
 
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
       - name: Check formatting (Prettier + Ruff + rustfmt)
         run: pnpm run format:check
 

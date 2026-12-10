@@ -1,0 +1,364 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    convert::Infallible,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    Form, Json, Router,
+    body::{Body, Bytes},
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use futures_util::stream;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use serde_json::{Value, json};
+use tokio::{net::TcpListener, sync::Notify, time::sleep};
+use uuid::Uuid;
+
+pub const FIRST_EVENT_ID: i64 = 101;
+
+const TEST_KEY: &[u8] =
+    include_bytes!("../../../../crates/keycloak-auth/tests/fixtures/test-key.pem");
+const TEST_JWK: &str =
+    include_str!("../../../../crates/keycloak-auth/tests/fixtures/test-jwk.json");
+const ROTATED_KEY: &[u8] = include_bytes!("../fixtures/rotated-key.pem");
+const ROTATED_JWK: &str = include_str!("../fixtures/rotated-jwk.json");
+
+pub struct FakeKeycloak {
+    pub url: String,
+    rotated: AtomicBool,
+    issued: Mutex<HashMap<String, Uuid>>,
+    exchanges: Mutex<Vec<BTreeMap<String, String>>>,
+}
+
+pub const CLIENT_SECRET: &str = "channel-secret";
+
+pub fn harness_token(user: Uuid) -> String {
+    format!("harness-token-{user}")
+}
+
+async fn discovery(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
+    let endpoints = format!("{}/realms/zumi/protocol/openid-connect", fake.url);
+    Json(json!({
+        "issuer": format!("{}/realms/zumi", fake.url),
+        "authorization_endpoint": format!("{endpoints}/auth"),
+        "token_endpoint": format!("{endpoints}/token"),
+        "jwks_uri": format!("{endpoints}/certs"),
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+    }))
+}
+
+async fn certs(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
+    let jwk = if fake.rotated.load(Ordering::SeqCst) {
+        ROTATED_JWK
+    } else {
+        TEST_JWK
+    };
+    let jwk: Value = serde_json::from_str(jwk).unwrap();
+    Json(json!({ "keys": [jwk] }))
+}
+
+async fn token(
+    State(fake): State<Arc<FakeKeycloak>>,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> (StatusCode, Json<Value>) {
+    fake.exchanges.lock().unwrap().push(form.clone());
+    let user = fake
+        .issued
+        .lock()
+        .unwrap()
+        .get(&form["subject_token"])
+        .copied();
+    match user {
+        Some(user) if form["client_secret"] == CLIENT_SECRET => (
+            StatusCode::OK,
+            Json(json!({ "access_token": harness_token(user), "token_type": "Bearer" })),
+        ),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_request" })),
+        ),
+    }
+}
+
+impl FakeKeycloak {
+    pub async fn start() -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fake = Arc::new(Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            rotated: AtomicBool::new(false),
+            issued: Mutex::default(),
+            exchanges: Mutex::default(),
+        });
+        let router = Router::new()
+            .route(
+                "/realms/zumi/.well-known/openid-configuration",
+                get(discovery),
+            )
+            .route("/realms/zumi/protocol/openid-connect/certs", get(certs))
+            .route("/realms/zumi/protocol/openid-connect/token", post(token))
+            .with_state(Arc::clone(&fake));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        fake
+    }
+
+    pub fn token(&self, user: Uuid, edit: impl FnOnce(&mut Value)) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut claims = json!({
+            "iss": format!("{}/realms/zumi", self.url),
+            "aud": "zumi-channel",
+            "sub": user,
+            "azp": "zumi-app",
+            "typ": "Bearer",
+            "jti": Uuid::new_v4(),
+            "iat": now,
+            "exp": now + 300,
+        });
+        edit(&mut claims);
+        let (kid, key) = if self.rotated.load(Ordering::SeqCst) {
+            ("rotated-key", ROTATED_KEY)
+        } else {
+            ("test-key", TEST_KEY)
+        };
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(kid.into());
+        let token = encode(&header, &claims, &EncodingKey::from_rsa_pem(key).unwrap()).unwrap();
+        self.issued.lock().unwrap().insert(token.clone(), user);
+        token
+    }
+
+    pub fn rotate(&self) {
+        self.rotated.store(true, Ordering::SeqCst);
+    }
+
+    pub fn exchanges(&self) -> Vec<BTreeMap<String, String>> {
+        self.exchanges.lock().unwrap().clone()
+    }
+}
+
+#[derive(Clone)]
+pub enum Chunk {
+    Data(String),
+    Pause(Duration),
+    Hold,
+}
+
+#[derive(Default)]
+pub struct Script {
+    pub texts: Vec<&'static str>,
+    pub cancelled: bool,
+    pub post_status: Option<StatusCode>,
+    pub post_sends: Option<usize>,
+    pub post_then: Vec<Chunk>,
+    pub events_failures: usize,
+    pub events_replay: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub authorization: String,
+    pub last_event_id: Option<String>,
+    pub body: Option<Value>,
+}
+
+pub struct FakeHarness {
+    pub url: String,
+    events: Vec<String>,
+    script: Mutex<Script>,
+    requests: Mutex<Vec<Request>>,
+    pub left: Notify,
+}
+
+struct Left(Arc<FakeHarness>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.left.notify_one();
+    }
+}
+
+pub fn event(id: i64, data: &str) -> Chunk {
+    Chunk::Data(format!(": ping\n\nid: {id}\ndata: {data}\n\n"))
+}
+
+fn sse(harness: &Arc<FakeHarness>, chunks: Vec<Chunk>) -> Response {
+    let harness = Arc::clone(harness);
+    let chunks = stream::unfold(chunks.into_iter(), move |mut chunks| {
+        let harness = Arc::clone(&harness);
+        async move {
+            loop {
+                match chunks.next()? {
+                    Chunk::Data(data) => {
+                        return Some((Ok::<_, Infallible>(Bytes::from(data)), chunks));
+                    }
+                    Chunk::Pause(pause) => sleep(pause).await,
+                    Chunk::Hold => {
+                        let _left = Left(Arc::clone(&harness));
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        }
+    });
+    (
+        [(CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(chunks),
+    )
+        .into_response()
+}
+
+fn record(
+    harness: &FakeHarness,
+    method: &str,
+    path: String,
+    headers: &HeaderMap,
+    body: Option<Value>,
+) {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .map(|value| value.to_str().unwrap().to_owned())
+    };
+    harness.requests.lock().unwrap().push(Request {
+        method: method.into(),
+        path,
+        authorization: header("authorization").unwrap_or_default(),
+        last_event_id: header("last-event-id"),
+        body,
+    });
+}
+
+async fn post_run(
+    State(harness): State<Arc<FakeHarness>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    record(&harness, "POST", "/sothoth".into(), &headers, Some(body));
+    let (status, chunks) = {
+        let script = harness.script.lock().unwrap();
+        let sends = script.post_sends.unwrap_or(harness.events.len());
+        let mut chunks = harness.events_from(0, sends);
+        chunks.extend(script.post_then.iter().cloned());
+        (script.post_status, chunks)
+    };
+    match status {
+        Some(status) => (
+            status,
+            Json(json!({ "detail": { "message": "Another run is running on this thread", "runId": null } })),
+        )
+            .into_response(),
+        None => sse(&harness, chunks),
+    }
+}
+
+async fn run_events(
+    State(harness): State<Arc<FakeHarness>>,
+    Path(run_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    record(
+        &harness,
+        "GET",
+        format!("/sothoth/runs/{run_id}/events"),
+        &headers,
+        None,
+    );
+    let chunks = {
+        let mut script = harness.script.lock().unwrap();
+        if script.events_failures > 0 {
+            script.events_failures = script.events_failures.saturating_sub(1);
+            return (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response();
+        }
+        if script.events_replay {
+            harness.events_from(0, script.post_sends.unwrap_or(harness.events.len()))
+        } else {
+            let after: i64 = headers["last-event-id"].to_str().unwrap().parse().unwrap();
+            let from = usize::try_from(after - FIRST_EVENT_ID + 1).unwrap_or(0);
+            harness.events_from(from, harness.events.len())
+        }
+    };
+    sse(&harness, chunks)
+}
+
+async fn cancel_run(
+    State(harness): State<Arc<FakeHarness>>,
+    Path(run_id): Path<String>,
+    headers: HeaderMap,
+) -> StatusCode {
+    record(
+        &harness,
+        "POST",
+        format!("/sothoth/runs/{run_id}/cancel"),
+        &headers,
+        None,
+    );
+    StatusCode::ACCEPTED
+}
+
+impl FakeHarness {
+    pub async fn start(script: Script) -> Arc<Self> {
+        let mut events =
+            vec![r#"{"type":"RUN_STARTED","metadata":{"agent":"sothoth"}}"#.to_owned()];
+        for text in &script.texts {
+            events.push(
+                json!({ "type": "TEXT_MESSAGE_CONTENT", "delta": text, "metadata": { "agent": "sothoth" } })
+                    .to_string(),
+            );
+        }
+        events.push(if script.cancelled {
+            r#"{"type":"RUN_FINISHED","outcome":{"type":"cancelled"},"metadata":{"agent":"sothoth"}}"#.to_owned()
+        } else {
+            r#"{"type":"RUN_FINISHED","metadata":{"agent":"sothoth"}}"#.to_owned()
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let harness = Arc::new(Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            events,
+            script: Mutex::new(script),
+            requests: Mutex::default(),
+            left: Notify::new(),
+        });
+        let router = Router::new()
+            .route("/sothoth", post(post_run))
+            .route("/sothoth/runs/{run_id}/events", get(run_events))
+            .route("/sothoth/runs/{run_id}/cancel", post(cancel_run))
+            .with_state(Arc::clone(&harness));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        harness
+    }
+
+    fn events_from(&self, from: usize, to: usize) -> Vec<Chunk> {
+        (from..to)
+            .map(|index| {
+                event(
+                    FIRST_EVENT_ID + i64::try_from(index).unwrap(),
+                    &self.events[index],
+                )
+            })
+            .collect()
+    }
+
+    pub fn requests(&self, method: &str, path: &str) -> Vec<Request> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.method == method && request.path == path)
+            .cloned()
+            .collect()
+    }
+}
