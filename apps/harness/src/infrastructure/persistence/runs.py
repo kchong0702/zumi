@@ -16,11 +16,13 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from src.infrastructure.persistence.tables import (
+from src.infrastructure.persistence.enums import (
     MessageRole,
     RunChannel,
     RunErrorCode,
     RunStatus,
+)
+from src.infrastructure.persistence.tables import (
     messages,
     run_events,
     run_model_usage,

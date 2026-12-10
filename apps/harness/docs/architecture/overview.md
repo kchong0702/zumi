@@ -259,7 +259,7 @@ The harness's tables live in the `harness` schema (`[database] schema_name`) of 
 
 `run_events`, `messages`, `run_model_usage` and `run_tool_usage` are deleted with their run (`ON DELETE CASCADE`). The usage tables' unique constraints treat nulls as equal (`NULLS NOT DISTINCT`), so a run has one row per agent and model, and per agent, tool and provider, even when `model` or `provider` is null. Every other usage column is `NOT NULL`.
 
-`status` is a `RunStatus` and `error_code` a `RunErrorCode`, both Python `StrEnum`s stored as text: `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
+`status` is a `RunStatus` and `error_code` a `RunErrorCode`, both Python `StrEnum`s in `enums.py` stored as text: `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
 
 LangGraph's `AsyncPostgresSaver` keeps the checkpoints in the same schema, through a psycopg pool whose connections set `search_path` to it. The app opens the pool when it starts and creates LangGraph's tables, one process at a time under an advisory lock. The pool checks each connection before lending it, so a Postgres restart doesn't fail the next runs. The SQLAlchemy engine on the harness's own tables doesn't check connections before use: after a Postgres restart, the first query on a stale connection fails, and SQLAlchemy then drops every connection the engine held before it.
 

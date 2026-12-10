@@ -9,7 +9,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from src.core.config import DatabaseSettings
-from src.infrastructure.persistence.tables import RunChannel
+from src.infrastructure.persistence.enums import RunChannel
 
 
 def _psycopg_url(settings: DatabaseSettings) -> str:

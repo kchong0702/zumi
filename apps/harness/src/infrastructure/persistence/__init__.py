@@ -1,3 +1,9 @@
+from src.infrastructure.persistence.enums import (
+    MessageRole,
+    RunChannel,
+    RunErrorCode,
+    RunStatus,
+)
 from src.infrastructure.persistence.postgres import (
     create_engine,
     create_pool,
@@ -29,13 +35,7 @@ from src.infrastructure.persistence.runs import (
     update_heartbeats,
     update_run_end,
 )
-from src.infrastructure.persistence.tables import (
-    MessageRole,
-    RunChannel,
-    RunErrorCode,
-    RunStatus,
-    metadata,
-)
+from src.infrastructure.persistence.tables import metadata
 
 __all__ = [
     "Heartbeat",
