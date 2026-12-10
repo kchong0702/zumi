@@ -1,0 +1,787 @@
+use std::{collections::BTreeMap, time::Duration};
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use crate::{
+    Env, WAIT,
+    fakes::{CLIENT_SECRET, Chunk, FakeHarness, Script, event, harness_token},
+};
+
+fn events_path(run_id: Uuid) -> String {
+    format!("/sothoth/runs/{run_id}/events")
+}
+
+fn cancel_path(run_id: Uuid) -> String {
+    format!("/sothoth/runs/{run_id}/cancel")
+}
+
+async fn seed(env: &Env, run_id: Uuid, user: Uuid, status: &str, owner: Uuid) {
+    sqlx::query(
+        "INSERT INTO agent_runs (id, user_id, source, agent, status, owner) VALUES ($1, $2, 'app', 'sothoth', $3, $4)",
+    )
+    .bind(run_id)
+    .bind(user)
+    .bind(status)
+    .bind(owner)
+    .execute(&env.db)
+    .await
+    .unwrap();
+}
+
+fn run_error(message: &Value) -> (String, String) {
+    assert_eq!(message["type"], "event", "got {message}, want an event");
+    assert!(
+        message.get("eventId").is_none(),
+        "got {message}, want no eventId"
+    );
+    let event = &message["event"];
+    assert_eq!(event["type"], "RUN_ERROR", "got {message}");
+    (
+        event["code"].as_str().unwrap().to_owned(),
+        event["message"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[sqlx::test(migrations = false)]
+async fn relays_a_run_and_records_its_end_before_sending_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["Hello", " there"],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    sqlx::query(
+        "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_sleep(0.2); RETURN NEW; END $$",
+    )
+    .execute(&env.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER slow BEFORE UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION slow()",
+    )
+    .execute(&env.db)
+    .await
+    .unwrap();
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let app_token = env.keycloak.token(user, |_| {});
+    let mut client = env
+        .dial(&[("authorization", &format!("Bearer {app_token}"))])
+        .await
+        .unwrap();
+    client.expect("ready").await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi Zumi" }))
+        .await;
+    client.expect_events(run_id, 101..=104).await;
+
+    let run = env.run(run_id).await;
+    assert_eq!(
+        (
+            run.user_id,
+            run.agent.as_str(),
+            run.source.as_str(),
+            run.status.as_str(),
+            run.last_event_id
+        ),
+        (user, "sothoth", "app", "finished", 104),
+    );
+    assert!(run.owner.is_some());
+    let posts = env.harness.requests("POST", "/sothoth");
+    assert_eq!(posts.len(), 1);
+    assert_eq!(
+        posts[0].body,
+        Some(json!({
+            "threadId": user,
+            "runId": run_id,
+            "messages": [{ "id": run_id, "role": "user", "content": "Hi Zumi" }],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }))
+    );
+    assert_eq!(
+        posts[0].authorization,
+        format!("Bearer {}", harness_token(user))
+    );
+    let exchange = BTreeMap::from(
+        [
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("subject_token", app_token.as_str()),
+            (
+                "subject_token_type",
+                "urn:ietf:params:oauth:token-type:access_token",
+            ),
+            ("audience", "zumi-harness"),
+            ("client_id", "zumi-channel"),
+            ("client_secret", CLIENT_SECRET),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    );
+    assert_eq!(env.keycloak.exchanges(), vec![exchange]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn fans_events_out_to_every_socket_of_the_user(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["Hello"],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut laptop = env.connect(user).await;
+    let mut phone = env.connect(user).await;
+    let mut stranger = env.connect(Uuid::new_v4()).await;
+
+    laptop
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+    laptop.expect_events(run_id, 101..=103).await;
+    phone.expect_events(run_id, 101..=103).await;
+
+    stranger.send(json!({ "type": "cancel" })).await;
+    assert_eq!(stranger.expect("error").await["code"], "bad_request");
+}
+
+#[sqlx::test(migrations = false)]
+async fn stops_when_the_app_leaves_and_resumes_after_its_last_event(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one", "two", "three"],
+        post_sends: Some(2),
+        post_then: vec![Chunk::Hold],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut first = env.connect(user).await;
+    first
+        .send(json!({ "type": "message", "id": run_id, "text": "Count to three" }))
+        .await;
+    first.expect_events(run_id, 101..=102).await;
+
+    drop(first);
+
+    timeout(WAIT, env.harness.left.notified())
+        .await
+        .expect("the relay closed the harness stream after the app left");
+    env.wait_for("event 102 to be recorded", async || {
+        env.run(run_id).await.last_event_id == 102
+    })
+    .await;
+    assert_eq!(env.run(run_id).await.status, "running");
+
+    let mut second = env.connect(user).await;
+    second
+        .send(json!({ "type": "resume", "runId": run_id, "lastEventId": 102 }))
+        .await;
+    second.expect_events(run_id, 103..=105).await;
+    let gets = env.harness.requests("GET", &events_path(run_id));
+    assert_eq!(gets.len(), 1);
+    assert_eq!(gets[0].last_event_id.as_deref(), Some("102"));
+    assert_eq!(
+        gets[0].authorization,
+        format!("Bearer {}", harness_token(user))
+    );
+    env.wait_for("the run's end to be recorded", async || {
+        env.run(run_id).await.status == "finished"
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn cancels_only_the_users_own_runs(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let (user, run_id, others_run) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    seed(&env, run_id, user, "running", Uuid::new_v4()).await;
+    seed(&env, others_run, Uuid::new_v4(), "running", Uuid::new_v4()).await;
+    let mut client = env.connect(user).await;
+
+    for unknown in [Uuid::new_v4(), others_run] {
+        client
+            .send(json!({ "type": "cancel", "runId": unknown }))
+            .await;
+        let error = client.expect("error").await;
+        assert_eq!(
+            (&error["code"], &error["runId"]),
+            (&json!("not_found"), &json!(unknown))
+        );
+    }
+
+    client
+        .send(json!({ "type": "cancel", "runId": run_id }))
+        .await;
+    env.wait_for("the harness to get the cancel", async || {
+        env.harness.requests("POST", &cancel_path(run_id)).len() == 1
+    })
+    .await;
+    assert_eq!(
+        env.harness.requests("POST", &cancel_path(run_id))[0].authorization,
+        format!("Bearer {}", harness_token(user))
+    );
+    assert!(
+        env.harness
+            .requests("POST", &cancel_path(others_run))
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn records_a_cancelled_outcome(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["Hel"],
+        cancelled: true,
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+    client.expect_events(run_id, 101..=103).await;
+
+    let run = env.run(run_id).await;
+    assert_eq!((run.status.as_str(), run.last_event_id), ("cancelled", 103));
+}
+
+#[sqlx::test(migrations = false)]
+async fn reconnects_with_backoff_and_carries_on_after_the_last_event(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one", "two"],
+        post_sends: Some(2),
+        events_failures: 2,
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Count to two" }))
+        .await;
+    client.expect_events(run_id, 101..=102).await;
+    for attempt in 1..=3 {
+        let status = client.expect("status").await;
+        assert_eq!(
+            (&status["runId"], &status["state"], &status["attempt"]),
+            (&json!(run_id), &json!("reconnecting"), &json!(attempt))
+        );
+        assert!(
+            status["retryAt"].is_string(),
+            "got {status}, want a retryAt"
+        );
+    }
+    assert_eq!(client.expect("status").await["state"], "reconnected");
+    client.expect_events(run_id, 103..=104).await;
+    for get in env.harness.requests("GET", &events_path(run_id)) {
+        assert_eq!(get.last_event_id.as_deref(), Some("102"));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn gives_up_when_the_harness_stays_away(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one"],
+        post_sends: Some(1),
+        events_failures: usize::MAX,
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.relay.give_up_after = Duration::from_millis(150);
+    })
+    .await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+    client.expect_events(run_id, 101..=101).await;
+    let mut message = client.expect("status").await;
+    while message["type"] == "status" {
+        assert_eq!(message["state"], "reconnecting");
+        message = client.expect_message().await;
+    }
+
+    assert_eq!(
+        run_error(&message),
+        (
+            "timeout".to_owned(),
+            "The assistant stopped responding. Send your message again.".to_owned()
+        )
+    );
+    env.wait_for("the harness to get a cancel", async || {
+        env.harness.requests("POST", &cancel_path(run_id)).len() == 1
+    })
+    .await;
+    let run = env.run(run_id).await;
+    assert_eq!((run.status.as_str(), run.last_event_id), ("error", 101));
+}
+
+#[sqlx::test(migrations = false)]
+async fn gives_up_when_reconnects_bring_nothing_new(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one", "two"],
+        post_sends: Some(2),
+        events_replay: true,
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.relay.give_up_after = Duration::from_millis(150);
+    })
+    .await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Count to two" }))
+        .await;
+    client.expect_events(run_id, 101..=102).await;
+    let mut attempts = 0;
+    let mut message = client.expect("status").await;
+    while message["type"] == "status" {
+        if message["state"] == "reconnecting" {
+            assert_eq!(
+                message["attempt"],
+                attempts + 1,
+                "a stream with nothing new reset the backoff"
+            );
+            attempts += 1;
+        }
+        message = client.expect_message().await;
+    }
+
+    assert_eq!(run_error(&message).0, "timeout");
+    assert!(
+        attempts >= 2,
+        "reconnected {attempts} times, want at least 2"
+    );
+    assert!(env.harness.requests("GET", &events_path(run_id)).len() >= 2);
+    let run = env.run(run_id).await;
+    assert_eq!((run.status.as_str(), run.last_event_id), ("error", 102));
+}
+
+#[sqlx::test(migrations = false)]
+async fn passes_on_the_harness_refusal(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        post_status: Some(StatusCode::CONFLICT),
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+
+    let error = client.expect("error").await;
+    assert_eq!(
+        (&error["code"], &error["runId"], &error["message"]),
+        (
+            &json!("run_in_progress"),
+            &json!(run_id),
+            &json!("Another run is running on this thread")
+        )
+    );
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+    assert_eq!(recorded, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn relays_a_run_it_could_not_record(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["Hello"],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    sqlx::query(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'the database is down'; END $$",
+    )
+    .execute(&env.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE INSERT ON agent_runs FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .execute(&env.db)
+    .await
+    .unwrap();
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+
+    client.expect_events(run_id, 101..=103).await;
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+    assert_eq!(recorded, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn handles_a_reused_message_id(_: PgPoolOptions, options: PgConnectOptions) {
+    let user = Uuid::new_v4();
+    let cases = [
+        (
+            "another user's run",
+            Uuid::new_v4(),
+            "running",
+            Some("not_found"),
+        ),
+        (
+            "the user's finished run",
+            user,
+            "finished",
+            Some("run_ended"),
+        ),
+        (
+            "the user's cancelled run",
+            user,
+            "cancelled",
+            Some("run_ended"),
+        ),
+        ("the user's running run", user, "running", None),
+    ];
+    let harness = FakeHarness::start(Script {
+        texts: vec!["Hello"],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let mut client = env.connect(user).await;
+    for (name, owner, status, want) in cases {
+        let (run_id, seeded_owner) = (Uuid::new_v4(), Uuid::new_v4());
+        seed(&env, run_id, owner, status, seeded_owner).await;
+
+        client
+            .send(json!({ "type": "message", "id": run_id, "text": "Hi again" }))
+            .await;
+
+        if let Some(code) = want {
+            let error = client.expect("error").await;
+            assert_eq!(
+                (&error["code"], &error["runId"]),
+                (&json!(code), &json!(run_id)),
+                "{name}"
+            );
+        } else {
+            client.expect_events(run_id, 101..=103).await;
+            let gets = env.harness.requests("GET", &events_path(run_id));
+            assert_eq!(gets.len(), 1, "{name}");
+            assert_eq!(gets[0].last_event_id.as_deref(), Some("0"), "{name}");
+            assert_ne!(
+                env.run(run_id).await.owner,
+                Some(seeded_owner),
+                "{name}: the relay did not claim the run"
+            );
+        }
+    }
+    assert!(env.harness.requests("POST", "/sothoth").is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn relays_a_message_id_once_while_its_run_is_relayed(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one"],
+        post_sends: Some(1),
+        post_then: vec![Chunk::Hold],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+    client.expect_events(run_id, 101..=101).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+
+    assert!(
+        client
+            .next_within(Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    assert_eq!(env.harness.requests("POST", "/sothoth").len(), 1);
+    assert!(env.harness.requests("GET", &events_path(run_id)).is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn ends_the_run_on_a_malformed_event(_: PgPoolOptions, options: PgConnectOptions) {
+    let cases = [
+        (
+            "a first event without an id",
+            Chunk::Data("data: {\"type\":\"RUN_STARTED\"}\n\n".into()),
+            0,
+        ),
+        (
+            "a later event without an id",
+            Chunk::Data("data: {\"type\":\"TEXT_MESSAGE_CONTENT\"}\n\n".into()),
+            101,
+        ),
+        (
+            "an id that isn't a number",
+            Chunk::Data("id: abc\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\"}\n\n".into()),
+            101,
+        ),
+        ("data that isn't JSON", event(102, "hello"), 101),
+        (
+            "an event over max_event_bytes",
+            event(102, &format!("\"{}\"", "x".repeat(4096))),
+            101,
+        ),
+    ];
+    for (name, raw, relayed) in cases {
+        let harness = FakeHarness::start(Script {
+            texts: vec!["one"],
+            post_sends: Some(usize::from(relayed > 0)),
+            post_then: vec![raw],
+            ..Script::default()
+        })
+        .await;
+        let env = Env::start(options.clone(), harness, |config| {
+            config.harness.max_event_bytes = 1024.try_into().unwrap();
+        })
+        .await;
+        let run_id = Uuid::new_v4();
+        let mut client = env.connect(Uuid::new_v4()).await;
+
+        client
+            .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+            .await;
+
+        if relayed > 0 {
+            client.expect_events(run_id, 101..=relayed).await;
+        }
+        assert_eq!(
+            run_error(&client.expect_message().await),
+            (
+                "malformed_event".to_owned(),
+                "The assistant sent a reply that could not be read. Send your message again."
+                    .to_owned()
+            ),
+            "{name}"
+        );
+        env.wait_for("the harness to get a cancel", async || {
+            env.harness.requests("POST", &cancel_path(run_id)).len() == 1
+        })
+        .await;
+        let run = env.run(run_id).await;
+        assert_eq!(
+            (run.status.as_str(), run.last_event_id),
+            ("error", relayed),
+            "{name}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn closes_a_socket_too_slow_to_keep_up(_: PgPoolOptions, options: PgConnectOptions) {
+    let texts = vec![&*Box::leak("x".repeat(256 << 10).into_boxed_str()); 64];
+    let harness = FakeHarness::start(Script {
+        texts,
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.websocket.send_buffer = 2.try_into().unwrap();
+    })
+    .await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Talk a lot" }))
+        .await;
+    env.wait_for("the run's end to be recorded", async || {
+        sqlx::query_scalar::<_, String>("SELECT status FROM agent_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_optional(&env.db)
+            .await
+            .unwrap()
+            .as_deref()
+            == Some("finished")
+    })
+    .await;
+
+    client.expect_closed(1008).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn stops_relaying_a_run_another_process_took_over(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one"],
+        post_sends: Some(2),
+        post_then: vec![
+            Chunk::Pause(Duration::from_millis(200)),
+            event(103, r#"{"type":"RUN_FINISHED"}"#),
+        ],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.relay.persist_interval = Duration::ZERO;
+    })
+    .await;
+    let (run_id, other_owner) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut client = env.connect(Uuid::new_v4()).await;
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Say one thing" }))
+        .await;
+    client.expect_events(run_id, 101..=102).await;
+
+    let mut takeover = env.db.begin().await.unwrap();
+    sqlx::query("UPDATE agent_runs SET owner = $2 WHERE id = $1")
+        .bind(run_id)
+        .bind(other_owner)
+        .execute(&mut *takeover)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    takeover.commit().await.unwrap();
+
+    let frame = client.next_within(Duration::from_millis(500)).await;
+    assert!(
+        frame.is_none(),
+        "got {frame:?} after another process took the run over"
+    );
+    let run = env.run(run_id).await;
+    assert_eq!(
+        (run.owner, run.status.as_str(), run.last_event_id),
+        (Some(other_owner), "running", 102)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn shutdown_stops_every_relay_and_waits_for_it(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one", "two"],
+        post_sends: Some(2),
+        post_then: vec![Chunk::Hold],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Count" }))
+        .await;
+    client.expect_events(run_id, 101..=102).await;
+
+    env.relays.shutdown().await;
+
+    let run = env.run(run_id).await;
+    assert_eq!((run.status.as_str(), run.last_event_id), ("running", 102));
+    timeout(WAIT, env.harness.left.notified())
+        .await
+        .expect("the relay closed the harness stream");
+}
+
+#[sqlx::test(migrations = false)]
+async fn reads_the_harness_stream_as_server_sent_events(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let pause = Chunk::Pause(Duration::from_millis(60));
+    let ping = Chunk::Data(": ping\n\n".into());
+    let harness = FakeHarness::start(Script {
+        texts: vec!["slow"],
+        post_sends: Some(0),
+        post_then: vec![
+            event(101, r#"{"type":"RUN_STARTED"}"#),
+            pause.clone(),
+            ping.clone(),
+            pause.clone(),
+            ping,
+            pause,
+            Chunk::Data("id: 102\r\ndata: {\"type\":\r\ndata: \"RUN_FINISHED\"}\r\n\r\n".into()),
+        ],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.harness.idle_timeout = Duration::from_millis(100);
+    })
+    .await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Take your time" }))
+        .await;
+
+    client.expect_events(run_id, 101..=102).await;
+    assert_eq!(env.run(run_id).await.status, "finished");
+}
+
+#[sqlx::test(migrations = false)]
+async fn reconnects_when_the_stream_stays_silent(_: PgPoolOptions, options: PgConnectOptions) {
+    let harness = FakeHarness::start(Script {
+        texts: vec!["one"],
+        post_sends: Some(1),
+        post_then: vec![Chunk::Hold],
+        ..Script::default()
+    })
+    .await;
+    let env = Env::start(options, harness, |config| {
+        config.harness.idle_timeout = Duration::from_millis(100);
+    })
+    .await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client
+        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
+        .await;
+    client.expect_events(run_id, 101..=101).await;
+
+    assert_eq!(client.expect("status").await["state"], "reconnecting");
+    client.expect("status").await;
+    client.expect_events(run_id, 102..=103).await;
+}

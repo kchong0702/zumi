@@ -9,6 +9,21 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: zumi
+          POSTGRES_PASSWORD: zumi
+          POSTGRES_DB: zumi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zumi -d zumi"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -45,4 +60,5 @@ jobs:
           ANTHROPIC_BASE_URL: http://127.0.0.1:9
           AIGW_BASE_URL: http://127.0.0.1:9
           AIGW_API_KEY: ci-no-calls
+          DATABASE_URL: postgresql://zumi:zumi@localhost:5432/zumi
         run: pnpm exec nx run-many -t test

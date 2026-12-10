@@ -1,0 +1,194 @@
+mod error;
+
+use futures_util::StreamExt;
+use keycloak_auth::AccessToken;
+use reqwest::{RequestBuilder, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue};
+use sse_stream::SseStream;
+
+use crate::{
+    config,
+    runs::{Run, RunStatus},
+};
+
+pub(crate) use error::{Error, NegativeEventId};
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type,
+)]
+#[serde(try_from = "i64")]
+#[sqlx(transparent)]
+pub(crate) struct EventId(i64);
+
+impl TryFrom<i64> for EventId {
+    type Error = NegativeEventId;
+
+    fn try_from(id: i64) -> Result<Self, Self::Error> {
+        if id < 0 {
+            Err(NegativeEventId)
+        } else {
+            Ok(Self(id))
+        }
+    }
+}
+
+pub(crate) struct HarnessEvent {
+    pub(crate) id: EventId,
+    pub(crate) end: Option<RunStatus>,
+    pub(crate) data: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Outcome {
+    #[serde(rename = "type", default)]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type", default)]
+    kind: String,
+    outcome: Option<Outcome>,
+}
+
+fn parse(id: Option<String>, data: String, max_event_bytes: usize) -> Result<HarnessEvent, Error> {
+    if data.len() > max_event_bytes {
+        return Err(Error::Malformed("an event is larger than max_event_bytes"));
+    }
+    let id = id
+        .ok_or(Error::Malformed("an event has no id of its own"))?
+        .parse::<i64>()
+        .ok()
+        .and_then(|id| EventId::try_from(id).ok())
+        .ok_or(Error::Malformed("an event id is not a number"))?;
+    let head: Head =
+        serde_json::from_str(&data).map_err(|_| Error::Malformed("an event is not JSON"))?;
+    let end = match head.kind.as_str() {
+        "RUN_FINISHED"
+            if head
+                .outcome
+                .is_some_and(|outcome| outcome.kind == "cancelled") =>
+        {
+            Some(RunStatus::Cancelled)
+        }
+        "RUN_FINISHED" => Some(RunStatus::Finished),
+        "RUN_ERROR" => Some(RunStatus::Error),
+        _ => None,
+    };
+    let data = RawValue::from_string(data).map_err(|_| Error::Malformed("an event is not JSON"))?;
+    Ok(HarnessEvent { id, end, data })
+}
+
+pub(crate) struct Events {
+    sse: SseStream<reqwest::Body>,
+    max_event_bytes: usize,
+}
+
+impl Events {
+    pub(crate) async fn next(&mut self) -> Option<Result<HarnessEvent, Error>> {
+        loop {
+            match self.sse.next().await? {
+                Err(error) => return Some(Err(error.into())),
+                Ok(block) => {
+                    if let Some(data) = block.data {
+                        return Some(parse(block.id, data, self.max_event_bytes));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Detail {
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    detail: Detail,
+}
+
+async fn send(request: RequestBuilder) -> Result<Response, Error> {
+    let response = request.send().await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let message = serde_json::from_slice::<Refusal>(&response.bytes().await?)
+        .ok()
+        .map(|refusal| refusal.detail.message)
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+    Err(Error::Refused { status, message })
+}
+
+pub(crate) struct Harness {
+    http: reqwest::Client,
+    url: String,
+    max_event_bytes: usize,
+}
+
+impl Harness {
+    pub(crate) fn new(http: reqwest::Client, config: &config::Harness) -> Self {
+        Self {
+            http,
+            url: config.url.trim_end_matches('/').to_owned(),
+            max_event_bytes: config.max_event_bytes.get(),
+        }
+    }
+
+    fn events_of(&self, response: Response) -> Events {
+        Events {
+            sse: SseStream::new(response.into()),
+            max_event_bytes: self.max_event_bytes,
+        }
+    }
+
+    pub(crate) async fn post_run(
+        &self,
+        token: &AccessToken,
+        run: &Run,
+        text: &str,
+    ) -> Result<Events, Error> {
+        let body = json!({
+            "threadId": run.user_id,
+            "runId": run.id,
+            "messages": [{ "id": run.id, "role": "user", "content": text }],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        });
+        let request = self
+            .http
+            .post(format!("{}/{}", self.url, run.agent))
+            .bearer_auth(token.as_str())
+            .json(&body);
+        Ok(self.events_of(send(request).await?))
+    }
+
+    pub(crate) async fn events(
+        &self,
+        token: &AccessToken,
+        run: &Run,
+        after: EventId,
+    ) -> Result<Events, Error> {
+        let request = self
+            .http
+            .get(format!("{}/{}/runs/{}/events", self.url, run.agent, run.id))
+            .bearer_auth(token.as_str())
+            .header("Last-Event-ID", after.0);
+        Ok(self.events_of(send(request).await?))
+    }
+
+    pub(crate) async fn cancel(&self, token: &AccessToken, run: &Run) -> Result<(), Error> {
+        let request = self
+            .http
+            .post(format!("{}/{}/runs/{}/cancel", self.url, run.agent, run.id))
+            .bearer_auth(token.as_str());
+        send(request).await?;
+        Ok(())
+    }
+}

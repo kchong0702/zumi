@@ -1,0 +1,10 @@
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!apps/channel-service
+!crates
+apps/channel-service/.env
+apps/channel-service/docs
+apps/channel-service/tests
+crates/*/tests
