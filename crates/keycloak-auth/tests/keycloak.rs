@@ -143,6 +143,20 @@ async fn verify_returns_the_user_for_a_valid_token() {
 }
 
 #[tokio::test]
+async fn verify_returns_when_the_token_expires() {
+    let keycloak = keycloak(&start_fake(false).await);
+    let expires = now() + 120;
+    let token = sign(|claims| claims["exp"] = json!(expires));
+
+    let user = keycloak.verify(&token).await.unwrap();
+
+    assert_eq!(
+        user.expires_at.unix_timestamp(),
+        i64::try_from(expires).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn verify_rejects_an_expired_token() {
     let keycloak = keycloak(&start_fake(false).await);
     let token = sign(|claims| claims["exp"] = json!(now() - 3600));
