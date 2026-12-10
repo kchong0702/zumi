@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/channel-service", "crates/*"]
+members = ["apps/channel-service", "apps/zumi-api", "crates/*"]
 
 [workspace.package]
 edition = "2024"

@@ -1,0 +1,126 @@
+#![expect(
+    clippy::result_large_err,
+    reason = "figment::Jail closures must return figment::Error"
+)]
+
+use figment::Jail;
+use zumi_api::config::{Config, Environment, LogFormat};
+
+const CONFIG: &str = include_str!("../config.toml");
+
+fn load(jail: &Jail) -> Result<Config, String> {
+    Config::load(&jail.directory().join("config.toml")).map_err(|error| error.to_string())
+}
+
+#[test]
+fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
+    Jail::expect_with(|jail| {
+        jail.create_file("config.toml", CONFIG)?;
+        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "from-env");
+
+        let config = load(jail)?;
+
+        assert!(matches!(config.app.env, Environment::Dev));
+        assert!(matches!(config.observability.log_format, LogFormat::Json));
+        assert_eq!(config.auth.client_id, "zumi-api");
+        assert_eq!(config.auth.client_secret, "from-env");
+        assert_eq!(config.database.schema_name, "zumi_api");
+        assert_eq!(config.harness.agents, ["zumi", "sothoth"]);
+        Ok(())
+    });
+}
+
+#[test]
+fn reads_a_dotenv_file_next_to_the_config() {
+    Jail::expect_with(|jail| {
+        jail.create_file("config.toml", CONFIG)?;
+        jail.create_file(".env", "ZUMI_API_OBSERVABILITY__SERVICE_NAME=from-dotenv\n")?;
+        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+
+        assert_eq!(load(jail)?.observability.service_name, "from-dotenv");
+        Ok(())
+    });
+}
+
+#[test]
+fn environment_variables_override_the_file() {
+    Jail::expect_with(|jail| {
+        jail.create_file("config.toml", CONFIG)?;
+        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+        jail.set_env("ZUMI_API_APP__PORT", "9000");
+        jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "2m");
+        jail.set_env("ZUMI_API_HARNESS__AGENTS", "[zumi]");
+
+        let config = load(jail)?;
+
+        assert_eq!(config.app.port, 9000);
+        assert_eq!(config.app.request_timeout.as_secs(), 120);
+        assert_eq!(config.harness.agents, ["zumi"]);
+        Ok(())
+    });
+}
+
+#[test]
+fn refuses_a_bad_config() {
+    let cases = [
+        ("no client secret", None, "client_secret"),
+        (
+            "an unknown key",
+            Some(("ZUMI_API_APP__COLOUR", "blue")),
+            "colour",
+        ),
+        ("an unknown env", Some(("ZUMI_API_APP__ENV", "qa")), "qa"),
+        (
+            "an empty schema",
+            Some(("ZUMI_API_DATABASE__SCHEMA_NAME", "\"\"")),
+            "database.schema_name is required",
+        ),
+        (
+            "a zero timeout",
+            Some(("ZUMI_API_APP__REQUEST_TIMEOUT", "0s")),
+            "app.request_timeout must be positive",
+        ),
+        (
+            "port 0",
+            Some(("ZUMI_API_APP__PORT", "0")),
+            "app.port must be positive",
+        ),
+        (
+            "no agents",
+            Some(("ZUMI_API_HARNESS__AGENTS", "[]")),
+            "harness.agents",
+        ),
+    ];
+    for (name, env, want) in cases {
+        Jail::expect_with(|jail| {
+            jail.create_file("config.toml", CONFIG)?;
+            if name != "no client secret" {
+                jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+            }
+            if let Some((key, value)) = env {
+                jail.set_env(key, value);
+            }
+
+            let Err(error) = load(jail) else {
+                panic!("{name}: the config loaded");
+            };
+
+            assert!(
+                error.to_lowercase().contains(want),
+                "{name}: {error:?} does not name {want}"
+            );
+            Ok(())
+        });
+    }
+}
+
+#[test]
+fn refuses_a_missing_file() {
+    Jail::expect_with(|jail| {
+        let Err(error) = Config::load(&jail.directory().join("absent.toml")) else {
+            panic!("a missing config loaded");
+        };
+        assert!(error.to_string().contains("absent.toml"), "{error}");
+        Ok(())
+    });
+}

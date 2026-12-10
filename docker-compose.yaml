@@ -2,6 +2,7 @@ name: zumi
 
 include:
   - apps/channel-service/docker-compose.yaml
+  - apps/zumi-api/docker-compose.yaml
 
 x-base: &base
   env_file:
