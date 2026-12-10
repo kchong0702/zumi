@@ -24,7 +24,7 @@ When a search finds little, try a few differently worded searches. Never search 
 
 ## Without search
 
-`web_search` is missing when you run without the user, such as a run picked up again after a restart, or when the hub that serves it is down. It answers "Search failed." when every provider fails. Either way, open the pages most likely to answer with `browser_navigate`, such as the official site or documentation, or Wikipedia, and use their own search boxes. Say in your answer that web search was unavailable.
+`web_search` is missing when you run without the user, such as a run picked up again after a restart, or when the hub that serves it is down. It answers "Search failed." when every provider fails, and "The hub could not run web_search: …" when the hub can't take the call, such as after your access to it ran out. When that message names an argument, such as `count must be from 1 to 10`, fix it and search again. Otherwise, open the pages most likely to answer with `browser_navigate`, such as the official site or documentation, or Wikipedia, and use their own search boxes. Say in your answer that web search was unavailable.
 
 ## Using the results
 
