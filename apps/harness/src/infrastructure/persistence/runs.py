@@ -17,6 +17,7 @@ from src.infrastructure.persistence.enums import (
     MessageRole,
     RunChannel,
     RunStatus,
+    ThreadKind,
 )
 from src.infrastructure.persistence.tables import (
     messages,
@@ -31,6 +32,7 @@ from src.infrastructure.persistence.types import (
     RunView,
     StaleRun,
     ThreadMessage,
+    ThreadView,
     UnreadableRun,
 )
 
@@ -80,25 +82,82 @@ class Heartbeat(BaseModel):
     """The owner's running runs someone asked to cancel"""
 
 
+_THREAD_VIEW = (threads.c.id, threads.c.kind, threads.c.subject, threads.c.created_at)
+"""The columns a ThreadView reads"""
+
+
 async def get_or_create_thread(
-    engine: AsyncEngine, agent: str, client_id: str, user_id: UUID
-) -> UUID:
-    """The id of the user's thread with the agent through the client, created on
-    first use"""
+    engine: AsyncEngine,
+    agent: str,
+    user_id: UUID,
+    kind: ThreadKind,
+    subject: str | None,
+) -> ThreadView:
+    """The user's general thread with the agent, or their thread on subject, made on
+    first use; a new thread every time for any other kind"""
     async with engine.begin() as connection:
-        created = await connection.scalar(
-            upsert(threads)
-            .values(agent=agent, client_id=client_id, user_id=user_id)
-            .on_conflict_do_nothing()
-            .returning(threads.c.id)
-        )
-        return created or await connection.scalar(
-            select(threads.c.id).where(
-                threads.c.agent == agent,
-                threads.c.client_id == client_id,
-                threads.c.user_id == user_id,
+        thread = (
+            await connection.execute(
+                upsert(threads)
+                .values(agent=agent, user_id=user_id, kind=kind, subject=subject)
+                .on_conflict_do_nothing()
+                .returning(*_THREAD_VIEW)
             )
-        )
+        ).first() or (
+            await connection.execute(
+                select(*_THREAD_VIEW).where(
+                    threads.c.agent == agent,
+                    threads.c.user_id == user_id,
+                    threads.c.kind == kind,
+                    threads.c.subject.is_not_distinct_from(subject),
+                )
+            )
+        ).one()
+    return ThreadView.model_validate(thread._asdict())
+
+
+async def get_thread(
+    engine: AsyncEngine, agent: str, user_id: UUID, thread_id: UUID
+) -> ThreadView | None:
+    """The thread, when it is the user's with the agent"""
+    async with engine.connect() as connection:
+        thread = (
+            await connection.execute(
+                select(*_THREAD_VIEW).where(
+                    threads.c.id == thread_id,
+                    threads.c.agent == agent,
+                    threads.c.user_id == user_id,
+                )
+            )
+        ).first()
+    return None if thread is None else ThreadView.model_validate(thread._asdict())
+
+
+async def list_threads(
+    engine: AsyncEngine,
+    agent: str,
+    user_id: UUID,
+    kind: ThreadKind | None,
+    subject: str | None,
+    limit: int,
+    offset: int,
+) -> list[ThreadView]:
+    """A page of the user's threads with the agent, newest first: limit of them after
+    skipping offset, only of kind and on subject when given"""
+    query = (
+        select(*_THREAD_VIEW)
+        .where(threads.c.agent == agent, threads.c.user_id == user_id)
+        .order_by(threads.c.created_at.desc(), threads.c.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    if kind is not None:
+        query = query.where(threads.c.kind == kind)
+    if subject is not None:
+        query = query.where(threads.c.subject == subject)
+    async with engine.connect() as connection:
+        rows = (await connection.execute(query)).all()
+    return [ThreadView.model_validate(row._asdict()) for row in rows]
 
 
 async def _insert_event(
@@ -121,20 +180,22 @@ async def _insert_event(
 async def create_run(
     engine: AsyncEngine,
     thread: UUID,
+    client_id: str,
     turn: RunAgentInput,
     user_text: str,
     owner: str,
     agent: str,
     started: RunStartedEvent,
 ) -> None:
-    """Records the turn as a running run of owner with the user's text and its first
-    event, started; raises RunExists for a known run id, ThreadBusy for a busy thread"""
+    """Records client_id's turn as a running run of owner with the user's text and the
+    first event; raises RunExists for a known run id, ThreadBusy for a busy thread"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
                 insert(runs).values(
                     id=turn.run_id,
                     thread_id=thread,
+                    client_id=client_id,
                     status=RunStatus.running,
                     input=turn.model_dump(mode="json", by_alias=True),
                     owner=owner,
@@ -390,14 +451,15 @@ async def release(engine: AsyncEngine, owner: str) -> None:
 
 
 async def get_run(
-    engine: AsyncEngine, agent: str, client_id: str, user_id: UUID, run_id: str
+    engine: AsyncEngine, agent: str, user_id: UUID, run_id: str
 ) -> RunView | None:
-    """The run, when it is on the user's thread with the agent through the client"""
+    """The run, when it is on one of the user's threads with the agent"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
                 select(
                     runs.c.id,
+                    runs.c.thread_id,
                     runs.c.status,
                     runs.c.error_code,
                     runs.c.error,
@@ -409,7 +471,6 @@ async def get_run(
                 .where(
                     runs.c.id == run_id,
                     threads.c.agent == agent,
-                    threads.c.client_id == client_id,
                     threads.c.user_id == user_id,
                 )
             )
@@ -418,15 +479,10 @@ async def get_run(
 
 
 async def list_thread_messages(
-    engine: AsyncEngine,
-    agent: str,
-    client_id: str,
-    user_id: UUID,
-    before: datetime | None,
-    limit: int,
+    engine: AsyncEngine, thread_id: UUID, before: datetime | None, limit: int
 ) -> list[ThreadMessage]:
-    """The latest limit messages of the user's thread with the agent through the
-    client, written before before when given, oldest first"""
+    """The latest limit messages of the thread, written before before when given,
+    oldest first"""
     query = (
         select(
             messages.c.id,
@@ -435,12 +491,7 @@ async def list_thread_messages(
             messages.c.content,
             messages.c.created_at,
         )
-        .join(threads, threads.c.id == messages.c.thread_id)
-        .where(
-            threads.c.agent == agent,
-            threads.c.client_id == client_id,
-            threads.c.user_id == user_id,
-        )
+        .where(messages.c.thread_id == thread_id)
         .order_by(messages.c.created_at.desc())
         .limit(limit)
     )

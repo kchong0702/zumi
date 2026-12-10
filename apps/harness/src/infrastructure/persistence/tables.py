@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -24,20 +25,41 @@ threads = Table(
     metadata,
     Column("id", Uuid, primary_key=True, server_default=func.gen_random_uuid()),
     Column("agent", Text, nullable=False),
-    Column("client_id", Text, nullable=False),
     Column("user_id", Uuid, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("subject", Text),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    UniqueConstraint("agent", "client_id", "user_id"),
+    CheckConstraint(
+        "(kind = 'subject') = (subject IS NOT NULL)", name="ck_threads_subject"
+    ),
+    Index(
+        "ix_threads_general",
+        "user_id",
+        "agent",
+        unique=True,
+        postgresql_where=text("kind = 'general'"),
+    ),
+    Index(
+        "ix_threads_subject",
+        "user_id",
+        "agent",
+        "subject",
+        unique=True,
+        postgresql_where=text("kind = 'subject'"),
+    ),
+    Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
-"""One lifelong conversation of a user with an agent, through one client"""
+"""One conversation of a user with an agent: their general chat, their chat about a
+wiki subject, or one deep research run"""
 
 runs = Table(
     "runs",
     metadata,
     Column("id", Text, primary_key=True),
     Column("thread_id", Uuid, ForeignKey("threads.id"), nullable=False),
+    Column("client_id", Text, nullable=False),
     Column("status", Text, nullable=False),
     Column("error_code", Text),
     Column("error", Text),

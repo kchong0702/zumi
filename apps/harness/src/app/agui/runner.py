@@ -123,10 +123,15 @@ class Runner:
         task.add_done_callback(lambda done: self._forget(turn.run_id, done))
 
     async def start(
-        self, served: ServedAgent, thread: UUID, turn: RunAgentInput, user_text: str
+        self,
+        served: ServedAgent,
+        thread: UUID,
+        client_id: str,
+        turn: RunAgentInput,
+        user_text: str,
     ) -> None:
-        """Records the turn's new run on the agent with its RUN_STARTED and works on it;
-        raises RunnerFull while this process works on max_workers runs"""
+        """Records the turn's new run on the agent, sent by client_id, with its
+        RUN_STARTED and works on it; raises RunnerFull while it works on max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
@@ -134,6 +139,7 @@ class Runner:
             await create_run(
                 self._engine,
                 thread,
+                client_id,
                 turn,
                 user_text,
                 self.owner,
