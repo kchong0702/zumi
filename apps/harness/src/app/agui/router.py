@@ -134,7 +134,12 @@ def forwarded_props(run: RunAgentInput) -> ForwardedProps:
     try:
         return ForwardedProps.model_validate(run.forwarded_props or {})
     except ValidationError as error:
-        raise RequestValidationError(error.errors()) from error
+        raise RequestValidationError(
+            [
+                {**detail, "loc": ("body", "forwardedProps", *detail["loc"])}
+                for detail in error.errors()
+            ]
+        ) from error
 
 
 def user_text(message: UserMessage) -> str:

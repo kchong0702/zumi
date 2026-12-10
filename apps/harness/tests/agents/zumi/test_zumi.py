@@ -384,3 +384,44 @@ def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(
 
     assert realm.exchanged == []
     assert {"list_events", "send_email"}.isdisjoint(zumi.offered_tools[0])
+
+
+@pytest.mark.parametrize("mode", ["normal", "research"])
+def test_zumi_answers_without_hub_tools_when_the_hub_is_down(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", "http://127.0.0.1:1/mcp")
+    get_settings.cache_clear()
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace.")])
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, "Who wrote the first program?", mode=mode)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events).endswith("Hi!" if mode == "normal" else "Ada Lovelace.")
+
+
+def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    hub: tuple[list[str], list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("KEYCLOAK_HARNESS_CLIENT_SECRET", "wrong-secret")
+    get_settings.cache_clear()
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "hi")
+
+    seen, _ = hub
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events) == "Hi!"
+    assert seen == []
+    assert {"list_events", "send_email"}.isdisjoint(zumi.offered_tools[0])

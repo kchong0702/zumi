@@ -31,7 +31,7 @@ An agent is a folder under `src/agents/<name>/` with:
 
 ## Zumi
 
-Zumi is the orchestrator every general chat message goes through, served at `/zumi` and registered in `config.toml` on `openai` `gpt-6-luna`, the same model as Sothoth for now. Which model Zumi should run on is not settled. It runs on the user's `general` thread (see [Threads and runs](#threads-and-runs)). The user only ever sees "Zumi" and "the research agent": the word Sothoth never reaches a prompt, a tool, an event or a message of Zumi's runs.
+Zumi is the orchestrator every general chat message goes through, served at `/zumi` and registered in `config.toml` on `openai` `gpt-6-luna`, the same model as Sothoth for now. Which model Zumi should run on is not settled. It runs on the user's `general` thread (see [Threads and runs](#threads-and-runs)). The user only ever sees "Zumi" and "the research agent": the word Sothoth never reaches a prompt, a tool, an event or a message a client of Zumi's runs gets. One place still carries it: LangChain names each of the research agent's own replies `sothoth` (the graph's name) in the checkpoint. OpenAI's Responses API, which Sothoth runs on, doesn't send a message's name to the model, but the `glm` family's Chat Completions does, so moving Sothoth to `glm` would put the codename in its own prompt.
 
 Its tools and middleware live in `src/agents/zumi/`:
 
@@ -47,7 +47,7 @@ Its tools and middleware live in `src/agents/zumi/`:
 
 ### Modes
 
-The client sends a `mode` with each message in AG-UI's `forwardedProps`, as `{"mode": "research"}`. `POST /<name>` reads it as a `Mode` (`src/agents/enums.py`): missing means `normal`, and an unknown mode or any other key gets 422 before anything is recorded. The run's turn keeps `forwardedProps.mode`, so a resumed run keeps its mode, and `ag-ui-langgraph` puts `forwardedProps` into the graph's input, where it lands in the `mode` key of Zumi's state:
+The client sends a `mode` with each message in AG-UI's `forwardedProps`, as `{"mode": "research"}`. Every agent's `POST /<name>` accepts it, and only Zumi reads it: `/sothoth` ignores it, so `deep_research` there doesn't force deep research. `POST /<name>` reads it as a `Mode` (`src/agents/enums.py`): missing means `normal`, and an unknown mode or any other key gets 422 before anything is recorded. The run's turn keeps `forwardedProps.mode`, so a resumed run keeps its mode, and `ag-ui-langgraph` puts `forwardedProps` into the graph's input, where it lands in the `mode` key of Zumi's state:
 
 | Mode            | What answers                                                                                               |
 | --------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -82,13 +82,15 @@ sequenceDiagram
 
 `ask_research_agent` and the research modes both run the research agent through `run_research_agent`, following the subagent rule in the coding guidelines: it opens Sothoth's graph with its own `open_graph`, gives it the task as its only message and none of Zumi's state, and returns only its final message. In `ask_research_agent` any error but LangGraph's `GraphBubbleUp` becomes a `ToolException`, so a failed hand-off fails only its step and Zumi's model sees why; in the research modes the error ends the run. The research agent runs inside Zumi's graph, so LangGraph checkpoints it under Zumi's thread, in a namespace of its own for each call.
 
-It runs with `lc_agent_name` set to `research-agent`, so its events carry `metadata.agent` `research-agent` and a `SUBAGENT_STARTED` named `research-agent`, and its usage is counted under that name. Its own text streams as the subagent's, and Zumi's answer follows as Zumi's: in `normal` mode Zumi's model writes it, and in the research modes it repeats the research agent's final answer.
+It runs with `lc_agent_name` set to `research-agent`, so its events carry `metadata.agent` `research-agent` and a `SUBAGENT_STARTED` named `research-agent`, and its usage is counted under that name. Its own text streams as the subagent's, and Zumi's answer follows as Zumi's: in `normal` mode Zumi's model writes it, and in the research modes it repeats the research agent's final answer. `ag-ui-langgraph` closes a subagent only when a deepagents `task` call ends or the run ends, so `SUBAGENT_FINISHED` for the research agent comes just before `RUN_FINISHED`, after Zumi's answer; a client knows the hand-off ended from the `TOOL_CALL_RESULT` of `ask_research_agent`, or from Zumi's own text in the research modes. `ag-ui-langgraph` also forwards the `manually_emit_message` event as a `CUSTOM` event after the text it sent.
 
 It gets `deep_research` in its input: true in `deep_research` mode, false otherwise, where it picks how deep to go. Sothoth's `require_deep_research` middleware reads it (see [Sothoth](#sothoth)). Deep research today only adds that instruction to Sothoth's prompt: it runs in the chat's own run, with no plan to approve, no rounds and no background run, which come with deep research in the background (#44).
 
 ### MCP hub
 
-Zumi loads the user's tools from the Zumi API's MCP hub at `[mcp_hub] url` with `langchain-mcp-adapters`' `load_mcp_tools` over streamable HTTP. `open_mcp_hub` exchanges the caller's harness token, as the harness's own client `zumi-harness` with `KEYCLOAK_HARNESS_CLIENT_SECRET`, for one whose audience is `[mcp_hub] audience`, through Keycloak's standard token exchange at `[auth] token_url` (`exchange_token` in `src/clients/keycloak.py`). It opens one MCP session with that token for the whole run and closes it when the run ends. A settings error refuses a hub `url` without the secret.
+Zumi loads the user's tools from the Zumi API's MCP hub at `[mcp_hub] url` with `langchain-mcp-adapters`' `load_mcp_tools` over streamable HTTP. `open_mcp_hub` exchanges the caller's harness token, as the harness's own client `zumi-harness` with `KEYCLOAK_HARNESS_CLIENT_SECRET`, for one whose audience is `[mcp_hub] audience`, through Keycloak's standard token exchange at `[auth] token_url` (`exchange_token` in `src/clients/keycloak.py`). It opens one MCP session with that token for the whole run and closes it when the run ends. When the exchange or the hub fails, it logs the error and Zumi runs without the hub's tools, so a hub that is down never stops the chat. It opens the hub in every mode, because the mode is in the graph's state and the session is opened before the graph, so a research turn also pays for one exchange and one tool listing. A settings error refuses a hub `url` without the secret.
+
+The hub's tools are trusted as the hub describes them: their names join Zumi's own, so a hub tool named like one of Zumi's would shadow it, and the approval gate below trusts the hub's `readOnlyHint`. Settling which tools write and keeping names apart is the hub's contract to define with #21 and #22, since the hub will re-serve the user's own MCP servers.
 
 A hub tool whose MCP annotations don't mark it `readOnlyHint` writes, so `open_zumi` passes it to `build_agent` in `interrupt_on`: before it runs, the run sends a `CUSTOM` `on_interrupt` event naming the call and the decisions the user can make (`approve`, `edit`, `reject`, `respond`), and ends with `RUN_FINISHED` and status `finished`. Answering it and going on in the same run is the approval card's work (#20); the harness takes no answer yet. Until then, a thread with a call waiting for approval answers every later message, in any mode, with the same `on_interrupt` and never runs it, so the user's general thread is stuck once a hub tool that writes is called. No hub is set by default, so no tool can write yet.
 
@@ -145,11 +147,13 @@ Codenames come from the architecture diagram and are for people only. A tool kee
 
 ```mermaid
 flowchart LR
-  channel[channel service] -- "Bearer token, RunAgentInput" --> router["POST /sothoth"]
+  channel[channel service] -- "Bearer token, RunAgentInput" --> router["POST /zumi or /sothoth"]
   router -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
   router --> runner[Runner: workers, heartbeat, sweep]
   runner --> agent[LangGraphAgent and the agent's graph]
   agent --> checkpointer[(harness schema: LangGraph checkpoints)]
+  agent -- "Zumi: token exchange" --> keycloak
+  agent -- "Zumi: MCP with the exchanged token" --> hub[Zumi API MCP hub]
   runner -- "runs with RUN_STARTED, events, NOTIFY" --> tables[(harness schema: threads, runs, run_events, messages, usage)]
   tables -- "notifications, on one LISTEN connection per process" --> runner
   tables -- "replay and follow" --> router

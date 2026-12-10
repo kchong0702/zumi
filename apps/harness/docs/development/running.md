@@ -26,7 +26,7 @@ curl http://127.0.0.1:8300/sothoth/threads/$THREAD_ID/messages \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. To give Zumi the hub's tools, set `[mcp_hub] url` in `config.toml`, or `ZUMI_HARNESS_MCP_HUB__URL`, and `KEYCLOAK_HARNESS_CLIENT_SECRET` in `.env`, which is `dev-zumi-harness-secret` with the realm's local development values.
+Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. To give Zumi the hub's tools, set `[mcp_hub] url` in `config.toml`, or `ZUMI_HARNESS_MCP_HUB__URL`, and `KEYCLOAK_HARNESS_CLIENT_SECRET` in `.env`, which is `dev-zumi-harness-secret` with the realm's local development values.
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
