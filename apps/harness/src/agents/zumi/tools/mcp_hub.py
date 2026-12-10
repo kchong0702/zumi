@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable, Collection
+from datetime import timedelta
 from functools import partial
 
 import httpx
@@ -75,6 +76,9 @@ async def load_hub_tools(
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=hub.timeout_s,
                 sse_read_timeout=hub.timeout_s,
+                session_kwargs={
+                    "read_timeout_seconds": timedelta(seconds=hub.timeout_s)
+                },
             ),
             tool_interceptors=[
                 partial(_call_as_caller, hub, auth, client_secret, access_token)

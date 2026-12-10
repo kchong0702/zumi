@@ -1,7 +1,8 @@
+import asyncio
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import override
 from uuid import uuid4
 
@@ -69,11 +70,20 @@ class _BearerCheck:
         await self.app(scope, receive, send)
 
 
-class _RefuseToolCalls:
-    def __init__(self, app: ASGIApp) -> None:
-        """Answers every MCP tools/call request with 401, as a hub does once the
-        caller's token has expired, and lets every other request through"""
+class _EmptyAnswer:
+    def __init__(
+        self,
+        app: ASGIApp,
+        method: bytes,
+        status: int,
+        headers: list[tuple[bytes, bytes]],
+    ) -> None:
+        """Answers every MCP request for method with status, headers and no body, and
+        lets every other request through"""
         self.app = app
+        self.method = method
+        self.status = status
+        self.headers = headers
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -82,8 +92,14 @@ class _RefuseToolCalls:
         received = [await receive()]
         while received[-1].get("more_body"):
             received.append(await receive())
-        if b'"tools/call"' in b"".join(m.get("body", b"") for m in received):
-            await send({"type": "http.response.start", "status": 401, "headers": []})
+        if self.method in b"".join(m.get("body", b"") for m in received):
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": self.status,
+                    "headers": self.headers,
+                }
+            )
             await send({"type": "http.response.body", "body": b""})
             return
         replayed = iter(received)
@@ -92,6 +108,9 @@ class _RefuseToolCalls:
             return next(replayed, None) or await receive()
 
         await self.app(scope, replay, send)
+
+
+SSE = [(b"content-type", b"text/event-stream")]
 
 
 def _serve(app: ASGIApp) -> Iterator[str]:
@@ -106,6 +125,19 @@ def _serve(app: ASGIApp) -> Iterator[str]:
     yield f"http://127.0.0.1:{served.servers[0].sockets[0].getsockname()[1]}/mcp"
     served.should_exit = True
     thread.join(10)
+
+
+def _calendar(seconds: float = 0) -> ASGIApp:
+    """An MCP hub whose read tool list_events answers after seconds"""
+    server = FastMCP("hub")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_events(day: str) -> str:
+        """Lists the user's calendar events on a day"""
+        await asyncio.sleep(seconds)
+        return json.dumps(EVENTS)
+
+    return server.streamable_http_app()
 
 
 @pytest.fixture
@@ -455,20 +487,13 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    server = FastMCP("hub")
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    def list_events(day: str) -> str:
-        """Lists the user's calendar events on a day"""
-        return json.dumps(EVENTS)
-
     zumi = ScriptedChatModel(
         replies=[
             _call("list_events", day="today"),
             AIMessage("I couldn't reach your calendar."),
         ]
     )
-    for url in _serve(_RefuseToolCalls(server.streamable_http_app())):
+    for url in _serve(_EmptyAnswer(_calendar(), b'"tools/call"', 401, [])):
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
         get_settings.cache_clear()
         with _app(zumi, zumi, browser) as client:
@@ -483,6 +508,62 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
         )
     ]
     assert _text(events) == "I couldn't reach your calendar."
+
+
+@pytest.mark.parametrize(
+    "hub",
+    [
+        pytest.param(
+            lambda: _EmptyAnswer(_calendar(), b'"tools/call"', 200, SSE),
+            id="dropped",
+        ),
+        pytest.param(lambda: _calendar(seconds=3), id="slow"),
+    ],
+)
+def test_a_hub_call_unanswered_within_the_timeout_fails_only_that_call(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+    hub: Callable[[], ASGIApp],
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__TIMEOUT_S", "1")
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("I couldn't reach your calendar."),
+        ]
+    )
+    for url in _serve(hub()):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+        get_settings.cache_clear()
+        with _app(zumi, zumi, browser) as client:
+            events = _run(client, realm, "What's on today?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
+    assert [m.status for m in tool_results] == ["error"]
+    assert tool_results[0].text.startswith("The hub could not run list_events: ")
+    assert _text(events) == "I couldn't reach your calendar."
+
+
+def test_zumi_runs_without_hub_tools_when_the_hub_never_answers_the_listing(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__TIMEOUT_S", "1")
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+    for url in _serve(_EmptyAnswer(_calendar(), b'"tools/list"', 200, SSE)):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+        get_settings.cache_clear()
+        with _app(zumi, zumi, browser) as client:
+            events = _run(client, realm, "hi")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert _text(events) == "Hi!"
 
 
 def test_a_hub_write_tool_is_withheld_and_the_thread_keeps_answering(
