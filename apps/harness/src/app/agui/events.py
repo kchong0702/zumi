@@ -95,10 +95,15 @@ async def _agent_events(
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        if zumi_api is not None and access_token is not None:
-            await zumi_api.register_run(turn.run_id, served.name, access_token)
+        registered = (
+            zumi_api is None
+            or access_token is None
+            or await zumi_api.register_run(turn.run_id, served.name, access_token)
+        )
         async with served.open_graph(
-            None if zumi_api is None else RunTokenAuth(zumi_api, turn.run_id)
+            None
+            if zumi_api is None
+            else RunTokenAuth(zumi_api, turn.run_id, registered)
         ) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):

@@ -18,6 +18,9 @@ _REFUSALS = {
 }
 """What an agent is told for each reason the Zumi API refuses a run token"""
 
+_UNREGISTERED = "This run could not be registered to act for the user"
+"""What an agent is told when its run gets no run tokens because registering it failed"""
+
 
 class _Refusal(BaseModel):
     model_config = ConfigDict(
@@ -94,9 +97,9 @@ class ZumiApi:
             )
         return {"Authorization": f"Bearer {self._harness_token.access_token}"}
 
-    async def register_run(self, run_id: str, agent: str, access_token: str) -> None:
-        """Registers the run on agent as the caller with access_token, logging a
-        failure"""
+    async def register_run(self, run_id: str, agent: str, access_token: str) -> bool:
+        """Registers the run on agent as the caller with access_token; logs a failure and
+        returns whether it registered"""
         try:
             token = await exchange_token(
                 self._auth,
@@ -118,6 +121,8 @@ class ZumiApi:
                 run_id=run_id,
                 exc_info=True,
             )
+            return False
+        return True
 
     async def run_token(self, run_id: str) -> RunToken:
         """A new run token for the run; raises RunTokenRefused when the Zumi API won't
@@ -151,14 +156,17 @@ class ZumiApi:
 
 
 class RunTokenAuth(httpx.Auth):
-    def __init__(self, api: ZumiApi, run_id: str) -> None:
+    def __init__(self, api: ZumiApi, run_id: str, registered: bool) -> None:
         """Sends the hub the run's id and its run token from api, renewed before it
-        expires"""
+        expires; a run that isn't registered gets none"""
         self._api = api
         """Where run tokens come from"""
 
         self._run_id = run_id
         """The run the tokens are for"""
+
+        self._registered = registered
+        """Whether the run may ask for tokens, false once registering it failed"""
 
         self._token: RunToken | None = None
         """The run's latest token, once fetched"""
@@ -167,7 +175,10 @@ class RunTokenAuth(httpx.Auth):
         """When, on the monotonic clock, to fetch the run's token again"""
 
     async def _current(self, renew: bool) -> RunToken:
-        """The run's token, fetched again when renew is set or it nears expiry"""
+        """The run's token, fetched again when renew is set or it nears expiry; raises
+        RunTokenRefused for a run that isn't registered"""
+        if not self._registered:
+            raise RunTokenRefused(_UNREGISTERED)
         if renew or self._token is None or time.monotonic() >= self._renew_at:
             fetched_at = time.monotonic()
             self._token = await self._api.run_token(self._run_id)

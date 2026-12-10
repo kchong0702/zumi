@@ -48,6 +48,7 @@ pytestmark = [
 
 EVENTS = [{"title": "Dentist", "starts": "09:00"}]
 RUN_ID = "7d3c9a1e-2f4b-4c6d-8e0a-1b3c5d7e9f2a"
+SOMEONE_ELSE = "0b5d7f9a-3c1e-4e2a-8b6d-4f8a2c6e0d3b"
 SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
 
 
@@ -71,6 +72,7 @@ class ZumiApiStandIn:
     registered: list[tuple[str, str, str]] = field(default_factory=list)
     ended: set[str] = field(default_factory=set)
     issued: list[str] = field(default_factory=list)
+    asked: list[str] = field(default_factory=list)
     refusal: str | None = None
     registration_refused: bool = False
 
@@ -107,6 +109,8 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
             return JSONResponse(
                 {"code": "sign_in_needed", "message": "Sign in again"}, 409
             )
+        if api.runs.get(str(run_id), (claims["sub"],))[0] != claims["sub"]:
+            return JSONResponse({"code": "not_found", "message": "No run"}, 404)
         agent = (await request.json())["agent"]
         api.runs[str(run_id)] = (claims["sub"], agent)
         api.registered.append((str(run_id), agent, claims["sub"]))
@@ -124,6 +128,7 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
         if not _harness(api.realm, request):
             return Response(status_code=403)
         run_id = UUID((await request.json())["runId"])
+        api.asked.append(str(run_id))
         if api.refusal is not None:
             return JSONResponse(
                 {"code": api.refusal, "message": "Refused"},
@@ -385,14 +390,21 @@ def _app(
     return TestClient(create_app(container))
 
 
-def _run(client: TestClient, realm: Realm, text: str, **props: object) -> list[Event]:
-    """Runs text on the caller's general thread with Zumi, with forwardedProps props"""
+def _run(
+    client: TestClient,
+    realm: Realm,
+    text: str,
+    run_id: str | None = None,
+    **props: object,
+) -> list[Event]:
+    """Runs text on the caller's general thread with Zumi as run_id, a new run by
+    default, with forwardedProps props"""
     response = client.post(
         "/zumi",
         headers=realm.headers(),
         json={
             "threadId": _thread(client, realm, "zumi"),
-            "runId": str(uuid4()),
+            "runId": run_id or str(uuid4()),
             "messages": [{"id": "m", "role": "user", "content": text}],
             "forwardedProps": props,
         },
@@ -1197,7 +1209,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
-            RunTokenAuth(zumi_api, RUN_ID),
+            RunTokenAuth(zumi_api, RUN_ID, registered=True),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,
             recursion_limit=settings.recursion_limit,
@@ -1239,3 +1251,34 @@ def test_the_research_agent_browses_inside_a_zumi_run(
     assert opened == ["https://example.org"]
     result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
     assert result.status == "success"
+
+
+@pytest.mark.parametrize("refused_by", ["sign_in_needed", "another_users_run"])
+def test_a_run_the_zumi_api_wont_register_asks_for_no_run_token_and_may_not_browse(
+    database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub, refused_by: str
+):
+    if refused_by == "sign_in_needed":
+        api.registration_refused = True
+    else:
+        api.runs[RUN_ID] = (SOMEONE_ELSE, "zumi")
+    opened: list[str] = []
+    research = ScriptedChatModel(
+        replies=[
+            _call("browser_navigate", url="https://example.org"),
+            AIMessage("The page couldn't be opened."),
+        ]
+    )
+
+    for url in _serve(_navigating_browser(opened)):
+        browser = BrowserServer(transport="streamable_http", url=url)
+        with _app(UncallableChatModel(replies=[]), research, browser) as client:
+            events = _run(client, realm, "Open example.org", RUN_ID, mode="research")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert (api.asked, hub.seen, opened) == ([], [], [])
+    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
+    assert result.status == "error"
+    assert result.text == (
+        "This run may not use browser_navigate: This run could not be registered to"
+        " act for the user"
+    )
