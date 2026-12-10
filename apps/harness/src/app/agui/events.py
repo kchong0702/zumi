@@ -89,9 +89,8 @@ async def _agent_events(
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED for user_id, without thread snapshots,
-    ending with one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed,
-    and a run with the caller's access_token is first registered with the Zumi API"""
+    """The turn's AG-UI events after RUN_STARTED, without snapshots, run_resumed first
+    when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -352,9 +351,8 @@ async def record_run(
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs user_id's turn on the agent, registered as the caller with access_token,
-    recording each event while owner holds the run and calling ended once it ends, then
-    ends it at the Zumi API; a cancel of a run in cancels ends it as cancelled"""
+    """Runs user_id's turn, recording each event while owner holds the run, then calls
+    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False

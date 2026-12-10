@@ -19,12 +19,6 @@ _REFUSALS = {
 }
 """What an agent is told for each reason the Zumi API refuses a run token"""
 
-_UNREGISTERED = "This run could not be registered to act for the user"
-"""What an agent is told when its run gets no run tokens because registering it failed"""
-
-_UNAVAILABLE = "This run's token could not be fetched"
-"""What an agent is told when the Zumi API gives no run token for another reason"""
-
 
 class _Refusal(BaseModel):
     model_config = ConfigDict(
@@ -146,7 +140,9 @@ class ZumiApi:
             response.raise_for_status()
             return RunToken.model_validate_json(response.content)
         except (httpx.HTTPError, ValidationError) as error:
-            raise RunTokenUnavailable(_UNAVAILABLE) from error
+            raise RunTokenUnavailable(
+                "This run's token could not be fetched"
+            ) from error
 
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
@@ -190,7 +186,9 @@ class RunTokenAuth(httpx.Auth):
         """The run's token, fetched again when renew is set or it nears expiry; raises
         RunTokenRefused for a run that isn't registered"""
         if not self._registered:
-            raise RunTokenRefused(_UNREGISTERED)
+            raise RunTokenRefused(
+                "This run could not be registered to act for the user"
+            )
         if renew or self._token is None or time.monotonic() >= self._renew_at:
             fetched_at = time.monotonic()
             self._token = await self._api.run_token(self._run_id, self._user_id)

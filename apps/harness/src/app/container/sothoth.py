@@ -30,9 +30,8 @@ async def open_sothoth(
     browser: BrowserCommand | BrowserServer,
     hub: McpHubSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run with a browser that closes when the run ends, usable
-    while the run's token grants browse, and the hub's read-only tools with the run's
-    tokens, offered by skill and marked untrusted"""
+    """Builds sothoth for one run: a browser that closes with it and needs browse, and
+    the hub's read-only tools with the run's tokens, offered by skill and untrusted"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )

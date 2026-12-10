@@ -144,9 +144,8 @@ class Runner:
         user_text: str,
         access_token: str,
     ) -> None:
-        """Records the turn's new run on the agent, on user_id's thread, sent by
-        client_id, with its RUN_STARTED and works on it as the caller with access_token;
-        raises RunnerFull while it works on max_workers"""
+        """Records user_id's new run, sent by client_id, with its RUN_STARTED and works
+        on it as the caller with access_token; raises RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
