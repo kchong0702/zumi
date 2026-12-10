@@ -192,9 +192,14 @@ async def started_run(
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the client's last user message, in its mode, as a run on the thread it
-    names, or finds that thread's run with the id; 409 for a taken id or busy thread,
-    503 when full"""
+    """Starts the last user message as a run on the named thread, or finds its run with
+    the id; 422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
+    try:
+        UUID(run.run_id)
+    except ValueError as error:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "A run id must be a UUID"
+        ) from error
     found = await get_run(engine, served.name, claims.user_id, run.run_id)
     if found is not None and found.thread_id == thread.id:
         return run.run_id

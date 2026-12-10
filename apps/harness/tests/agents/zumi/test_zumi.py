@@ -563,7 +563,7 @@ def test_an_unknown_mode_or_prop_is_refused_before_anything_is_recorded(
             headers=realm.headers(),
             json={
                 "threadId": _thread(client, realm, "zumi"),
-                "runId": "run-1",
+                "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "hi"}],
                 "forwardedProps": props,
             },
