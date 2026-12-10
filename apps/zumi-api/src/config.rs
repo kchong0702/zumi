@@ -159,9 +159,9 @@ pub struct SignIn {
     pub token_key: TokenKey,
     /// The scope of the app's access tokens, such as `openid app`.
     pub app_scope: String,
-    /// How long an app session lasts after sign-in.
+    /// How long an app session lasts unused; each app token it gets moves its end that far ahead.
     #[serde(with = "humantime_serde")]
-    pub session_max_age: Duration,
+    pub session_idle: Duration,
 }
 
 /// Agent runs and the tokens they get.
@@ -274,8 +274,8 @@ impl Config {
                 "search.timeout must be positive",
             ),
             (
-                self.sign_in.session_max_age.is_zero(),
-                "sign_in.session_max_age must be positive",
+                self.sign_in.session_idle.is_zero(),
+                "sign_in.session_idle must be positive",
             ),
             (self.runs.max_age.is_zero(), "runs.max_age must be positive"),
             (

@@ -98,7 +98,7 @@ struct Broker {
     client_secret: String,
     cipher: Aes256Gcm,
     app_scope: String,
-    session_max_age: Duration,
+    session_idle: Duration,
     runs: config::Runs,
 }
 
@@ -211,7 +211,7 @@ impl Auth {
                 client_secret: sign_in.client_secret,
                 cipher: Aes256Gcm::new(&sign_in.token_key.0.into()),
                 app_scope: sign_in.app_scope,
-                session_max_age: sign_in.session_max_age,
+                session_idle: sign_in.session_idle,
                 runs,
             }),
         }
@@ -359,7 +359,7 @@ async fn sign_in(
     )
     .bind(user)
     .bind(digest(&session_token))
-    .bind(broker.session_max_age)
+    .bind(broker.session_idle)
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
@@ -385,12 +385,14 @@ async fn app_token(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<
     let session_token = bearer(&headers).ok_or(Error::Unauthorized)?;
     let broker = &auth.broker;
     let found: Option<(Uuid, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "UPDATE app_sessions SET last_used_at = now() FROM offline_tokens \
+        "UPDATE app_sessions SET last_used_at = now(), expires_at = now() + $2 \
+         FROM offline_tokens \
          WHERE app_sessions.token_hash = $1 AND app_sessions.expires_at > now() \
          AND offline_tokens.user_id = app_sessions.user_id \
          RETURNING app_sessions.user_id, offline_tokens.ciphertext, offline_tokens.nonce",
     )
     .bind(digest(session_token))
+    .bind(broker.session_idle)
     .fetch_optional(&auth.pool)
     .await?;
     let (user, ciphertext, nonce) = found.ok_or(Error::Unauthorized)?;

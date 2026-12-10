@@ -165,6 +165,11 @@ fn refuses_a_bad_config() {
             "must be 32 bytes in standard base64",
         ),
         (
+            "a zero session idle time",
+            Some(("ZUMI_API_SIGN_IN__SESSION_IDLE", "0s")),
+            "sign_in.session_idle must be positive",
+        ),
+        (
             "a zero run age",
             Some(("ZUMI_API_RUNS__MAX_AGE", "0s")),
             "runs.max_age must be positive",

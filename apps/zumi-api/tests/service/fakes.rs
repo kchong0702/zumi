@@ -501,7 +501,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_secret: APP_SECRET.into(),
             token_key: TokenKey([7; 32]),
             app_scope: "openid app".into(),
-            session_max_age: Duration::from_hours(720),
+            session_idle: Duration::from_hours(720),
         },
         runs: Runs {
             harness_client_id: "zumi-harness".into(),

@@ -297,6 +297,32 @@ async fn asks_the_app_to_sign_in_again_once_its_session_or_access_ends(
 }
 
 #[sqlx::test(migrations = false)]
+async fn keeps_a_session_that_is_used_within_its_idle_time_past_its_first_expiry(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    let signed_in = api.sign_in(ME).await;
+    let session = signed_in["sessionToken"].as_str().unwrap();
+    let twenty_days_pass =
+        "UPDATE zumi_api.app_sessions SET expires_at = expires_at - interval '20 days'";
+
+    sqlx::query(twenty_days_pass)
+        .execute(&api.db)
+        .await
+        .unwrap();
+    let (used, body) = api.app_token(session).await;
+    assert_eq!(used, StatusCode::OK, "{body}");
+    sqlx::query(twenty_days_pass)
+        .execute(&api.db)
+        .await
+        .unwrap();
+    let (status, body) = api.app_token(session).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[sqlx::test(migrations = false)]
 async fn starts_each_run_once_for_its_user_with_the_agent_scope(
     _: PgPoolOptions,
     options: PgConnectOptions,

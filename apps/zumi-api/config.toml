@@ -49,7 +49,7 @@ timeout = "5s"
 [sign_in]
 client_id = "zumi-app"
 app_scope = "openid app"
-session_max_age = "30d"
+session_idle = "30d"
 
 [runs]
 harness_client_id = "zumi-harness"
