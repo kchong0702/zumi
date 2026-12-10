@@ -37,7 +37,7 @@ struct WebSearchArgs {
     /// What to search for
     query: String,
     /// How many results to return; leave it out for the default
-    count: Option<u8>,
+    count: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -57,10 +57,14 @@ impl Hub {
         Parameters(args): Parameters<WebSearchArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let limits = &self.search.config;
-        let count = args.count.unwrap_or(limits.default_results);
-        if !(1..=limits.max_results).contains(&count) {
+        let Some(count) = args
+            .count
+            .map_or(Ok(limits.default_results), u8::try_from)
+            .ok()
+            .filter(|count| (1..=limits.max_results).contains(count))
+        else {
             return Err(Error::Count(limits.max_results).into());
-        }
+        };
         match self.search.web(&args.query, count).await {
             Ok(found) => {
                 let mut result = CallToolResult::success(vec![ContentBlock::text(
@@ -162,10 +166,20 @@ pub(crate) fn router(
     search: Search,
     config: config::Hub,
 ) -> Router {
+    let mut tool_router = Hub::tool_router();
+    if let Some(count) = tool_router
+        .map
+        .get_mut("web_search")
+        .and_then(|route| Arc::make_mut(&mut route.attr.input_schema).get_mut("properties"))
+        .and_then(|properties| properties.get_mut("count"))
+    {
+        count["minimum"] = 1.into();
+        count["maximum"] = search.config.max_results.into();
+    }
     let hub = Hub {
         search: Arc::new(search),
         pool,
-        tool_router: Hub::tool_router(),
+        tool_router,
     };
     let service = StreamableHttpService::new(
         move || Ok(hub.clone()),

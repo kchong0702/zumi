@@ -114,7 +114,7 @@ The hub serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. It runs
 - **Hosts.** The hub answers only the `Host` values in `[hub] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers its agents only the tools marked read-only until approval cards exist (#20).
 - **Names.** The hub's own tools, such as `web_search`, have no prefix. When the hub re-serves a user's installed MCP servers (#22), each of their tools is named `<server>__<tool>`, by the server's catalog id, so one server can't shadow another's tool or the hub's own.
-- **Errors.** A call the hub can't take is a JSON-RPC error with a fixed message: `-32602` for invalid arguments, such as `count must be from 1 to 10`, and `-32603` with "The hub could not run the tool. Try again." when `tool_results` can't be read or written. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
+- **Errors.** A call the hub can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The hub could not run the tool. Try again." when `tool_results` can't be read or written. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
 - **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
 
 ### Rerun dedupe
@@ -158,7 +158,7 @@ sequenceDiagram
 
 ### Web search
 
-`web_search` takes `query` and an optional `count`, from 1 to `[search] max_results`, `[search] default_results` when left out; any other count is a JSON-RPC invalid params error. It asks one provider after another and returns the first that answers:
+`web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks one provider after another and returns the first that answers:
 
 | Order | Provider  | Asked unless                      | Request                                                                            |
 | ----- | --------- | --------------------------------- | ---------------------------------------------------------------------------------- |

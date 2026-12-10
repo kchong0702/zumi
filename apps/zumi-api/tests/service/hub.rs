@@ -122,7 +122,7 @@ fn keyed(search: &mut Search) {
 
 #[sqlx::test(migrations = false)]
 async fn lists_web_search_as_a_read_only_tool(_: PgPoolOptions, options: PgConnectOptions) {
-    let hub = Hub::start(options, |_| {}).await;
+    let hub = Hub::start(options, |search| search.max_results = 7).await;
 
     let (status, _, body) = hub
         .post(
@@ -143,6 +143,9 @@ async fn lists_web_search_as_a_read_only_tool(_: PgPoolOptions, options: PgConne
         "{}",
         tools[0]["inputSchema"]
     );
+    let count = &tools[0]["inputSchema"]["properties"]["count"];
+    assert_eq!(count["minimum"], 1, "{count}");
+    assert_eq!(count["maximum"], 7, "{count}");
 }
 
 #[sqlx::test(migrations = false)]
@@ -500,7 +503,7 @@ async fn says_search_failed_naming_each_failure(_: PgPoolOptions, options: PgCon
 async fn refuses_a_count_outside_the_limits(_: PgPoolOptions, options: PgConnectOptions) {
     let hub = Hub::start(options, keyed).await;
 
-    for count in [0, 11] {
+    for count in [0, 11, 256, -1] {
         let body = hub
             .call_as(ME, None, json!({ "query": "engine", "count": count }))
             .await;
