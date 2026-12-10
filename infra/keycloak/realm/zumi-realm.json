@@ -1011,6 +1011,7 @@
         "service_account",
         "acr",
         "zumi-connectors-audience",
+        "zumi-api-audience",
         "address",
         "profile",
         "basic",

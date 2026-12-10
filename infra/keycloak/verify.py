@@ -218,6 +218,14 @@ def main():
                 "zumi-connectors",
             ),
         )
+        hub = _show(
+            "harness → api",
+            _exchange(
+                "zumi-harness",
+                _exchange("zumi-channel", app_token, "zumi-harness"),
+                "zumi-api",
+            ),
+        )
         service = _show(
             "channel service account",
             _post(
@@ -253,6 +261,13 @@ def main():
                 connectors["sub"],
             )
             == ("zumi-connectors", "zumi-harness", app["sub"]),
+            "hub token: aud zumi-api, azp zumi-harness, same user, no client_id": (
+                hub["aud"],
+                hub["azp"],
+                hub["sub"],
+                hub.get("client_id"),
+            )
+            == ("zumi-api", "zumi-harness", app["sub"], None),
             "service account token has no user email": service.get("email") is None,
         }
         for client in ("zumi-channel", "zumi-api"):

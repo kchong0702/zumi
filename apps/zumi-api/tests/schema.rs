@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -17,7 +19,7 @@ async fn migrates_into_its_own_schema_down_and_up_again(
     options: PgConnectOptions,
 ) {
     let db = pool.connect_with(options.clone()).await.unwrap();
-    let schema = Schema::connect(options, "zumi_api");
+    let schema = Schema::connect(options, "zumi_api", Duration::from_secs(5));
 
     schema.migrate().await.unwrap();
     schema.migrate().await.unwrap();

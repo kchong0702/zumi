@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use sqlx::{
     AssertSqlSafe, PgPool,
     migrate::{MigrateError, Migrator},
@@ -13,14 +15,23 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// Connects on first use, with `name` as every connection's search path.
+    /// Connects on first use, with `name` as every connection's search path, waiting at most
+    /// `acquire_timeout` for a connection.
     #[must_use]
-    pub fn connect(options: PgConnectOptions, name: &str) -> Self {
-        let pool = PgPoolOptions::new().connect_lazy_with(options.options([("search_path", name)]));
+    pub fn connect(options: PgConnectOptions, name: &str, acquire_timeout: Duration) -> Self {
+        let pool = PgPoolOptions::new()
+            .acquire_timeout(acquire_timeout)
+            .connect_lazy_with(options.options([("search_path", name)]));
         Self {
             pool,
             name: name.to_owned(),
         }
+    }
+
+    /// The pool on the schema.
+    #[must_use]
+    pub fn pool(&self) -> PgPool {
+        self.pool.clone()
     }
 
     /// Creates the schema when missing and applies the migrations it hasn't had yet.
