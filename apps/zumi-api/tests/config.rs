@@ -37,10 +37,10 @@ fn reads_a_dotenv_file_next_to_the_config() {
         jail.create_file(".env", "ZUMI_API_OBSERVABILITY__SERVICE_NAME=from-dotenv\n")?;
         jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
 
-        let service_name = load(jail)?.observability.service_name;
+        let loaded = load(jail);
 
         unsafe { std::env::remove_var("ZUMI_API_OBSERVABILITY__SERVICE_NAME") };
-        assert_eq!(service_name, "from-dotenv");
+        assert_eq!(loaded?.observability.service_name, "from-dotenv");
         Ok(())
     });
 }

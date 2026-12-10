@@ -6,9 +6,9 @@ use axum::{
 };
 use keycloak_auth::ExchangeError;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ErrorCode {
     Unauthorized,
@@ -25,6 +25,10 @@ impl ErrorCode {
             Self::InvalidRequest => "The query is not valid.",
             Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
         }
+    }
+
+    fn body(self) -> Json<Value> {
+        Json(json!({ "code": self, "message": self.message() }))
     }
 }
 
@@ -59,7 +63,12 @@ impl IntoResponse for Error {
         let (status, code) = match &self {
             Self::Exchange(error) if error.token_invalid() => {
                 tracing::info!("the user's session has ended");
-                (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized)
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [(WWW_AUTHENTICATE, r#"Bearer error="invalid_token""#)],
+                    ErrorCode::Unauthorized.body(),
+                )
+                    .into_response();
             }
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
@@ -68,15 +77,6 @@ impl IntoResponse for Error {
                 (StatusCode::BAD_GATEWAY, ErrorCode::HarnessUnavailable)
             }
         };
-        let body = Json(json!({ "code": code, "message": code.message() }));
-        if code == ErrorCode::Unauthorized {
-            return (
-                status,
-                [(WWW_AUTHENTICATE, r#"Bearer error="invalid_token""#)],
-                body,
-            )
-                .into_response();
-        }
-        (status, body).into_response()
+        (status, code.body()).into_response()
     }
 }

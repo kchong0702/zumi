@@ -221,22 +221,45 @@ async fn refuses_a_request_without_a_valid_app_token() {
     let for_another_service = env
         .keycloak
         .app_token(ME, |claims| claims["aud"] = json!("zumi-channel"));
+    let not_a_user = env
+        .keycloak
+        .app_token(ME, |claims| claims["sub"] = json!("not-a-uuid"));
+    let invalid = json!({ "error": "invalid_token" });
     let cases = [
-        ("no header", None),
-        ("not a bearer token", Some("Basic abc".to_owned())),
-        ("garbage", Some("Bearer not-a-jwt".to_owned())),
-        ("expired", Some(format!("Bearer {expired}"))),
+        ("no header", None, Value::Null),
+        (
+            "not a bearer token",
+            Some("Basic abc".to_owned()),
+            Value::Null,
+        ),
+        (
+            "garbage",
+            Some("Bearer not-a-jwt".to_owned()),
+            invalid.clone(),
+        ),
+        (
+            "expired",
+            Some(format!("Bearer {expired}")),
+            invalid.clone(),
+        ),
         (
             "not for the zumi api",
             Some(format!("Bearer {for_another_service}")),
+            invalid,
+        ),
+        (
+            "not a user's",
+            Some(format!("Bearer {not_a_user}")),
+            Value::Null,
         ),
     ];
 
-    for (name, authorization) in cases {
-        let (status, _) = env
+    for (name, authorization, expected) in cases {
+        let (status, body) = env
             .get_with("/api/zumi/threads", authorization.as_deref())
             .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+        assert_eq!(body, expected, "{name}");
     }
     assert!(env.harness.requests().is_empty());
 }
