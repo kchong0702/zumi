@@ -18,8 +18,13 @@ class ToolScopeMiddleware(AgentMiddleware):
         """Lets the agent call tools only while the run's token grants scope"""
         super().__init__()
         self._scope = scope
+        """The scope the run's token must grant"""
+
         self._tools = tools
+        """The names of the tools that need scope"""
+
         self._run_tokens = run_tokens
+        """Where the run's token and its scopes come from"""
 
     @override
     async def awrap_tool_call(
