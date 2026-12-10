@@ -1,0 +1,165 @@
+mod error;
+
+use std::{path::Path, time::Duration};
+
+use figment::{
+    Figment,
+    providers::{Env, Format, Toml},
+};
+use serde::Deserialize;
+
+pub use error::Error;
+
+/// Where the service runs.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    Dev,
+    Staging,
+    Prod,
+}
+
+impl Environment {
+    /// The name `config.toml` uses for it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Staging => "staging",
+            Self::Prod => "prod",
+        }
+    }
+}
+
+/// Which environment and version this is, where it listens, and how long outgoing calls may take.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    pub env: Environment,
+    /// The service's release version.
+    pub version: String,
+    pub host: String,
+    pub port: u16,
+    /// Bounds each call to Keycloak or the harness, from connecting to the last byte.
+    #[serde(with = "humantime_serde")]
+    pub request_timeout: Duration,
+}
+
+/// How logs are written.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    Json,
+    Text,
+}
+
+/// Logging and tracing.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observability {
+    pub service_name: String,
+    /// A `tracing` filter, such as `info`.
+    pub log_level: String,
+    pub log_format: LogFormat,
+    /// Whether to send traces over OTLP HTTP to `otlp_endpoint`.
+    pub tracing_enabled: bool,
+    pub otlp_endpoint: String,
+}
+
+/// The Postgres connection.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    pub url: String,
+    /// The schema that holds the service's tables.
+    pub schema_name: String,
+}
+
+/// Where the harness is and whose threads the app may read.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Harness {
+    pub url: String,
+    /// The audience of the token exchanged for each harness call.
+    pub audience: String,
+    /// The agents whose threads the app may read, such as `zumi`.
+    pub agents: Vec<String>,
+}
+
+/// Every setting of the Zumi API.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub app: App,
+    pub observability: Observability,
+    pub database: Database,
+    pub auth: keycloak_auth::Config,
+    pub harness: Harness,
+}
+
+impl Config {
+    fn problems(&self) -> Vec<&'static str> {
+        let required = [
+            ("app.host is required", &self.app.host),
+            ("database.url is required", &self.database.url),
+            (
+                "database.schema_name is required",
+                &self.database.schema_name,
+            ),
+            ("auth.realm is required", &self.auth.realm),
+            ("auth.client_id is required", &self.auth.client_id),
+            ("auth.client_secret is required", &self.auth.client_secret),
+            ("harness.url is required", &self.harness.url),
+            ("harness.audience is required", &self.harness.audience),
+            (
+                "observability.service_name is required",
+                &self.observability.service_name,
+            ),
+        ];
+        let contradictions = [
+            (self.app.port == 0, "app.port must be positive"),
+            (
+                self.app.request_timeout.is_zero(),
+                "app.request_timeout must be positive",
+            ),
+            (
+                self.observability.tracing_enabled && self.observability.otlp_endpoint.is_empty(),
+                "observability.otlp_endpoint is required when tracing is enabled",
+            ),
+            (
+                self.harness.agents.is_empty(),
+                "harness.agents must list at least one agent, such as zumi",
+            ),
+        ];
+        required
+            .into_iter()
+            .map(|(problem, value)| (value.is_empty(), problem))
+            .chain(contradictions)
+            .filter_map(|(broken, problem)| broken.then_some(problem))
+            .collect()
+    }
+
+    /// Reads `path`, then the `.env` next to it, then `ZUMI_API_*` variables, each overriding the
+    /// one before; `ZUMI_API_APP__PORT` sets `[app] port`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a source can't be read, a setting is missing or malformed, or settings contradict
+    /// each other.
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        match dotenvy::from_path(path.with_file_name(".env")) {
+            Err(error) if !error.not_found() => return Err(error.into()),
+            _ => {}
+        }
+        let config: Self = Figment::from(Toml::file_exact(path))
+            .merge(Env::prefixed("ZUMI_API_").split("__"))
+            .extract()
+            .map_err(Box::new)?;
+        let problems = config.problems();
+        if problems.is_empty() {
+            Ok(config)
+        } else {
+            Err(Error::Contradictory(problems))
+        }
+    }
+}

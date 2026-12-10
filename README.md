@@ -8,6 +8,7 @@ Zumi is a personal assistant that remembers you. This repository is an Nx monore
 | ---------------------- | -------------------------------------------------------------- |
 | `apps/`                | The services, one Nx project each                              |
 | `apps/channel-service` | The Rust service the apps talk to over one WebSocket each      |
+| `apps/zumi-api`        | The Rust service the apps read chat history from over `/api`   |
 | `crates/`              | Shared Rust crates, such as `keycloak-auth`                    |
 | `infra/otel-collector` | The OpenTelemetry Collector config the services send traces to |
 | `scripts/`             | Bootstrap and commit-policy scripts                            |

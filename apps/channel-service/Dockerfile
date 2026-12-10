@@ -8,6 +8,7 @@ FROM channel-service-chef AS channel-service-planner
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
+COPY apps/zumi-api apps/zumi-api
 COPY crates crates
 
 RUN cargo chef prepare --recipe-path recipe.json
@@ -20,6 +21,7 @@ RUN cargo chef cook --release --package channel-service --recipe-path recipe.jso
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
+COPY apps/zumi-api apps/zumi-api
 COPY crates crates
 
 RUN cargo build --release --package channel-service --bin channel-service

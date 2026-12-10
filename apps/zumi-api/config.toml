@@ -1,0 +1,28 @@
+[app]
+env = "dev"
+version = "0.1.0"
+host = "127.0.0.1"
+port = 8500
+request_timeout = "10s"
+
+[observability]
+service_name = "zumi-api"
+log_level = "info"
+log_format = "json"
+tracing_enabled = false
+otlp_endpoint = "http://localhost:4318"
+
+[database]
+url = "postgresql://zumi:zumi@localhost:5433/zumi"
+schema_name = "zumi_api"
+
+[auth]
+url = "http://localhost:8180"
+public_url = "http://localhost:8180"
+realm = "zumi"
+client_id = "zumi-api"
+
+[harness]
+url = "http://127.0.0.1:8300"
+audience = "zumi-harness"
+agents = ["zumi", "sothoth"]

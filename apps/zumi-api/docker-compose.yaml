@@ -1,0 +1,38 @@
+x-zumi-api: &zumi-api
+  image: zumi-api:${TAG:-dev}
+  profiles: ["apps"]
+  build:
+    context: ../..
+    dockerfile: apps/zumi-api/Dockerfile
+    target: zumi-api
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    ZUMI_API_DATABASE__URL: postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
+    ZUMI_API_AUTH__URL: http://keycloak:8080
+    ZUMI_API_AUTH__CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:-dev-zumi-api-secret}
+    ZUMI_API_HARNESS__URL: ${API_HARNESS_URL:-http://harness:8000}
+    ZUMI_API_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318
+
+services:
+  zumi-api-migrate:
+    <<: *zumi-api
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  zumi-api:
+    <<: *zumi-api
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      zumi-api-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8500}:8000"

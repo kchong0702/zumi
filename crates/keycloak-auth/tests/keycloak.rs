@@ -27,7 +27,7 @@ const ISSUER: &str = "https://keycloak.example/realms/zumi";
 struct FakeKeycloak {
     url: String,
     exchanges: Mutex<Vec<BTreeMap<String, String>>>,
-    refuse_exchange: bool,
+    refusal: Option<Value>,
 }
 
 async fn discovery(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
@@ -53,11 +53,8 @@ async fn token(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
     fake.exchanges.lock().unwrap().push(form);
-    if fake.refuse_exchange {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "invalid_request" })),
-        );
+    if let Some(refusal) = &fake.refusal {
+        return (StatusCode::BAD_REQUEST, Json(refusal.clone()));
     }
     (
         StatusCode::OK,
@@ -65,12 +62,12 @@ async fn token(
     )
 }
 
-async fn start_fake(refuse_exchange: bool) -> Arc<FakeKeycloak> {
+async fn start_fake(refusal: Option<Value>) -> Arc<FakeKeycloak> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let fake = Arc::new(FakeKeycloak {
         url: format!("http://{}", listener.local_addr().unwrap()),
         exchanges: Mutex::default(),
-        refuse_exchange,
+        refusal,
     });
     let app = Router::new()
         .route(
@@ -130,7 +127,7 @@ fn sign(edit: impl FnOnce(&mut Value)) -> String {
 
 #[tokio::test]
 async fn verify_returns_the_user_for_a_valid_token() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|_| {});
 
     let user = keycloak.verify(&token).await.unwrap();
@@ -144,7 +141,7 @@ async fn verify_returns_the_user_for_a_valid_token() {
 
 #[tokio::test]
 async fn verify_returns_when_the_token_expires() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let expires = now() + 120;
     let token = sign(|claims| claims["exp"] = json!(expires));
 
@@ -158,7 +155,7 @@ async fn verify_returns_when_the_token_expires() {
 
 #[tokio::test]
 async fn verify_rejects_an_expired_token() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["exp"] = json!(now() - 3600));
 
     let result = keycloak.verify(&token).await;
@@ -168,7 +165,7 @@ async fn verify_rejects_an_expired_token() {
 
 #[tokio::test]
 async fn verify_rejects_the_wrong_audience() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["aud"] = json!("zumi-harness"));
 
     let result = keycloak.verify(&token).await;
@@ -178,7 +175,7 @@ async fn verify_rejects_the_wrong_audience() {
 
 #[tokio::test]
 async fn verify_rejects_the_wrong_issuer() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["iss"] = json!("https://evil.example/realms/zumi"));
 
     let result = keycloak.verify(&token).await;
@@ -188,7 +185,7 @@ async fn verify_rejects_the_wrong_issuer() {
 
 #[tokio::test]
 async fn verify_rejects_a_sub_that_is_not_a_uuid() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["sub"] = json!("not-a-uuid"));
 
     let result = keycloak.verify(&token).await;
@@ -198,7 +195,7 @@ async fn verify_rejects_a_sub_that_is_not_a_uuid() {
 
 #[tokio::test]
 async fn verify_rejects_a_service_account_token() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["client_id"] = json!("zumi-harness"));
 
     let result = keycloak.verify(&token).await;
@@ -208,7 +205,7 @@ async fn verify_rejects_a_service_account_token() {
 
 #[tokio::test]
 async fn verify_rejects_a_token_without_an_audience() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| {
         claims.as_object_mut().unwrap().remove("aud");
     });
@@ -220,7 +217,7 @@ async fn verify_rejects_a_token_without_an_audience() {
 
 #[tokio::test]
 async fn verify_rejects_an_id_token() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["typ"] = json!("ID"));
 
     let result = keycloak.verify(&token).await;
@@ -230,7 +227,7 @@ async fn verify_rejects_an_id_token() {
 
 #[tokio::test]
 async fn verify_rejects_a_token_not_valid_yet() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| claims["nbf"] = json!(now() + 3600));
 
     let result = keycloak.verify(&token).await;
@@ -240,7 +237,7 @@ async fn verify_rejects_a_token_not_valid_yet() {
 
 #[tokio::test]
 async fn verify_rejects_an_algorithm_other_than_rs256() {
-    let keycloak = keycloak(&start_fake(false).await);
+    let keycloak = keycloak(&start_fake(None).await);
     let token = sign_with(Algorithm::RS384, |_| {});
 
     let result = keycloak.verify(&token).await;
@@ -254,7 +251,7 @@ async fn whoami(user: User) -> String {
 
 #[tokio::test]
 async fn the_user_extractor_checks_the_bearer_header() {
-    let keycloak = Arc::new(keycloak(&start_fake(false).await));
+    let keycloak = Arc::new(keycloak(&start_fake(None).await));
     let app = Router::new().route("/me", get(whoami)).with_state(keycloak);
 
     let missing = app
@@ -277,7 +274,7 @@ async fn the_user_extractor_checks_the_bearer_header() {
 
 #[tokio::test]
 async fn exchange_posts_the_token_exchange_form_and_returns_the_issued_token() {
-    let fake = start_fake(false).await;
+    let fake = start_fake(None).await;
     let keycloak = keycloak(&fake);
     let token = sign(|_| {});
     let user = keycloak.verify(&token).await.unwrap();
@@ -304,17 +301,29 @@ async fn exchange_posts_the_token_exchange_form_and_returns_the_issued_token() {
 }
 
 #[tokio::test]
-async fn exchange_reports_a_refusal() {
-    let keycloak = keycloak(&start_fake(true).await);
-    let user = keycloak.verify(&sign(|_| {})).await.unwrap();
+async fn exchange_tells_a_signed_out_user_from_a_refused_audience() {
+    let revoked = json!({ "error": "invalid_request", "error_description": "Invalid token" });
+    let misconfigured = json!({
+        "error": "invalid_request",
+        "error_description": "Requested audience not available: zumi-connectors",
+    });
 
-    let result = keycloak.exchange(&user, "zumi-harness").await;
+    for (refusal, token_invalid) in [(revoked, true), (misconfigured, false)] {
+        let keycloak = keycloak(&start_fake(Some(refusal.clone())).await);
+        let user = keycloak.verify(&sign(|_| {})).await.unwrap();
 
-    assert!(matches!(
-        result,
-        Err(ExchangeError::Refused {
-            status: StatusCode::BAD_REQUEST,
-            ..
-        })
-    ));
+        let error = keycloak.exchange(&user, "zumi-harness").await.unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                ExchangeError::Refused {
+                    status: StatusCode::BAD_REQUEST,
+                    ..
+                }
+            ),
+            "{refusal}"
+        );
+        assert_eq!(error.token_invalid(), token_invalid, "{refusal}");
+    }
 }

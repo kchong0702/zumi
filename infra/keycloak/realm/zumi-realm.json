@@ -343,6 +343,7 @@
           "attributes": {}
         }
       ],
+      "zumi-api": [],
       "zumi-app": [],
       "account": [
         {
@@ -478,6 +479,20 @@
   "webAuthnPolicyPasswordlessAcceptableAaguids": [],
   "webAuthnPolicyPasswordlessExtraOrigins": [],
   "users": [
+    {
+      "id": "6a3bac54-bb49-4521-9917-884ae848ca24",
+      "username": "service-account-zumi-api",
+      "emailVerified": false,
+      "enabled": true,
+      "createdTimestamp": 1795319452539,
+      "totp": false,
+      "serviceAccountClientId": "zumi-api",
+      "disableableCredentialTypes": [],
+      "requiredActions": [],
+      "realmRoles": ["default-roles-zumi"],
+      "notBefore": 0,
+      "groups": []
+    },
     {
       "id": "42f949d4-de1e-423c-9a83-e5af946d086a",
       "username": "service-account-zumi-channel",
@@ -818,6 +833,45 @@
       ]
     },
     {
+      "id": "8eb37060-5423-428a-9251-e18affae44e4",
+      "clientId": "zumi-api",
+      "name": "Zumi API",
+      "surrogateAuthRequired": false,
+      "enabled": true,
+      "alwaysDisplayInConsole": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_API_CLIENT_SECRET}",
+      "redirectUris": [],
+      "webOrigins": [],
+      "notBefore": 0,
+      "bearerOnly": false,
+      "consentRequired": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "realm_client": "false",
+        "standard.token.exchange.enabled": "true"
+      },
+      "authenticationFlowBindingOverrides": {},
+      "fullScopeAllowed": true,
+      "nodeReRegistrationTimeout": -1,
+      "defaultClientScopes": [
+        "service_account",
+        "acr",
+        "address",
+        "profile",
+        "zumi-harness-audience",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "id": "caff3cac-907a-4972-9214-902950d98d4f",
       "clientId": "zumi-app",
       "name": "Zumi app",
@@ -847,6 +901,7 @@
       "nodeReRegistrationTimeout": -1,
       "defaultClientScopes": [
         "acr",
+        "zumi-api-audience",
         "zumi-channel-audience",
         "address",
         "profile",
@@ -1136,6 +1191,31 @@
             "lightweight.claim": "true",
             "introspection.token.claim": "true",
             "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "219d3846-8870-4207-89f8-9e684c53c61d",
+      "name": "zumi-api-audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "bfc3019b-2d2c-41fd-9d65-b1f998b684e9",
+          "name": "zumi-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "zumi-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
           }
         }
       ]
