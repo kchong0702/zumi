@@ -12,6 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
+from src.agents.prompt import read_prompt
 from src.agents.registry import Agent
 
 
@@ -48,7 +49,7 @@ def build_agent(
     built = create_deep_agent(
         model=model,
         tools=[_described(tool, descriptions) for tool in tools],
-        system_prompt=agent.system_prompt.read_text(),
+        system_prompt=read_prompt(agent.system_prompt),
         middleware=[
             FilesystemMiddleware(
                 backend=backend, tools=["ls", "read_file", "glob", "grep"]

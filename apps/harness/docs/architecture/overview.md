@@ -18,7 +18,7 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 An agent is a folder under `src/agents/<name>/` with:
 
 - `profile.yaml`, the agent's own settings. `tool_description_overrides` replaces a tool's description by tool name.
-- `system.md`, the system prompt.
+- `system.md`, the system prompt, and optionally `system.<model_provider>.md`, such as `system.anthropic.md`, which replaces it on that provider while its status is `active`. `read_prompt` in `src/agents/prompt.py` reads a prompt file: it refuses one whose front matter isn't a `PromptMeta` (`version`, `description`, `author`, `date` and `status`) or whose status is `archived`, and returns the text after the front matter.
 - `skills/<skill>/SKILL.md`, optional. A skill's `metadata.include_tools` lists tools the agent is offered only after it reads that skill.
 - other modules the agent's tools share, such as Sothoth's `untrusted.py`.
 - `tools/<tool>.py`, optional, one file per tool. A tool that needs settings is a `<tool>_tool` function that takes them and returns a `BaseTool`, built with `StructuredTool.from_function` and an `args_schema` that forbids extra arguments. The agent's container passes the settings, so a tool never reads them itself. Tools that come from an MCP server, such as Sothoth's browser tools, are opened for each run instead (see [Browser](#browser)).

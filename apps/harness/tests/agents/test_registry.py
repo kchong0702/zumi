@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,38 @@ def test_the_registry_loads_every_agent_the_settings_list():
     )
     assert agents["greeter"].system_prompt == GREETER.path.parent / "system.md"
     assert agents["greeter"].skills == GREETER.path.parent / "skills"
+
+
+def test_an_agent_reads_its_providers_prompt_variant_when_there_is_one(
+    tmp_path: Path,
+):
+    shutil.copytree(GREETER.path.parent, tmp_path, dirs_exist_ok=True)
+    variant = tmp_path / "system.anthropic.md"
+    variant.write_text((tmp_path / "system.md").read_text())
+    settings = GREETER.model_copy(update={"path": tmp_path / "profile.yaml"})
+
+    [claude] = load_agents((settings.model_copy(update={"family": "claude"}),)).values()
+    [glm] = load_agents((settings.model_copy(update={"family": "glm"}),)).values()
+
+    assert claude.system_prompt == variant
+    assert glm.system_prompt == tmp_path / "system.md"
+
+
+def test_an_archived_provider_variant_is_skipped_for_the_default_prompt(
+    tmp_path: Path,
+):
+    shutil.copytree(GREETER.path.parent, tmp_path, dirs_exist_ok=True)
+    default = tmp_path / "system.md"
+    (tmp_path / "system.anthropic.md").write_text(
+        default.read_text().replace('status: "active"', 'status: "archived"')
+    )
+    settings = GREETER.model_copy(
+        update={"path": tmp_path / "profile.yaml", "family": "claude"}
+    )
+
+    [agent] = load_agents((settings,)).values()
+
+    assert agent.system_prompt == default
 
 
 def test_an_agents_usage_names_the_provider_its_model_family_runs_on():
