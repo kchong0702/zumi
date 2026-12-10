@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from functools import partial
 
 import httpx
@@ -56,9 +56,10 @@ async def load_hub_tools(
     auth: AuthSettings,
     client_secret: SecretStr | None,
     access_token: str | None,
+    taken: Collection[str],
 ) -> list[BaseTool]:
-    """The hub's read-only tools, each called in its own MCP session as the caller
-    with access_token; none when the hub can't be reached"""
+    """The hub's read-only tools not named in taken, each called in its own MCP session
+    as the caller with access_token; none when the hub can't be reached"""
     if hub.url is None or client_secret is None or access_token is None:
         return []
     tools: list[BaseTool] = []
@@ -90,4 +91,11 @@ async def load_hub_tools(
         structlog.stdlib.get_logger().info(
             "zumi runs without the hub's tools that write", tools=withheld
         )
-    return [tool for tool in tools if tool.name not in withheld]
+    clashing = [tool.name for tool in tools if tool.name in taken]
+    if clashing:
+        structlog.stdlib.get_logger().warning(
+            "zumi runs without the hub's tools named like its own", tools=clashing
+        )
+    return [
+        tool for tool in tools if tool.name not in withheld and tool.name not in taken
+    ]

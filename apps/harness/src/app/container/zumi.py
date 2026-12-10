@@ -44,13 +44,16 @@ async def open_zumi(
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off and the hub's read-only
     tools as the caller with access_token"""
-    hub_tools = await load_hub_tools(hub, auth, client_secret, access_token)
+    own_tools = [research_agent_tool(open_research_agent)]
+    hub_tools = await load_hub_tools(
+        hub, auth, client_secret, access_token, {tool.name for tool in own_tools}
+    )
     chat_model = model()
     yield create_agent(
         chat_model,
         [
             described(tool, agent.profile.tool_description_overrides)
-            for tool in [research_agent_tool(open_research_agent), *hub_tools]
+            for tool in [*own_tools, *hub_tools]
         ],
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
