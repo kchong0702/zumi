@@ -4,6 +4,7 @@ from functools import partial
 
 import httpx
 import structlog
+from langchain.agents.middleware import ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
@@ -11,7 +12,7 @@ from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp import McpError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult
 from pydantic import SecretStr, ValidationError
 
 from src.clients.keycloak import exchange_token
@@ -28,28 +29,26 @@ async def _call_as_caller(
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
 ) -> CallToolResult | ToolMessage | Command:
-    """Calls a hub tool with access_token exchanged anew for the hub's audience, and
-    turns a failed exchange or hub request into a tool error the model reads"""
-    try:
-        token = await exchange_token(
-            auth, client_secret, access_token, hub.audience, hub.timeout_s
-        )
-        return await handler(
-            request.override(headers={"Authorization": f"Bearer {token}"})
-        )
-    except* (httpx.HTTPError, McpError, ValidationError):
-        structlog.stdlib.get_logger().warning(
-            "the hub failed a tool call", tool=request.name, exc_info=True
-        )
-    return CallToolResult(
-        isError=True,
-        content=[
-            TextContent(
-                type="text",
-                text=f"The hub could not run {request.name}: it failed or refused the request.",
-            )
-        ],
+    """Calls a hub tool with access_token exchanged anew for the hub's audience"""
+    token = await exchange_token(
+        auth, client_secret, access_token, hub.audience, hub.timeout_s
     )
+    return await handler(request.override(headers={"Authorization": f"Bearer {token}"}))
+
+
+def _reason(error: BaseException) -> str:
+    """error's message, or the messages of the errors it groups"""
+    if isinstance(error, BaseExceptionGroup):
+        return "; ".join(_reason(grouped) for grouped in error.exceptions)
+    return str(error)
+
+
+def hub_tool_error(error: Exception, request: ToolCallRequest) -> str:
+    """The error a failed hub tool call gives Zumi's model in place of its result"""
+    structlog.stdlib.get_logger().warning(
+        "the hub failed a tool call", tool=request.tool_call["name"], exc_info=error
+    )
+    return f"The hub could not run {request.tool_call['name']}: {_reason(error)}"
 
 
 async def load_hub_tools(

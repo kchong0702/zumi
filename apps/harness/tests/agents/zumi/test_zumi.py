@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.server.fastmcp.utilities.types import Audio
+from mcp.types import CallToolResult, Tool, ToolAnnotations
 from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
@@ -501,12 +502,12 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
 
     assert events[-1]["type"] == "RUN_FINISHED"
     tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
-    assert [(m.status, m.text) for m in tool_results] == [
-        (
-            "error",
-            "The hub could not run list_events: it failed or refused the request.",
-        )
-    ]
+    assert [m.status for m in tool_results] == ["error"]
+    assert tool_results[0].text.startswith(
+        "The hub could not run list_events: Client error '401 Unauthorized'"
+    )
+    assert realm.exchanged
+    assert not any(token in tool_results[0].text for token in realm.exchanged)
     assert _text(events) == "I couldn't reach your calendar."
 
 
@@ -545,6 +546,86 @@ def test_a_hub_call_unanswered_within_the_timeout_fails_only_that_call(
     assert [m.status for m in tool_results] == ["error"]
     assert tool_results[0].text.startswith("The hub could not run list_events: ")
     assert _text(events) == "I couldn't reach your calendar."
+
+
+class _SchemaBreakingHub(FastMCP):
+    @override
+    async def list_tools(self) -> list[Tool]:
+        """The hub's tools, each claiming an output schema its answers break"""
+        return [
+            tool.model_copy(
+                update={
+                    "outputSchema": {
+                        "type": "object",
+                        "properties": {"events": {"type": "array"}},
+                    }
+                }
+            )
+            for tool in await super().list_tools()
+        ]
+
+
+def _broken_calendar() -> ASGIApp:
+    """An MCP hub whose read tool list_events answers with structured content its
+    output schema refuses"""
+    server = _SchemaBreakingHub("hub")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_events(day: str) -> CallToolResult:
+        """Lists the user's calendar events on a day"""
+        return CallToolResult(content=[], structuredContent={"events": 3})
+
+    return server.streamable_http_app()
+
+
+def _audio_calendar() -> ASGIApp:
+    """An MCP hub whose read tool list_events answers with audio"""
+    server = FastMCP("hub")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_events(day: str) -> Audio:
+        """Lists the user's calendar events on a day"""
+        return Audio(data=b"RIFF", format="wav")
+
+    return server.streamable_http_app()
+
+
+@pytest.mark.parametrize(
+    ("hub", "error"),
+    [
+        (_broken_calendar, "Invalid structured content returned by tool list_events"),
+        (_audio_calendar, "AudioContent conversion"),
+    ],
+)
+def test_a_hub_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+    hub: Callable[[], ASGIApp],
+    error: str,
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("I couldn't read your calendar."),
+        ]
+    )
+    for url in _serve(hub()):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+        get_settings.cache_clear()
+        with _app(zumi, zumi, browser) as client:
+            events = _run(client, realm, "What's on today?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
+    assert [m.status for m in tool_results] == ["error"]
+    assert tool_results[0].text.startswith(
+        f"The hub could not run list_events: {error}"
+    )
+    assert realm.exchanged
+    assert not any(token in tool_results[0].text for token in realm.exchanged)
+    assert _text(events) == "I couldn't read your calendar."
 
 
 def test_zumi_runs_without_hub_tools_when_the_hub_never_answers_the_listing(

@@ -5,7 +5,7 @@ from functools import partial
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from dependency_injector import containers, providers
 from langchain.agents import create_agent
-from langchain.agents.middleware import SummarizationMiddleware
+from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -16,6 +16,7 @@ from src.agents.prompt import read_prompt
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import (
     OpenResearchAgent,
+    hub_tool_error,
     load_hub_tools,
     research_agent_tool,
 )
@@ -63,6 +64,7 @@ async def open_zumi(
                 keep=("messages", summarization.keep_messages),
             ),
             PatchToolCallsMiddleware(),
+            ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
             ResearchModeMiddleware(open_research_agent),
         ],
         checkpointer=checkpointer(),
