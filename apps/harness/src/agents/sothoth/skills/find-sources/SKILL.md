@@ -20,7 +20,7 @@ Open the page with `browser_navigate` first. Search only when it doesn't answer 
 - SearXNG: a web search whose results are fallback quality, so check that each is on topic before you use it.
 - Site APIs: OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, each result naming its site. Papers, code and encyclopedia pages answer well; news and products don't. For those, open the official site with `browser_navigate` and use its own search box.
 
-When a search finds little, try a few differently worded searches. Never search with Google or Bing: the browser blocks every Google and Bing host, redirects to them included, and the block is not a security boundary, so don't look for a way around it.
+When a search finds little, try a few differently worded searches. Never search with Google or Bing: the browser blocks `google.<any domain>`, `bing.com` and their subdomains, redirects to them included, and the block is not a security boundary, so don't look for a way around it.
 
 ## Without search
 

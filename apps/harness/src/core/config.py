@@ -262,8 +262,8 @@ class BrowserCommand(BaseModel):
         "--isolated",
         "--snapshot-mode",
         "none",
-        "--blocked-origins",
-        "google.*;*.google.*;bing.com;*.bing.com",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
     )
     """Playwright MCP's arguments, which pick the browser it drives, such as
     --cdp-endpoint for a Chrome that is already running"""

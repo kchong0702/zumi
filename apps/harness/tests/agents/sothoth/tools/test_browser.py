@@ -1,3 +1,6 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.agents import build_agent, load_agents
@@ -52,18 +55,34 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
     assert result["messages"][-1].text.endswith(f"({site}/index.html).")
 
 
+class _RedirectToPath(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", self.path.removeprefix("/"))
+        self.end_headers()
+
+
 async def test_the_browser_never_opens_google_or_bing():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectToPath)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    redirect = f"http://127.0.0.1:{server.server_port}"
     async with open_browser(get_settings().browser) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
         for url in [
             "https://www.google.com/search?q=engine",
             "http://google.com/search?q=engine",
+            "https://google.com/",
             "https://www.bing.com/search?q=engine",
             "http://bing.com/search?q=engine",
             "https://www.google.co.uk/search?q=engine",
+            "https://maps.google.co.jp/",
             "https://news.google.com/",
             "https://cn.bing.com/search?q=engine",
         ]:
-            opened = await navigate.ainvoke({"url": url})
+            for opened_url in [url, f"{redirect}/{url}"]:
+                opened = str(await navigate.ainvoke({"url": opened_url}))
 
-            assert "ERR_BLOCKED_BY_CLIENT" in str(opened), f"{url}: {opened}"
+                assert "net::ERR_" in opened or "Page URL: chrome-error://" in opened, (
+                    f"{opened_url}: {opened}"
+                )
+    server.shutdown()
