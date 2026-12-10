@@ -57,6 +57,12 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
 
 class _RedirectToPath(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        if self.path == "/local":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<title>Local page</title>")
+            return
         self.send_response(302)
         self.send_header("Location", self.path.removeprefix("/"))
         self.end_headers()
@@ -66,23 +72,27 @@ async def test_the_browser_never_opens_google_or_bing():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectToPath)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     redirect = f"http://127.0.0.1:{server.server_port}"
-    async with open_browser(get_settings().browser) as tools:
-        navigate = next(tool for tool in tools if tool.name == "browser_navigate")
-        for url in [
-            "https://www.google.com/search?q=engine",
-            "http://google.com/search?q=engine",
-            "https://google.com/",
-            "https://www.bing.com/search?q=engine",
-            "http://bing.com/search?q=engine",
-            "https://www.google.co.uk/search?q=engine",
-            "https://maps.google.co.jp/",
-            "https://news.google.com/",
-            "https://cn.bing.com/search?q=engine",
-        ]:
-            for opened_url in [url, f"{redirect}/{url}"]:
-                opened = str(await navigate.ainvoke({"url": opened_url}))
+    try:
+        async with open_browser(get_settings().browser) as tools:
+            navigate = next(tool for tool in tools if tool.name == "browser_navigate")
+            local = str(await navigate.ainvoke({"url": f"{redirect}/local"}))
+            assert "Page Title: Local page" in local, local
+            for url in [
+                "https://www.google.com/search?q=engine",
+                "http://google.com/search?q=engine",
+                "https://google.com/",
+                "https://www.bing.com/search?q=engine",
+                "http://bing.com/search?q=engine",
+                "https://www.google.co.uk/search?q=engine",
+                "https://maps.google.co.jp/",
+                "https://news.google.com/",
+                "https://cn.bing.com/search?q=engine",
+            ]:
+                for opened_url in [url, f"{redirect}/{url}"]:
+                    opened = str(await navigate.ainvoke({"url": opened_url}))
 
-                assert "net::ERR_" in opened or "Page URL: chrome-error://" in opened, (
-                    f"{opened_url}: {opened}"
-                )
-    server.shutdown()
+                    assert (
+                        "net::ERR_" in opened or "Page URL: chrome-error://" in opened
+                    ), f"{opened_url}: {opened}"
+    finally:
+        server.shutdown()
