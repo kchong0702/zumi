@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import threading
@@ -6,6 +7,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, override
+from urllib.parse import parse_qs
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -17,11 +20,15 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
+from sqlalchemy import Engine, create_engine, text
 
 from src.core.config import Settings, get_settings
+from src.infrastructure.persistence import metadata
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
+CLIENT_SECRET = "test-harness-secret"
+DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +119,7 @@ class Realm:
     key: rsa.RSAPrivateKey
     kid: str
     fetches: list[str] = field(default_factory=list)
+    exchanged: list[str] = field(default_factory=list)
 
     def token(self, **claims: object) -> str:
         """A token signed by the realm's key, for USER through zumi-channel unless
@@ -154,6 +162,35 @@ class _JwksHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body.encode())
 
+    def do_POST(self) -> None:
+        """Exchanges a subject token for the audience asked for, as Keycloak's standard
+        token exchange does for the harness's client"""
+        form = {
+            key: values[0]
+            for key, values in parse_qs(
+                self.rfile.read(int(self.headers["Content-Length"])).decode()
+            ).items()
+        }
+        credentials = base64.b64encode(f"zumi-harness:{CLIENT_SECRET}".encode())
+        if self.headers["Authorization"] != f"Basic {credentials.decode()}":
+            self.send_response(401)
+            self.end_headers()
+            return
+        subject = jwt.decode(
+            form["subject_token"],
+            self.realm.key.public_key(),
+            algorithms=["RS256"],
+            audience="zumi-harness",
+        )
+        token = self.realm.token(
+            aud=[form["audience"]], azp="zumi-harness", sub=subject["sub"]
+        )
+        self.realm.exchanged.append(token)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"access_token": token}).encode())
+
     @override
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -174,6 +211,31 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[Realm]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("ZUMI_HARNESS_AUTH__ISSUER", found.issuer)
     monkeypatch.setenv("ZUMI_HARNESS_AUTH__JWKS_URL", found.jwks_url)
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_AUTH__TOKEN_URL", f"http://127.0.0.1:{server.server_port}/token"
+    )
+    monkeypatch.setenv("KEYCLOAK_HARNESS_CLIENT_SECRET", CLIENT_SECRET)
     get_settings.cache_clear()
     yield found
     server.shutdown()
+
+
+@pytest.fixture
+def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
+    """A schema of its own holding the harness's tables, which the app uses; readers
+    look again only after 30 s, so a test that follows a run needs NOTIFY to work"""
+    schema = f"harness_test_{uuid4().hex[:8]}"
+    engine = create_engine(
+        DATABASE_URL, connect_args={"options": f"-c search_path={schema}"}
+    )
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        metadata.create_all(connection)
+    monkeypatch.setenv("ZUMI_HARNESS_DATABASE__URL", DATABASE_URL)
+    monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
+    get_settings.cache_clear()
+    yield engine
+    with engine.begin() as connection:
+        connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+    engine.dispose()

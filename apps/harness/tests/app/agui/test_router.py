@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
@@ -27,17 +26,14 @@ from langchain_core.outputs import ChatResult
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 
 from src.agents import Agent, build_agent
 from src.app.agui import ServedAgent
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, get_settings
-from src.infrastructure.persistence import metadata
-from tests.conftest import USER, Realm, ScriptedChatModel
-
-DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
     pytest.mark.postgres,
@@ -176,34 +172,13 @@ def registry() -> Iterator[None]:
     REGISTRY_ANSWERS.set()
 
 
-@pytest.fixture
-def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
-    """A schema of its own holding the harness's tables, which the app uses; readers
-    look again only after 30 s, so a test that follows a run needs NOTIFY to work"""
-    schema = f"harness_test_{uuid4().hex[:8]}"
-    engine = create_engine(
-        DATABASE_URL, connect_args={"options": f"-c search_path={schema}"}
-    )
-    with engine.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        metadata.create_all(connection)
-    monkeypatch.setenv("ZUMI_HARNESS_DATABASE__URL", DATABASE_URL)
-    monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
-    get_settings.cache_clear()
-    yield engine
-    with engine.begin() as connection:
-        connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-    engine.dispose()
-
-
 def _served(
     container: Container, name: str, model: ScriptedChatModel, open_graph: OpenGraph
 ) -> ServedAgent:
     return ServedAgent(
         name=name,
         model_provider="openai",
-        open_graph=lambda: open_graph(
+        open_graph=lambda _: open_graph(
             build_agent(
                 Agent.load(GREETER),
                 model=model,

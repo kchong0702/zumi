@@ -5,6 +5,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from src.agents import load_agents
 from src.app.agui import Runner
 from src.app.container.sothoth import SothothContainer
+from src.app.container.zumi import ZumiContainer
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
 
@@ -50,7 +51,16 @@ class Container(containers.DeclarativeContainer):
     )
     """sothoth, the research agent"""
 
-    agents = providers.List(sothoth.served)
+    zumi = providers.Container(
+        ZumiContainer,
+        settings=settings,
+        registry=registry,
+        checkpointer=checkpointer,
+        open_research_agent=sothoth.served.provided.open_graph,
+    )
+    """zumi, the orchestrator every general chat message goes through"""
+
+    agents = providers.List(zumi.served, sothoth.served)
     """Agents served over AG-UI"""
 
     runner = providers.Singleton(

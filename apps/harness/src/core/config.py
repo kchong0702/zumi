@@ -236,6 +236,13 @@ class AuthSettings(BaseModel):
     algorithms: tuple[str, ...] = ("RS256",)
     """The signing algorithms a token may use"""
 
+    token_url: str = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+    """Where the harness exchanges a caller's token for one another service accepts,
+    which inside Docker is Keycloak's own address rather than the issuer's"""
+
+    client_id: str = "zumi-harness"
+    """The harness's own client in the realm, which exchanges callers' tokens"""
+
 
 class BrowserCommand(BaseModel):
     model_config = ConfigDict(
@@ -296,6 +303,34 @@ class SearchSettings(BaseModel):
     timeout_s: float = Field(default=20, gt=0)
     """Longest wait on any one network step of a search service, such as connecting
     or reading its answer"""
+
+
+class McpHubSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The Zumi API's MCP endpoint, such as http://localhost:8080/api/mcp; Zumi runs
+    without its tools when it is not set"""
+
+    audience: str = "zumi-connectors"
+    """The client the exchanged token is for, which the hub checks in its aud claim"""
+
+    timeout_s: float = Field(default=30, gt=0)
+    """Longest wait on the hub's answer to one request"""
+
+
+class SummarizationSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    trigger_tokens: int = Field(default=100_000, gt=0)
+    """Zumi summarises its lifelong thread once the thread holds this many tokens"""
+
+    keep_messages: int = Field(default=20, gt=0)
+    """The latest messages a summary leaves as they are"""
 
 
 class AgentSettings(BaseModel):
@@ -360,6 +395,12 @@ class Settings(BaseSettings):
     search: SearchSettings = Field(default_factory=SearchSettings)
     """The web search services and limits on their results"""
 
+    mcp_hub: McpHubSettings = Field(default_factory=McpHubSettings)
+    """The Zumi API's MCP hub, which holds the user's own tools"""
+
+    summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
+    """When Zumi summarises its lifelong thread"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -393,6 +434,15 @@ class Settings(BaseSettings):
     )
     """Key for Exa, which is skipped without it"""
 
+    client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "KEYCLOAK_HARNESS_CLIENT_SECRET", "client_secret"
+        ),
+    )
+    """The secret of the harness's client in the realm, which exchanging a token
+    needs"""
+
     @classmethod
     @override
     def settings_customise_sources(
@@ -415,6 +465,15 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _hub_has_client_secret(self) -> Self:
+        """Refuses an MCP hub without the client secret its token exchange needs"""
+        if self.mcp_hub.url is not None and self.client_secret is None:
+            raise ValueError(
+                "mcp_hub.url is set but KEYCLOAK_HARNESS_CLIENT_SECRET is not"
+            )
+        return self
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:

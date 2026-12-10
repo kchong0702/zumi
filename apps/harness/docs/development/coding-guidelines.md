@@ -8,16 +8,22 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 
 Examples in this codebase:
 
-| Need                                     | Convention used                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| Offer a tool only after a skill is read  | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`         |
-| Serve an agent's graph over AG-UI        | `ag-ui-langgraph`'s `LangGraphAgent`                                           |
-| Continue a resumed run from a checkpoint | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`              |
-| Keep a conversation across turns         | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver` |
-| Use an MCP server's tools                | `langchain-mcp-adapters`' `load_mcp_tools`                                     |
-| Count a run's tokens and tool calls      | A LangChain `AsyncCallbackHandler`                                             |
-| Check a Keycloak token                   | PyJWT with its `PyJWKClient`                                                   |
-| Wire singletons and dependencies         | `dependency-injector` containers                                               |
+| Need                                               | Convention used                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`               |
+| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                 |
+| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                    |
+| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`       |
+| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                           |
+| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input          |
+| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])` |
+| Send text from graph code as the agent's message   | `ag-ui-langgraph`'s `manually_emit_message` custom event                             |
+| Wait for the user's approval before a tool runs    | `HumanInTheLoopMiddleware`, through `build_agent`'s `interrupt_on`                   |
+| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                |
+| Call another service as the user                   | Keycloak's standard token exchange, as the harness's own client                      |
+| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                   |
+| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                         |
+| Wire singletons and dependencies                   | `dependency-injector` containers                                                     |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
 

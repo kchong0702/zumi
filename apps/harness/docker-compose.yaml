@@ -20,6 +20,7 @@ services:
     environment:
       ZUMI_HARNESS_DATABASE__URL: postgresql+psycopg://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
       ZUMI_HARNESS_AUTH__JWKS_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/certs
+      ZUMI_HARNESS_AUTH__TOKEN_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/token
       ZUMI_HARNESS_SEARCH__SEARXNG_URL: http://searxng:8080
       ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318
     ports:

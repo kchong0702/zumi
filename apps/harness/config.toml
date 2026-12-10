@@ -47,6 +47,8 @@ jwks_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
 audience = "zumi-harness"
 leeway_s = 30
 algorithms = ["RS256"]
+token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+client_id = "zumi-harness"
 
 [browser]
 transport = "stdio"
@@ -61,6 +63,14 @@ max_results = 5
 max_content_chars = 4000
 timeout_s = 20
 
+[mcp_hub]
+audience = "zumi-connectors"
+timeout_s = 30
+
+[summarization]
+trigger_tokens = 100000
+keep_messages = 20
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]
@@ -69,5 +79,11 @@ openai = ["gpt-6-luna"]
 [[agents]]
 name = "sothoth"
 path = "src/agents/sothoth/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"
+
+[[agents]]
+name = "zumi"
+path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"

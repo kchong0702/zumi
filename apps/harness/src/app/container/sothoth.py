@@ -9,6 +9,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agents import Agent, build_agent
+from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.tools import exa_search_tool, open_browser, web_search_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
@@ -17,6 +18,7 @@ from src.core.config import BrowserCommand, BrowserServer, Settings
 
 @asynccontextmanager
 async def open_sothoth(
+    access_token: str | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
@@ -25,7 +27,7 @@ async def open_sothoth(
     skill_tools: Sequence[BaseTool],
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run on a new chat model with checkpointer's current
-    saver, and a browser that closes when the run ends"""
+    saver, and a browser that closes when the run ends; it needs no caller's token"""
     async with open_browser(browser) as browser_tools:
         yield build_agent(
             agent,
@@ -33,6 +35,7 @@ async def open_sothoth(
             recursion_limit=recursion_limit,
             tools=browser_tools,
             skill_tools=skill_tools,
+            middleware=[require_deep_research],
             checkpointer=checkpointer(),
         )
 

@@ -1,0 +1,386 @@
+import json
+import threading
+import time
+from collections.abc import Iterator
+from typing import override
+from uuid import uuid4
+
+import jwt
+import pytest
+import uvicorn
+from dependency_injector import providers
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatResult
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from sqlalchemy import Engine
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from src.app.app import create_app
+from src.app.container import Container
+from src.core.config import BrowserServer, get_settings
+from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+EVENTS = [{"title": "Dentist", "starts": "09:00"}]
+
+
+class UncallableChatModel(ScriptedChatModel):
+    @override
+    def _generate(self, *args: object, **kwargs: object) -> ChatResult:
+        raise AssertionError("Zumi's model was called")
+
+
+class _BearerCheck:
+    def __init__(self, app: ASGIApp, realm: Realm, seen: list[str]) -> None:
+        """Lets through only requests whose bearer token the realm issued for the
+        Zumi API's audience, recording each token"""
+        self.app = app
+        self.realm = realm
+        self.seen = seen
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope["headers"])
+        token = headers.get(b"authorization", b"").decode().removeprefix("Bearer ")
+        self.seen.append(token)
+        try:
+            jwt.decode(
+                token,
+                self.realm.key.public_key(),
+                algorithms=["RS256"],
+                audience="zumi-connectors",
+            )
+        except jwt.PyJWTError:
+            await send({"type": "http.response.start", "status": 401, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+        await self.app(scope, receive, send)
+
+
+def _serve(app: ASGIApp) -> Iterator[str]:
+    """Serves app with uvicorn on a free port until the test ends"""
+    served = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
+    )
+    thread = threading.Thread(target=served.run, daemon=True)
+    thread.start()
+    while not served.started:
+        time.sleep(0.01)
+    yield f"http://127.0.0.1:{served.servers[0].sockets[0].getsockname()[1]}/mcp"
+    served.should_exit = True
+    thread.join(10)
+
+
+@pytest.fixture
+def browser() -> Iterator[BrowserServer]:
+    """A Playwright MCP stand-in with no tools, which the research agent opens"""
+    for url in _serve(FastMCP("browser").streamable_http_app()):
+        yield BrowserServer(transport="streamable_http", url=url)
+
+
+@pytest.fixture
+def hub(
+    realm: Realm, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[list[str], list[str]]]:
+    """An MCP hub with a read tool and a write tool behind a bearer token check, and
+    the tokens it saw and the tools it ran"""
+    seen: list[str] = []
+    ran: list[str] = []
+    server = FastMCP("hub")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_events(day: str) -> str:
+        """Lists the user's calendar events on a day"""
+        ran.append("list_events")
+        return json.dumps(EVENTS)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    def send_email(to: str, body: str) -> str:
+        """Sends an email from the user"""
+        ran.append("send_email")
+        return "sent"
+
+    for url in _serve(_BearerCheck(server.streamable_http_app(), realm, seen)):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+        get_settings.cache_clear()
+        yield seen, ran
+
+
+def _app(
+    zumi: ScriptedChatModel, research: ScriptedChatModel, browser: BrowserServer
+) -> TestClient:
+    """The app with Zumi and the research agent on scripted models, and the research
+    agent's browser at browser"""
+    container = Container()
+    container.settings.override(
+        providers.Object(get_settings().model_copy(update={"browser": browser}))
+    )
+    container.zumi.model.override(providers.Object(zumi))
+    container.sothoth.model.override(providers.Object(research))
+    return TestClient(create_app(container))
+
+
+def _run(client: TestClient, realm: Realm, text: str, **props: object) -> list[Event]:
+    """Runs text on the caller's general thread with Zumi, with forwardedProps props"""
+    response = client.post(
+        "/zumi",
+        headers=realm.headers(),
+        json={
+            "threadId": _thread(client, realm, "zumi"),
+            "runId": f"run-{uuid4()}",
+            "messages": [{"id": "m", "role": "user", "content": text}],
+            "forwardedProps": props,
+        },
+    )
+    return [event for _, event in _events(response)]
+
+
+def _humans(model: ScriptedChatModel, request: int) -> list[str]:
+    return [m.text for m in model.requests[request] if m.type == "human"]
+
+
+def _system(model: ScriptedChatModel, request: int) -> str:
+    return next(m.text for m in model.requests[request] if m.type == "system")
+
+
+def _call(name: str, **args: object) -> AIMessage:
+    return AIMessage(
+        content="", tool_calls=[{"name": name, "args": args, "id": f"c-{name}"}]
+    )
+
+
+def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("ask_research_agent", task="Who wrote the first program?"),
+            AIMessage("Ada Lovelace wrote it."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, "Who wrote the first program?", mode="normal")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _humans(research, 0) == ["Who wrote the first program?"]
+    assert "deep research" not in _system(research, 0)
+    tool_result = [m.text for m in zumi.requests[1] if m.type == "tool"]
+    assert tool_result == ["Ada Lovelace, in 1843."]
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
+        {"content": "Ada Lovelace wrote it."}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "deep"), [("research", False), ("deep_research", True)]
+)
+def test_in_research_modes_the_research_agent_answers_without_zumis_model(
+    database: Engine, realm: Realm, browser: BrowserServer, mode: str, deep: bool
+):
+    zumi = UncallableChatModel(replies=[])
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, "Who wrote the first program?", mode=mode)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert zumi.requests == []
+    assert _humans(research, 0) == ["Who wrote the first program?"]
+    assert ("The user asked for deep research" in _system(research, 0)) == deep
+    root_text = [
+        e
+        for e in events
+        if e["type"] == "TEXT_MESSAGE_CONTENT" and e["metadata"]["agent"] == "zumi"
+    ]
+    assert "".join(str(e["delta"]) for e in root_text) == "Ada Lovelace, in 1843."
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
+        {"content": "Ada Lovelace, in 1843."}
+    ]
+
+
+def test_a_later_normal_turn_sees_a_research_mode_answer(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Ada Lovelace.")])
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, "Who wrote the first program?", mode="research")
+        _run(client, realm, "What did I just ask?")
+
+    assert [(m.type, m.text) for m in zumi.requests[0] if m.type != "system"] == [
+        ("human", "Who wrote the first program?"),
+        ("ai", "Ada Lovelace, in 1843."),
+        ("human", "What did I just ask?"),
+    ]
+
+
+@pytest.mark.parametrize("props", [{"mode": "turbo"}, {"mode": "normal", "x": 1}])
+def test_an_unknown_mode_or_prop_is_refused_before_anything_is_recorded(
+    database: Engine, realm: Realm, browser: BrowserServer, props: dict[str, object]
+):
+    zumi = UncallableChatModel(replies=[])
+
+    with _app(zumi, zumi, browser) as client:
+        response = client.post(
+            "/zumi",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "zumi"),
+                "runId": "run-1",
+                "messages": [{"id": "m", "role": "user", "content": "hi"}],
+                "forwardedProps": props,
+            },
+        )
+
+    assert response.status_code == 422
+    assert _rows(database, "SELECT id FROM runs") == []
+
+
+@pytest.mark.parametrize("mode", ["normal", "research", "deep_research"])
+def test_nothing_a_client_sees_names_the_research_agents_codename(
+    database: Engine, realm: Realm, browser: BrowserServer, mode: str
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("ask_research_agent", task="Who wrote the first program?"),
+            AIMessage("Ada Lovelace wrote it."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(
+        zumi if mode == "normal" else UncallableChatModel(replies=[]),
+        research,
+        browser,
+    ) as client:
+        events = _run(client, realm, "Who wrote the first program?", mode=mode)
+        thread = _thread(client, realm, "zumi")
+        transcript = client.get(
+            f"/zumi/threads/{thread}/messages", headers=realm.headers()
+        )
+        run = client.get(f"/zumi/runs/{events[0]['runId']}", headers=realm.headers())
+
+    seen = json.dumps([events, transcript.json(), run.json()]).lower()
+    assert "research-agent" in seen
+    assert "sothoth" not in seen
+    assert (
+        "sothoth"
+        not in json.dumps([zumi.tool_descriptions, research.tool_descriptions]).lower()
+    )
+    assert all(
+        "sothoth" not in m.text.lower()
+        for request in research.requests
+        for m in request
+    )
+
+
+def test_the_general_thread_is_summarised_once_it_passes_the_threshold(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_SUMMARIZATION__TRIGGER_TOKENS", "300")
+    monkeypatch.setenv("ZUMI_HARNESS_SUMMARIZATION__KEEP_MESSAGES", "2")
+    get_settings.cache_clear()
+    zumi = ScriptedChatModel(replies=[AIMessage("Noted. " * 40)])
+    long_text = "Here is a long note about my week. " * 20
+
+    with _app(zumi, zumi, browser) as client:
+        for turn in range(3):
+            _run(client, realm, f"Turn {turn}. {long_text}")
+
+    summaries = [
+        index
+        for index, request in enumerate(zumi.requests)
+        if any(m.type == "human" and "<messages>" in m.text for m in request)
+    ]
+    assert summaries
+    after = zumi.requests[summaries[0] + 1]
+    assert any(
+        m.text.startswith("Here is a summary of the conversation to date")
+        for m in after
+    )
+    assert not any(m.text.startswith("Turn 0.") for m in after)
+
+
+def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    hub: tuple[list[str], list[str]],
+):
+    seen, ran = hub
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("You see the dentist at 9."),
+        ]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "What's on today?")
+
+    assert {"list_events", "send_email", "ask_research_agent"} <= zumi.offered_tools[0]
+    assert ran == ["list_events"]
+    result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
+    assert json.loads(str(result["content"])) == EVENTS
+    assert seen and set(seen) == {realm.exchanged[0]}
+    claims = jwt.decode(
+        realm.exchanged[0],
+        realm.key.public_key(),
+        algorithms=["RS256"],
+        audience="zumi-connectors",
+    )
+    assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
+    assert _text(events) == "You see the dentist at 9."
+
+
+def test_a_hub_write_tool_waits_for_the_users_approval(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    hub: tuple[list[str], list[str]],
+):
+    _, ran = hub
+    zumi = ScriptedChatModel(
+        replies=[_call("send_email", to="ada@example.org", body="Hello")]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "Email Ada hello")
+
+    approval = json.loads(
+        str(next(e["value"] for e in events if e.get("name") == "on_interrupt"))
+    )
+    assert ran == []
+    assert [request["name"] for request in approval["action_requests"]] == [
+        "send_email"
+    ]
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client:
+        _run(client, realm, "hi")
+
+    assert realm.exchanged == []
+    assert {"list_events", "send_email"}.isdisjoint(zumi.offered_tools[0])

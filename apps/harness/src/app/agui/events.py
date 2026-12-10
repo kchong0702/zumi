@@ -79,7 +79,11 @@ async def _resumed(
 
 
 async def _agent_events(
-    served: ServedAgent, turn: RunAgentInput, usage: RunUsage, resumed: bool
+    served: ServedAgent,
+    turn: RunAgentInput,
+    usage: RunUsage,
+    resumed: bool,
+    access_token: str | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, without thread snapshots, ending with
     one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed"""
@@ -87,7 +91,7 @@ async def _agent_events(
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        async with served.open_graph() as graph:
+        async with served.open_graph(access_token) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
                 message_id = goes_on.id or str(uuid4())
@@ -309,17 +313,19 @@ async def record_run(
     turn: RunAgentInput,
     started_at: datetime,
     resumed: bool,
+    access_token: str | None,
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs the turn on the agent, recording each event while owner holds the run and
-    calling ended once it ends; a cancel of a run in cancels ends it as cancelled"""
+    """Runs the turn on the agent as the caller with access_token, recording each event
+    while owner holds the run and calling ended once it ends; a cancel of a run in
+    cancels ends it as cancelled"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     connection = await engine.connect()
     try:
         async with aclosing(
-            _agent_events(served, turn, tally.usage, resumed)
+            _agent_events(served, turn, tally.usage, resumed, access_token)
         ) as events:
             async for event in events:
                 if isinstance(event, RunFinishedEvent | RunErrorEvent):
