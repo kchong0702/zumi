@@ -40,4 +40,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         answer = await run_research_agent(
             self._open_research_agent, message.text, deep=mode == Mode.deep_research
         )
-        return {"messages": [AIMessage(answer)], "jump_to": "end"}
+        return {
+            "messages": [AIMessage(answer, name="research-agent")],
+            "jump_to": "end",
+        }

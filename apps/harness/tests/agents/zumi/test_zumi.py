@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
@@ -239,6 +239,44 @@ def test_in_research_modes_the_research_agent_answers_without_zumis_model(
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace, in 1843."}
     ]
+
+
+def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        first = _run(client, realm, "Who wrote the first program?", mode="research")
+    with database.begin() as connection:
+        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
+        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+        connection.execute(
+            text(
+                "UPDATE runs SET status = 'running', finished_at = NULL,"
+                " heartbeat_at = NULL"
+            )
+        )
+    with _app(UncallableChatModel(replies=[]), research, browser) as other:
+        events = [
+            event
+            for _, event in _events(
+                other.get(
+                    f"/zumi/runs/{first[0]['runId']}/events", headers=realm.headers()
+                )
+            )
+        ]
+
+    assert [(e["type"], e["metadata"]["agent"]) for e in events[2:]] == [
+        ("SUBAGENT_STARTED", "research-agent"),
+        ("TEXT_MESSAGE_START", "research-agent"),
+        ("TEXT_MESSAGE_CONTENT", "research-agent"),
+        ("TEXT_MESSAGE_END", "research-agent"),
+        ("SUBAGENT_FINISHED", "research-agent"),
+        ("RUN_FINISHED", "zumi"),
+    ]
+    assert _text(events) == "Ada Lovelace, in 1843."
+    assert len(research.requests) == 1
 
 
 def test_a_later_normal_turn_sees_a_research_mode_answer(

@@ -16,6 +16,7 @@ from ag_ui.core import (
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
     RunStartedEvent,
+    SubagentFinishedEvent,
     SubagentStartedEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
@@ -95,12 +96,28 @@ async def _agent_events(
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
                 message_id = goes_on.id or str(uuid4())
-                if goes_on.text:
-                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
-                    yield TextMessageContentEvent(
-                        message_id=message_id, delta=goes_on.text
+                subagent = None if goes_on.name == served.name else goes_on.name
+                subagent_run_id = message_id if subagent else None
+                if subagent:
+                    yield SubagentStartedEvent(
+                        subagent_run_id=message_id, name=subagent
                     )
-                    yield TextMessageEndEvent(message_id=message_id)
+                if goes_on.text:
+                    yield TextMessageStartEvent(
+                        message_id=message_id,
+                        role="assistant",
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageContentEvent(
+                        message_id=message_id,
+                        delta=goes_on.text,
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageEndEvent(
+                        message_id=message_id, subagent_run_id=subagent_run_id
+                    )
+                if subagent:
+                    yield SubagentFinishedEvent(subagent_run_id=message_id)
                 finished = True
                 yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
                 return
