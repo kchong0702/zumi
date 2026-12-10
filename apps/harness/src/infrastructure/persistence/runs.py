@@ -271,7 +271,7 @@ class ThreadMessage(BaseModel):
     """When it was written"""
 
 
-async def thread_id(
+async def get_or_create_thread(
     engine: AsyncEngine, agent: str, client_id: str, user_id: UUID
 ) -> UUID:
     """The id of the user's thread with the agent through the client, created on
@@ -309,7 +309,7 @@ async def _insert_event(
     return recorded.scalar_one()
 
 
-async def start_run(
+async def create_run(
     engine: AsyncEngine,
     thread: UUID,
     turn: RunAgentInput,
@@ -373,7 +373,7 @@ async def _notify(
     )
 
 
-async def record_event(
+async def create_run_event(
     connection: AsyncConnection, run_id: str, owner: str, agent: str, event: BaseEvent
 ) -> int:
     """Appends the event to the run's events in a transaction of its own and returns
@@ -395,7 +395,7 @@ async def record_event(
         return event_id
 
 
-async def finish_run(
+async def update_run_end(
     connection: AsyncConnection, run_id: str, owner: str, agent: str, end: RunEnd
 ) -> bool:
     """Ends the run in one transaction with its terminal event, answer and usage, and
@@ -444,7 +444,7 @@ async def finish_run(
         return True
 
 
-async def events_after(
+async def list_run_events(
     engine: AsyncEngine, run_id: str, after: int
 ) -> tuple[bool, list[RecordedEvent]]:
     """Whether the run is still running, and its events recorded after the event id
@@ -464,7 +464,7 @@ async def events_after(
     return running, [RecordedEvent.model_validate(row._asdict()) for row in rows]
 
 
-async def request_cancel(engine: AsyncEngine, run_id: str) -> bool:
+async def update_cancel_requested(engine: AsyncEngine, run_id: str) -> bool:
     """Marks the running run as asked to be cancelled and notifies its owner; whether
     it was still running"""
     async with engine.begin() as connection:
@@ -480,7 +480,7 @@ async def request_cancel(engine: AsyncEngine, run_id: str) -> bool:
         return True
 
 
-async def heartbeat(
+async def update_heartbeats(
     engine: AsyncEngine, owner: str, run_ids: Collection[str]
 ) -> Heartbeat:
     """Marks owner's running runs among run_ids alive, and says which of run_ids
@@ -580,7 +580,7 @@ async def release(engine: AsyncEngine, owner: str) -> None:
         )
 
 
-async def find_run(
+async def get_run(
     engine: AsyncEngine, agent: str, client_id: str, user_id: UUID, run_id: str
 ) -> RunView | None:
     """The run, when it is on the user's thread with the agent through the client"""
@@ -608,7 +608,7 @@ async def find_run(
     return None if row is None else RunView.model_validate(row._asdict())
 
 
-async def thread_messages(
+async def list_thread_messages(
     engine: AsyncEngine,
     agent: str,
     client_id: str,

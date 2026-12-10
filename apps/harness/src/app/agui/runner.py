@@ -18,11 +18,11 @@ from src.infrastructure.persistence import (
     RunChannel,
     StaleRun,
     claim_stale,
-    events_after,
-    heartbeat,
+    create_run,
+    list_run_events,
     release,
     run_notifications,
-    start_run,
+    update_heartbeats,
 )
 
 
@@ -131,7 +131,7 @@ class Runner:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
         try:
-            await start_run(
+            await create_run(
                 self._engine,
                 thread,
                 turn,
@@ -155,7 +155,7 @@ class Runner:
         process took and cancels the runs someone asked to cancel"""
         if not self._workers:
             return
-        beat = await heartbeat(self._upkeep, self.owner, list(self._workers))
+        beat = await update_heartbeats(self._upkeep, self.owner, list(self._workers))
         for run_id in beat.lost & self._workers.keys():
             structlog.stdlib.get_logger().warning(
                 "run lost to another process", run_id=run_id
@@ -248,7 +248,7 @@ class Runner:
         try:
             while True:
                 woken.clear()
-                running, events = await events_after(self._engine, run_id, after)
+                running, events = await list_run_events(self._engine, run_id, after)
                 for event in events:
                     yield ServerSentEvent(raw_data=event.data, id=str(event.id))
                     after = event.id
