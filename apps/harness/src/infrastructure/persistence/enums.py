@@ -15,6 +15,17 @@ class RunStatus(StrEnum):
     """The run ended with RUN_ERROR"""
 
 
+class ThreadKind(StrEnum):
+    general = "general"
+    """The user's one lifelong chat with the agent"""
+
+    subject = "subject"
+    """The user's one chat with the agent about a wiki subject"""
+
+    deep_research = "deep_research"
+    """One deep research run, a new thread each time"""
+
+
 class RunErrorCode(StrEnum):
     recursion_limit = "recursion_limit"
     """The run took more graph steps than its recursion limit"""

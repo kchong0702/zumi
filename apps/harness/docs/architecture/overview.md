@@ -63,13 +63,15 @@ Codenames come from the architecture diagram and are for people only. A tool kee
 
 `src/app/agui/router.py` serves every `ServedAgent(name, model_provider, open_graph)` in the container's `agents` at its own root, `/<name>`:
 
-| Route                           | Does                                                                                                                                            |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /<name>`                  | Takes an AG-UI `RunAgentInput`, starts the run, and streams its AG-UI events as `text/event-stream`, after `Last-Event-ID` when sent            |
-| `GET /<name>/runs/<id>`         | The status of one of the caller's runs: `status`, `errorCode`, `error`, `createdAt`, `firstTokenAt`, `finishedAt`                               |
-| `GET /<name>/runs/<id>/events`  | One of the caller's runs' events, after `Last-Event-ID` when sent, then new ones until the run ends                                             |
-| `POST /<name>/runs/<id>/cancel` | Asks the process working on one of the caller's runs to cancel it                                                                               |
-| `GET /<name>/threads/messages`  | The caller's transcript with the agent, oldest first: the latest `limit` messages (default 50, at most 100), written before `before` when given |
+| Route                               | Does                                                                                                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /<name>/threads`              | Takes `{"kind", "subject"}` and returns the caller's thread of that kind: `id`, `kind`, `subject`, `createdAt` (see [Threads](#threads-and-runs))                                    |
+| `GET /<name>/threads`               | The caller's threads with the agent, newest first, only those of `kind` and on `subject` when given                                                                                  |
+| `GET /<name>/threads/<id>/messages` | One of the caller's threads' transcript, oldest first: the latest `limit` messages (default 50, at most 100), written before `before` when given                                     |
+| `POST /<name>`                      | Takes an AG-UI `RunAgentInput` whose `threadId` is one of the caller's threads, starts the run, and streams its AG-UI events as `text/event-stream`, after `Last-Event-ID` when sent |
+| `GET /<name>/runs/<id>`             | The status of one of the caller's runs: `threadId`, `status`, `errorCode`, `error`, `createdAt`, `firstTokenAt`, `finishedAt`                                                        |
+| `GET /<name>/runs/<id>/events`      | One of the caller's runs' events, after `Last-Event-ID` when sent, then new ones until the run ends                                                                                  |
+| `POST /<name>/runs/<id>/cancel`     | Asks the process working on one of the caller's runs to cancel it                                                                                                                    |
 
 `GET /health` reports that the server is up, with the app's version, and needs no token. `open_graph` is an async context manager that opens the agent's graph for one run, together with anything the run holds open, such as a browser. It closes them when the run ends, including when the run fails, is cancelled or its process stops. Build the graph inside `open_graph` and ask the checkpointer's provider for the saver there, as `open_sothoth` does. The app makes the saver when it starts, inside the running event loop, as `AsyncPostgresSaver` must be.
 
@@ -94,13 +96,39 @@ PyJWT's `PyJWKClient` fetches the keys from `[auth] jwks_url`, the realm's `/pro
 
 ### Threads and runs
 
-A thread is one user's lifelong conversation with one agent through one client: a `threads` row keyed by agent, `client_id` (the token's `azp`) and `user_id` (its `sub`), made on first use. The client's `threadId` is ignored, so a client can't read or write another thread, and two agents never share one. The LangGraph `thread_id` is `threads.id`, so the checkpointer keeps the conversation under it.
+A thread is one conversation of a user with one agent: a `threads` row with the agent, the `user_id` (the token's `sub`) and a `kind`, a `ThreadKind`:
+
+| Kind            | A user has                                       | `subject`                                 |
+| --------------- | ------------------------------------------------ | ----------------------------------------- |
+| `general`       | One per agent, their lifelong chat               | None                                      |
+| `subject`       | One per agent and wiki subject                   | The wiki subject folder the chat is about |
+| `deep_research` | One per deep research run, as many as they start | None                                      |
+
+The client works the way LangGraph's Agent Server does: it asks for a thread with `POST /<name>/threads`, then runs on it by id. For `general` and `subject` that request gets the user's thread or makes it, so asking twice, or from two clients at once, gives the same thread; partial unique indexes on `(user_id, agent)` where `kind = 'general'` and on `(user_id, agent, subject)` where `kind = 'subject'` hold that across processes. For `deep_research` it always makes a new one. A `CHECK` keeps `subject` set on `subject` threads and on no others, and a request that breaks it gets 422.
+
+A thread belongs to the user, not to the client that made it. Every check is by `user_id` and agent only, so the channel service and the Zumi API reach the same threads and runs for the same user, and each run records the client that sent it in `runs.client_id` (the token's `azp`). A `threadId` that isn't one of the caller's threads with the agent, or isn't a thread id at all, gets 404 for runs and messages alike, the same as a thread that doesn't exist, so it says nothing about other users' threads. Two agents never share a thread. The LangGraph `thread_id` is `threads.id`, so the checkpointer keeps each thread's conversation under it.
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant H as Harness
+  participant P as Postgres
+  C->>H: POST /sothoth/threads {"kind": "subject", "subject": "ai"}
+  H->>P: INSERT threads ON CONFLICT DO NOTHING, else SELECT the user's thread on ai
+  H-->>C: {"id": T, "kind": "subject", "subject": "ai"}
+  C->>H: POST /sothoth {threadId: T, runId, messages}
+  H->>P: SELECT threads WHERE id = T AND user_id = sub AND agent = sothoth
+  H->>P: INSERT runs (thread_id = T, client_id = azp) and RUN_STARTED
+  H-->>C: SSE events until RUN_FINISHED
+  C->>H: GET /sothoth/threads/T/messages
+  H-->>C: the thread's transcript
+```
 
 `POST /<name>` builds the run's turn and, in one transaction, records the run as `running`, owned by the process, with that turn, the user's text and the run's `RUN_STARTED` as its first event, before it starts it:
 
 - **Only the last user message.** The turn is a new `RunAgentInput` on the thread holding only the client's last user message, under the run's id. The harness stores the turn in `runs.input` and runs it, so a client can't edit, fork or add to the thread's history, and nothing else it sent is kept. A `RunAgentInput` without a user message gets 422 before anything is recorded.
 - **One run at a time per thread.** A unique index on `runs(thread_id)` where `status = 'running'` refuses a second run while one is running, across every process. The second request gets 409 with `{"message": ..., "runId": <the running run>}`.
-- **A run id is used once.** A `runId` the caller's thread already has is that run, and the request streams it (see [Runs and recovery](#runs-and-recovery)). One on another thread gets 409 with no `runId`. Any other integrity error is raised as it is.
+- **A run id is used once.** A `runId` the named thread already has is that run, and the request streams it (see [Runs and recovery](#runs-and-recovery)). One on another thread, the caller's own included, gets 409 with no `runId`. Any other integrity error is raised as it is.
 - **A process works on at most `[runs] max_workers` runs.** A `POST /<name>` that would start one more gets 503 with `Retry-After: [runs] retry_after_s` and nothing is recorded, so the client can try again, or another replica. A repeat `POST` of a run the caller already has attaches to it even then, since it starts no worker.
 
 ### Runs and recovery
@@ -108,7 +136,7 @@ A thread is one user's lifelong conversation with one agent through one client: 
 A run doesn't belong to the request that started it. `POST /<name>` records the run and hands it to the process's `Runner` (`src/app/agui/runner.py`), which runs the graph in an asyncio task of its own, a worker, and records each event. Every response, `POST /<name>`'s own included, only reads: it replays the run's `run_events` and then follows new ones until the terminal event. A client that leaves stops reading and nothing else; the run goes on and its events stay replayable.
 
 - **Following a run.** Recording an event `NOTIFY`s `<schema>.run_events` with the run's id in the same transaction, one `NOTIFY` per event, and each process `LISTEN`s on one psycopg connection of its own. Both sides name the channel from `current_schema()` on their own connection, whose `search_path` is `[database] schema_name`, and the settings accept only a lowercase identifier there, so the names match. A notification wakes that process's readers of the run, so any replica can serve any reader. A reader that misses one looks again after `[runs] poll_s` seconds. The `LISTEN` connection sends TCP keepalives every `[runs] heartbeat_s` seconds, rounded up, and gives up after three unanswered ones; when it fails the process connects and listens again, waiting 1 second, then twice as long each time up to `poll_s`.
-- **Attaching.** A `POST /<name>` with a `runId` the caller's thread already has streams that run instead of starting another, from its start or after `Last-Event-ID`. A `runId` on another thread gets 409 with `{"message": "The run id is taken", "runId": null}`. `GET /<name>/runs/<id>/events` does the same for one of the caller's runs, and closes after the terminal event; 404 for a run that isn't the caller's.
+- **Attaching.** A `POST /<name>` with a `runId` the named thread already has streams that run instead of starting another, from its start or after `Last-Event-ID`. A `runId` on another thread gets 409 with `{"message": "The run id is taken", "runId": null}`. `GET /<name>/runs/<id>/events` does the same for one of the caller's runs, and closes after the terminal event; 404 for a run that isn't the caller's.
 - **Cancelling.** `POST /<name>/runs/<id>/cancel` sets `runs.cancel_requested_at` and `NOTIFY`s `<schema>.run_cancels`. The process working on the run cancels its worker, which records `RUN_FINISHED` with AG-UI's cancelled outcome (`{"type": "cancelled"}`) and status `cancelled`. It answers 202 for a running run and 409 for one that ended.
 - **Leases.** Each process names itself `<host>:<8 hex>` when it starts, its `owner`. A run it starts or takes over has `runs.owner` set to it and `heartbeat_at` to now. Every `[runs] heartbeat_s` seconds it sets `heartbeat_at` on the running runs it has workers for. It stops a worker only when the run's `owner` is now another process, and cancels a running run with `cancel_requested_at` set, in case the notification was missed. A worker leaves the heartbeat once its run's end commits, so the heartbeat never touches a run that is closing what it held, such as Sothoth's browser.
 - **Fencing.** An event is recorded only while the run is `running` and its `owner` is the recording process, checked under a `FOR SHARE` lock on the run in the event's own transaction; otherwise the worker stops and records nothing more. The terminal event's transaction updates the run only on the same condition.
@@ -248,18 +276,18 @@ When recording an event fails, the run stops, and the harness records a `RUN_ERR
 
 The harness's tables live in the `harness` schema (`[database] schema_name`) of the Postgres the root `docker-compose.yaml` runs, created by the Alembic migrations in `migrations/` (see [running the harness](../development/running.md)). `src/infrastructure/persistence/tables.py` defines them with SQLAlchemy Core:
 
-| Table             | Holds                                                                                                                                                                                                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `threads`         | One row per agent, client and user                                                                                                                                                                                                          |
-| `runs`            | Each run: its thread, `status`, `error_code`, `error`, the turn it ran as `input`, when it started, first wrote text and ended, its lease: `owner`, `heartbeat_at`, `cancel_requested_at`, and `attempts`, the times a process took it over |
-| `run_events`      | Every event a run sent, in order, with the agent that produced it                                                                                                                                                                           |
-| `messages`        | The transcript: each run's user text and, when it finished, the agent's final text                                                                                                                                                          |
-| `run_model_usage` | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                         |
-| `run_tool_usage`  | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                       |
+| Table             | Holds                                                                                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `threads`         | Each conversation of a user with an agent: its `kind` and, for a `subject` thread, its `subject`                                                                                                                                                                          |
+| `runs`            | Each run: its thread, the `client_id` that sent it, `status`, `error_code`, `error`, the turn it ran as `input`, when it started, first wrote text and ended, its lease: `owner`, `heartbeat_at`, `cancel_requested_at`, and `attempts`, the times a process took it over |
+| `run_events`      | Every event a run sent, in order, with the agent that produced it                                                                                                                                                                                                         |
+| `messages`        | The transcript: each run's user text and, when it finished, the agent's final text                                                                                                                                                                                        |
+| `run_model_usage` | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                                                       |
+| `run_tool_usage`  | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                                                     |
 
 `run_events`, `messages`, `run_model_usage` and `run_tool_usage` are deleted with their run (`ON DELETE CASCADE`). The usage tables' unique constraints treat nulls as equal (`NULLS NOT DISTINCT`), so a run has one row per agent and model, and per agent, tool and provider, even when `model` or `provider` is null. Every other usage column is `NOT NULL`.
 
-`status` is a `RunStatus` and `error_code` a `RunErrorCode`, both Python `StrEnum`s in `enums.py` stored as text: `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
+`threads.kind` is a `ThreadKind`, `status` a `RunStatus` and `error_code` a `RunErrorCode`, all Python `StrEnum`s in `enums.py` stored as text. `status` is `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
 
 LangGraph's `AsyncPostgresSaver` keeps the checkpoints in the same schema, through a psycopg pool whose connections set `search_path` to it. The app opens the pool when it starts and creates LangGraph's tables, one process at a time under an advisory lock. The pool checks each connection before lending it, so a Postgres restart doesn't fail the next runs. The SQLAlchemy engine on the harness's own tables doesn't check connections before use: after a Postgres restart, the first query on a stale connection fails, and SQLAlchemy then drops every connection the engine held before it.
 

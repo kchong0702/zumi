@@ -9,7 +9,30 @@ from src.infrastructure.persistence.enums import (
     MessageRole,
     RunErrorCode,
     RunStatus,
+    ThreadKind,
 )
+
+
+class ThreadView(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    id: UUID
+    """The thread's id, the threadId a run names"""
+
+    kind: ThreadKind
+    """What the conversation is for"""
+
+    subject: str | None
+    """The wiki subject folder a subject thread is about, none for other kinds"""
+
+    created_at: datetime
+    """When the thread was made"""
 
 
 class ModelUsage(BaseModel):
@@ -118,6 +141,9 @@ class RunView(BaseModel):
 
     id: str
     """The run's id, the client's runId"""
+
+    thread_id: UUID
+    """The thread the run is on"""
 
     status: RunStatus
     """Where the run is"""

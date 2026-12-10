@@ -1,7 +1,8 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Self
+from uuid import UUID
 
 from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
 from fastapi import (
@@ -15,7 +16,7 @@ from fastapi import (
     status,
 )
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -27,10 +28,14 @@ from src.infrastructure.persistence import (
     RunExists,
     RunView,
     ThreadBusy,
+    ThreadKind,
     ThreadMessage,
+    ThreadView,
     get_or_create_thread,
     get_run,
+    get_thread,
     list_thread_messages,
+    list_threads,
     update_cancel_requested,
 )
 
@@ -52,6 +57,28 @@ class RunConflict(BaseModel):
     run_id: str | None
     """The run already running on the thread, or none when the run id is taken on
     another thread"""
+
+
+class NewThread(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: ThreadKind
+    """What the conversation is for"""
+
+    subject: str | None = Field(default=None, min_length=1)
+    """The wiki subject folder the conversation is about, given only for a subject
+    thread"""
+
+    @model_validator(mode="after")
+    def subject_only_on_subject_threads(self) -> Self:
+        """Refuses a subject thread without a subject, and a subject on another kind"""
+        if (self.kind == ThreadKind.subject) != (self.subject is not None):
+            raise ValueError(
+                "A subject thread needs a subject, and no other kind has one"
+            )
+        return self
 
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
@@ -99,28 +126,57 @@ def user_text(message: UserMessage) -> str:
     )
 
 
+async def callers_thread(
+    thread_id: UUID,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> ThreadView:
+    """One of the caller's threads with the agent; 404 when it has none by that id"""
+    found = await get_thread(engine, served.name, claims.user_id, thread_id)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
+    return found
+
+
+async def runs_thread(
+    run: RunAgentInput,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> ThreadView:
+    """The caller's thread with the agent that the run's threadId names; 404 when it
+    names none of theirs"""
+    try:
+        thread_id = UUID(run.thread_id)
+    except ValueError as error:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"No thread {run.thread_id}"
+        ) from error
+    return await callers_thread(thread_id, claims, served, engine)
+
+
 async def started_run(
     run: RunAgentInput,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
     message: Annotated[UserMessage, Depends(user_message)],
+    thread: Annotated[ThreadView, Depends(runs_thread)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the client's last user message as a run on the caller's thread, or finds
-    the thread's run with that id; 409 for a taken id or busy thread, 503 when full"""
-    thread = await get_or_create_thread(
-        engine, served.name, claims.client_id, claims.user_id
-    )
-    if await get_run(engine, served.name, claims.client_id, claims.user_id, run.run_id):
+    """Starts the client's last user message as a run on the thread it names, or finds
+    that thread's run with the id; 409 for a taken id or busy thread, 503 when full"""
+    found = await get_run(engine, served.name, claims.user_id, run.run_id)
+    if found is not None and found.thread_id == thread.id:
         return run.run_id
     turn = RunAgentInput(
-        thread_id=str(thread),
+        thread_id=str(thread.id),
         run_id=run.run_id,
         messages=[UserMessage(id=run.run_id, content=message.content)],
     )
     try:
-        await runs.start(served, thread, turn, user_text(message))
+        await runs.start(served, thread.id, claims.client_id, turn, user_text(message))
     except RunnerFull as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -128,7 +184,7 @@ async def started_run(
             headers={"Retry-After": str(error.retry_after_s)},
         ) from error
     except RunExists as error:
-        if error.thread_id == thread:
+        if error.thread_id == thread.id:
             return run.run_id
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -154,7 +210,7 @@ async def callers_run(
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> RunView:
     """One of the caller's runs with the agent; 404 when it has none by that id"""
-    found = await get_run(engine, served.name, claims.client_id, claims.user_id, run_id)
+    found = await get_run(engine, served.name, claims.user_id, run_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No run {run_id}")
     return found
@@ -206,16 +262,40 @@ async def cancel_run(
         raise HTTPException(status.HTTP_409_CONFLICT, f"Run {run.id} already ended")
 
 
-@router.get("/{agent}/threads/messages")
-async def thread_transcript(
+@router.post("/{agent}/threads")
+async def open_thread(
+    new: NewThread,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> ThreadView:
+    """The caller's general thread with the agent, or their thread on the subject, made
+    on first use; a new thread every time for deep research"""
+    return await get_or_create_thread(
+        engine, served.name, claims.user_id, new.kind, new.subject
+    )
+
+
+@router.get("/{agent}/threads")
+async def thread_list(
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+    kind: ThreadKind | None = None,
+    subject: str | None = None,
+) -> list[ThreadView]:
+    """The caller's threads with the agent, newest first, only of kind and on subject
+    when given"""
+    return await list_threads(engine, served.name, claims.user_id, kind, subject)
+
+
+@router.get("/{agent}/threads/{thread_id}/messages")
+async def thread_transcript(
+    thread: Annotated[ThreadView, Depends(callers_thread)],
     engine: Annotated[AsyncEngine, Depends(database)],
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ThreadMessage]:
-    """The latest messages of the caller's thread with the agent, oldest first,
-    written before before when given"""
-    return await list_thread_messages(
-        engine, served.name, claims.client_id, claims.user_id, before, limit
-    )
+    """The latest messages of one of the caller's threads with the agent, oldest
+    first, written before before when given"""
+    return await list_thread_messages(engine, thread.id, before, limit)

@@ -11,13 +11,19 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 
 Sothoth's browser needs Node 22 or newer for `npx`.
 
-To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Then:
+To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Ask for your general thread, or a `subject` thread with `"subject"` or a new `deep_research` one, then run on it:
 
 ```bash
+THREAD_ID=$(curl -s http://127.0.0.1:8300/sothoth/threads \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind": "general"}' | jq -r .id)
 curl -N http://127.0.0.1:8300/sothoth \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"threadId": "ignored", "runId": "'"$(uuidgen)"'", "messages": [{"id": "1", "role": "user", "content": "Hi"}]}'
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen)"'", "messages": [{"id": "1", "role": "user", "content": "Hi"}]}'
+curl http://127.0.0.1:8300/sothoth/threads/$THREAD_ID/messages \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
