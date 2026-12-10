@@ -30,13 +30,13 @@ curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8500/api/auth/
 curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8500/api/zumi/threads?kind=general'
 ```
 
-The hub takes only run tokens. Record a run with a user token for `zumi-api`, such as `$TOKEN`, get a run token as the harness (`$HARNESS_TOKEN`, a `zumi-harness` client-credentials token), then call the hub with it:
+The hub takes only run tokens. Record a run with a user token for `zumi-api`, such as `$TOKEN`, get a run token for that run and user (`$USER_ID`, the token's `sub`) as the harness (`$HARNESS_TOKEN`, a `zumi-harness` client-credentials token), then call the hub with it:
 
 ```bash
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8500/api/runs/$RUN_ID -d '{"agent":"zumi"}'
 curl -X POST -H "Authorization: Bearer $HARNESS_TOKEN" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8500/api/run-tokens -d '{"runId":"'$RUN_ID'"}'
+  http://127.0.0.1:8500/api/run-tokens -d '{"runId":"'$RUN_ID'","userId":"'$USER_ID'"}'
 ```
 
 ```bash

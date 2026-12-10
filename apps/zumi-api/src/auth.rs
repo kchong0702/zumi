@@ -217,8 +217,6 @@ impl Auth {
         }
     }
 
-    /// Stores the offline token Keycloak handed back with a refresh, unless a sign-in replaced the
-    /// one it came from.
     async fn keep(&self, user: Uuid, stored: &[u8], refreshed: Option<&str>) {
         let Some(refreshed) = refreshed else {
             return;
@@ -243,8 +241,6 @@ impl Auth {
     }
 }
 
-/// Whether the user's run may act: `Some(true)` while it is open, `Some(false)` once it ended or is
-/// older than `max_age`, and `None` when the user has no such run.
 pub(crate) async fn run_active(
     pool: &PgPool,
     run: Uuid,
@@ -384,7 +380,7 @@ async fn sign_in(
 async fn app_token(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<AppToken>, Error> {
     let session_token = bearer(&headers).ok_or(Error::Unauthorized)?;
     let broker = &auth.broker;
-    let found: Option<(Uuid, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+    let (user, ciphertext, nonce): (Uuid, Vec<u8>, Vec<u8>) = sqlx::query_as(
         "UPDATE app_sessions SET last_used_at = now(), expires_at = now() + $2 \
          FROM offline_tokens \
          WHERE app_sessions.token_hash = $1 AND app_sessions.expires_at > now() \
@@ -394,8 +390,8 @@ async fn app_token(State(auth): State<Auth>, headers: HeaderMap) -> Result<Json<
     .bind(digest(session_token))
     .bind(broker.session_idle)
     .fetch_optional(&auth.pool)
-    .await?;
-    let (user, ciphertext, nonce) = found.ok_or(Error::Unauthorized)?;
+    .await?
+    .ok_or(Error::Unauthorized)?;
     let offline_token = broker
         .open(user, &ciphertext, &nonce)
         .ok_or(Error::Unauthorized)?;
@@ -471,7 +467,7 @@ async fn run_token(
 ) -> Result<Json<RunToken>, Error> {
     let Json(RunTokenRequest { run_id, user_id }) = request?;
     let broker = &auth.broker;
-    let run: Option<Run> = sqlx::query_as(
+    let run: Run = sqlx::query_as(
         "SELECT runs.scope, \
          runs.ended_at IS NULL AND runs.created_at > now() - $3 AS active, \
          offline_tokens.ciphertext, offline_tokens.nonce \
@@ -482,8 +478,8 @@ async fn run_token(
     .bind(user_id)
     .bind(broker.runs.max_age)
     .fetch_optional(&auth.pool)
-    .await?;
-    let run = run.ok_or(Error::NotFound)?;
+    .await?
+    .ok_or(Error::NotFound)?;
     if !run.active {
         return Err(Error::RunEnded);
     }

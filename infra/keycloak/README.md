@@ -62,9 +62,9 @@ sequenceDiagram
   Z->>M: MCP call with that token
   Z->>K: client credentials as zumi-harness
   K-->>Z: token aud=zumi-api, client_id=zumi-harness
-  Z->>P: POST /api/run-tokens {runId}
-  P->>K: refresh the user's offline token with scope=openid search
-  K-->>P: run token aud=zumi-hub, scope search, sub=user
+  Z->>P: POST /api/run-tokens {runId, userId}
+  P->>K: refresh the user's offline token with scope=openid search browse
+  K-->>P: run token aud=zumi-hub, scope search browse, sub=user
   P-->>Z: run token
   Z->>P: MCP call to /api/mcp with the run token and Run-Id
 ```

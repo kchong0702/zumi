@@ -55,8 +55,6 @@ pub(crate) enum KeycloakError {
 }
 
 impl KeycloakError {
-    /// `refusal` when Keycloak refused the grant itself, as for a disabled user, revoked access or
-    /// a scope the user never granted; this error otherwise.
     pub(crate) fn refused_as(self, refusal: Error) -> Error {
         match &self {
             Self::Refused { error, .. } if error == "invalid_grant" || error == "invalid_scope" => {

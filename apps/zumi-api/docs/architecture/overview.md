@@ -147,9 +147,9 @@ sequenceDiagram
   P-->>H: 204
   H->>K: client credentials as zumi-harness
   H->>P: POST /api/run-tokens {runId, userId}, Bearer harness token
-  P->>K: refresh the user's offline token with scope=openid search
+  P->>K: refresh the user's offline token with scope=openid search browse
   alt the user can still act
-    K-->>P: run token aud=zumi-hub, scope search, sub=user, 5 minutes
+    K-->>P: run token aud=zumi-hub, scope search browse, sub=user, 5 minutes
     P-->>H: accessToken, expiresIn, scope
     H->>B: tools/call web_search, Bearer run token, Run-Id
     B->>B: check the token (aud zumi-hub), the run is the user's and open, search is in scope
