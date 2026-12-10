@@ -592,6 +592,24 @@ async fn runs_the_tool_again_for_another_user_other_arguments_or_no_call_id(
 }
 
 #[sqlx::test(migrations = false)]
+async fn treats_an_idempotency_key_over_255_bytes_as_none(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, keyed).await;
+    let longest = "k".repeat(255);
+    let too_long = "k".repeat(256);
+
+    for call_id in [&longest, &longest, &too_long, &too_long] {
+        hub.call_as(ME, Some(call_id), json!({ "query": "engine" }))
+            .await;
+    }
+
+    assert_eq!(hub.providers.asked_providers(), ["exa", "exa", "exa"]);
+    assert_eq!(hub.stored().await, [(ME, longest, "web_search".to_owned())]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn keeps_no_failed_search_so_a_rerun_searches_again(
     _: PgPoolOptions,
     options: PgConnectOptions,

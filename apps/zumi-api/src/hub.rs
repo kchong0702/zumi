@@ -32,6 +32,8 @@ use error::Error;
 /// stored result.
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
+const MAX_TOOL_CALL_ID_BYTES: usize = 255;
+
 #[derive(Deserialize, JsonSchema)]
 struct WebSearchArgs {
     /// What to search for
@@ -107,7 +109,7 @@ impl ServerHandler for Hub {
         let call_id = parts
             .and_then(|parts| parts.headers.get(TOOL_CALL_ID))
             .and_then(|value| value.to_str().ok())
-            .filter(|id| !id.is_empty())
+            .filter(|id| (1..=MAX_TOOL_CALL_ID_BYTES).contains(&id.len()))
             .map(str::to_owned);
         let Some(call_id) = call_id else {
             return self
