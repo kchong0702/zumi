@@ -1,14 +1,12 @@
 from collections.abc import Collection
 from datetime import timedelta
 
-import httpx
 import structlog
 from langchain.agents.middleware import ToolCallRequest
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
-from mcp import McpError
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
 from src.clients.keycloak import exchange_token
 from src.core.config import AuthSettings, McpHubSettings
@@ -18,7 +16,7 @@ def _reason(error: BaseException) -> str:
     """error's message, or the messages of the errors it groups"""
     if isinstance(error, BaseExceptionGroup):
         return "; ".join(_reason(grouped) for grouped in error.exceptions)
-    return str(error)
+    return str(error) or type(error).__name__
 
 
 def hub_tool_error(error: Exception, request: ToolCallRequest) -> str:
@@ -58,7 +56,7 @@ async def load_hub_tools(
                 },
             ),
         )
-    except* (httpx.HTTPError, McpError, ValidationError):
+    except* Exception:
         structlog.stdlib.get_logger().warning(
             "zumi runs without the hub's tools", exc_info=True
         )

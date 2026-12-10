@@ -628,15 +628,29 @@ def test_a_hub_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
     assert _text(events) == "I couldn't read your calendar."
 
 
-def test_zumi_runs_without_hub_tools_when_the_hub_never_answers_the_listing(
+@pytest.mark.parametrize(
+    "failing_hub",
+    [
+        pytest.param(
+            lambda: _EmptyAnswer(_calendar(), b'"tools/list"', 200, SSE),
+            id="listing dropped",
+        ),
+        pytest.param(
+            lambda: _EmptyAnswer(_calendar(), b'"notifications/initialized"', 503, []),
+            id="session start refused",
+        ),
+    ],
+)
+def test_zumi_runs_without_hub_tools_when_the_hub_fails_the_listing(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
+    failing_hub: Callable[[], ASGIApp],
 ):
     monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__TIMEOUT_S", "1")
     zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
-    for url in _serve(_EmptyAnswer(_calendar(), b'"tools/list"', 200, SSE)):
+    for url in _serve(failing_hub()):
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
         get_settings.cache_clear()
         with _app(zumi, zumi, browser) as client:
