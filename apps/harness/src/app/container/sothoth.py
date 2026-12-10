@@ -27,7 +27,7 @@ async def open_sothoth(
     skill_tools: Sequence[BaseTool],
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run on a new chat model with checkpointer's current
-    saver, and a browser that closes when the run ends; it needs no caller's token"""
+    saver, and a browser that closes when the run ends"""
     async with open_browser(browser) as browser_tools:
         yield build_agent(
             agent,

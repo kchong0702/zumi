@@ -84,7 +84,7 @@ def _serve(app: ASGIApp) -> Iterator[str]:
 
 @pytest.fixture
 def browser() -> Iterator[BrowserServer]:
-    """A Playwright MCP stand-in with no tools, which the research agent opens"""
+    """A Playwright MCP stand-in with no tools"""
     for url in _serve(FastMCP("browser").streamable_http_app()):
         yield BrowserServer(transport="streamable_http", url=url)
 

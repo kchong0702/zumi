@@ -77,7 +77,7 @@ class ZumiContainer(containers.DeclarativeContainer):
     """Where the agent keeps its conversations"""
 
     open_research_agent = providers.Dependency()
-    """Opens the research agent's graph, which zumi hands research to"""
+    """Opens the research agent's graph"""
 
     model = providers.Factory(
         llm_provider,

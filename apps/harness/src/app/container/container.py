@@ -58,7 +58,7 @@ class Container(containers.DeclarativeContainer):
         checkpointer=checkpointer,
         open_research_agent=sothoth.served.provided.open_graph,
     )
-    """zumi, the orchestrator every general chat message goes through"""
+    """zumi, the orchestrator"""
 
     agents = providers.List(zumi.served, sothoth.served)
     """Agents served over AG-UI"""

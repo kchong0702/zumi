@@ -12,8 +12,7 @@ from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
 
 class ModeState(AgentState):
     mode: NotRequired[Mode]
-    """How the user asked for the turn's message to be answered, from the run's
-    forwardedProps"""
+    """How the user asked for the turn's message to be answered"""
 
 
 class ResearchModeMiddleware(AgentMiddleware[ModeState]):
