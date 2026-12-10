@@ -50,3 +50,17 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
     } == BROWSER_TOOLS
     assert all((tool.metadata or {})["codename"] == "Traversal" for tool in tools)
     assert result["messages"][-1].text.endswith(f"({site}/index.html).")
+
+
+async def test_the_browser_never_opens_google_or_bing():
+    async with open_browser(get_settings().browser) as tools:
+        navigate = next(tool for tool in tools if tool.name == "browser_navigate")
+        for url in [
+            "https://www.google.com/search?q=engine",
+            "http://google.com/search?q=engine",
+            "https://www.bing.com/search?q=engine",
+            "http://bing.com/search?q=engine",
+        ]:
+            opened = await navigate.ainvoke({"url": url})
+
+            assert "ERR_BLOCKED_BY_CLIENT" in str(opened), f"{url}: {opened}"
