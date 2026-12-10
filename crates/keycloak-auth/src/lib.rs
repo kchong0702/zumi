@@ -67,6 +67,8 @@ pub struct User {
     pub token: AccessToken,
     /// When the token expires, from its `exp` claim.
     pub expires_at: OffsetDateTime,
+    /// The scopes in the token's `scope` claim, such as `openid` and `search`.
+    pub scopes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,9 +76,27 @@ struct TokenResponse {
     access_token: String,
 }
 
+fn layer(
+    instance: Arc<KeycloakAuthInstance>,
+    issuer: &str,
+    audience: &str,
+) -> Result<KeycloakAuthLayer<String, serde_json::Value>, ConfigError> {
+    let policy = ValidationPolicy::strict()
+        .expected_issuers([issuer.to_owned()])
+        .expected_audiences([audience.to_owned()])
+        .allowed_algorithms([Algorithm::RS256])
+        .build()?;
+    Ok(KeycloakAuthLayer::builder()
+        .instance(instance)
+        .expected_audiences(vec![])
+        .validation_policy(policy)
+        .build())
+}
+
 /// Verifies Keycloak access tokens and exchanges them for tokens aimed at another service.
 pub struct Keycloak {
     layer: KeycloakAuthLayer<String, serde_json::Value>,
+    issuer: String,
     http: reqwest::Client,
     token_endpoint: String,
     client_id: String,
@@ -108,22 +128,29 @@ impl Keycloak {
         )
         .http_client(http.clone())
         .build()?;
-        let policy = ValidationPolicy::strict()
-            .expected_issuers([issuer])
-            .expected_audiences([config.client_id.clone()])
-            .allowed_algorithms([Algorithm::RS256])
-            .build()?;
-        let layer = KeycloakAuthLayer::builder()
-            .instance(Arc::new(instance))
-            .expected_audiences(vec![])
-            .validation_policy(policy)
-            .build();
         Ok(Self {
-            layer,
+            layer: layer(Arc::new(instance), &issuer, &config.client_id)?,
+            issuer,
             http,
             token_endpoint,
             client_id: config.client_id,
             client_secret: config.client_secret,
+        })
+    }
+
+    /// A copy that accepts tokens for `audience` instead of `client_id`, sharing the realm's keys.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the validation policy can't be built.
+    pub fn for_audience(&self, audience: &str) -> Result<Self, ConfigError> {
+        Ok(Self {
+            layer: layer(Arc::clone(&self.layer.instance), &self.issuer, audience)?,
+            issuer: self.issuer.clone(),
+            http: self.http.clone(),
+            token_endpoint: self.token_endpoint.clone(),
+            client_id: self.client_id.clone(),
+            client_secret: self.client_secret.clone(),
         })
     }
 
@@ -142,7 +169,31 @@ impl Keycloak {
             id,
             token: AccessToken(token.to_owned()),
             expires_at: verified.expires_at,
+            scopes: verified
+                .extra
+                .get("scope")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
         })
+    }
+
+    /// Checks the token as [`Keycloak::verify`] does, but returns the `client_id` of the service
+    /// account it was issued to.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the token is invalid or was not issued to a service account.
+    pub async fn verify_client(&self, token: &str) -> Result<String, VerifyError> {
+        let (_, verified) = self.layer.validate_raw_token(token).await?;
+        verified
+            .extra
+            .get("client_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or(VerifyError::NotAClient)
     }
 
     /// Trades the user's token for one aimed at `audience`, as this service's client.

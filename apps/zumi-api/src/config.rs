@@ -1,12 +1,13 @@
 mod error;
 
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use figment::{
     Figment,
     providers::{Env, Format, Toml},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 
 pub use error::Error;
 
@@ -124,11 +125,56 @@ pub struct Search {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hub {
+    /// The audience a run token needs, such as `zumi-hub`.
+    pub audience: String,
     /// The `Host` values the hub answers, such as `localhost`; any other gets 403.
     pub allowed_hosts: Vec<String>,
     /// The longest `Idempotency-Key`, in bytes, the hub stores a result under; a longer one is
     /// ignored.
     pub max_tool_call_id_bytes: usize,
+}
+
+/// The AES-256-GCM key that encrypts offline tokens, read from 32 bytes in standard base64.
+pub struct TokenKey(pub [u8; 32]);
+
+impl<'de> Deserialize<'de> for TokenKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        BASE64_STANDARD
+            .decode(encoded)
+            .ok()
+            .and_then(|key| key.try_into().ok())
+            .map(Self)
+            .ok_or_else(|| de::Error::custom("must be 32 bytes in standard base64"))
+    }
+}
+
+/// The app's sign-in, which the service completes as the app's Keycloak client.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// The app's Keycloak client, such as `zumi-app`.
+    pub client_id: String,
+    pub client_secret: String,
+    pub token_key: TokenKey,
+    /// The scope of the app's access tokens, such as `openid app`.
+    pub app_scope: String,
+    /// How long an app session lasts unused; each app token it gets moves its end that far ahead.
+    #[serde(with = "humantime_serde")]
+    pub session_idle: Duration,
+}
+
+/// Agent runs and the tokens they get.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Runs {
+    /// The harness's Keycloak client, the only one that may get run tokens or end runs.
+    pub harness_client_id: String,
+    /// How long after it starts a run may still get tokens and call the hub.
+    #[serde(with = "humantime_serde")]
+    pub max_age: Duration,
+    /// The Keycloak scopes each agent's runs get, such as `zumi = ["search", "browse"]`.
+    pub scopes: BTreeMap<String, Vec<String>>,
 }
 
 /// Every setting of the Zumi API.
@@ -142,6 +188,8 @@ pub struct Config {
     pub harness: Harness,
     pub hub: Hub,
     pub search: Search,
+    pub sign_in: SignIn,
+    pub runs: Runs,
 }
 
 impl Config {
@@ -158,6 +206,17 @@ impl Config {
             ("auth.client_secret is required", &self.auth.client_secret),
             ("harness.url is required", &self.harness.url),
             ("harness.audience is required", &self.harness.audience),
+            ("hub.audience is required", &self.hub.audience),
+            ("sign_in.client_id is required", &self.sign_in.client_id),
+            (
+                "sign_in.client_secret is required",
+                &self.sign_in.client_secret,
+            ),
+            ("sign_in.app_scope is required", &self.sign_in.app_scope),
+            (
+                "runs.harness_client_id is required",
+                &self.runs.harness_client_id,
+            ),
             (
                 "observability.service_name is required",
                 &self.observability.service_name,
@@ -213,6 +272,18 @@ impl Config {
             (
                 self.search.timeout.is_zero(),
                 "search.timeout must be positive",
+            ),
+            (
+                self.sign_in.session_idle.is_zero(),
+                "sign_in.session_idle must be positive",
+            ),
+            (self.runs.max_age.is_zero(), "runs.max_age must be positive"),
+            (
+                self.harness
+                    .agents
+                    .iter()
+                    .any(|agent| !self.runs.scopes.contains_key(agent)),
+                "runs.scopes must list every agent in harness.agents",
             ),
         ];
         required

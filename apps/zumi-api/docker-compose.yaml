@@ -12,6 +12,7 @@ x-zumi-api: &zumi-api
     ZUMI_API_DATABASE__URL: postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
     ZUMI_API_AUTH__URL: http://keycloak:8080
     ZUMI_API_AUTH__CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:-dev-zumi-api-secret}
+    ZUMI_API_SIGN_IN__CLIENT_SECRET: ${KEYCLOAK_APP_CLIENT_SECRET:-dev-zumi-app-secret}
     ZUMI_API_HARNESS__URL: ${API_HARNESS_URL:-http://harness:8000}
     ZUMI_API_HUB__ALLOWED_HOSTS: '["localhost", "127.0.0.1", "::1", "zumi-api"]'
     ZUMI_API_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318

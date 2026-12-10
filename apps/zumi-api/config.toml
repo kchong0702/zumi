@@ -29,6 +29,7 @@ audience = "zumi-harness"
 agents = ["zumi", "sothoth"]
 
 [hub]
+audience = "zumi-hub"
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 max_tool_call_id_bytes = 255
 
@@ -44,3 +45,16 @@ default_results = 5
 max_results = 10
 max_text_chars = 4000
 timeout = "5s"
+
+[sign_in]
+client_id = "zumi-app"
+app_scope = "openid app"
+session_idle = "30d"
+
+[runs]
+harness_client_id = "zumi-harness"
+max_age = "24h"
+
+[runs.scopes]
+zumi = ["search", "browse"]
+sothoth = ["search", "browse"]

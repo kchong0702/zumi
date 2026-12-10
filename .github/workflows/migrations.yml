@@ -68,6 +68,8 @@ jobs:
     env:
       ZUMI_API_DATABASE__URL: postgresql://zumi:zumi@localhost:5432/zumi
       ZUMI_API_AUTH__CLIENT_SECRET: ci-unused
+      ZUMI_API_SIGN_IN__CLIENT_SECRET: ci-unused
+      ZUMI_API_SIGN_IN__TOKEN_KEY: ZGV2LXp1bWktYXBpLXRva2VuLWtleS0zMi1ieXRlcyE=
 
     defaults:
       run:

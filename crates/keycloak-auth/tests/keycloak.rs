@@ -204,6 +204,60 @@ async fn verify_rejects_a_service_account_token() {
 }
 
 #[tokio::test]
+async fn verify_returns_the_token_scopes() {
+    let keycloak = keycloak(&start_fake(None).await);
+    let token = sign(|claims| claims["scope"] = json!("openid  search"));
+
+    let user = keycloak.verify(&token).await.unwrap();
+
+    assert_eq!(user.scopes, ["openid", "search"]);
+}
+
+#[tokio::test]
+async fn for_audience_accepts_only_tokens_for_that_audience() {
+    let keycloak = keycloak(&start_fake(None).await);
+    let hub = keycloak.for_audience("zumi-hub").unwrap();
+    let hub_token = sign(|claims| claims["aud"] = json!("zumi-hub"));
+
+    assert!(hub.verify(&hub_token).await.is_ok());
+    assert!(matches!(
+        hub.verify(&sign(|_| {})).await,
+        Err(VerifyError::Invalid(_))
+    ));
+    assert!(matches!(
+        keycloak.verify(&hub_token).await,
+        Err(VerifyError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn verify_client_returns_the_service_account_client() {
+    let keycloak = keycloak(&start_fake(None).await);
+    let token = sign(|claims| {
+        claims["client_id"] = json!("zumi-harness");
+        claims["azp"] = json!("zumi-harness");
+    });
+
+    assert_eq!(
+        keycloak.verify_client(&token).await.unwrap(),
+        "zumi-harness"
+    );
+    assert!(matches!(
+        keycloak.verify_client(&sign(|_| {})).await,
+        Err(VerifyError::NotAClient)
+    ));
+    assert!(matches!(
+        keycloak
+            .verify_client(&sign(|claims| {
+                claims["client_id"] = json!("zumi-harness");
+                claims["aud"] = json!("zumi-hub");
+            }))
+            .await,
+        Err(VerifyError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
 async fn verify_rejects_a_token_without_an_audience() {
     let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| {

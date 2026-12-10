@@ -10,7 +10,7 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 5. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
-To try the socket without the app, get a `zumi-app` token the way `infra/keycloak/verify.py` signs in, then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi"}`.
+To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. `infra/keycloak/verify.py` gets the same token without the Zumi API: it redeems the code as `zumi-app` and refreshes the offline token with `scope=openid app`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi"}`.
 
 ## In Docker Compose
 
