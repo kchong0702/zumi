@@ -49,6 +49,13 @@ pytestmark = [
 EVENTS = [{"title": "Dentist", "starts": "09:00"}]
 RUN_ID = "7d3c9a1e-2f4b-4c6d-8e0a-1b3c5d7e9f2a"
 SOMEONE_ELSE = "0b5d7f9a-3c1e-4e2a-8b6d-4f8a2c6e0d3b"
+REFUSAL_STATUSES = {
+    "agent_access_ended": 403,
+    "not_found": 404,
+    "run_ended": 409,
+    "keycloak_unavailable": 502,
+}
+UNAVAILABLE = "This run's token could not be fetched"
 SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
 
 
@@ -132,7 +139,7 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
         if api.refusal is not None:
             return JSONResponse(
                 {"code": api.refusal, "message": "Refused"},
-                403 if api.refusal == "agent_access_ended" else 409,
+                REFUSAL_STATUSES[api.refusal],
             )
         if str(run_id) not in api.runs:
             return JSONResponse({"code": "not_found", "message": "No run"}, 404)
@@ -1091,6 +1098,7 @@ def test_a_hub_that_no_longer_takes_the_run_token_gets_a_new_one_once(
     [
         ("agent_access_ended", "Agents may no longer act for this user"),
         ("run_ended", "This run may no longer act for the user"),
+        ("keycloak_unavailable", UNAVAILABLE),
     ],
 )
 def test_a_run_whose_access_ended_gets_the_reason_as_the_hub_tools_error(
@@ -1184,6 +1192,14 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
                 " this user"
             ),
         ),
+        *(
+            (
+                "openid search browse",
+                failure,
+                f"This run may not use browser_navigate: {UNAVAILABLE}",
+            )
+            for failure in ("not_found", "keycloak_unavailable", "unreachable")
+        ),
     ],
 )
 async def test_the_research_agent_browses_only_while_the_run_token_grants_browse(
@@ -1196,9 +1212,12 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
     settings = get_settings()
     opened: list[str] = []
     api.scopes["sothoth"] = scope
-    api.refusal = refusal
+    api.refusal = None if refusal == "unreachable" else refusal
     api.runs[RUN_ID] = (USER, "sothoth")
-    zumi_api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    hub_settings = settings.mcp_hub
+    if refusal == "unreachable":
+        hub_settings = hub_settings.model_copy(update={"api_url": "http://127.0.0.1:9"})
+    zumi_api = zumi_api_client(hub_settings, settings.auth, settings.client_secret)
     assert zumi_api is not None
     research = ScriptedChatModel(
         replies=[

@@ -1,13 +1,11 @@
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any, override
 
-import httpx
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
-from pydantic import ValidationError
 
-from src.clients.errors import RunTokenRefused
+from src.clients.errors import RunTokenRefused, RunTokenUnavailable
 from src.clients.zumi_api import RunTokenAuth
 
 
@@ -40,8 +38,8 @@ class ToolScopeMiddleware(AgentMiddleware):
         try:
             granted = self._scope in await self._run_tokens.scope()
             reason = f"its token doesn't grant {self._scope}"
-        except (RunTokenRefused, httpx.HTTPError, ValidationError) as error:
-            granted, reason = False, str(error) or type(error).__name__
+        except (RunTokenRefused, RunTokenUnavailable) as error:
+            granted, reason = False, str(error)
         if granted:
             return await handler(request)
         return ToolMessage(

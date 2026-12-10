@@ -8,7 +8,7 @@ import httpx
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
-from src.clients.errors import RunTokenRefused
+from src.clients.errors import RunTokenRefused, RunTokenUnavailable
 from src.clients.keycloak import IssuedToken, client_token, exchange_token
 from src.core.config import AuthSettings, McpHubSettings
 
@@ -20,6 +20,9 @@ _REFUSALS = {
 
 _UNREGISTERED = "This run could not be registered to act for the user"
 """What an agent is told when its run gets no run tokens because registering it failed"""
+
+_UNAVAILABLE = "This run's token could not be fetched"
+"""What an agent is told when the Zumi API gives no run token for another reason"""
 
 
 class _Refusal(BaseModel):
@@ -126,20 +129,23 @@ class ZumiApi:
 
     async def run_token(self, run_id: str) -> RunToken:
         """A new run token for the run; raises RunTokenRefused when the Zumi API won't
-        give the run one again"""
-        async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
-            response = await client.post(
-                f"{self._api_url}/api/run-tokens",
-                headers=await self._harness_bearer(),
-                json={"runId": run_id},
-            )
-        if response.is_error:
-            with suppress(ValidationError):
-                raise RunTokenRefused(
-                    _REFUSALS[_Refusal.model_validate_json(response.content).code]
+        give the run one again, and RunTokenUnavailable when it gives none otherwise"""
+        try:
+            async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
+                response = await client.post(
+                    f"{self._api_url}/api/run-tokens",
+                    headers=await self._harness_bearer(),
+                    json={"runId": run_id},
                 )
-        response.raise_for_status()
-        return RunToken.model_validate_json(response.content)
+            if response.is_error:
+                with suppress(ValidationError):
+                    raise RunTokenRefused(
+                        _REFUSALS[_Refusal.model_validate_json(response.content).code]
+                    )
+            response.raise_for_status()
+            return RunToken.model_validate_json(response.content)
+        except (httpx.HTTPError, ValidationError) as error:
+            raise RunTokenUnavailable(_UNAVAILABLE) from error
 
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
