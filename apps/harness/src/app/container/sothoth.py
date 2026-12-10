@@ -1,19 +1,28 @@
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 
 from dependency_injector import containers, providers
+from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.require_deep_research import require_deep_research
-from src.agents.sothoth.tools import exa_search_tool, open_browser, web_search_tool
+from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
+from src.agents.sothoth.untrusted import untrusted_results
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
-from src.core.config import BrowserCommand, BrowserServer, Settings
+from src.clients.mcp_hub import hub_tool_error, load_hub_tools
+from src.core.config import (
+    AuthSettings,
+    BrowserCommand,
+    BrowserServer,
+    McpHubSettings,
+    Settings,
+)
 
 
 @asynccontextmanager
@@ -24,18 +33,26 @@ async def open_sothoth(
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
     browser: BrowserCommand | BrowserServer,
-    skill_tools: Sequence[BaseTool],
+    hub: McpHubSettings,
+    auth: AuthSettings,
+    client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run on a new chat model with checkpointer's current
-    saver, and a browser that closes when the run ends"""
+    """Builds sothoth for one run with a browser that closes when the run ends, and
+    the hub's read-only tools as the caller, offered by skill and marked untrusted"""
+    hub_tools = await load_hub_tools(
+        hub, auth, client_secret, access_token, BROWSER_TOOLS, [untrusted_results]
+    )
     async with open_browser(browser) as browser_tools:
         yield build_agent(
             agent,
             model=model(),
             recursion_limit=recursion_limit,
             tools=browser_tools,
-            skill_tools=skill_tools,
-            middleware=[require_deep_research],
+            skill_tools=hub_tools,
+            middleware=[
+                require_deep_research,
+                ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+            ],
             checkpointer=checkpointer(),
         )
 
@@ -72,18 +89,9 @@ class SothothContainer(containers.DeclarativeContainer):
             recursion_limit=settings.provided.recursion_limit,
             checkpointer=checkpointer.provider,
             browser=settings.provided.browser,
-            skill_tools=providers.List(
-                providers.Callable(
-                    web_search_tool,
-                    settings.provided.search,
-                    settings.provided.tavily_api_key,
-                ),
-                providers.Callable(
-                    exa_search_tool,
-                    settings.provided.search,
-                    settings.provided.exa_api_key,
-                ),
-            ),
+            hub=settings.provided.mcp_hub,
+            auth=settings.provided.auth,
+            client_secret=settings.provided.client_secret,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

@@ -8,10 +8,8 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ConfigDict, Field, create_model
 
-OpenResearchAgent = Callable[
-    [str | None], AbstractAsyncContextManager[CompiledStateGraph]
-]
-"""Opens the research agent's graph for one task, given the caller's access token"""
+OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]]
+"""Opens the research agent's graph for one task as the caller"""
 
 
 async def run_research_agent(
@@ -19,7 +17,7 @@ async def run_research_agent(
 ) -> str:
     """The research agent's final answer to task, given task as its only message and
     told to research deeply when deep"""
-    async with open_research_agent(None) as graph:
+    async with open_research_agent() as graph:
         result = await graph.ainvoke(
             {"messages": [HumanMessage(task)], "deep_research": deep},
             {"metadata": {"lc_agent_name": "research-agent"}},

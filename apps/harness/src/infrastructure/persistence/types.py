@@ -85,7 +85,7 @@ class ToolUsage(BaseModel):
     """The tool's name, such as web_search"""
 
     provider: str | None
-    """The service that answered, for a tool that reports one, such as tavily"""
+    """The service that answered, for a tool that reports one, such as site_apis"""
 
     calls: int
     """Times the agent called the tool"""

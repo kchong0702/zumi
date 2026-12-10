@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
@@ -14,14 +14,10 @@ from pydantic import SecretStr
 from src.agents import Agent, described
 from src.agents.prompt import read_prompt
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
-from src.agents.zumi.tools import (
-    OpenResearchAgent,
-    hub_tool_error,
-    load_hub_tools,
-    research_agent_tool,
-)
+from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
+from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.core.config import (
     AuthSettings,
     McpHubSettings,
@@ -37,18 +33,25 @@ async def open_zumi(
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    open_research_agent: OpenResearchAgent,
+    open_research_agent: Callable[
+        [str | None], AbstractAsyncContextManager[CompiledStateGraph]
+    ],
     summarization: SummarizationSettings,
     hub: McpHubSettings,
     auth: AuthSettings,
     client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools as the caller with access_token"""
-    own_tools = [research_agent_tool(open_research_agent)]
-    hub_tools = await load_hub_tools(
-        hub, auth, client_secret, access_token, {tool.name for tool in own_tools}
-    )
+    tools but web_search, both as the caller with access_token"""
+    open_research = partial(open_research_agent, access_token)
+    own_tools = [research_agent_tool(open_research)]
+    hub_tools = [
+        tool
+        for tool in await load_hub_tools(
+            hub, auth, client_secret, access_token, {tool.name for tool in own_tools}
+        )
+        if tool.name != "web_search"
+    ]
     chat_model = model()
     yield create_agent(
         chat_model,
@@ -65,7 +68,7 @@ async def open_zumi(
             ),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
-            ResearchModeMiddleware(open_research_agent),
+            ResearchModeMiddleware(open_research),
         ],
         checkpointer=checkpointer(),
         name=agent.name,
