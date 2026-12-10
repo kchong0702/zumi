@@ -62,6 +62,7 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:-admin}"
       KEYCLOAK_CHANNEL_CLIENT_SECRET: "${KEYCLOAK_CHANNEL_CLIENT_SECRET:-dev-zumi-channel-secret}"
       KEYCLOAK_HARNESS_CLIENT_SECRET: "${KEYCLOAK_HARNESS_CLIENT_SECRET:-dev-zumi-harness-secret}"
+      KEYCLOAK_API_CLIENT_SECRET: "${KEYCLOAK_API_CLIENT_SECRET:-dev-zumi-api-secret}"
     volumes:
       - ./infra/keycloak/realm:/opt/keycloak/data/import:ro
     depends_on:

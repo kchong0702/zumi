@@ -24,6 +24,7 @@ SECRETS = {
     "zumi-harness": os.environ.get(
         "KEYCLOAK_HARNESS_CLIENT_SECRET", "dev-zumi-harness-secret"
     ),
+    "zumi-api": os.environ.get("KEYCLOAK_API_CLIENT_SECRET", "dev-zumi-api-secret"),
 }
 
 
@@ -166,7 +167,7 @@ def _show(label, token):
 
 
 def main():
-    """Checks sign-in, both token exchanges and client credentials against a running Keycloak"""
+    """Checks sign-in, the token exchanges and client credentials against a running Keycloak"""
     admin = _admin_token()
     email, password = (
         f"verify-{secrets.token_hex(4)}@zumi.test",
@@ -206,6 +207,9 @@ def main():
         harness = _show(
             "channel → harness", _exchange("zumi-channel", app_token, "zumi-harness")
         )
+        api_harness = _show(
+            "api → harness", _exchange("zumi-api", app_token, "zumi-harness")
+        )
         connectors = _show(
             "harness → connectors",
             _exchange(
@@ -221,9 +225,10 @@ def main():
             )["access_token"],
         )
         checks = {
-            "app token is for the channel service": "zumi-channel" in app["aud"]
-            if isinstance(app["aud"], list)
-            else app["aud"] == "zumi-channel",
+            "app token is for the channel service and the Zumi API": isinstance(
+                app["aud"], list
+            )
+            and {"zumi-channel", "zumi-api"} <= set(app["aud"]),
             "app token carries zoneinfo, locale and country": (
                 app.get("zoneinfo"),
                 app.get("locale"),
@@ -236,6 +241,12 @@ def main():
                 harness["sub"],
             )
             == ("zumi-harness", "zumi-channel", app["sub"]),
+            "API harness token: aud zumi-harness, azp zumi-api, same user": (
+                api_harness["aud"],
+                api_harness["azp"],
+                api_harness["sub"],
+            )
+            == ("zumi-harness", "zumi-api", app["sub"]),
             "connectors token: aud zumi-connectors, azp zumi-harness, same user": (
                 connectors["aud"],
                 connectors["azp"],
@@ -244,14 +255,16 @@ def main():
             == ("zumi-connectors", "zumi-harness", app["sub"]),
             "service account token has no user email": service.get("email") is None,
         }
-        try:
-            _exchange("zumi-channel", app_token, "zumi-connectors")
-            checks["channel cannot get a connectors token"] = False
-        except urllib.error.HTTPError as error:
-            print(
-                f"channel → connectors refused: {error.code} {json.loads(error.read()).get('error_description')}"
-            )
-            checks["channel cannot get a connectors token"] = error.code == 400
+        for client in ("zumi-channel", "zumi-api"):
+            check = f"{client} cannot get a connectors token"
+            try:
+                _exchange(client, app_token, "zumi-connectors")
+                checks[check] = False
+            except urllib.error.HTTPError as error:
+                print(
+                    f"{client} → connectors refused: {error.code} {json.loads(error.read()).get('error_description')}"
+                )
+                checks[check] = error.code == 400
         for name, passed in checks.items():
             print(f"{'PASS' if passed else 'FAIL'} {name}")
             if not passed:
