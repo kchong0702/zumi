@@ -79,3 +79,12 @@ Keycloak imports `realm/zumi-realm.json` only when the realm doesn't exist yet, 
 2. Export it: `Realm settings` → `Action` → `Partial export`, with clients, groups and roles.
 3. Replace each confidential client's masked secret with its `${KEYCLOAK_..._CLIENT_SECRET}` placeholder, drop the `org.keycloak.keys.KeyProvider` components so each environment generates its own keys, and save it over `realm/zumi-realm.json`.
 4. Check the file from scratch: drop and recreate the `keycloak` schema, run `up`, then `verify`.
+
+An existing local Keycloak keeps the realm it imported first, so a realm change that someone else made, such as one pulled with a branch, doesn't reach it. To import `realm/zumi-realm.json` again, stop Keycloak, drop and recreate its schema, then start and verify it. This deletes every user, session and offline token in the local realm, so sign in again afterwards:
+
+```bash
+docker compose stop keycloak
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA keycloak CASCADE; CREATE SCHEMA keycloak;"'
+pnpm exec nx run keycloak:up
+pnpm exec nx run keycloak:verify
+```

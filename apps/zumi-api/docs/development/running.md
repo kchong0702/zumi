@@ -10,7 +10,14 @@ The Zumi API needs Keycloak to sign users in and to check, exchange and issue to
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 5. Run `pnpm exec nx run zumi-api:dev`. The server listens on `127.0.0.1:8500`. `GET /health` answers `{"status":"ok","version":...}`.
 
-An existing dev Keycloak keeps the realm it imported first, so after a realm change every API request is 401 until the change is applied or the `keycloak` schema is recreated. See "Changing the realm" in [`infra/keycloak/README.md`](../../../../infra/keycloak/README.md).
+An existing dev Keycloak keeps the realm it imported first, so after a realm change every API request is 401 until the realm is imported again. From the repository root, stop Keycloak, drop and recreate its `keycloak` schema, then start and verify it. This deletes the local realm's users and offline tokens, so sign in again afterwards. See "Changing the realm" in [`infra/keycloak/README.md`](../../../../infra/keycloak/README.md).
+
+```bash
+docker compose stop keycloak
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA keycloak CASCADE; CREATE SCHEMA keycloak;"'
+pnpm exec nx run keycloak:up
+pnpm exec nx run keycloak:verify
+```
 
 To try it without the app, run the browser half of sign-in the way `infra/keycloak/verify.py` does, with `scope=openid offline_access app search browse`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
 
