@@ -6,7 +6,7 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 
 1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`. Fill in the model and search keys you have.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`), Keycloak on `http://localhost:8180` and SearXNG on `127.0.0.1:8310`. Postgres creates the `harness` schema the first time its volume is made, and `[database] url` in `config.toml` points at it.
-3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Run it again after you pull a new migration.
+3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
 
 Sothoth's browser needs Node 22 or newer for `npx`.

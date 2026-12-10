@@ -37,8 +37,8 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    """Runs the migrations in the harness's schema, keeping their version there"""
-    connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{settings.schema_name}"'))
+    """Under a lock, creates the harness's schema, then runs the migrations in it,
+    keeping their version there"""
     context.configure(
         connection=connection,
         target_metadata=metadata,
@@ -47,6 +47,12 @@ def do_run_migrations(connection: Connection) -> None:
     )
 
     with context.begin_transaction():
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('harness migrations'))")
+        )
+        connection.execute(
+            text(f'CREATE SCHEMA IF NOT EXISTS "{settings.schema_name}"')
+        )
         context.run_migrations()
 
 
@@ -55,7 +61,6 @@ async def run_async_migrations() -> None:
     engine = create_engine(settings, settings.pool_size)
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
-        await connection.commit()
     await engine.dispose()
 
 

@@ -21,16 +21,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.app.agui.runner import Runner, RunnerFull
 from src.app.agui.served_agent import ServedAgent
-from src.app.auth import Claims, verified_claims
+from src.app.auth import verified_claims
+from src.app.types import Claims
 from src.infrastructure.persistence import (
     RunExists,
     RunView,
     ThreadBusy,
     ThreadMessage,
-    find_run,
-    request_cancel,
-    thread_id,
-    thread_messages,
+    get_or_create_thread,
+    get_run,
+    list_thread_messages,
+    update_cancel_requested,
 )
 
 router = APIRouter()
@@ -108,10 +109,10 @@ async def started_run(
 ) -> str:
     """Starts the client's last user message as a run on the caller's thread, or finds
     the thread's run with that id; 409 for a taken id or busy thread, 503 when full"""
-    thread = await thread_id(engine, served.name, claims.client_id, claims.user_id)
-    if await find_run(
-        engine, served.name, claims.client_id, claims.user_id, run.run_id
-    ):
+    thread = await get_or_create_thread(
+        engine, served.name, claims.client_id, claims.user_id
+    )
+    if await get_run(engine, served.name, claims.client_id, claims.user_id, run.run_id):
         return run.run_id
     turn = RunAgentInput(
         thread_id=str(thread),
@@ -153,9 +154,7 @@ async def callers_run(
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> RunView:
     """One of the caller's runs with the agent; 404 when it has none by that id"""
-    found = await find_run(
-        engine, served.name, claims.client_id, claims.user_id, run_id
-    )
+    found = await get_run(engine, served.name, claims.client_id, claims.user_id, run_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No run {run_id}")
     return found
@@ -203,7 +202,7 @@ async def cancel_run(
 ) -> None:
     """Asks the process working on one of the caller's runs to cancel it; 409 when it
     already ended"""
-    if not await request_cancel(engine, run.id):
+    if not await update_cancel_requested(engine, run.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Run {run.id} already ended")
 
 
@@ -217,6 +216,6 @@ async def thread_transcript(
 ) -> list[ThreadMessage]:
     """The latest messages of the caller's thread with the agent, oldest first,
     written before before when given"""
-    return await thread_messages(
+    return await list_thread_messages(
         engine, served.name, claims.client_id, claims.user_id, before, limit
     )

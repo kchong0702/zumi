@@ -4,7 +4,31 @@ These rules apply to all code in the harness. For how the harness is put togethe
 
 ## Follow the library's convention
 
-Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG-UI or another library the harness uses already has one. If it does, use it the way its documentation shows. Don't invent a parallel version. If the library's convention doesn't fit, say why in the PR description before you write your own.
+Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG-UI or another library the harness uses already has one. If it does, use it the way its documentation shows. Don't invent a parallel version.
+
+Examples in this codebase:
+
+| Need                                     | Convention used                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------ |
+| Offer a tool only after a skill is read  | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`         |
+| Serve an agent's graph over AG-UI        | `ag-ui-langgraph`'s `LangGraphAgent`                                           |
+| Continue a resumed run from a checkpoint | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`              |
+| Keep a conversation across turns         | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver` |
+| Use an MCP server's tools                | `langchain-mcp-adapters`' `load_mcp_tools`                                     |
+| Count a run's tokens and tool calls      | A LangChain `AsyncCallbackHandler`                                             |
+| Check a Keycloak token                   | PyJWT with its `PyJWKClient`                                                   |
+| Wire singletons and dependencies         | `dependency-injector` containers                                               |
+
+If the library's convention doesn't fit, say why in the PR description before you write your own.
+
+## Agents and subagents
+
+Read [the architecture overview](../architecture/overview.md) for how an agent is put together. When you write one:
+
+- An agent owns all its tools and skills. Keep them in its own `tools/` and `skills/` folders.
+- A tool that only one skill uses is a skill tool. List it under `metadata.include_tools` in that skill's `SKILL.md`, and pass it to `build_agent` in `skill_tools`, so the agent is offered it only after it reads the skill.
+- To give an agent a subagent, such as Zumi handing a question to Sothoth, add a tool to the agent that runs the subagent's graph, opened with its container's `open_graph`: the task's description as its only message, none of the caller's state, and only its final message back. This departs on purpose from deepagents' `task`, which passes the caller's state in and merges the subagent's changed keys back. Doing neither means parallel tasks can't clash on a shared key. Turn any error from the subagent's run, except LangGraph's `GraphBubbleUp`, into a `ToolException`, so a failed task fails only its own step. Build the subagent before the agent whose tool runs it.
+- Build each agent once, in its container, and use that build wherever it runs, served on its own or as a subagent. Change what it is offered per run with config and middleware, not with a second instance. Build it per run, in its `open_graph`, only when its tools come from something the run holds open, as Sothoth's browser tools do.
 
 ## Simplicity
 
@@ -17,13 +41,23 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 
 ## Layout
 
-- Name folders and files in snake_case.
+- Name Python packages and modules in snake_case. Hyphens appear only in app folders under `apps/`, skill folders, and the names of Markdown, config and migration files.
 - Group related files into a folder.
 - Put a helper above the function that uses it. Put the file's main item at the bottom.
 - Start a file with its imports: no module docstring and no comment at the top.
 - Let `__init__.py` only re-export.
+- Put plain data types (models that hold only data) that several modules import in `types.py`, enums in `enums.py` and editable text in `values.py`. Keep one that only one place uses in that place.
+- Keep an exception that one package uses inside that package.
 - Put tests under `tests/`, mirroring `src/`.
 - Take settings such as URLs, limits and model names from config. Never hardcode them.
+- Write `.env.example` with no comments and no commented-out variables. Leave each secret empty, and give every other variable the value that bootstraps the app locally.
+
+## Prompts
+
+- Never hardcode a system prompt or a middleware's prompt in Python. Both go in prompt files. A tool's description and error messages, and a failure reason the user sees, stay in the code they belong to.
+- Put an agent's system prompt in `src/agents/<agent>/system.md`. Add `system.<model_provider>.md`, such as `system.anthropic.md`, only when one provider needs different wording.
+- Put each middleware's prompt in its own file, named after the middleware's module, and read it with `read_prompt`. Mark where run data goes with a `$name` placeholder and fill it with `string.Template`, so braces in the prompt stay literal. Read a prompt that a model call fills once per path, such as through a `functools.cache` function, not on every call.
+- Start each prompt file with the front matter `read_prompt` validates: `version`, `description`, `author`, `date` and `status`. Quote `version`, such as `"1.10"`, because YAML reads an unquoted `1.10` as the number 1.1. Raise `version` and set `date` when you change the text.
 
 ## Types
 
@@ -36,13 +70,27 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 ## Names
 
 - A name says exactly what the thing is or does. Rename a misleading name.
+- A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
+- Start the name of each public function in `src/infrastructure/persistence/` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `listen_*` for LISTEN, or `claim_*` and `release` for run leases.
 
 ## Docstrings and comments
 
 - Don't put a docstring on a class itself.
 - Give every function, and every field in a class, a docstring of at most two lines. Say what it does, not what happens around it, and never name its callers or other modules.
+- Give every pydantic model `use_attribute_docstrings=True` in its `model_config`, so each field's docstring is its description. Keep `Field(description=...)` only where there is no class body, such as a tool's `create_model` arguments. `tests/test_model_docstrings.py` checks that every model has the setting and every field a description.
 - A tool's schema carries its description, and the model sees each description once.
 - Don't write code comments. Log with structlog, not `print`.
+
+## Migrations
+
+Migration files and `env.py` follow Alembic's own output, so the layout and comment rules above don't apply to them.
+
+- Generate every migration with `alembic revision --autogenerate`. Keep the file as Alembic and its ruff post-write hooks write it, its comments included.
+- `env.py` and `script.py.mako` start from `alembic init -t async`. Leave `script.py.mako` as Alembic's template. Change `env.py` only where the app needs it, such as its database URL, engine, metadata, the tables it manages and its schema. It also takes a Postgres advisory lock keyed to the app (`pg_advisory_xact_lock(hashtext('harness migrations'))`, as in alembic#633) at the start of the migration transaction, before creating the schema, so migrations started together run one at a time.
+- Don't use `autocommit_block()` in a migration. It commits the migration transaction early and so releases the lock.
+- Write each migration so the previous release still works on the new schema. An older image can't upgrade a newer database, so roll back past a migration by downgrading first.
+- When autogenerate misses something, fix the table in `tables.py` so that it generates it. Don't edit the migration.
+- If a migration needs a line autogenerate can't write, list each such line in the PR and say why.
 
 ## Tests
 

@@ -38,8 +38,8 @@ from src.infrastructure.persistence import (
     RunStatus,
     StaleRun,
     UnreadableRun,
-    finish_run,
-    record_event,
+    create_run_event,
+    update_run_end,
 )
 
 
@@ -231,7 +231,7 @@ async def _end(
     ended or another process has it"""
     agent, stamped = tally.stamped(event)
     end = tally.end(stamped)
-    if await finish_run(connection, run_id, owner, agent, end):
+    if await update_run_end(connection, run_id, owner, agent, end):
         structlog.stdlib.get_logger().info(
             "run ended",
             agent=agent,
@@ -328,7 +328,9 @@ async def record_run(
                     ended()
                 else:
                     agent, stamped = tally.stamped(event)
-                    await record_event(connection, turn.run_id, owner, agent, stamped)
+                    await create_run_event(
+                        connection, turn.run_id, owner, agent, stamped
+                    )
     except RunLost:
         structlog.stdlib.get_logger().warning(
             "run lost to another process", agent=served.name, run_id=turn.run_id

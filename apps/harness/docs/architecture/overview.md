@@ -4,21 +4,21 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                   |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`     |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                   |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry and `build_agent` |
-| `src/clients`        | The LLM providers and the web search services                                                                           |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`   |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                             |
+| Folder               | Holds                                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                    |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                  |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt` |
+| `src/clients`        | The LLM providers and the web search services                                                                                          |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                  |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                            |
 
 ## Agents
 
 An agent is a folder under `src/agents/<name>/` with:
 
 - `profile.yaml`, the agent's own settings. `tool_description_overrides` replaces a tool's description by tool name.
-- `system.md`, the system prompt.
+- `system.md`, the system prompt, and optionally `system.<model_provider>.md`, such as `system.anthropic.md`, which replaces it on that provider while its status is `active`. `read_prompt` in `src/agents/prompt.py` reads a prompt file: it refuses one whose front matter isn't a `PromptMeta` (`version`, `description`, `author`, `date` and `status`) or whose status is `archived`, and returns the text after the front matter.
 - `skills/<skill>/SKILL.md`, optional. A skill's `metadata.include_tools` lists tools the agent is offered only after it reads that skill.
 - other modules the agent's tools share, such as Sothoth's `untrusted.py`.
 - `tools/<tool>.py`, optional, one file per tool. A tool that needs settings is a `<tool>_tool` function that takes them and returns a `BaseTool`, built with `StructuredTool.from_function` and an `args_schema` that forbids extra arguments. The agent's container passes the settings, so a tool never reads them itself. Tools that come from an MCP server, such as Sothoth's browser tools, are opened for each run instead (see [Browser](#browser)).
@@ -213,7 +213,7 @@ What recovery doesn't cover:
 - stamps every event with `timestamp`, in milliseconds since the epoch, and `metadata.agent`: the served agent, or the subagent named by the `SUBAGENT_STARTED` event whose `subagentRunId` the event carries, such as `general-purpose`.
 - drops the `RUN_STARTED` `LangGraphAgent` sends, because `POST /<name>` already recorded the run's own.
 - records each event in `run_events`, committing each one. Readers send only recorded events, each as an SSE event whose `id:` is that row's id. The worker holds one database connection for the whole run. FastAPI's `EventSourceResponse` writes the SSE and sends a `: ping` comment every 15 seconds the run is quiet.
-- records the terminal event, `RUN_FINISHED` or `RUN_ERROR`, in one transaction with the run's end: the `runs` row's status, error and times, the agent's answer in `messages`, and the rows of `run_model_usage` and `run_tool_usage`. `finish_run` updates the run only while its status is `running` and the process owns it, records nothing more otherwise, and says which, so the worker logs "run ended" or "run lost to another process". The run counts as ended only once that transaction commits.
+- records the terminal event, `RUN_FINISHED` or `RUN_ERROR`, in one transaction with the run's end: the `runs` row's status, error and times, the agent's answer in `messages`, and the rows of `run_model_usage` and `run_tool_usage`. `update_run_end` updates the run only while its status is `running` and the process owns it, records nothing more otherwise, and says which, so the worker logs "run ended" or "run lost to another process". The run counts as ended only once that transaction commits.
 
 A run starts with `RUN_STARTED`, streams `TEXT_MESSAGE_*` as the model writes and `TOOL_CALL_*` for each tool call and its result, and ends with exactly one `RUN_FINISHED` or `RUN_ERROR`. A tool that returns an error message to the model is its result, and the run goes on.
 
@@ -259,7 +259,7 @@ The harness's tables live in the `harness` schema (`[database] schema_name`) of 
 
 `run_events`, `messages`, `run_model_usage` and `run_tool_usage` are deleted with their run (`ON DELETE CASCADE`). The usage tables' unique constraints treat nulls as equal (`NULLS NOT DISTINCT`), so a run has one row per agent and model, and per agent, tool and provider, even when `model` or `provider` is null. Every other usage column is `NOT NULL`.
 
-`status` is a `RunStatus` and `error_code` a `RunErrorCode`, both Python `StrEnum`s stored as text: `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
+`status` is a `RunStatus` and `error_code` a `RunErrorCode`, both Python `StrEnum`s in `enums.py` stored as text: `running`, then `finished` (`RUN_FINISHED`), `error` (`RUN_ERROR`) or `cancelled` (`RUN_FINISHED` with the cancelled outcome). A partial index on `heartbeat_at` where `status = 'running'` keeps the sweep cheap.
 
 LangGraph's `AsyncPostgresSaver` keeps the checkpoints in the same schema, through a psycopg pool whose connections set `search_path` to it. The app opens the pool when it starts and creates LangGraph's tables, one process at a time under an advisory lock. The pool checks each connection before lending it, so a Postgres restart doesn't fail the next runs. The SQLAlchemy engine on the harness's own tables doesn't check connections before use: after a Postgres restart, the first query on a stale connection fails, and SQLAlchemy then drops every connection the engine held before it.
 

@@ -4,6 +4,7 @@ from typing import Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.agents.prompt import is_active
 from src.core.config import AgentSettings, Family
 
 
@@ -46,7 +47,11 @@ class Agent(BaseModel):
 
     @property
     def system_prompt(self) -> Path:
-        """The agent's system prompt file"""
+        """The agent's system prompt file: system.<model_provider>.md when there is an
+        active one, else system.md"""
+        variant = self.folder / f"system.{self.model_provider}.md"
+        if variant.is_file() and is_active(variant):
+            return variant
         return self.folder / "system.md"
 
     @property
