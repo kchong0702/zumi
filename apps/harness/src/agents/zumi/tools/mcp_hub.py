@@ -1,39 +1,17 @@
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Collection
 from datetime import timedelta
-from functools import partial
 
 import httpx
 import structlog
 from langchain.agents.middleware import ToolCallRequest
-from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
-from langgraph.types import Command
 from mcp import McpError
-from mcp.types import CallToolResult
 from pydantic import SecretStr, ValidationError
 
 from src.clients.keycloak import exchange_token
 from src.core.config import AuthSettings, McpHubSettings
-
-
-async def _call_as_caller(
-    hub: McpHubSettings,
-    auth: AuthSettings,
-    client_secret: SecretStr,
-    access_token: str,
-    request: MCPToolCallRequest,
-    handler: Callable[
-        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
-    ],
-) -> CallToolResult | ToolMessage | Command:
-    """Calls a hub tool with access_token exchanged anew for the hub's audience"""
-    token = await exchange_token(
-        auth, client_secret, access_token, hub.audience, hub.timeout_s
-    )
-    return await handler(request.override(headers={"Authorization": f"Bearer {token}"}))
 
 
 def _reason(error: BaseException) -> str:
@@ -58,8 +36,8 @@ async def load_hub_tools(
     access_token: str | None,
     taken: Collection[str],
 ) -> list[BaseTool]:
-    """The hub's read-only tools not named in taken, each called in its own MCP session
-    as the caller with access_token; none when the hub can't be reached"""
+    """The hub's read-only tools not named in taken, listed and called with access_token
+    exchanged once for the hub; none when the hub can't be reached"""
     if hub.url is None or client_secret is None or access_token is None:
         return []
     tools: list[BaseTool] = []
@@ -79,9 +57,6 @@ async def load_hub_tools(
                     "read_timeout_seconds": timedelta(seconds=hub.timeout_s)
                 },
             ),
-            tool_interceptors=[
-                partial(_call_as_caller, hub, auth, client_secret, access_token)
-            ],
         )
     except* (httpx.HTTPError, McpError, ValidationError):
         structlog.stdlib.get_logger().warning(

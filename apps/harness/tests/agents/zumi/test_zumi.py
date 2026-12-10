@@ -446,8 +446,8 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     assert ran == ["list_events"]
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
-    assert seen and set(seen) <= set(realm.exchanged)
-    assert len(realm.exchanged) == 2
+    assert len(realm.exchanged) == 1
+    assert set(seen) == set(realm.exchanged)
     claims = jwt.decode(
         seen[-1],
         realm.key.public_key(),
