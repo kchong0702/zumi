@@ -111,18 +111,18 @@ The `auth` module is the token vault: it keeps each user's Keycloak offline toke
 
 Errors are JSON `{"code","message"}` with a fixed message. A missing or invalid caller token gets the `keycloak-auth` extractor's 401, as for chat history.
 
-| Status | `code`                 | When                                                                                               |
-| ------ | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| 401    | `invalid_grant`        | Keycloak refused the sign-in code, its verifier or redirect URI                                    |
-| 401    | `unauthorized`         | No, unknown, expired or ended session token, or Keycloak refuses the offline token; sign in again  |
-| 403    | `forbidden`            | A run-token or end-run caller that isn't the harness's service account                             |
-| 403    | `agent_access_ended`   | The run's user has no usable offline token, or Keycloak refuses it (disabled user, revoked access) |
-| 404    | `not_found`            | An agent not in `[runs.scopes]`, a run id that isn't a UUID, an unknown run or another user's run  |
-| 409    | `sign_in_needed`       | A run for a user who has no offline token                                                          |
-| 409    | `run_ended`            | A run token for a run that ended or is older than `[runs] max_age`                                 |
-| 422    | `invalid_request`      | A body the service can't parse                                                                     |
-| 502    | `keycloak_unavailable` | Keycloak can't be reached or refuses for another reason                                            |
-| 503    | `unavailable`          | Postgres can't be reached                                                                          |
+| Status | `code`                 | When                                                                                                              |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 401    | `invalid_grant`        | Keycloak refused the sign-in code, its verifier or redirect URI                                                   |
+| 401    | `unauthorized`         | No, unknown, expired or ended session token, or Keycloak refuses the offline token; sign in again                 |
+| 403    | `forbidden`            | A run-token or end-run caller that isn't the harness's service account                                            |
+| 403    | `agent_access_ended`   | The run's user has no usable offline token, or Keycloak refuses it (disabled user, revoked access)                |
+| 404    | `not_found`            | An agent not in `[runs.scopes]`, a `/api/runs/{runId}` id that isn't a UUID, an unknown run or another user's run |
+| 409    | `sign_in_needed`       | A run for a user who has no offline token                                                                         |
+| 409    | `run_ended`            | A run token for a run that ended or is older than `[runs] max_age`                                                |
+| 422    | `invalid_request`      | A body the service can't parse, such as a `runId` that isn't a UUID in `POST /api/run-tokens`                     |
+| 502    | `keycloak_unavailable` | Keycloak can't be reached or refuses for another reason                                                           |
+| 503    | `unavailable`          | Postgres can't be reached                                                                                         |
 
 ```mermaid
 sequenceDiagram
