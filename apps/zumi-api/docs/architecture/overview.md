@@ -60,12 +60,12 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 
 - A missing or non-bearer token, or a valid token that isn't a user's (a service account's, or a `sub` that isn't a UUID), gets `WWW-Authenticate: Bearer` and no body.
 - A token that fails the check (bad signature, expired, wrong audience) gets `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750 section 3.1) and `{"error":"invalid_token"}`.
-- While the realm's keys can't be fetched, every request gets `WWW-Authenticate: Bearer` and an `{"error":...}` body, so a Keycloak outage asks every user to sign in again.
+- While the realm's keys can't be fetched, every request that carries a bearer token gets `WWW-Authenticate: Bearer` and an `{"error":...}` body, so a Keycloak outage asks every user to sign in again.
 - A session that has ended gets `WWW-Authenticate: Bearer error="invalid_token"` and the `unauthorized` body below.
 
 | Status | `code`                | When                                                                                                                  |
 | ------ | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 401    | none                  | No bearer token, or one that fails the check                                                                          |
+| 401    | none                  | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched                   |
 | 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out                            |
 | 404    | `not_found`           | An agent not in the list, a path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs |
 | 422    | `invalid_request`     | A query the service or the harness can't accept                                                                       |

@@ -29,7 +29,7 @@ let keycloak = Arc::new(Keycloak::new(config, http)?);
 let app = Router::new().route("/me", get(me)).with_state(keycloak);
 ```
 
-- **Handlers.** Take `user: User` as an argument. The extractor reads `Authorization: Bearer <token>`, verifies it and rejects with `401` and `WWW-Authenticate: Bearer` when it fails. `User` holds the user's `id`, the `token` that proved it and its `expires_at`.
+- **Handlers.** Take `user: User` as an argument. The extractor reads `Authorization: Bearer <token>`, verifies it and rejects with `401` when it fails: `WWW-Authenticate: Bearer` and no body when there is no bearer token or the token isn't a user's, and `Bearer error="invalid_token"` with `{"error":"invalid_token"}` when the token fails the check. `User` holds the user's `id`, the `token` that proved it and its `expires_at`.
 - **Socket messages.** Call `keycloak.verify(token).await` on a token that arrived in a message instead of a header.
 - **Exchange.** `keycloak.exchange(&user, "zumi-harness").await` posts a token-exchange request as the service's client, with its credentials in the form body, and returns an `AccessToken` for that audience. Send it with `as_str()`. `AccessToken` prints as `AccessToken(..)`, so logs never hold a token. `ExchangeError::token_invalid()` is true when Keycloak refused because the user's token is no longer valid, for example after they signed out. Keycloak answers `invalid_request` for that and for a misconfigured exchange alike, so it also reads `error_description`.
 
