@@ -41,7 +41,7 @@ fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
         assert_eq!(config.sign_in.client_id, "zumi-app");
         assert_eq!(config.sign_in.token_key.0, [0; 32]);
         assert_eq!(config.runs.harness_client_id, "zumi-harness");
-        assert_eq!(config.runs.scopes["zumi"], ["search"]);
+        assert_eq!(config.runs.scopes["zumi"], ["search", "browse"]);
         assert_eq!(config.runs.scopes["sothoth"], ["search", "browse"]);
         Ok(())
     });

@@ -56,5 +56,5 @@ harness_client_id = "zumi-harness"
 max_age = "24h"
 
 [runs.scopes]
-zumi = ["search"]
+zumi = ["search", "browse"]
 sothoth = ["search", "browse"]
