@@ -22,7 +22,7 @@ def _reason(error: BaseException) -> str:
 
 
 def hub_tool_error(error: Exception, request: ToolCallRequest) -> str:
-    """The error a failed hub tool call gives Zumi's model in place of its result"""
+    """Logs a failed hub tool call and returns its error text, naming the tool"""
     structlog.stdlib.get_logger().warning(
         "the hub failed a tool call", tool=request.tool_call["name"], exc_info=error
     )
