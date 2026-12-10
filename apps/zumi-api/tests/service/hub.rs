@@ -351,6 +351,36 @@ async fn marks_searxng_results_as_fallback_quality(_: PgPoolOptions, options: Pg
 }
 
 #[sqlx::test(migrations = false)]
+async fn asks_the_site_apis_when_searxng_finds_nothing(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, |search| {
+        search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+    })
+    .await;
+    hub.providers.answer_with(
+        "searxng",
+        json!({
+            "query": "engine",
+            "number_of_results": 0,
+            "results": [],
+            "answers": [],
+            "corrections": [],
+            "infoboxes": [],
+            "suggestions": [],
+            "unresponsive_engines": [["duckduckgo", "CAPTCHA"], ["brave", "too many requests"]]
+        }),
+    );
+
+    let result = hub.search("engine").await;
+
+    assert_eq!(hub.providers.asked_providers()[0], "searxng");
+    assert_eq!(result["structuredContent"]["provider"], "site_apis");
+    assert_eq!(result["structuredContent"]["fallbackQuality"], false);
+}
+
+#[sqlx::test(migrations = false)]
 async fn asks_every_site_api_and_interleaves_their_results(
     _: PgPoolOptions,
     options: PgConnectOptions,

@@ -18,6 +18,8 @@ pub(crate) enum Failure {
     NoUrl,
     #[error("answered {0}")]
     Refused(StatusCode),
+    #[error("found nothing")]
+    NoResults,
     #[error("{}", if .0.is_decode() { "sent an answer that could not be read" } else { "could not be reached" })]
     Http(reqwest::Error),
     #[error("sent an answer that could not be read")]

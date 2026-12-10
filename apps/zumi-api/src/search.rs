@@ -345,6 +345,9 @@ impl Search {
                 .query(&[("q", query), ("format", "json")]),
         )
         .await?;
+        if answer.results.is_empty() {
+            return Err(Failure::NoResults);
+        }
         Ok(answer
             .results
             .into_iter()

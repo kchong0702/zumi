@@ -449,6 +449,7 @@ pub struct Asked {
 #[derive(Clone)]
 enum Script {
     Fail(StatusCode),
+    Answer(Value),
     Hang,
 }
 
@@ -512,6 +513,7 @@ impl FakeProviders {
             Some(Script::Fail(status)) => {
                 (status, Json(json!({ "error": "scripted" }))).into_response()
             }
+            Some(Script::Answer(answer)) => Json(answer).into_response(),
             Some(Script::Hang) => std::future::pending().await,
             None => {
                 let (content_type, body) = provider_answer(provider);
@@ -525,6 +527,13 @@ impl FakeProviders {
             .lock()
             .unwrap()
             .insert(provider, Script::Fail(status));
+    }
+
+    pub fn answer_with(&self, provider: &'static str, answer: Value) {
+        self.scripts
+            .lock()
+            .unwrap()
+            .insert(provider, Script::Answer(answer));
     }
 
     pub fn hang(&self, provider: &'static str) {

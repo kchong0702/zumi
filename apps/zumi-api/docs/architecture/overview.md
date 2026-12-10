@@ -167,7 +167,7 @@ sequenceDiagram
 | 3     | SearXNG   | `[search] searxng_url` is empty   | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)            |
 | 4     | Site APIs | never skipped                     | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                 |
 
-A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out or 429 when Brave's quota does, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. Then the next one is asked. Google and Bing are never asked.
+A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out or 429 when Brave's quota does, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. SearXNG also fails when it finds nothing, as a self-hosted one does while the engines it asks block it. Then the next one is asked. Google and Bing are never asked.
 
 `[search] timeout` (5s) bounds each request to a provider, from connecting to the last byte, the site APIs' included. Exa, Brave and SearXNG are asked in turn and the site APIs at once, so a search takes at most four timeouts, 20s. Keep that under the harness's `[mcp_hub] timeout_s` (30s), its longest wait on the hub, or the harness gives up on a search that would still have answered.
 
