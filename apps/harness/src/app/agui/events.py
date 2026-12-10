@@ -152,6 +152,7 @@ class _RunTally:
         self._first_token_at: datetime | None = None
         self._subagents: dict[str, str] = {}
         self._texts: dict[str, str] = {}
+        self._last_text_id = ""
 
     def _ms_since_start(self, at: datetime) -> int:
         """Milliseconds from the run's start to at"""
@@ -174,8 +175,9 @@ class _RunTally:
         if isinstance(event, TextMessageContentEvent):
             self._first_token_at = self._first_token_at or datetime.now(UTC)
             self._texts[event.message_id] = (
-                self._texts.pop(event.message_id, "") + event.delta
+                self._texts.get(event.message_id, "") + event.delta
             )
+            self._last_text_id = event.message_id
         metadata = {**(event.metadata or {}), "agent": agent}
         update: dict[str, object] = {"timestamp": round(time.time() * 1000)}
         if isinstance(event, RunFinishedEvent | RunErrorEvent):
@@ -215,7 +217,7 @@ class _RunTally:
             event=event,
             first_token_at=self._first_token_at,
             finished_at=datetime.now(UTC),
-            answer=next(reversed(self._texts.values()), "")
+            answer=self._texts.get(self._last_text_id, "")
             if status == RunStatus.finished
             else "",
             model_usage=self.usage.model_usage(),

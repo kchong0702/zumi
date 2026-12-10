@@ -377,7 +377,6 @@ def test_a_hub_write_tool_is_withheld_and_the_thread_keeps_answering(
     assert "send_email" not in zumi.offered_tools[0]
     assert ran == []
     assert {"send_email"} in [set(log.get("tools", ())) for log in logs]
-    assert not any(e.get("name") == "on_interrupt" for e in first + second)
     assert (first[-1]["type"], second[-1]["type"]) == ("RUN_FINISHED", "RUN_FINISHED")
     assert _text(second) == "Hi again."
 

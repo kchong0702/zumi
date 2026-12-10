@@ -20,9 +20,8 @@ async def open_mcp_hub(
     client_secret: SecretStr | None,
     access_token: str | None,
 ) -> AsyncIterator[list[BaseTool]]:
-    """Opens an MCP session on the hub as the caller, with their access_token
-    exchanged for the hub's audience, and yields its read-only tools; none when the
-    hub is not set, there is no caller's token, or the exchange or the hub fails"""
+    """Yields the hub's read-only tools, from an MCP session as the caller with their
+    access_token exchanged for the hub's audience; none when that can't be done"""
     if hub.url is None or client_secret is None or access_token is None:
         yield []
         return

@@ -42,9 +42,8 @@ async def open_zumi(
     auth: AuthSettings,
     client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds zumi for one run on a new chat model with checkpointer's current saver,
-    the hand-off to the research agent and the hub's tools as the caller with
-    access_token, whose session closes when the run ends"""
+    """Builds zumi for one run with the research agent hand-off and the hub's read-only
+    tools as the caller with access_token, closing the hub's session when it ends"""
     async with open_mcp_hub(hub, auth, client_secret, access_token) as hub_tools:
         chat_model = model()
         yield create_agent(
