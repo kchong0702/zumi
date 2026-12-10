@@ -60,6 +60,9 @@ async def test_the_browser_never_opens_google_or_bing():
             "http://google.com/search?q=engine",
             "https://www.bing.com/search?q=engine",
             "http://bing.com/search?q=engine",
+            "https://www.google.co.uk/search?q=engine",
+            "https://news.google.com/",
+            "https://cn.bing.com/search?q=engine",
         ]:
             opened = await navigate.ainvoke({"url": url})
 
