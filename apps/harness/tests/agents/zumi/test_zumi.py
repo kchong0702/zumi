@@ -56,6 +56,7 @@ REFUSAL_STATUSES = {
     "keycloak_unavailable": 502,
 }
 UNAVAILABLE = "This run's token could not be fetched"
+HUB_REFUSED = "The hub could not run list_events: The hub refused the call or failed"
 SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
 
 
@@ -224,8 +225,14 @@ class _RunTokenCheck:
             return
         run = self.api.runs.get(run_id)
         if run is None or run_id in self.api.ended or run[0] != claims["sub"]:
+            code = "run_ended" if run_id in self.api.ended else "forbidden"
             await send({"type": "http.response.start", "status": 403, "headers": []})
-            await send({"type": "http.response.body", "body": b""})
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": json.dumps({"code": code, "message": "Refused"}).encode(),
+                }
+            )
             return
         await self.app(scope, receive, send)
 
@@ -716,13 +723,8 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
 
     assert events[-1]["type"] == "RUN_FINISHED"
     tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
-    assert [m.status for m in tool_results] == ["error"]
-    assert tool_results[0].text.startswith(
-        "The hub could not run list_events: Client error '401 Unauthorized'"
-    )
+    assert [(m.status, m.text) for m in tool_results] == [("error", HUB_REFUSED)]
     assert len(api.issued) == 2
-    assert api.issued
-    assert not any(token in tool_results[0].text for token in api.issued)
     assert _text(events) == "I couldn't reach your calendar."
 
 
@@ -1127,6 +1129,28 @@ def test_a_run_whose_access_ended_gets_the_reason_as_the_hub_tools_error(
     assert [(m.status, m.text) for m in tool_results] == [
         ("error", f"The hub could not run list_events: {reason}")
     ]
+
+
+def test_a_hub_that_refuses_an_ended_run_tells_the_model_only_a_fixed_reason(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    zumi = _ActingChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("I can't, sorry.")],
+        act=lambda: api.ended.update(api.runs),
+    )
+
+    with _app(zumi, zumi, browser) as client, capture_logs() as logs:
+        events = _run(client, realm, "What's on today?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert hub.ran == []
+    tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
+    assert [(m.status, m.text) for m in tool_results] == [("error", HUB_REFUSED)]
+    assert "the hub failed a tool call" in [log["event"] for log in logs]
 
 
 def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(

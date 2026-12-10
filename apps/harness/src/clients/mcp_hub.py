@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
 
+import httpx
 import structlog
 from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
@@ -17,9 +18,12 @@ from src.core.config import McpHubSettings
 
 
 def _reason(error: BaseException) -> str:
-    """error's message, or the messages of the errors it groups"""
+    """error's message, or the messages of the errors it groups; a fixed one for an
+    HTTP failure"""
     if isinstance(error, BaseExceptionGroup):
         return "; ".join(_reason(grouped) for grouped in error.exceptions)
+    if isinstance(error, httpx.HTTPError):
+        return "The hub refused the call or failed"
     return str(error) or type(error).__name__
 
 
