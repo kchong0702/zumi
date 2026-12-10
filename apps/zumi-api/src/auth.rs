@@ -58,6 +58,7 @@ struct StartRun {
 #[serde(rename_all = "camelCase")]
 struct RunTokenRequest {
     run_id: Uuid,
+    user_id: Uuid,
 }
 
 #[derive(Serialize)]
@@ -70,7 +71,6 @@ struct RunToken {
 
 #[derive(sqlx::FromRow)]
 struct Run {
-    user_id: Uuid,
     scope: String,
     active: bool,
     ciphertext: Option<Vec<u8>>,
@@ -469,15 +469,17 @@ async fn run_token(
     _: Harness,
     request: Result<Json<RunTokenRequest>, JsonRejection>,
 ) -> Result<Json<RunToken>, Error> {
-    let Json(RunTokenRequest { run_id }) = request?;
+    let Json(RunTokenRequest { run_id, user_id }) = request?;
     let broker = &auth.broker;
     let run: Option<Run> = sqlx::query_as(
-        "SELECT runs.user_id, runs.scope, \
-         runs.ended_at IS NULL AND runs.created_at > now() - $2 AS active, \
+        "SELECT runs.scope, \
+         runs.ended_at IS NULL AND runs.created_at > now() - $3 AS active, \
          offline_tokens.ciphertext, offline_tokens.nonce \
-         FROM runs LEFT JOIN offline_tokens USING (user_id) WHERE runs.id = $1",
+         FROM runs LEFT JOIN offline_tokens USING (user_id) \
+         WHERE runs.id = $1 AND runs.user_id = $2",
     )
     .bind(run_id)
+    .bind(user_id)
     .bind(broker.runs.max_age)
     .fetch_optional(&auth.pool)
     .await?;
@@ -487,13 +489,13 @@ async fn run_token(
     }
     let (ciphertext, nonce) = run.ciphertext.zip(run.nonce).ok_or(Error::AccessEnded)?;
     let offline_token = broker
-        .open(run.user_id, &ciphertext, &nonce)
+        .open(user_id, &ciphertext, &nonce)
         .ok_or(Error::AccessEnded)?;
     let token = broker
         .refresh(&offline_token, &format!("openid {}", run.scope))
         .await
         .map_err(|error| error.refused_as(Error::AccessEnded))?;
-    auth.keep(run.user_id, &ciphertext, token.refresh_token.as_deref())
+    auth.keep(user_id, &ciphertext, token.refresh_token.as_deref())
         .await;
     Ok(Json(RunToken {
         access_token: token.access_token,

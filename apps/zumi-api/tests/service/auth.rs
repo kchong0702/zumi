@@ -110,13 +110,13 @@ impl Api {
         (status, body)
     }
 
-    async fn run_token(&self, caller: &str, run: Uuid) -> (StatusCode, Value) {
+    async fn run_token(&self, caller: &str, run: Uuid, user: Uuid) -> (StatusCode, Value) {
         let (status, _, body) = self
             .send(
                 Method::POST,
                 "/api/run-tokens",
                 Some(caller),
-                Some(json!({ "runId": run })),
+                Some(json!({ "runId": run, "userId": user })),
             )
             .await;
         (status, body)
@@ -405,7 +405,7 @@ async fn gives_the_harness_a_run_token_with_only_the_run_scope_long_after_the_us
     api.sign_in(ME).await;
     api.start_run(ME, RUN, "sothoth").await;
 
-    let (status, body) = api.run_token(&api.harness(), RUN).await;
+    let (status, body) = api.run_token(&api.harness(), RUN, ME).await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["scope"], "search browse");
@@ -432,7 +432,7 @@ async fn refreshes_with_the_offline_token_keycloak_handed_back_last(
     api.start_run(ME, RUN, "zumi").await;
 
     let (app_status, _) = api.app_token(&session_token).await;
-    let (run_status, _) = api.run_token(&api.harness(), RUN).await;
+    let (run_status, _) = api.run_token(&api.harness(), RUN, ME).await;
     let (again_status, _) = api.app_token(&session_token).await;
 
     assert_eq!([app_status, run_status, again_status], [StatusCode::OK; 3]);
@@ -479,11 +479,12 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
     let channel = api.keycloak.client_token("zumi-channel");
     let user = api.keycloak.app_token(ME, |_| {});
 
-    for (case, caller, run, expected, code) in [
+    for (case, caller, run, owner, expected, code) in [
         (
             "a user's token",
             user.as_str(),
             RUN,
+            ME,
             StatusCode::FORBIDDEN,
             "forbidden",
         ),
@@ -491,6 +492,7 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             "another service account",
             channel.as_str(),
             RUN,
+            ME,
             StatusCode::FORBIDDEN,
             "forbidden",
         ),
@@ -498,6 +500,15 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             "an unknown run",
             harness.as_str(),
             Uuid::from_u128(99),
+            ME,
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "another user's run",
+            harness.as_str(),
+            RUN,
+            SOMEONE_ELSE,
             StatusCode::NOT_FOUND,
             "not_found",
         ),
@@ -505,6 +516,7 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             "an ended run",
             harness.as_str(),
             ended,
+            ME,
             StatusCode::CONFLICT,
             "run_ended",
         ),
@@ -512,6 +524,7 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             "a run older than runs.max_age",
             harness.as_str(),
             old,
+            ME,
             StatusCode::CONFLICT,
             "run_ended",
         ),
@@ -519,11 +532,12 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             "a disabled user",
             harness.as_str(),
             disabled,
+            SOMEONE_ELSE,
             StatusCode::FORBIDDEN,
             "agent_access_ended",
         ),
     ] {
-        let (status, body) = api.run_token(caller, run).await;
+        let (status, body) = api.run_token(caller, run, owner).await;
 
         assert_eq!(status, expected, "{case}: {body}");
         assert_eq!(body["code"], code, "{case}");
@@ -533,7 +547,7 @@ async fn refuses_run_tokens_to_other_callers_and_for_ended_runs_or_access(
             Method::POST,
             "/api/run-tokens",
             None,
-            Some(json!({ "runId": RUN })),
+            Some(json!({ "runId": RUN, "userId": ME })),
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -548,7 +562,7 @@ async fn a_run_token_searches_at_the_hub_until_the_run_ends(
     let api = Api::start(options).await;
     api.sign_in(ME).await;
     api.start_run(ME, RUN, "zumi").await;
-    let (_, token) = api.run_token(&api.harness(), RUN).await;
+    let (_, token) = api.run_token(&api.harness(), RUN, ME).await;
     let token = token["accessToken"].as_str().unwrap().to_owned();
     let search = || async {
         let response = reqwest::Client::new()
