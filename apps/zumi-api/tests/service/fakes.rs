@@ -53,7 +53,7 @@ pub struct FakeKeycloak {
     pub url: String,
     pub refusing: AtomicBool,
     issued: Mutex<HashMap<String, Uuid>>,
-    codes: Mutex<HashMap<String, (Uuid, String)>>,
+    codes: Mutex<HashMap<String, (Uuid, String, String)>>,
     offline: Mutex<HashMap<String, Uuid>>,
     disabled: Mutex<HashSet<Uuid>>,
     revoked: Mutex<Vec<String>>,
@@ -190,7 +190,7 @@ impl FakeKeycloak {
         .unwrap()
     }
 
-    fn tokens(&self, access_token: &str, user: Uuid) -> (StatusCode, Json<Value>) {
+    fn tokens(&self, access_token: &str, user: Uuid, scope: &str) -> (StatusCode, Json<Value>) {
         let offline_token = format!("offline-{}", Uuid::new_v4());
         self.offline
             .lock()
@@ -203,6 +203,7 @@ impl FakeKeycloak {
                 "expires_in": 300,
                 "refresh_token": offline_token,
                 "token_type": "Bearer",
+                "scope": scope,
             })),
         )
     }
@@ -210,16 +211,16 @@ impl FakeKeycloak {
     fn redeem(&self, form: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
         let code = self.codes.lock().unwrap().remove(&form["code"]);
         match code {
-            Some((user, verifier))
+            Some((user, verifier, scope))
                 if verifier == form["code_verifier"] && form["redirect_uri"] == REDIRECT_URI =>
             {
                 let token = self.sign(&json!({
                     "aud": ["zumi-hub", "zumi-api", "zumi-channel"],
                     "sub": user,
                     "azp": "zumi-app",
-                    "scope": "openid app search browse offline_access",
+                    "scope": scope,
                 }));
-                self.tokens(&token, user)
+                self.tokens(&token, user, &scope)
             }
             _ => refused("invalid_grant"),
         }
@@ -249,15 +250,19 @@ impl FakeKeycloak {
         } else {
             self.run_token(user, &scope)
         };
-        self.tokens(&token, user)
+        self.tokens(&token, user, &scope)
     }
 
     pub fn authorize(&self, user: Uuid) -> (String, String) {
+        self.authorize_scope(user, "openid offline_access app search browse")
+    }
+
+    pub fn authorize_scope(&self, user: Uuid, scope: &str) -> (String, String) {
         let (code, verifier) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         self.codes
             .lock()
             .unwrap()
-            .insert(code.clone(), (user, verifier.clone()));
+            .insert(code.clone(), (user, verifier.clone(), scope.into()));
         (code, verifier)
     }
 

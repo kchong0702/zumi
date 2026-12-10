@@ -170,6 +170,11 @@ fn refuses_a_bad_config() {
             "runs.max_age must be positive",
         ),
         (
+            "an agent with no run scopes",
+            Some(("ZUMI_API_HARNESS__AGENTS", "[\"zumi\", \"writer\"]")),
+            "runs.scopes must list every agent in harness.agents",
+        ),
+        (
             "a default above the most results",
             Some(("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11")),
             "search.default_results must be from 1 to search.max_results",

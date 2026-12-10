@@ -66,7 +66,7 @@ impl Hub {
         .unwrap();
         let router = zumi_api::app(
             fakes::config(&keycloak, "http://127.0.0.1:9", search),
-            Schema::connect(app_options, "zumi_api", Duration::from_secs(1)).pool(),
+            Schema::connect(app_options, "zumi_api", Duration::from_secs(5)).pool(),
         )
         .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

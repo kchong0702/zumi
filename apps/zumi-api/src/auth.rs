@@ -82,6 +82,8 @@ struct Tokens {
     access_token: String,
     expires_in: u64,
     refresh_token: Option<String>,
+    #[serde(default)]
+    scope: String,
 }
 
 #[derive(Deserialize)]
@@ -281,6 +283,18 @@ async fn sign_in(
         ])
         .await
         .map_err(|error| error.refused_as(Error::CodeRefused))?;
+    let granted: Vec<&str> = signed_in.scope.split_whitespace().collect();
+    if !broker
+        .runs
+        .scopes
+        .values()
+        .flatten()
+        .map(String::as_str)
+        .chain(["offline_access"])
+        .all(|scope| granted.contains(&scope))
+    {
+        return Err(Error::CodeRefused);
+    }
     let offline_token = signed_in
         .refresh_token
         .ok_or(KeycloakError::NoRefreshToken)?;
@@ -297,12 +311,15 @@ async fn sign_in(
     let (ciphertext, nonce) = broker.seal(user, &offline_token)?;
     let session_token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
     let mut transaction = auth.pool.begin().await?;
-    let replaced: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT ciphertext, nonce FROM offline_tokens WHERE user_id = $1 FOR UPDATE",
-    )
-    .bind(user)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(user)
+        .execute(&mut *transaction)
+        .await?;
+    let replaced: Option<(Vec<u8>, Vec<u8>)> =
+        sqlx::query_as("SELECT ciphertext, nonce FROM offline_tokens WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(&mut *transaction)
+            .await?;
     sqlx::query(
         "INSERT INTO offline_tokens (user_id, ciphertext, nonce) VALUES ($1, $2, $3) \
          ON CONFLICT (user_id) DO UPDATE SET ciphertext = $2, nonce = $3, updated_at = now()",

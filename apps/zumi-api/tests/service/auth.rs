@@ -180,8 +180,24 @@ async fn refuses_a_sign_in_keycloak_refuses_or_that_is_malformed(
 ) {
     let api = Api::start(options).await;
     let (code, verifier) = api.keycloak.authorize(ME);
+    let (online, online_verifier) = api.keycloak.authorize_scope(ME, "openid app search browse");
+    let (no_browse, no_browse_verifier) = api
+        .keycloak
+        .authorize_scope(ME, "openid offline_access app search");
 
     for (case, body, expected, code_name) in [
+        (
+            "a sign-in without offline_access",
+            json!({ "code": online, "codeVerifier": online_verifier, "redirectUri": REDIRECT_URI }),
+            StatusCode::UNAUTHORIZED,
+            "invalid_grant",
+        ),
+        (
+            "a sign-in without a scope an agent needs",
+            json!({ "code": no_browse, "codeVerifier": no_browse_verifier, "redirectUri": REDIRECT_URI }),
+            StatusCode::UNAUTHORIZED,
+            "invalid_grant",
+        ),
         (
             "the wrong verifier",
             json!({ "code": code, "codeVerifier": "wrong", "redirectUri": REDIRECT_URI }),

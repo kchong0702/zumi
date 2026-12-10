@@ -28,18 +28,18 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                |
-| --------------- | ---------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves   |
-| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak and the router for `/health` and `/api` on a pool    |
-| `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                 |
-| `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                 |
-| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations           |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get              |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness             |
-| `hub`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`        |
-| `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text    |
-| `keycloak-auth` | The workspace crate that checks app tokens (its `User` extractor) and exchanges them for the harness |
+| Module          | Holds                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves           |
+| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak and the router for `/health` and `/api` on a pool            |
+| `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                         |
+| `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                         |
+| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                   |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get                      |
+| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                     |
+| `hub`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                |
+| `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text            |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness |
 
 ## Libraries
 
@@ -103,7 +103,7 @@ The `auth` module is the token vault: it keeps each user's Keycloak offline toke
 | `POST /api/run-tokens`     | The harness, with its own client-credentials token, `{runId}` | Answers a run token, `{accessToken, expiresIn, scope}`                                                            |
 | `DELETE /api/runs/{runId}` | The harness, with its own client-credentials token            | Ends the run, 204, also when it already ended                                                                     |
 
-- **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-hub`. It checks that token with `keycloak-auth` to learn the user.
+- **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-hub`. It refuses a sign-in whose granted scope lacks `offline_access` or a scope in `[runs.scopes]` with 401 `invalid_grant`, and checks the app token with `keycloak-auth` to learn the user.
 - **Offline tokens.** One per user in `offline_tokens`, encrypted with AES-256-GCM under `[sign_in] token_key` (32 bytes in base64, a secret), with a random 12-byte nonce per row and the user's id as associated data, so a row can't be moved to another user. A new sign-in replaces the row and revokes the old token at Keycloak's revocation endpoint; a failed revocation is logged and the sign-in goes on. An offline token that can't be decrypted, such as after the key changes, counts as none: the app is asked to sign in again and run tokens are refused.
 - **App sessions.** The session token is 32 random bytes in base64url, kept by the app in the OS keychain. `app_sessions` holds only its SHA-256 hash, one row per sign-in, and refuses it once `[sign_in] session_max_age` (30 days) has passed since sign-in. Each refresh sets `last_used_at`. `/ws` and `/api` keep checking Keycloak app tokens, never session tokens.
 - **Runs.** The harness records a run when it starts one with the caller's token, exchanged for `zumi-api`. The run's scope is its agent's list in `[runs.scopes]`: `zumi` gets `search`, `sothoth` gets `search browse`. The run id is the harness's run id, a UUID.

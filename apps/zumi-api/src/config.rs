@@ -279,8 +279,11 @@ impl Config {
             ),
             (self.runs.max_age.is_zero(), "runs.max_age must be positive"),
             (
-                self.runs.scopes.is_empty(),
-                "runs.scopes must list at least one agent, such as zumi",
+                self.harness
+                    .agents
+                    .iter()
+                    .any(|agent| !self.runs.scopes.contains_key(agent)),
+                "runs.scopes must list every agent in harness.agents",
             ),
         ];
         required
