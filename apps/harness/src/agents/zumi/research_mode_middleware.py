@@ -1,8 +1,6 @@
 from typing import Any, NotRequired, override
-from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
-from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
@@ -29,8 +27,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Outside normal mode, sends the research agent's answer to the turn's
-        message as Zumi's and ends the turn before Zumi's model sees it"""
+        """Outside normal mode, adds the research agent's answer to the turn's message
+        to the thread and ends the turn before Zumi's model sees it"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None
@@ -39,15 +37,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
-        answer = AIMessage(
-            await run_research_agent(
-                self._open_research_agent,
-                message.text,
-                deep=mode == Mode.deep_research,
-            ),
-            id=str(uuid4()),
+        answer = await run_research_agent(
+            self._open_research_agent, message.text, deep=mode == Mode.deep_research
         )
-        await adispatch_custom_event(
-            "manually_emit_message", {"message_id": answer.id, "message": answer.text}
-        )
-        return {"messages": [answer], "jump_to": "end"}
+        return {"messages": [AIMessage(answer)], "jump_to": "end"}

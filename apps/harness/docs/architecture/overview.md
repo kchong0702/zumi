@@ -55,7 +55,7 @@ The client sends a `mode` with each message in AG-UI's `forwardedProps`, as `{"m
 | `research`      | The research agent, sent the message by code. Zumi's model is never called and none of its other tools run |
 | `deep_research` | As `research`, but the research agent is told it must research deeply                                      |
 
-`ResearchModeMiddleware` does the routing in its `before_agent` hook, which runs first in each turn: outside `normal` it runs the research agent on the turn's user message and jumps to the end of the graph (`hook_config(can_jump_to=["end"])`, LangChain's way for a hook to end the turn). It adds the research agent's answer to the thread as Zumi's own message, and sends it to the client with `ag-ui-langgraph`'s `manually_emit_message` custom event, so the answer is recorded in `messages` and later `normal` turns see it. A conditional entry edge would do the same, but it needs an outer graph around the deep agent, and `ag-ui-langgraph` would then report Zumi's own nodes as a subagent. Summarising, Zumi's model and its tools all come after `before_agent`, so none of them runs in these modes.
+`ResearchModeMiddleware` does the routing in its `before_agent` hook, which runs first in each turn: outside `normal` it runs the research agent on the turn's user message and jumps to the end of the graph (`hook_config(can_jump_to=["end"])`, LangChain's way for a hook to end the turn). It adds the research agent's final answer to Zumi's thread as an AI message, so later `normal` turns see it. It sends the client nothing itself: the client already saw the answer stream as the research agent's text, and `ag-ui-langgraph` sends a message a node adds to the state only in `MESSAGES_SNAPSHOT`, which the harness drops. A conditional entry edge would do the same, but it needs an outer graph around the deep agent, and `ag-ui-langgraph` would then report Zumi's own nodes as a subagent. Summarising, Zumi's model and its tools all come after `before_agent`, so none of them runs in these modes.
 
 The research agent sees only the message, not the thread's earlier turns, in every mode. A follow-up in research mode, such as "what about his brother?", needs the whole question.
 
@@ -73,8 +73,9 @@ sequenceDiagram
     M-->>C: Zumi's answer
   else research or deep_research
     Z->>R: the user's message, deep_research = mode is deep_research
-    R-->>Z: final answer
-    Z-->>C: the answer as Zumi's message, then the end of the turn
+    R-->>C: its answer, streamed as the research agent's text
+    R-->>Z: final answer, kept in Zumi's thread
+    Z-->>C: the end of the turn
   end
 ```
 
@@ -82,7 +83,7 @@ sequenceDiagram
 
 `ask_research_agent` and the research modes both run the research agent through `run_research_agent`, following the subagent rule in the coding guidelines: it opens Sothoth's graph with its own `open_graph`, gives it the task as its only message and none of Zumi's state, and returns only its final message. In `ask_research_agent` any error but LangGraph's `GraphBubbleUp` becomes a `ToolException`, so a failed hand-off fails only its step and Zumi's model sees why; in the research modes the error ends the run. The research agent runs inside Zumi's graph, so LangGraph checkpoints it under Zumi's thread, in a namespace of its own for each call.
 
-It runs with `lc_agent_name` set to `research-agent`, so its events carry `metadata.agent` `research-agent` and a `SUBAGENT_STARTED` named `research-agent`, and its usage is counted under that name. Its own text streams as the subagent's, and Zumi's answer follows as Zumi's: in `normal` mode Zumi's model writes it, and in the research modes it repeats the research agent's final answer. `ag-ui-langgraph` closes a subagent only when a deepagents `task` call ends or the run ends, so `SUBAGENT_FINISHED` for the research agent comes just before `RUN_FINISHED`, after Zumi's answer; a client knows the hand-off ended from the `TOOL_CALL_RESULT` of `ask_research_agent`, or from Zumi's own text in the research modes. `ag-ui-langgraph` also forwards the `manually_emit_message` event as a `CUSTOM` event after the text it sent.
+It runs with `lc_agent_name` set to `research-agent`, so its events carry `metadata.agent` `research-agent` and a `SUBAGENT_STARTED` named `research-agent`, and its usage is counted under that name. Its own text streams as the subagent's. In `normal` mode Zumi's answer follows as Zumi's own text. In the research modes the research agent's text is the turn's only answer, so the client sees it once, as the research agent's, and the transcript records it as the run's answer. `ag-ui-langgraph` closes a subagent only when a deepagents `task` call ends or the run ends, so `SUBAGENT_FINISHED` for the research agent comes just before `RUN_FINISHED`, after Zumi's answer; a client knows the hand-off ended from the `TOOL_CALL_RESULT` of `ask_research_agent`.
 
 It gets `deep_research` in its input: true in `deep_research` mode, false otherwise, where it picks how deep to go. Sothoth's `require_deep_research` middleware reads it (see [Sothoth](#sothoth)). Deep research today only adds that instruction to Sothoth's prompt: it runs in the chat's own run, with no plan to approve, no rounds and no background run, which come with deep research in the background (#44).
 
@@ -357,7 +358,7 @@ The harness's tables live in the `harness` schema (`[database] schema_name`) of 
 | `threads`         | Each conversation of a user with an agent: its `kind` and, for a `subject` thread, its `subject`                                                                                                                                                                          |
 | `runs`            | Each run: its thread, the `client_id` that sent it, `status`, `error_code`, `error`, the turn it ran as `input`, when it started, first wrote text and ended, its lease: `owner`, `heartbeat_at`, `cancel_requested_at`, and `attempts`, the times a process took it over |
 | `run_events`      | Every event a run sent, in order, with the agent that produced it                                                                                                                                                                                                         |
-| `messages`        | The transcript: each run's user text and, when it finished, the agent's final text                                                                                                                                                                                        |
+| `messages`        | The transcript: each run's user text and, when it finished, the last text message it streamed, by the agent or a subagent                                                                                                                                                 |
 | `run_model_usage` | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                                                       |
 | `run_tool_usage`  | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                                                     |
 

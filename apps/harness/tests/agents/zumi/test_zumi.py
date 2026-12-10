@@ -201,12 +201,16 @@ def test_in_research_modes_the_research_agent_answers_without_zumis_model(
     assert zumi.requests == []
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert ("The user asked for deep research" in _system(research, 0)) == deep
-    root_text = [
-        e
+    texts = [
+        (e["type"], e["metadata"]["agent"], e.get("delta"))
         for e in events
-        if e["type"] == "TEXT_MESSAGE_CONTENT" and e["metadata"]["agent"] == "zumi"
+        if e["type"] in ("TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT")
     ]
-    assert "".join(str(e["delta"]) for e in root_text) == "Ada Lovelace, in 1843."
+    assert texts == [
+        ("TEXT_MESSAGE_START", "research-agent", None),
+        ("TEXT_MESSAGE_CONTENT", "research-agent", "Ada Lovelace, in 1843."),
+    ]
+    assert not any(e["type"] == "CUSTOM" for e in events)
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace, in 1843."}
     ]

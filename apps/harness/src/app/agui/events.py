@@ -173,10 +173,9 @@ class _RunTally:
         agent = self._agent(event)
         if isinstance(event, TextMessageContentEvent):
             self._first_token_at = self._first_token_at or datetime.now(UTC)
-            if agent == self.agent:
-                self._texts[event.message_id] = (
-                    self._texts.get(event.message_id, "") + event.delta
-                )
+            self._texts[event.message_id] = (
+                self._texts.pop(event.message_id, "") + event.delta
+            )
         metadata = {**(event.metadata or {}), "agent": agent}
         update: dict[str, object] = {"timestamp": round(time.time() * 1000)}
         if isinstance(event, RunFinishedEvent | RunErrorEvent):
