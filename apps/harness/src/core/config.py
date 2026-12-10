@@ -311,8 +311,8 @@ class McpHubSettings(BaseModel):
     )
 
     url: str | None = None
-    """The Zumi API's MCP endpoint, such as http://localhost:8080/api/mcp; Zumi runs
-    without its tools when it is not set"""
+    """The Zumi API's MCP endpoint, such as http://localhost:8080/api/mcp; no hub tools
+    are loaded when it is not set"""
 
     audience: str = "zumi-connectors"
     """The client the exchanged token is for, which the hub checks in its aud claim"""
@@ -327,7 +327,7 @@ class SummarizationSettings(BaseModel):
     )
 
     trigger_tokens: int = Field(default=100_000, gt=0)
-    """Zumi summarises its lifelong thread once the thread holds this many tokens"""
+    """Tokens a thread holds before it is summarised"""
 
     keep_messages: int = Field(default=20, gt=0)
     """The latest messages a summary leaves as they are"""
@@ -399,7 +399,7 @@ class Settings(BaseSettings):
     """The Zumi API's MCP hub, which holds the user's own tools"""
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
-    """When Zumi summarises its lifelong thread"""
+    """When a thread is summarised"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
