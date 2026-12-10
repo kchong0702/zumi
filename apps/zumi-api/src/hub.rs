@@ -32,8 +32,6 @@ use error::Error;
 /// stored result.
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
-const MAX_TOOL_CALL_ID_BYTES: usize = 255;
-
 #[derive(Deserialize, JsonSchema)]
 struct WebSearchArgs {
     /// What to search for
@@ -46,6 +44,7 @@ struct WebSearchArgs {
 struct Hub {
     search: Arc<Search>,
     pool: PgPool,
+    max_tool_call_id_bytes: usize,
     tool_router: ToolRouter<Self>,
 }
 
@@ -109,7 +108,7 @@ impl ServerHandler for Hub {
         let call_id = parts
             .and_then(|parts| parts.headers.get(TOOL_CALL_ID))
             .and_then(|value| value.to_str().ok())
-            .filter(|id| (1..=MAX_TOOL_CALL_ID_BYTES).contains(&id.len()))
+            .filter(|id| (1..=self.max_tool_call_id_bytes).contains(&id.len()))
             .map(str::to_owned);
         let Some(call_id) = call_id else {
             return self
@@ -182,6 +181,7 @@ pub(crate) fn router(
     let hub = Hub {
         search: Arc::new(search),
         pool,
+        max_tool_call_id_bytes: config.max_tool_call_id_bytes,
         tool_router,
     };
     let service = StreamableHttpService::new(

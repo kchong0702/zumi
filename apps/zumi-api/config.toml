@@ -30,6 +30,7 @@ agents = ["zumi", "sothoth"]
 
 [hub]
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+max_tool_call_id_bytes = 255
 
 [search]
 exa_url = "https://api.exa.ai"

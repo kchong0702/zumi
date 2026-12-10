@@ -335,6 +335,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
         },
         hub: Hub {
             allowed_hosts: vec!["127.0.0.1".into()],
+            max_tool_call_id_bytes: 255,
         },
         search,
     }

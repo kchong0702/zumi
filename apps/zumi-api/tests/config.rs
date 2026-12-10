@@ -64,6 +64,7 @@ fn reads_the_example_env_as_no_search_keys_and_no_searxng() {
         assert_eq!(config.search.searxng_url, "");
         assert_eq!(config.search.default_results, 5);
         assert_eq!(config.hub.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
+        assert_eq!(config.hub.max_tool_call_id_bytes, 255);
         Ok(())
     });
 }
@@ -130,6 +131,11 @@ fn refuses_a_bad_config() {
             "no allowed hosts",
             Some(("ZUMI_API_HUB__ALLOWED_HOSTS", "[]")),
             "hub.allowed_hosts",
+        ),
+        (
+            "a zero tool call id limit",
+            Some(("ZUMI_API_HUB__MAX_TOOL_CALL_ID_BYTES", "0")),
+            "hub.max_tool_call_id_bytes must be positive",
         ),
         (
             "a default above the most results",

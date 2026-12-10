@@ -126,6 +126,9 @@ pub struct Search {
 pub struct Hub {
     /// The `Host` values the hub answers, such as `localhost`; any other gets 403.
     pub allowed_hosts: Vec<String>,
+    /// The longest `Idempotency-Key`, in bytes, the hub stores a result under; a longer one is
+    /// ignored.
+    pub max_tool_call_id_bytes: usize,
 }
 
 /// Every setting of the Zumi API.
@@ -194,6 +197,10 @@ impl Config {
             (
                 self.hub.allowed_hosts.is_empty(),
                 "hub.allowed_hosts must list at least one host, such as localhost",
+            ),
+            (
+                self.hub.max_tool_call_id_bytes == 0,
+                "hub.max_tool_call_id_bytes must be positive",
             ),
             (
                 !(1..=self.search.max_results).contains(&self.search.default_results),
