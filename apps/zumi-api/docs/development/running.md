@@ -10,6 +10,8 @@ The Zumi API needs Keycloak to check and exchange tokens, the Zumi harness to re
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 5. Run `pnpm exec nx run zumi-api:dev`. The server listens on `127.0.0.1:8500`. `GET /health` answers `{"status":"ok","version":...}`.
 
+An existing dev Keycloak keeps the realm it imported first, so after a realm change every API request is 401 until the change is applied or the `keycloak` schema is recreated. See "Changing the realm" in [`infra/keycloak/README.md`](../../../../infra/keycloak/README.md).
+
 To try it without the app, get a `zumi-app` token the way `infra/keycloak/verify.py` signs in, then:
 
 ```bash

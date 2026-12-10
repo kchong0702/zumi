@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, Query, State, rejection::QueryRejection},
+    extract::{
+        FromRef, Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::StatusCode,
     routing::get,
 };
@@ -135,9 +138,10 @@ impl History {
 async fn threads(
     State(history): State<History>,
     user: User,
-    Path(agent): Path<String>,
+    agent: Result<Path<String>, PathRejection>,
     query: Result<Query<ThreadsQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Thread>>, Error> {
+    let Path(agent) = agent?;
     let Query(query) = query?;
     Ok(Json(history.get(&user, &agent, "threads", &query).await?))
 }
@@ -145,9 +149,10 @@ async fn threads(
 async fn messages(
     State(history): State<History>,
     user: User,
-    Path((agent, thread_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     query: Result<Query<MessagesQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Message>>, Error> {
+    let Path((agent, thread_id)) = path?;
     let Query(query) = query?;
     let thread_id = Uuid::parse_str(&thread_id).map_err(|_| Error::NotFound)?;
     Ok(Json(

@@ -270,6 +270,7 @@ async fn answers_404_without_calling_the_harness() {
             "a thread id that is not a UUID",
             "/api/zumi/threads/not-a-uuid/messages".to_owned(),
         ),
+        ("an agent that is not UTF-8", "/api/%FF/threads".to_owned()),
     ];
 
     for (name, path) in cases {
@@ -358,7 +359,10 @@ async fn asks_the_app_to_sign_in_again_when_keycloak_says_the_session_ended() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        response.headers()["www-authenticate"],
+        r#"Bearer error="invalid_token""#
+    );
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({

@@ -56,7 +56,7 @@ The harness is the only store of threads and messages. The Zumi API keeps no cop
 - **Agents.** Only the agents in `[harness] agents` (`zumi`, `sothoth`) can be read. Any other agent is 404 before the harness is called.
 - **Query.** The service parses the query into types and sends only the fields the app sent. A query it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
 
-Errors are JSON `{"code","message"}` with a fixed message, never the harness's text. Both 401s carry `WWW-Authenticate: Bearer`, so the app signs in again:
+Errors are JSON `{"code","message"}` with a fixed message, never the harness's text. The app signs in again on any 401. A missing or non-bearer token gets `WWW-Authenticate: Bearer` and no body. A token that fails the check gets `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750 section 3.1) and the body `{"error":"invalid_token"}`, which the `keycloak-auth` extractor sends. A session that has ended gets the same header and the `{"code","message"}` body below.
 
 | Status | `code`                | When                                                                                        |
 | ------ | --------------------- | ------------------------------------------------------------------------------------------- |
