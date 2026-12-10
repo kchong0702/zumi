@@ -241,7 +241,8 @@ class AuthSettings(BaseModel):
     which inside Docker is Keycloak's own address rather than the issuer's"""
 
     client_id: str = "zumi-harness"
-    """The harness's own client in the realm, which exchanges callers' tokens"""
+    """The harness's own client in the realm, which exchanges callers' tokens and signs
+    in as the harness"""
 
 
 class BrowserCommand(BaseModel):
@@ -291,11 +292,20 @@ class McpHubSettings(BaseModel):
     """The Zumi API's MCP endpoint, such as http://127.0.0.1:8500/api/mcp; no hub tools
     are loaded when it is not set"""
 
+    api_url: str | None = None
+    """The Zumi API's base URL, such as http://127.0.0.1:8500, which registers runs and
+    issues their run tokens"""
+
     audience: str = "zumi-api"
-    """The client the exchanged token is for, which the hub checks in its aud claim"""
+    """The Zumi API's client, which the caller's token is exchanged for to register a
+    run"""
 
     timeout_s: float = Field(default=30, gt=0)
-    """Longest wait on the hub's answer to one request"""
+    """Longest wait on the hub's or the Zumi API's answer to one request"""
+
+    renew_before_s: float = Field(default=30, ge=0)
+    """How long before a run token or the harness's own token expires that it is
+    fetched again"""
 
 
 class SummarizationSettings(BaseModel):
@@ -405,8 +415,8 @@ class Settings(BaseSettings):
             "KEYCLOAK_HARNESS_CLIENT_SECRET", "client_secret"
         ),
     )
-    """The secret of the harness's client in the realm, which exchanging a token
-    needs"""
+    """The secret of the harness's client in the realm, which exchanging a token and
+    signing in as the harness need"""
 
     @classmethod
     @override
@@ -432,12 +442,15 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
-    def _hub_has_client_secret(self) -> Self:
-        """Refuses an MCP hub without the client secret its token exchange needs"""
+    def _hub_has_api_and_client_secret(self) -> Self:
+        """Refuses an MCP hub without the Zumi API that issues its run tokens or the
+        client secret the harness signs in with"""
         if self.mcp_hub.url is not None and self.client_secret is None:
             raise ValueError(
                 "mcp_hub.url is set but KEYCLOAK_HARNESS_CLIENT_SECRET is not"
             )
+        if self.mcp_hub.url is not None and self.mcp_hub.api_url is None:
+            raise ValueError("mcp_hub.url is set but mcp_hub.api_url is not")
         return self
 
     @model_validator(mode="after")

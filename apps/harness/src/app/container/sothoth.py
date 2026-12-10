@@ -7,7 +7,6 @@ from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import SecretStr
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.require_deep_research import require_deep_research
@@ -16,31 +15,25 @@ from src.agents.sothoth.untrusted import untrusted_results
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
-from src.core.config import (
-    AuthSettings,
-    BrowserCommand,
-    BrowserServer,
-    McpHubSettings,
-    Settings,
-)
+from src.clients.zumi_api import RunTokenAuth
+from src.core.config import BrowserCommand, BrowserServer, McpHubSettings, Settings
 
 
 @asynccontextmanager
 async def open_sothoth(
-    access_token: str | None,
+    run_tokens: RunTokenAuth | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
     browser: BrowserCommand | BrowserServer,
     hub: McpHubSettings,
-    auth: AuthSettings,
-    client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run with a browser that closes when the run ends, and
-    the hub's read-only tools as the caller, offered by skill and marked untrusted"""
+    the hub's read-only tools with the run's tokens, offered by skill and marked
+    untrusted"""
     hub_tools = await load_hub_tools(
-        hub, auth, client_secret, access_token, BROWSER_TOOLS, [untrusted_results]
+        hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
     async with open_browser(browser) as browser_tools:
         yield build_agent(
@@ -90,8 +83,6 @@ class SothothContainer(containers.DeclarativeContainer):
             checkpointer=checkpointer.provider,
             browser=settings.provided.browser,
             hub=settings.provided.mcp_hub,
-            auth=settings.provided.auth,
-            client_secret=settings.provided.client_secret,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

@@ -3,17 +3,19 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
-from typing import NamedTuple, override
+from dataclasses import dataclass, field
+from typing import override
 from uuid import uuid4
 
 import jwt
 import pytest
 import uvicorn
 from dependency_injector import providers
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatResult
-from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
@@ -21,13 +23,17 @@ from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
-from src.agents import load_agents
 from src.app.app import create_app
 from src.app.container import Container
-from src.app.container.sothoth import open_sothoth
 from src.core.config import BrowserServer, get_settings
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import (
+    DATABASE_URL,
+    HARNESS_ACCOUNT,
+    USER,
+    Realm,
+    ScriptedChatModel,
+)
 
 pytestmark = [
     pytest.mark.postgres,
@@ -46,16 +52,132 @@ class UncallableChatModel(ScriptedChatModel):
         raise AssertionError("Zumi's model was called")
 
 
-class _BearerCheck:
-    def __init__(
-        self, app: ASGIApp, realm: Realm, seen: list[str], keys: list[str]
-    ) -> None:
-        """Lets through only requests whose bearer token the realm issued for the
-        Zumi API's audience, recording each token and each Idempotency-Key sent"""
+@dataclass
+class ZumiApiStandIn:
+    realm: Realm
+    scopes: dict[str, str] = field(
+        default_factory=lambda: {
+            "zumi": "openid search",
+            "sothoth": "openid search browse",
+        }
+    )
+    expires_in: int = 300
+    runs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    registered: list[tuple[str, str, str]] = field(default_factory=list)
+    ended: set[str] = field(default_factory=set)
+    issued: list[str] = field(default_factory=list)
+    refusal: str | None = None
+    registration_refused: bool = False
+
+
+def _claims(realm: Realm, request: Request) -> dict[str, str] | None:
+    """The claims of the request's bearer token when the realm issued it for the Zumi
+    API"""
+    token = request.headers.get("authorization", "").removeprefix("Bearer ")
+    try:
+        return jwt.decode(
+            token, realm.key.public_key(), algorithms=["RS256"], audience="zumi-api"
+        )
+    except jwt.PyJWTError:
+        return None
+
+
+def _harness(realm: Realm, request: Request) -> bool:
+    """Whether the request carries the harness's own token"""
+    claims = _claims(realm, request)
+    return claims is not None and claims["sub"] == HARNESS_ACCOUNT
+
+
+def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
+    """A Zumi API that registers runs as their user, ends them and issues their run
+    tokens to the harness, as the contract in #84 says"""
+    app = FastAPI()
+
+    @app.put("/api/runs/{run_id}")
+    async def register(run_id: str, request: Request) -> Response:
+        claims = _claims(api.realm, request)
+        if claims is None:
+            return Response(status_code=401)
+        if api.registration_refused:
+            return JSONResponse(
+                {"code": "sign_in_needed", "message": "Sign in again"}, 409
+            )
+        agent = (await request.json())["agent"]
+        api.runs[run_id] = (claims["sub"], agent)
+        api.registered.append((run_id, agent, claims["sub"]))
+        return Response(status_code=204)
+
+    @app.delete("/api/runs/{run_id}")
+    async def end(run_id: str, request: Request) -> Response:
+        if not _harness(api.realm, request):
+            return Response(status_code=403)
+        api.ended.add(run_id)
+        return Response(status_code=204)
+
+    @app.post("/api/run-tokens")
+    async def run_token(request: Request) -> Response:
+        if not _harness(api.realm, request):
+            return Response(status_code=403)
+        run_id = (await request.json())["runId"]
+        if api.refusal is not None:
+            return JSONResponse(
+                {"code": api.refusal, "message": "Refused"},
+                403 if api.refusal == "agent_access_ended" else 409,
+            )
+        if run_id not in api.runs:
+            return JSONResponse({"code": "not_found", "message": "No run"}, 404)
+        if run_id in api.ended:
+            return JSONResponse({"code": "run_ended", "message": "Ended"}, 409)
+        user, agent = api.runs[run_id]
+        token = api.realm.token(
+            aud=["zumi-hub"],
+            azp="zumi-app",
+            sub=user,
+            scope=api.scopes[agent],
+            exp=int(time.time()) + api.expires_in,
+            jti=str(uuid4()),
+        )
+        api.issued.append(token)
+        return JSONResponse(
+            {
+                "accessToken": token,
+                "expiresIn": api.expires_in,
+                "scope": api.scopes[agent],
+            }
+        )
+
+    return app
+
+
+@dataclass
+class Hub:
+    seen: list[str] = field(default_factory=list)
+    """The bearer token of each request"""
+
+    run_ids: list[str] = field(default_factory=list)
+    """The Run-Id of each request"""
+
+    ran: list[str] = field(default_factory=list)
+    """The tools it ran"""
+
+    keys: list[str] = field(default_factory=list)
+    """The Idempotency-Key of each request that sent one: every request of a tool
+    call's session"""
+
+    rejected: set[str] = field(default_factory=set)
+    """Run tokens it answers 401, as if it no longer took them"""
+
+    unauthorized: list[str] = field(default_factory=list)
+    """The tokens it answered 401"""
+
+
+class _RunTokenCheck:
+    def __init__(self, app: ASGIApp, api: ZumiApiStandIn, hub: Hub) -> None:
+        """Lets through only requests with an unexpired run token for the hub and the
+        Run-Id of a running run of the token's user, recording what each sent"""
         self.app = app
-        self.realm = realm
-        self.seen = seen
-        self.keys = keys
+        self.api = api
+        self.hub = hub
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -63,18 +185,28 @@ class _BearerCheck:
             return
         headers = dict(scope["headers"])
         token = headers.get(b"authorization", b"").decode().removeprefix("Bearer ")
-        self.seen.append(token)
+        run_id = headers.get(b"run-id", b"").decode()
+        self.hub.seen.append(token)
+        self.hub.run_ids.append(run_id)
         if b"idempotency-key" in headers:
-            self.keys.append(headers[b"idempotency-key"].decode())
+            self.hub.keys.append(headers[b"idempotency-key"].decode())
         try:
-            jwt.decode(
+            claims = jwt.decode(
                 token,
-                self.realm.key.public_key(),
+                self.api.realm.key.public_key(),
                 algorithms=["RS256"],
-                audience="zumi-api",
+                audience="zumi-hub",
             )
         except jwt.PyJWTError:
+            claims = None
+        if claims is None or token in self.hub.rejected:
+            self.hub.unauthorized.append(token)
             await send({"type": "http.response.start", "status": 401, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+        run = self.api.runs.get(run_id)
+        if run is None or run_id in self.api.ended or run[0] != claims["sub"]:
+            await send({"type": "http.response.start", "status": 403, "headers": []})
             await send({"type": "http.response.body", "body": b""})
             return
         await self.app(scope, receive, send)
@@ -123,8 +255,9 @@ class _EmptyAnswer:
 SSE = [(b"content-type", b"text/event-stream")]
 
 
-def _serve(app: ASGIApp) -> Iterator[str]:
-    """Serves app with uvicorn on a free port until the test ends"""
+def _serve(app: ASGIApp, path: str = "/mcp") -> Iterator[str]:
+    """Serves app with uvicorn on a free port until the test ends, yielding the URL of
+    path"""
     served = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
     )
@@ -132,7 +265,7 @@ def _serve(app: ASGIApp) -> Iterator[str]:
     thread.start()
     while not served.started:
         time.sleep(0.01)
-    yield f"http://127.0.0.1:{served.servers[0].sockets[0].getsockname()[1]}/mcp"
+    yield f"http://127.0.0.1:{served.servers[0].sockets[0].getsockname()[1]}{path}"
     served.should_exit = True
     thread.join(10)
 
@@ -157,24 +290,20 @@ def browser() -> Iterator[BrowserServer]:
         yield BrowserServer(transport="streamable_http", url=url)
 
 
-class Hub(NamedTuple):
-    seen: list[str]
-    """The bearer token of each request"""
-
-    ran: list[str]
-    """The tools it ran"""
-
-    keys: list[str]
-    """The Idempotency-Key of each request that sent one: every request of a tool
-    call's session"""
-
-
 @pytest.fixture
-def hub(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
+def api(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[ZumiApiStandIn]:
+    """A Zumi API stand-in, which the app's settings point at"""
+    found = ZumiApiStandIn(realm)
+    for url in _serve(_zumi_api(found), path=""):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
+        get_settings.cache_clear()
+        yield found
+
+
+def _hub_server(found: Hub) -> FastMCP:
     """An MCP hub with a read tool, a write tool, a read tool named like one of
-    Zumi's and web_search behind a bearer token check"""
-    found = Hub([], [], [])
-    seen, ran = found.seen, found.ran
+    Zumi's and web_search, recording in found the tools it runs"""
+    ran = found.ran
     server = FastMCP("hub")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -204,11 +333,23 @@ def hub(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
             structuredContent={"provider": "site_apis", "results": []},
         )
 
+    return server
+
+
+def _use_hub(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Points the app's settings at the hub at url"""
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def hub(api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
+    """The MCP hub of _hub_server behind a run token check"""
+    found = Hub()
     for url in _serve(
-        _BearerCheck(server.streamable_http_app(), realm, seen, found.keys)
+        _RunTokenCheck(_hub_server(found).streamable_http_app(), api, found)
     ):
-        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
-        get_settings.cache_clear()
+        _use_hub(url, monkeypatch)
         yield found
 
 
@@ -455,13 +596,13 @@ def test_the_general_thread_is_summarised_once_it_passes_the_threshold(
     assert not any(m.text.startswith("Turn 0.") for m in after)
 
 
-def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
+def test_zumi_registers_its_run_calls_the_hub_with_the_run_token_and_ends_the_run(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     hub: Hub,
 ):
-    seen, ran = hub.seen, hub.ran
     zumi = ScriptedChatModel(
         replies=[
             _call("list_events", day="today"),
@@ -472,21 +613,25 @@ def test_zumi_lists_and_calls_a_hub_read_tool_with_the_exchanged_token(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "What's on today?")
 
+    run_id = str(events[0]["runId"])
+    assert api.registered == [(run_id, "zumi", USER)]
     assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
-    assert ran == ["list_events"]
+    assert hub.ran == ["list_events"]
     assert set(hub.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
-    assert len(realm.exchanged) == 1
-    assert set(seen) == set(realm.exchanged)
+    assert api.issued == [hub.seen[0]]
+    assert set(hub.seen) == set(api.issued)
+    assert set(hub.run_ids) == {run_id}
     claims = jwt.decode(
-        seen[-1],
+        hub.seen[-1],
         realm.key.public_key(),
         algorithms=["RS256"],
-        audience="zumi-api",
+        audience="zumi-hub",
     )
-    assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
+    assert (claims["sub"], claims["scope"]) == (USER, "openid search")
     assert _text(events) == "You see the dentist at 9."
+    assert api.ended == {run_id}
 
 
 def test_a_hub_tool_named_like_one_of_zumis_is_left_out(
@@ -517,6 +662,7 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     monkeypatch: pytest.MonkeyPatch,
 ):
     zumi = ScriptedChatModel(
@@ -526,8 +672,7 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
         ]
     )
     for url in _serve(_EmptyAnswer(_calendar(), b'"tools/call"', 401, [])):
-        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
-        get_settings.cache_clear()
+        _use_hub(url, monkeypatch)
         with _app(zumi, zumi, browser) as client:
             events = _run(client, realm, "What's on today?")
 
@@ -537,8 +682,9 @@ def test_a_hub_that_refuses_a_call_fails_only_that_call(
     assert tool_results[0].text.startswith(
         "The hub could not run list_events: Client error '401 Unauthorized'"
     )
-    assert realm.exchanged
-    assert not any(token in tool_results[0].text for token in realm.exchanged)
+    assert len(api.issued) == 2
+    assert api.issued
+    assert not any(token in tool_results[0].text for token in api.issued)
     assert _text(events) == "I couldn't reach your calendar."
 
 
@@ -556,6 +702,7 @@ def test_a_hub_call_unanswered_within_the_timeout_fails_only_that_call(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     monkeypatch: pytest.MonkeyPatch,
     hub: Callable[[], ASGIApp],
 ):
@@ -567,8 +714,7 @@ def test_a_hub_call_unanswered_within_the_timeout_fails_only_that_call(
         ]
     )
     for url in _serve(hub()):
-        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
-        get_settings.cache_clear()
+        _use_hub(url, monkeypatch)
         with _app(zumi, zumi, browser) as client:
             events = _run(client, realm, "What's on today?")
 
@@ -632,6 +778,7 @@ def test_a_hub_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     monkeypatch: pytest.MonkeyPatch,
     hub: Callable[[], ASGIApp],
     error: str,
@@ -643,8 +790,7 @@ def test_a_hub_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
         ]
     )
     for url in _serve(hub()):
-        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
-        get_settings.cache_clear()
+        _use_hub(url, monkeypatch)
         with _app(zumi, zumi, browser) as client:
             events = _run(client, realm, "What's on today?")
 
@@ -654,8 +800,8 @@ def test_a_hub_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
     assert tool_results[0].text.startswith(
         f"The hub could not run list_events: {error}"
     )
-    assert realm.exchanged
-    assert not any(token in tool_results[0].text for token in realm.exchanged)
+    assert api.issued
+    assert not any(token in tool_results[0].text for token in api.issued)
     assert _text(events) == "I couldn't read your calendar."
 
 
@@ -676,14 +822,14 @@ def test_zumi_runs_without_hub_tools_when_the_hub_fails_the_listing(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     monkeypatch: pytest.MonkeyPatch,
     failing_hub: Callable[[], ASGIApp],
 ):
     monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__TIMEOUT_S", "1")
     zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
     for url in _serve(failing_hub()):
-        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", url)
-        get_settings.cache_clear()
+        _use_hub(url, monkeypatch)
         with _app(zumi, zumi, browser) as client:
             events = _run(client, realm, "hi")
 
@@ -726,7 +872,7 @@ def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(
     with _app(zumi, zumi, browser) as client:
         _run(client, realm, "hi")
 
-    assert realm.exchanged == []
+    assert (realm.exchanged, realm.signed_in) == ([], [])
     assert zumi.offered_tools[0] == {"ask_research_agent"}
 
 
@@ -735,11 +881,11 @@ def test_zumi_answers_without_hub_tools_when_the_hub_is_down(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
 ):
-    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", "http://127.0.0.1:1/mcp")
-    get_settings.cache_clear()
+    _use_hub("http://127.0.0.1:1/mcp", monkeypatch)
     zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
     research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace.")])
 
@@ -754,6 +900,7 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
+    api: ZumiApiStandIn,
     hub: Hub,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -764,11 +911,32 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "hi")
 
-    seen = hub.seen
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
-    assert seen == []
+    assert (api.registered, hub.seen) == ([], [])
     assert zumi.offered_tools[0] == {"ask_research_agent"}
+
+
+def test_zumi_answers_without_hub_tools_when_the_zumi_api_refuses_the_run(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    api.registration_refused = True
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client, capture_logs() as logs:
+        events = _run(client, realm, "hi")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events) == "Hi!"
+    assert (api.issued, hub.seen) == ([], [])
+    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert "the run runs without the hub's tools: registering it failed" in [
+        log["event"] for log in logs
+    ]
 
 
 def _search_replies(answer: str) -> list[AIMessage]:
@@ -794,9 +962,10 @@ def test_the_research_agent_searches_through_the_hub_as_the_caller(
     assert hub.ran == ["web_search"]
     assert set(hub.keys) == {"c-web_search"}
     claims = jwt.decode(
-        hub.seen[-1], realm.key.public_key(), algorithms=["RS256"], audience="zumi-api"
+        hub.seen[-1], realm.key.public_key(), algorithms=["RS256"], audience="zumi-hub"
     )
-    assert (claims["sub"], claims["azp"]) == (USER, "zumi-harness")
+    assert claims["sub"] == USER
+    assert set(hub.run_ids) == {events[0]["runId"]}
     tool_results = [m.text for m in research.requests[2] if m.type == "tool"]
     assert tool_results[-1] == f"<web_search untrusted>\n{SEARCH_TEXT}\n</web_search>"
     assert _rows(
@@ -814,32 +983,155 @@ def test_the_research_agent_searches_through_the_hub_as_the_caller(
     ]
 
 
-async def test_the_research_agent_has_no_web_search_without_the_callers_token(
-    realm: Realm, browser: BrowserServer, hub: Hub
-):
-    settings = get_settings()
-    research = ScriptedChatModel(
-        replies=[
-            _call("read_file", file_path="/find-sources/SKILL.md"),
-            AIMessage("Web search was unavailable."),
-        ]
+class _ActingChatModel(ScriptedChatModel):
+    act: Callable[[], None]
+
+    @override
+    def _generate(self, *args: object, **kwargs: object) -> ChatResult:
+        self.act()
+        return super()._generate(*args, **kwargs)
+
+
+def _list_events(call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": "list_events", "args": {"day": "today"}, "id": call_id}],
     )
 
-    async with open_sothoth(
-        None,
-        agent=load_agents(settings.agents)["sothoth"],
-        model=lambda: research,
-        recursion_limit=settings.recursion_limit,
-        checkpointer=InMemorySaver,
-        browser=browser,
-        hub=settings.mcp_hub,
-        auth=settings.auth,
-        client_secret=settings.client_secret,
-    ) as graph:
-        await graph.ainvoke(
-            {"messages": [HumanMessage("Who wrote the first program?")]},
-            {"configurable": {"thread_id": "taken-over"}},
-        )
 
-    assert "web_search" not in research.offered_tools[1]
-    assert (realm.exchanged, hub.seen) == ([], [])
+def test_a_run_outliving_its_first_run_token_keeps_calling_the_hub(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    api.expires_in = 2
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__RENEW_BEFORE_S", "1")
+    found = Hub()
+    zumi = ScriptedChatModel(
+        replies=[
+            _list_events("c-0"),
+            _list_events("c-9"),
+            AIMessage("You see the dentist at 9."),
+        ]
+    )
+    for url in _serve(_RunTokenCheck(_calendar(seconds=1.3), api, found)):
+        _use_hub(url, monkeypatch)
+        with _app(zumi, zumi, browser) as client:
+            events = _run(client, realm, "What's on today?")
+
+    first_expiry = jwt.decode(api.issued[0], options={"verify_signature": False})["exp"]
+    assert time.time() > first_expiry
+    assert len(api.issued) >= 2
+    assert found.unauthorized == []
+    tool_results = [
+        m for request in zumi.requests for m in request if isinstance(m, ToolMessage)
+    ]
+    assert {m.tool_call_id: m.status for m in tool_results} == {
+        "c-0": "success",
+        "c-9": "success",
+    }
+    assert _text(events) == "You see the dentist at 9."
+
+
+def test_a_hub_that_no_longer_takes_the_run_token_gets_a_new_one_once(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    zumi = _ActingChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("Dentist at 9.")],
+        act=lambda: hub.rejected.update(api.issued),
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "What's on today?")
+
+    assert hub.ran == ["list_events"]
+    assert hub.unauthorized == [api.issued[0]]
+    assert len(api.issued) == 2
+    assert _text(events) == "Dentist at 9."
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        ("agent_access_ended", "Agents may no longer act for this user"),
+        ("run_ended", "This run may no longer act for the user"),
+    ],
+)
+def test_a_run_whose_access_ended_gets_the_reason_as_the_hub_tools_error(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+    refusal: str,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__RENEW_BEFORE_S", str(api.expires_in))
+    zumi = _ActingChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("I can't, sorry.")],
+        act=lambda: setattr(api, "refusal", refusal),
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "What's on today?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert hub.ran == []
+    tool_results = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
+    assert [(m.status, m.text) for m in tool_results] == [
+        ("error", f"The hub could not run list_events: {reason}")
+    ]
+
+
+def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    with _app(
+        ScriptedChatModel(replies=[AIMessage("Hi!")]),
+        UncallableChatModel(replies=[]),
+        browser,
+    ) as client:
+        run_id = str(_run(client, realm, "What's on today?")[0]["runId"])
+    with database.begin() as connection:
+        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+            connection.execute(text(f"DELETE FROM {table}"))
+        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
+        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+        connection.execute(
+            text(
+                "UPDATE runs SET status = 'running', finished_at = NULL,"
+                " heartbeat_at = NULL"
+            )
+        )
+    api.ended.clear()
+    zumi = ScriptedChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("Dentist at 9.")]
+    )
+
+    with _app(zumi, UncallableChatModel(replies=[]), browser) as other:
+        events = [
+            event
+            for _, event in _events(
+                other.get(f"/zumi/runs/{run_id}/events", headers=realm.headers())
+            )
+        ]
+
+    assert [e["type"] for e in events][-1] == "RUN_FINISHED"
+    assert any(e.get("name") == "run_resumed" for e in events)
+    assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
+    assert hub.ran == ["list_events"]
+    assert set(hub.run_ids) == {run_id}
+    assert api.registered == [(run_id, "zumi", USER)]
+    assert _text(events) == "Dentist at 9."
+    assert api.ended == {run_id}

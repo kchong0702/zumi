@@ -9,7 +9,6 @@ from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddle
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import SecretStr
 
 from src.agents import Agent, described
 from src.agents.prompt import read_prompt
@@ -18,37 +17,31 @@ from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
-from src.core.config import (
-    AuthSettings,
-    McpHubSettings,
-    Settings,
-    SummarizationSettings,
-)
+from src.clients.zumi_api import RunTokenAuth
+from src.core.config import McpHubSettings, Settings, SummarizationSettings
 
 
 @asynccontextmanager
 async def open_zumi(
-    access_token: str | None,
+    run_tokens: RunTokenAuth | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
     open_research_agent: Callable[
-        [str | None], AbstractAsyncContextManager[CompiledStateGraph]
+        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
     ],
     summarization: SummarizationSettings,
     hub: McpHubSettings,
-    auth: AuthSettings,
-    client_secret: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools but web_search, both as the caller with access_token"""
-    open_research = partial(open_research_agent, access_token)
+    tools but web_search, both with the run's tokens"""
+    open_research = partial(open_research_agent, run_tokens)
     own_tools = [research_agent_tool(open_research)]
     hub_tools = [
         tool
         for tool in await load_hub_tools(
-            hub, auth, client_secret, access_token, {tool.name for tool in own_tools}
+            hub, run_tokens, {tool.name for tool in own_tools}
         )
         if tool.name != "web_search"
     ]
@@ -112,8 +105,6 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_research_agent=open_research_agent,
             summarization=settings.provided.summarization,
             hub=settings.provided.mcp_hub,
-            auth=settings.provided.auth,
-            client_secret=settings.provided.client_secret,
         ),
     )
     """zumi served over AG-UI, built for each run"""

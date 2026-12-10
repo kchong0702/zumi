@@ -57,6 +57,7 @@ command = "npx"
 [mcp_hub]
 audience = "zumi-api"
 timeout_s = 30
+renew_before_s = 30
 
 [summarization]
 trigger_tokens = 100000

@@ -4,7 +4,7 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`. Fill in the model keys you have. It sets `KEYCLOAK_HARNESS_CLIENT_SECRET` to the realm's development value and `ZUMI_HARNESS_MCP_HUB__URL` to the local Zumi API, whose MCP hub serves `web_search`; without the Zumi API running, the agents run without the hub's tools. An `.env` made before the hub came keeps the unused `TAVILY_API_KEY` and `EXA_API_KEY`; add the two variables to it to get search back.
+1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`. Fill in the model keys you have. It sets `KEYCLOAK_HARNESS_CLIENT_SECRET` to the realm's development value, `ZUMI_HARNESS_MCP_HUB__URL` to the local Zumi API's MCP hub, which serves `web_search`, and `ZUMI_HARNESS_MCP_HUB__API_URL` to the Zumi API itself, which registers runs and issues their run tokens; without the Zumi API running, the agents run without the hub's tools. An `.env` made before the hub came keeps the unused `TAVILY_API_KEY` and `EXA_API_KEY`; add the variables to it to get search back. An `.env` made before run tokens came has the hub's URL without `ZUMI_HARNESS_MCP_HUB__API_URL`, which the settings refuse; add it.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`), and Keycloak on `http://localhost:8180`. Postgres creates the `harness` schema the first time its volume is made, and `[database] url` in `config.toml` points at it.
 3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
@@ -26,7 +26,7 @@ curl http://127.0.0.1:8300/sothoth/threads/$THREAD_ID/messages \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. Zumi gets the hub's read tools but `web_search`, and Sothoth gets `web_search` once it reads `find-sources`, from the Zumi API at `ZUMI_HARNESS_MCP_HUB__URL`, with `KEYCLOAK_HARNESS_CLIENT_SECRET`, which is `dev-zumi-harness-secret` with the realm's local development values. Start the Zumi API as its own `docs/development/running.md` says.
+Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. Zumi gets the hub's read tools but `web_search`, and Sothoth gets `web_search` once it reads `find-sources`, from the Zumi API at `ZUMI_HARNESS_MCP_HUB__URL`, with `KEYCLOAK_HARNESS_CLIENT_SECRET`, which is `dev-zumi-harness-secret` with the realm's local development values. The harness registers each run with the Zumi API at `ZUMI_HARNESS_MCP_HUB__API_URL` and calls the hub with the run's tokens, fetching a new one `[mcp_hub] renew_before_s` seconds (30 by default) before the last expires (see [run tokens](../architecture/overview.md#run-tokens)); the Zumi API refuses a run of a user it holds no offline token for, which it keeps once the user signs in through its `POST /api/auth/session`. Start the Zumi API as its own `docs/development/running.md` says.
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
@@ -52,7 +52,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 
 ## In Docker Compose
 
-`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API's hub at `zumi-api:8000` and sends traces to `otel-collector:4318` when tracing is on. Build the image with `pnpm exec nx run harness:build`, then apply its migrations with:
+`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API and its hub at `zumi-api:8000` and sends traces to `otel-collector:4318` when tracing is on. Build the image with `pnpm exec nx run harness:build`, then apply its migrations with:
 
 ```bash
 docker compose run --rm --no-deps harness alembic upgrade head

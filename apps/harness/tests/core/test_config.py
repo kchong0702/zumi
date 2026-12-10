@@ -23,3 +23,11 @@ def test_an_mcp_hub_without_the_harness_client_secret_is_refused(
 
     with pytest.raises(ValidationError, match="KEYCLOAK_HARNESS_CLIENT_SECRET"):
         Settings()
+
+
+def test_an_mcp_hub_without_the_zumi_api_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KEYCLOAK_HARNESS_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", "http://127.0.0.1:8080/api/mcp")
+
+    with pytest.raises(ValidationError, match="mcp_hub.api_url"):
+        Settings()

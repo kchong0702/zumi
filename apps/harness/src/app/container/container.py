@@ -6,6 +6,7 @@ from src.agents import load_agents
 from src.app.agui import Runner
 from src.app.container.sothoth import SothothContainer
 from src.app.container.zumi import ZumiContainer
+from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
 
@@ -63,6 +64,15 @@ class Container(containers.DeclarativeContainer):
     agents = providers.List(zumi.served, sothoth.served)
     """Agents served over AG-UI"""
 
+    zumi_api = providers.Singleton(
+        zumi_api_client,
+        settings.provided.mcp_hub,
+        settings.provided.auth,
+        settings.provided.client_secret,
+    )
+    """The Zumi API, which registers runs and issues their run tokens; none without an
+    MCP hub"""
+
     runner = providers.Singleton(
         Runner,
         engine=engine,
@@ -70,5 +80,6 @@ class Container(containers.DeclarativeContainer):
         database=settings.provided.database,
         settings=settings.provided.runs,
         agents=agents,
+        zumi_api=zumi_api,
     )
     """What works on the agents' runs in this process and takes over stopped ones"""

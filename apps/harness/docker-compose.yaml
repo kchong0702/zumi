@@ -20,6 +20,7 @@ services:
       ZUMI_HARNESS_AUTH__JWKS_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/certs
       ZUMI_HARNESS_AUTH__TOKEN_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/token
       ZUMI_HARNESS_MCP_HUB__URL: http://zumi-api:8000/api/mcp
+      ZUMI_HARNESS_MCP_HUB__API_URL: http://zumi-api:8000
       ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318
     ports:
       - "127.0.0.1:${HARNESS_HOST_PORT:-8300}:8000"

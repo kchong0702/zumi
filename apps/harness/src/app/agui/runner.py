@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
+from src.clients.zumi_api import ZumiApi
 from src.core.config import DatabaseSettings, RunSettings
 from src.infrastructure.persistence import (
     RunChannel,
@@ -51,6 +52,7 @@ class Runner:
         database: DatabaseSettings,
         settings: RunSettings,
         agents: Sequence[ServedAgent],
+        zumi_api: ZumiApi | None,
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
@@ -71,6 +73,9 @@ class Runner:
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
+
+        self._zumi_api = zumi_api
+        """Where runs are registered and ended, none without an MCP hub"""
 
         self._workers: dict[str, asyncio.Task[None]] = {}
         """The task recording each run this process works on, until the run ends"""
@@ -117,6 +122,7 @@ class Runner:
                 started_at,
                 resumed,
                 access_token,
+                self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
             )
@@ -199,7 +205,9 @@ class Runner:
             served = self._agents[run.agent]
             ending = stale_end(run, self._settings.max_attempts)
             if ending is not None:
-                await end_run(self._upkeep, self.owner, served, run, ending)
+                await end_run(
+                    self._upkeep, self.owner, served, run, ending, self._zumi_api
+                )
             elif isinstance(run, StaleRun):
                 self._work(
                     served, run.input, run.created_at, resumed=True, access_token=None
