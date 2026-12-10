@@ -14,8 +14,9 @@ from dependency_injector import providers
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
@@ -23,8 +24,11 @@ from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
+from src.agents import load_agents
 from src.app.app import create_app
 from src.app.container import Container
+from src.app.container.sothoth import open_sothoth
+from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
@@ -1135,3 +1139,75 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
     assert api.registered == [(run_id, "zumi", USER)]
     assert _text(events) == "Dentist at 9."
     assert api.ended == {run_id}
+
+
+@pytest.mark.parametrize(
+    ("scope", "refusal", "error"),
+    [
+        ("openid search browse", None, None),
+        (
+            "openid search",
+            None,
+            "This run may not use browser_navigate: its token doesn't grant browse",
+        ),
+        (
+            "openid search browse",
+            "agent_access_ended",
+            (
+                "This run may not use browser_navigate: Agents may no longer act for"
+                " this user"
+            ),
+        ),
+    ],
+)
+async def test_the_research_agent_browses_only_while_the_run_token_grants_browse(
+    api: ZumiApiStandIn,
+    hub: Hub,
+    scope: str,
+    refusal: str | None,
+    error: str | None,
+):
+    settings = get_settings()
+    opened: list[str] = []
+    browser = FastMCP("browser")
+
+    @browser.tool()
+    def browser_navigate(url: str) -> str:
+        """Opens url"""
+        opened.append(url)
+        return "Example Domain"
+
+    api.scopes["sothoth"] = scope
+    api.refusal = refusal
+    api.runs["run-1"] = (USER, "sothoth")
+    zumi_api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    assert zumi_api is not None
+    research = ScriptedChatModel(
+        replies=[
+            _call("browser_navigate", url="https://example.org"),
+            AIMessage("Done."),
+        ]
+    )
+
+    for url in _serve(browser.streamable_http_app()):
+        async with open_sothoth(
+            RunTokenAuth(zumi_api, "run-1"),
+            agent=load_agents(settings.agents)["sothoth"],
+            model=lambda: research,
+            recursion_limit=settings.recursion_limit,
+            checkpointer=InMemorySaver,
+            browser=BrowserServer(transport="streamable_http", url=url),
+            hub=settings.mcp_hub,
+        ) as graph:
+            await graph.ainvoke(
+                {"messages": [HumanMessage("Open example.org")]},
+                {"configurable": {"thread_id": "browse"}},
+            )
+
+    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
+    if error is None:
+        assert opened == ["https://example.org"]
+        assert result.status == "success"
+    else:
+        assert opened == []
+        assert (result.status, result.text) == ("error", error)

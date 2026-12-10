@@ -10,6 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.require_deep_research import require_deep_research
+from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.agents.sothoth.untrusted import untrusted_results
 from src.app.agui import ServedAgent
@@ -29,9 +30,9 @@ async def open_sothoth(
     browser: BrowserCommand | BrowserServer,
     hub: McpHubSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run with a browser that closes when the run ends, and
-    the hub's read-only tools with the run's tokens, offered by skill and marked
-    untrusted"""
+    """Builds sothoth for one run with a browser that closes when the run ends, usable
+    while the run's token grants browse, and the hub's read-only tools with the run's
+    tokens, offered by skill and marked untrusted"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
@@ -45,6 +46,11 @@ async def open_sothoth(
             middleware=[
                 require_deep_research,
                 ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+                *(
+                    []
+                    if run_tokens is None
+                    else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
+                ),
             ],
             checkpointer=checkpointer(),
         )
