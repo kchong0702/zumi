@@ -12,7 +12,6 @@ use crate::config;
 
 use error::Failure;
 
-/// The characters a Wikipedia page key must not hold raw in a URL path.
 const PAGE_KEY: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -99,7 +98,6 @@ impl Hit {
     }
 }
 
-/// The results of the first provider that answered.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Found {
@@ -117,7 +115,6 @@ impl Found {
         }
     }
 
-    /// The results as numbered text for a model, each text cut to `max_chars`.
     pub(crate) fn listed(&self, query: &str, max_chars: usize) -> String {
         let provider = match self.provider {
             Provider::Exa => "Exa",
@@ -274,8 +271,6 @@ async fn checked<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Resul
     Ok(response.json().await?)
 }
 
-/// Web search through Exa, Brave, `SearXNG` and then the site APIs, each asked only when the one
-/// before fails.
 pub(crate) struct Search {
     http: reqwest::Client,
     pub(crate) config: config::Search,
@@ -541,7 +536,6 @@ impl Search {
         Ok(merged)
     }
 
-    /// Up to `count` results from the first provider that answers, or each provider's failure.
     pub(crate) async fn web(
         &self,
         query: &str,

@@ -30,7 +30,7 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json, text/event-
 
 The one-shot `zumi-api-migrate` service runs the same image with `migrate` once Postgres is healthy, and `zumi-api` starts only after it exits successfully and Keycloak is healthy.
 
-It adds `zumi-api` to `[hub] allowed_hosts`, so the harness can reach the hub at `http://zumi-api:8000/api/mcp`. The search keys come from `apps/zumi-api/.env`.
+It adds `zumi-api` to `[hub] allowed_hosts`, so the harness can reach the hub at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[hub] allowed_hosts` must include the host name in the harness's `[mcp_hub] url`. The hub answers any other host with 403, and the harness then runs its agents without hub tools, only logging a warning. The search keys come from `apps/zumi-api/.env`.
 
 The service calls the harness at `API_HARNESS_URL`, `http://harness:8000` by default. This repository's compose project doesn't run the harness yet, so set `API_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
 
