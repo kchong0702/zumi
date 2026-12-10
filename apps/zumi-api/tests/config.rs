@@ -9,6 +9,15 @@ use zumi_api::config::{Config, Environment, LogFormat};
 const CONFIG: &str = include_str!("../config.toml");
 const ENV_EXAMPLE: &str = include_str!("../.env.example");
 
+fn set_secrets(jail: &mut Jail) {
+    jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+    jail.set_env("ZUMI_API_SIGN_IN__CLIENT_SECRET", "app-secret");
+    jail.set_env(
+        "ZUMI_API_SIGN_IN__TOKEN_KEY",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    );
+}
+
 fn load(jail: &Jail) -> Result<Config, String> {
     Config::load(&jail.directory().join("config.toml")).map_err(|error| error.to_string())
 }
@@ -17,6 +26,7 @@ fn load(jail: &Jail) -> Result<Config, String> {
 fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
     Jail::expect_with(|jail| {
         jail.create_file("config.toml", CONFIG)?;
+        set_secrets(jail);
         jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "from-env");
 
         let config = load(jail)?;
@@ -27,6 +37,11 @@ fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
         assert_eq!(config.auth.client_secret, "from-env");
         assert_eq!(config.database.schema_name, "zumi_api");
         assert_eq!(config.harness.agents, ["zumi", "sothoth"]);
+        assert_eq!(config.sign_in.client_id, "zumi-app");
+        assert_eq!(config.sign_in.token_key.0, [0; 32]);
+        assert_eq!(config.runs.harness_client_id, "zumi-harness");
+        assert_eq!(config.runs.scopes["zumi"], ["search"]);
+        assert_eq!(config.runs.scopes["sothoth"], ["search", "browse"]);
         Ok(())
     });
 }
@@ -36,7 +51,7 @@ fn reads_a_dotenv_file_next_to_the_config() {
     Jail::expect_with(|jail| {
         jail.create_file("config.toml", CONFIG)?;
         jail.create_file(".env", "ZUMI_API_OBSERVABILITY__SERVICE_NAME=from-dotenv\n")?;
-        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+        set_secrets(jail);
 
         let loaded = load(jail);
 
@@ -47,18 +62,24 @@ fn reads_a_dotenv_file_next_to_the_config() {
 }
 
 #[test]
-fn reads_the_example_env_as_no_search_keys_and_no_searxng() {
+fn reads_the_example_env_as_the_dev_token_key_and_no_search_keys_or_searxng() {
     Jail::expect_with(|jail| {
         jail.create_file("config.toml", CONFIG)?;
-        let search_lines: Vec<&str> = ENV_EXAMPLE
+        let example_lines: Vec<&str> = ENV_EXAMPLE
             .lines()
-            .filter(|line| line.starts_with("ZUMI_API_SEARCH__"))
+            .filter(|line| {
+                line.starts_with("ZUMI_API_SEARCH__") || line.starts_with("ZUMI_API_SIGN_IN__")
+            })
             .collect();
-        jail.create_file(".env", &search_lines.join("\n"))?;
+        jail.create_file(".env", &example_lines.join("\n"))?;
         jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
 
         let config = load(jail)?;
 
+        assert_eq!(
+            &config.sign_in.token_key.0,
+            b"dev-zumi-api-token-key-32-bytes!"
+        );
         assert_eq!(config.search.exa_api_key, "");
         assert_eq!(config.search.brave_api_key, "");
         assert_eq!(config.search.searxng_url, "");
@@ -73,7 +94,7 @@ fn reads_the_example_env_as_no_search_keys_and_no_searxng() {
 fn environment_variables_override_the_file() {
     Jail::expect_with(|jail| {
         jail.create_file("config.toml", CONFIG)?;
-        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+        set_secrets(jail);
         jail.set_env("ZUMI_API_APP__PORT", "9000");
         jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "2m");
         jail.set_env("ZUMI_API_HARNESS__AGENTS", "[zumi]");
@@ -138,6 +159,16 @@ fn refuses_a_bad_config() {
             "hub.max_tool_call_id_bytes must be positive",
         ),
         (
+            "a token key that isn't 32 bytes",
+            Some(("ZUMI_API_SIGN_IN__TOKEN_KEY", "c2hvcnQ=")),
+            "must be 32 bytes in standard base64",
+        ),
+        (
+            "a zero run age",
+            Some(("ZUMI_API_RUNS__MAX_AGE", "0s")),
+            "runs.max_age must be positive",
+        ),
+        (
             "a default above the most results",
             Some(("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11")),
             "search.default_results must be from 1 to search.max_results",
@@ -148,7 +179,7 @@ fn refuses_a_bad_config() {
             jail.clear_env();
             jail.create_file("config.toml", CONFIG)?;
             if name != "no client secret" {
-                jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+                set_secrets(jail);
             }
             if let Some((key, value)) = env {
                 jail.set_env(key, value);

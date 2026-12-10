@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 use zumi_api::config::{
-    App, Config, Database, Environment, Harness, Hub, LogFormat, Observability, Search,
+    App, Config, Database, Environment, Harness, Hub, LogFormat, Observability, Runs, Search,
+    SignIn, TokenKey,
 };
 
 const TEST_KEY: &[u8] =
@@ -29,6 +30,8 @@ const TEST_JWK: &str =
     include_str!("../../../../crates/keycloak-auth/tests/fixtures/test-jwk.json");
 
 pub const CLIENT_SECRET: &str = "api-secret";
+pub const APP_SECRET: &str = "app-secret";
+pub const REDIRECT_URI: &str = "zumi://auth/callback";
 
 fn now() -> u64 {
     SystemTime::now()
@@ -50,6 +53,11 @@ pub struct FakeKeycloak {
     pub url: String,
     pub refusing: AtomicBool,
     issued: Mutex<HashMap<String, Uuid>>,
+    codes: Mutex<HashMap<String, (Uuid, String)>>,
+    offline: Mutex<HashMap<String, Uuid>>,
+    disabled: Mutex<HashSet<Uuid>>,
+    revoked: Mutex<Vec<String>>,
+    scopes_asked: Mutex<Vec<String>>,
 }
 
 async fn discovery(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
@@ -70,10 +78,37 @@ async fn certs() -> Json<Value> {
     Json(json!({ "keys": [jwk] }))
 }
 
-async fn exchange(
+fn refused(error: &str) -> (StatusCode, Json<Value>) {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": error })))
+}
+
+async fn token(
     State(fake): State<Arc<FakeKeycloak>>,
     Form(form): Form<BTreeMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
+    match form["grant_type"].as_str() {
+        "authorization_code" | "refresh_token" if form["client_secret"] != APP_SECRET => {
+            refused("unauthorized_client")
+        }
+        "authorization_code" => fake.redeem(&form),
+        "refresh_token" => fake.refresh(&form),
+        _ => exchange(&fake, &form),
+    }
+}
+
+async fn revoke(
+    State(fake): State<Arc<FakeKeycloak>>,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> StatusCode {
+    if form["client_secret"] != APP_SECRET {
+        return StatusCode::UNAUTHORIZED;
+    }
+    fake.offline.lock().unwrap().remove(&form["token"]);
+    fake.revoked.lock().unwrap().push(form["token"].clone());
+    StatusCode::OK
+}
+
+fn exchange(fake: &FakeKeycloak, form: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
     let user = fake
         .issued
         .lock()
@@ -115,6 +150,11 @@ impl FakeKeycloak {
             url: format!("http://{}", listener.local_addr().unwrap()),
             refusing: AtomicBool::new(false),
             issued: Mutex::default(),
+            codes: Mutex::default(),
+            offline: Mutex::default(),
+            disabled: Mutex::default(),
+            revoked: Mutex::default(),
+            scopes_asked: Mutex::default(),
         });
         let router = Router::new()
             .route(
@@ -122,7 +162,8 @@ impl FakeKeycloak {
                 get(discovery),
             )
             .route("/realms/zumi/protocol/openid-connect/certs", get(certs))
-            .route("/realms/zumi/protocol/openid-connect/token", post(exchange))
+            .route("/realms/zumi/protocol/openid-connect/token", post(token))
+            .route("/realms/zumi/protocol/openid-connect/revoke", post(revoke))
             .with_state(Arc::clone(&fake));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         fake
@@ -147,6 +188,107 @@ impl FakeKeycloak {
             &EncodingKey::from_rsa_pem(TEST_KEY).unwrap(),
         )
         .unwrap()
+    }
+
+    fn tokens(&self, access_token: &str, user: Uuid) -> (StatusCode, Json<Value>) {
+        let offline_token = format!("offline-{}", Uuid::new_v4());
+        self.offline
+            .lock()
+            .unwrap()
+            .insert(offline_token.clone(), user);
+        (
+            StatusCode::OK,
+            Json(json!({
+                "access_token": access_token,
+                "expires_in": 300,
+                "refresh_token": offline_token,
+                "token_type": "Bearer",
+            })),
+        )
+    }
+
+    fn redeem(&self, form: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
+        let code = self.codes.lock().unwrap().remove(&form["code"]);
+        match code {
+            Some((user, verifier))
+                if verifier == form["code_verifier"] && form["redirect_uri"] == REDIRECT_URI =>
+            {
+                let token = self.sign(&json!({
+                    "aud": ["zumi-hub", "zumi-api", "zumi-channel"],
+                    "sub": user,
+                    "azp": "zumi-app",
+                    "scope": "openid app search browse offline_access",
+                }));
+                self.tokens(&token, user)
+            }
+            _ => refused("invalid_grant"),
+        }
+    }
+
+    fn refresh(&self, form: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
+        let scope = form["scope"].clone();
+        self.scopes_asked.lock().unwrap().push(scope.clone());
+        let user = self
+            .offline
+            .lock()
+            .unwrap()
+            .get(&form["refresh_token"])
+            .copied();
+        let Some(user) = user.filter(|user| !self.disabled.lock().unwrap().contains(user)) else {
+            return refused("invalid_grant");
+        };
+        let scopes: Vec<&str> = scope.split(' ').collect();
+        if !scopes
+            .iter()
+            .all(|scope| ["openid", "app", "search", "browse"].contains(scope))
+        {
+            return refused("invalid_scope");
+        }
+        let token = if scopes.contains(&"app") {
+            self.app_token(user, |claims| claims["scope"] = json!(scope))
+        } else {
+            self.run_token(user, &scope)
+        };
+        self.tokens(&token, user)
+    }
+
+    pub fn authorize(&self, user: Uuid) -> (String, String) {
+        let (code, verifier) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        self.codes
+            .lock()
+            .unwrap()
+            .insert(code.clone(), (user, verifier.clone()));
+        (code, verifier)
+    }
+
+    pub fn disable(&self, user: Uuid) {
+        self.disabled.lock().unwrap().insert(user);
+    }
+
+    pub fn revoked(&self) -> Vec<String> {
+        self.revoked.lock().unwrap().clone()
+    }
+
+    pub fn scopes_asked(&self) -> Vec<String> {
+        self.scopes_asked.lock().unwrap().clone()
+    }
+
+    pub fn run_token(&self, user: Uuid, scope: &str) -> String {
+        self.sign(&json!({
+            "aud": "zumi-hub",
+            "sub": user,
+            "azp": "zumi-app",
+            "scope": scope,
+        }))
+    }
+
+    pub fn client_token(&self, client: &str) -> String {
+        self.sign(&json!({
+            "aud": "zumi-api",
+            "sub": Uuid::new_v4(),
+            "azp": client,
+            "client_id": client,
+        }))
     }
 
     pub fn sign_out(&self, user: Uuid) {
@@ -338,6 +480,21 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             max_tool_call_id_bytes: 255,
         },
         search,
+        sign_in: SignIn {
+            client_id: "zumi-app".into(),
+            client_secret: APP_SECRET.into(),
+            token_key: TokenKey([7; 32]),
+            app_scope: "openid app".into(),
+            session_max_age: Duration::from_hours(720),
+        },
+        runs: Runs {
+            harness_client_id: "zumi-harness".into(),
+            max_age: Duration::from_hours(1),
+            scopes: BTreeMap::from([
+                ("zumi".into(), vec!["search".into()]),
+                ("sothoth".into(), vec!["search".into(), "browse".into()]),
+            ]),
+        },
     }
 }
 

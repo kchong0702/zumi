@@ -1,3 +1,4 @@
+mod auth;
 pub mod config;
 mod error;
 mod history;
@@ -14,7 +15,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
-use crate::{config::Config, history::History, search::Search};
+use crate::{auth::Auth, config::Config, history::History, search::Search};
 
 pub use error::Error;
 pub use hub::TOOL_CALL_ID;
@@ -31,10 +32,17 @@ pub fn app(config: Config, pool: PgPool) -> Result<Router, Error> {
         harness,
         hub,
         search,
+        sign_in,
+        runs,
         ..
     } = config;
     let client = || reqwest::Client::builder().user_agent(format!("zumi-api/{}", app.version));
     let http = client().timeout(app.request_timeout).build()?;
+    let endpoint = format!(
+        "{}/realms/{}/protocol/openid-connect",
+        auth.url.as_str().trim_end_matches('/'),
+        auth.realm
+    );
     let keycloak = Arc::new(Keycloak::new(auth, http.clone())?);
     let health = json!({ "status": "ok", "version": app.version });
     Ok(Router::new()
@@ -45,10 +53,13 @@ pub fn app(config: Config, pool: PgPool) -> Result<Router, Error> {
             harness,
         )))
         .merge(hub::router(
-            keycloak,
-            pool,
+            Arc::clone(&keycloak),
+            pool.clone(),
             Search::new(client().timeout(search.timeout).build()?, search),
             hub,
         ))
+        .merge(auth::router(Auth::new(
+            keycloak, pool, http, endpoint, sign_in, runs,
+        )))
         .layer(TraceLayer::new_for_http()))
 }

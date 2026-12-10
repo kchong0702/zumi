@@ -7,8 +7,10 @@ edition.workspace = true
 workspace = true
 
 [dependencies]
+aes-gcm = "0.10"
 atom_syndication = { version = "0.12", default-features = false }
 axum = "0.8"
+base64 = "0.22"
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["toml", "env"] }
 humantime-serde = "1"
@@ -16,12 +18,14 @@ keycloak-auth = { path = "../../crates/keycloak-auth" }
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 percent-encoding = "2"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 rmcp = { version = "3.13", features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros", "uuid", "json"] }
 thiserror = "2"
 time = { version = "0.3", features = ["serde", "formatting", "parsing"] }

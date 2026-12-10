@@ -1,21 +1,26 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it serves the user's chat history, read from the Zumi harness with a token exchanged for the harness, and the MCP hub, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/running.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands agents short run tokens Keycloak issues for the user, serves the user's chat history, read from the Zumi harness with a token exchanged for the harness, and serves the MCP hub, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/running.md) to start it.
 
 ```mermaid
 flowchart LR
-  app[Tauri app] -- "GET /api/..., Keycloak token" --> history
-  harness[Zumi harness] -- "MCP at /api/mcp, token exchanged for zumi-api" --> hub
+  app[Tauri app] -- "POST /api/auth/..., session token" --> auth
+  app -- "GET /api/..., app token" --> history
+  harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
+  harness -- "MCP at /api/mcp, token exchanged for zumi-api" --> hub
   subgraph api[Zumi API]
+    auth[auth]
     history[history]
     hub[hub] --> search[search]
   end
-  history -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
+  auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
+  history -- "JWKS, cached" --> keycloak
   hub -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
   history -- "GET /{agent}/threads..." --> harness
   search -- "Exa, Brave, SearXNG, then the site APIs" --> web[search providers]
-  hub --> schema[(zumi_api schema: tool_results)]
+  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
+  hub --> schema
 ```
 
 ## Modules
@@ -29,6 +34,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                 |
 | `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                 |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations           |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get              |
 | `history`       | The chat history routes, the thread and message wire types, and the calls to the harness             |
 | `hub`           | The MCP server at `/api/mcp`: its token check, its tools and the rerun dedupe in `tool_results`      |
 | `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text    |
@@ -40,6 +46,9 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | --------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | HTTP server     | `axum` 0.8                                               | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                         |
 | Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                | Already the workspace's crate for this                                                                 |
+| Keycloak grants | A typed form post per grant with `reqwest`               | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose   |
+| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces               | Postgres `pgcrypto`, which would send the key to the database with every query                         |
+| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash   |                                                                                                        |
 | HTTP client     | `reqwest` 0.12                                           | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                       |
 | Proxying        | A typed call per route with `reqwest`                    | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app |
 | Postgres        | `sqlx` 0.9                                               | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one     |
@@ -80,15 +89,82 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 422    | `invalid_request`     | A query the service or the harness can't accept                                                                       |
 | 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise                           |
 
+## Sign-in and run tokens
+
+The `auth` module is the token vault: it keeps each user's Keycloak offline token and hands out short tokens that Keycloak issues from it, so no service passes the user's 5-minute token along. It runs as the realm's `zumi-app` client (`[sign_in] client_id`), whose secret only this service holds.
+
+| Route                      | Caller and credential                                         | Does                                                                                                              |
+| -------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `POST /api/auth/session`   | The app, `{code, codeVerifier, redirectUri}`                  | Redeems the code, keeps the offline token, opens an app session, answers `{sessionToken, accessToken, expiresIn}` |
+| `POST /api/auth/token`     | The app, `Authorization: Bearer <session token>`              | Answers a fresh app token, `{accessToken, expiresIn}`                                                             |
+| `POST /api/auth/logout`    | The app, `Authorization: Bearer <session token>`              | Ends that app session, 204; the offline token stays for agents                                                    |
+| `PUT /api/runs/{runId}`    | The harness, with the user's token for `zumi-api`, `{agent}`  | Records the run with its agent's scopes, 204, also when the user already has it                                   |
+| `POST /api/run-tokens`     | The harness, with its own client-credentials token, `{runId}` | Answers a run token, `{accessToken, expiresIn, scope}`                                                            |
+| `DELETE /api/runs/{runId}` | The harness, with its own client-credentials token            | Ends the run, 204, also when it already ended                                                                     |
+
+- **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-hub`. It checks that token with `keycloak-auth` to learn the user.
+- **Offline tokens.** One per user in `offline_tokens`, encrypted with AES-256-GCM under `[sign_in] token_key` (32 bytes in base64, a secret), with a random 12-byte nonce per row and the user's id as associated data, so a row can't be moved to another user. A new sign-in replaces the row and revokes the old token at Keycloak's revocation endpoint; a failed revocation is logged and the sign-in goes on. An offline token that can't be decrypted, such as after the key changes, counts as none: the app is asked to sign in again and run tokens are refused.
+- **App sessions.** The session token is 32 random bytes in base64url, kept by the app in the OS keychain. `app_sessions` holds only its SHA-256 hash, one row per sign-in, and refuses it once `[sign_in] session_max_age` (30 days) has passed since sign-in. Each refresh sets `last_used_at`. `/ws` and `/api` keep checking Keycloak app tokens, never session tokens.
+- **Runs.** The harness records a run when it starts one with the caller's token, exchanged for `zumi-api`. The run's scope is its agent's list in `[runs.scopes]`: `zumi` gets `search`, `sothoth` gets `search browse`. The run id is the harness's run id, a UUID.
+- **Run tokens.** The harness asks with its own client-credentials token, checked as a service account whose `client_id` is `[runs] harness_client_id` (`zumi-harness`). The service refreshes the run's user's offline token with `scope=openid <run scopes>`, so Keycloak issues the token: the user as `sub`, audience `zumi-hub`, only the run's scopes, 5 minutes. Each request is also the revocation check: a disabled user, or one whose access to `zumi-app` was removed, gets `agent_access_ended`. A run that ended, or started more than `[runs] max_age` (24 hours) ago, gets no more tokens.
+
+Errors are JSON `{"code","message"}` with a fixed message. A missing or invalid caller token gets the `keycloak-auth` extractor's 401, as for chat history.
+
+| Status | `code`                 | When                                                                                               |
+| ------ | ---------------------- | -------------------------------------------------------------------------------------------------- |
+| 401    | `invalid_grant`        | Keycloak refused the sign-in code, its verifier or redirect URI                                    |
+| 401    | `unauthorized`         | No, unknown, expired or ended session token, or Keycloak refuses the offline token; sign in again  |
+| 403    | `forbidden`            | A run-token or end-run caller that isn't the harness's service account                             |
+| 403    | `agent_access_ended`   | The run's user has no usable offline token, or Keycloak refuses it (disabled user, revoked access) |
+| 404    | `not_found`            | An agent not in `[runs.scopes]`, a run id that isn't a UUID, an unknown run or another user's run  |
+| 409    | `sign_in_needed`       | A run for a user who has no offline token                                                          |
+| 409    | `run_ended`            | A run token for a run that ended or is older than `[runs] max_age`                                 |
+| 422    | `invalid_request`      | A body the service can't parse                                                                     |
+| 502    | `keycloak_unavailable` | Keycloak can't be reached or refuses for another reason                                            |
+| 503    | `unavailable`          | Postgres can't be reached                                                                          |
+
+```mermaid
+sequenceDiagram
+  participant A as Tauri app
+  participant K as Keycloak
+  participant P as Zumi API auth
+  participant H as Harness (zumi-harness)
+  A->>K: system browser: zumi-app, PKCE, scope openid offline_access app search browse
+  K-->>A: code
+  A->>P: POST /api/auth/session {code, codeVerifier, redirectUri}
+  P->>K: redeem the code with the zumi-app secret
+  K-->>P: offline token
+  P->>K: refresh with scope=openid app
+  K-->>P: app token aud=[zumi-channel, zumi-api]
+  P->>P: store the offline token encrypted, revoke the one it replaces, store the session hash
+  P-->>A: sessionToken, accessToken, expiresIn
+  A->>P: later, POST /api/auth/token, Bearer session token
+  P->>K: refresh with scope=openid app
+  P-->>A: accessToken, expiresIn
+  H->>P: PUT /api/runs/{runId} {agent}, Bearer user token for zumi-api
+  P-->>H: 204
+  H->>K: client credentials as zumi-harness
+  H->>P: POST /api/run-tokens {runId}, Bearer harness token
+  P->>K: refresh the user's offline token with scope=openid search
+  alt the user can still act
+    K-->>P: run token aud=zumi-hub, scope search, sub=user, 5 minutes
+    P-->>H: accessToken, expiresIn, scope
+  else disabled user or revoked access
+    K-->>P: invalid_grant
+    P-->>H: 403 agent_access_ended
+  end
+  H->>P: DELETE /api/runs/{runId} when the run ends
+```
+
 ## Tokens
 
-`keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-api` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer` and that `sub` is a UUID, the user's Keycloak id. The `zumi-app` token carries both `zumi-channel` and `zumi-api` as audiences, so one token works for both services.
+`keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-api` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer` and that `sub` is a UUID, the user's Keycloak id. The app token, which the app gets from `/api/auth/session` and `/api/auth/token`, carries both `zumi-channel` and `zumi-api` as audiences, so one token works for both services.
 
 For each request, the service exchanges the app token with `Keycloak::exchange` as `zumi-api`, for `audience=zumi-harness` (`[harness] audience`). The harness sees the user as `sub` and `zumi-api` as `azp`, and refuses another user's thread with 404, which the service passes on. The app's token stays valid until it expires, even after the user signs out, but Keycloak then refuses to exchange it. Keycloak answers `400 invalid_request` for that and for a misconfigured exchange alike, so the service tells them apart by `error_description` (`Invalid token`, read by `ExchangeError::token_invalid`). A signed-out user gets 401 with `WWW-Authenticate: Bearer error="invalid_token"`, and any other refusal stays 502. Nothing billing-related goes in the token; billing will live in the service's own tables.
 
 ```mermaid
 sequenceDiagram
-  participant A as Tauri app (zumi-app)
+  participant A as Tauri app
   participant P as Zumi API (zumi-api)
   participant K as Keycloak
   participant Z as Zumi harness
@@ -181,4 +257,12 @@ The Exa and Brave keys are the only search credentials, and they live in the Zum
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: today only `tool_results` (see [Rerun dedupe](#rerun-dedupe)).
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables.
+
+| Table            | Columns                                                                                           | Holds                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `offline_tokens` | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                              | Each user's offline token, encrypted                      |
+| `app_sessions`   | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at` | One row per app sign-in                                   |
+| `runs`           | `id` (key, the harness's run id), `user_id`, `agent`, `scope`, `created_at`, `ended_at`           | Each agent run that may get run tokens, and when it ended |
+
+Nothing deletes expired sessions or old runs yet.
