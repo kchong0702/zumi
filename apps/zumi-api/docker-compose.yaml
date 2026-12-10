@@ -13,6 +13,7 @@ x-zumi-api: &zumi-api
     ZUMI_API_AUTH__URL: http://keycloak:8080
     ZUMI_API_AUTH__CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:-dev-zumi-api-secret}
     ZUMI_API_HARNESS__URL: ${API_HARNESS_URL:-http://harness:8000}
+    ZUMI_API_HUB__ALLOWED_HOSTS: '["localhost", "127.0.0.1", "::1", "zumi-api"]'
     ZUMI_API_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318
 
 services:

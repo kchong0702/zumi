@@ -86,6 +86,42 @@ pub struct Harness {
     pub agents: Vec<String>,
 }
 
+/// Where each web search provider is, the keys of those that need one, and the limits on results.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Search {
+    pub exa_url: String,
+    /// Exa is skipped while this is empty.
+    #[serde(default)]
+    pub exa_api_key: String,
+    pub brave_url: String,
+    /// Brave is skipped while this is empty.
+    #[serde(default)]
+    pub brave_api_key: String,
+    /// The self-hosted `SearXNG`, skipped while this is empty.
+    #[serde(default)]
+    pub searxng_url: String,
+    pub openalex_url: String,
+    pub arxiv_url: String,
+    pub github_url: String,
+    pub wikipedia_url: String,
+    pub stack_exchange_url: String,
+    /// Results a search returns when the caller asks for no number.
+    pub default_results: u8,
+    /// Most results a caller may ask for.
+    pub max_results: u8,
+    /// Most characters of each result's text, the rest cut.
+    pub max_text_chars: usize,
+}
+
+/// The MCP hub at `/api/mcp`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hub {
+    /// The `Host` values the hub answers, such as `localhost`; any other gets 403.
+    pub allowed_hosts: Vec<String>,
+}
+
 /// Every setting of the Zumi API.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,6 +131,8 @@ pub struct Config {
     pub database: Database,
     pub auth: keycloak_auth::Config,
     pub harness: Harness,
+    pub hub: Hub,
+    pub search: Search,
 }
 
 impl Config {
@@ -115,6 +153,19 @@ impl Config {
                 "observability.service_name is required",
                 &self.observability.service_name,
             ),
+            ("search.exa_url is required", &self.search.exa_url),
+            ("search.brave_url is required", &self.search.brave_url),
+            ("search.openalex_url is required", &self.search.openalex_url),
+            ("search.arxiv_url is required", &self.search.arxiv_url),
+            ("search.github_url is required", &self.search.github_url),
+            (
+                "search.wikipedia_url is required",
+                &self.search.wikipedia_url,
+            ),
+            (
+                "search.stack_exchange_url is required",
+                &self.search.stack_exchange_url,
+            ),
         ];
         let contradictions = [
             (self.app.port == 0, "app.port must be positive"),
@@ -129,6 +180,18 @@ impl Config {
             (
                 self.harness.agents.is_empty(),
                 "harness.agents must list at least one agent, such as zumi",
+            ),
+            (
+                self.hub.allowed_hosts.is_empty(),
+                "hub.allowed_hosts must list at least one host, such as localhost",
+            ),
+            (
+                !(1..=self.search.max_results).contains(&self.search.default_results),
+                "search.default_results must be from 1 to search.max_results",
+            ),
+            (
+                self.search.max_text_chars == 0,
+                "search.max_text_chars must be positive",
             ),
         ];
         required

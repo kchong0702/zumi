@@ -1,15 +1,11 @@
-mod fakes;
+use std::sync::{Arc, atomic::Ordering};
 
-use std::{
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
-};
-
-use fakes::{CLIENT_SECRET, FakeHarness, FakeKeycloak};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
-use zumi_api::config::{App, Config, Database, Environment, Harness, LogFormat, Observability};
+use zumi_api::schema::Schema;
+
+use crate::fakes::{self, FakeHarness, FakeKeycloak};
 
 const ME: Uuid = Uuid::from_u128(1);
 const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
@@ -53,39 +49,9 @@ impl Env {
 
     async fn serve(harness: Arc<FakeHarness>, harness_url: String) -> Self {
         let keycloak = FakeKeycloak::start().await;
-        let config = Config {
-            app: App {
-                env: Environment::Dev,
-                version: "test".into(),
-                host: "127.0.0.1".into(),
-                port: 0,
-                request_timeout: Duration::from_secs(5),
-            },
-            observability: Observability {
-                service_name: "zumi-api".into(),
-                log_level: "info".into(),
-                log_format: LogFormat::Text,
-                tracing_enabled: false,
-                otlp_endpoint: String::new(),
-            },
-            database: Database {
-                url: String::new(),
-                schema_name: "zumi_api".into(),
-            },
-            auth: keycloak_auth::Config {
-                url: keycloak.url.parse().unwrap(),
-                public_url: keycloak.url.parse().unwrap(),
-                realm: "zumi".into(),
-                client_id: "zumi-api".into(),
-                client_secret: CLIENT_SECRET.into(),
-            },
-            harness: Harness {
-                url: format!("{harness_url}/"),
-                audience: "zumi-harness".into(),
-                agents: vec!["zumi".into(), "sothoth".into()],
-            },
-        };
-        let router = zumi_api::app(config).unwrap();
+        let config = fakes::config(&keycloak, &harness_url, fakes::search("http://127.0.0.1:9"));
+        let unused = Schema::connect("postgresql://localhost/unused".parse().unwrap(), "zumi_api");
+        let router = zumi_api::app(config, unused.pool()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

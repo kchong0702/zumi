@@ -4,13 +4,14 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
     Form, Json, Router,
+    body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -18,6 +19,9 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, deco
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
+use zumi_api::config::{
+    App, Config, Database, Environment, Harness, Hub, LogFormat, Observability, Search,
+};
 
 const TEST_KEY: &[u8] =
     include_bytes!("../../../../crates/keycloak-auth/tests/fixtures/test-key.pem");
@@ -274,5 +278,242 @@ impl FakeHarness {
             .with_state(Arc::clone(&harness));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         harness
+    }
+}
+
+pub fn search(url: &str) -> Search {
+    Search {
+        exa_url: format!("{url}/exa"),
+        exa_api_key: String::new(),
+        brave_url: format!("{url}/brave"),
+        brave_api_key: String::new(),
+        searxng_url: String::new(),
+        openalex_url: format!("{url}/openalex"),
+        arxiv_url: format!("{url}/arxiv"),
+        github_url: format!("{url}/github"),
+        wikipedia_url: format!("{url}/wikipedia"),
+        stack_exchange_url: format!("{url}/stackexchange"),
+        default_results: 2,
+        max_results: 10,
+        max_text_chars: 40,
+    }
+}
+
+pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Config {
+    Config {
+        app: App {
+            env: Environment::Dev,
+            version: "test".into(),
+            host: "127.0.0.1".into(),
+            port: 0,
+            request_timeout: Duration::from_secs(5),
+        },
+        observability: Observability {
+            service_name: "zumi-api".into(),
+            log_level: "info".into(),
+            log_format: LogFormat::Text,
+            tracing_enabled: false,
+            otlp_endpoint: String::new(),
+        },
+        database: Database {
+            url: String::new(),
+            schema_name: "zumi_api".into(),
+        },
+        auth: keycloak_auth::Config {
+            url: keycloak.url.parse().unwrap(),
+            public_url: keycloak.url.parse().unwrap(),
+            realm: "zumi".into(),
+            client_id: "zumi-api".into(),
+            client_secret: CLIENT_SECRET.into(),
+        },
+        harness: Harness {
+            url: format!("{harness_url}/"),
+            audience: "zumi-harness".into(),
+            agents: vec!["zumi".into(), "sothoth".into()],
+        },
+        hub: Hub {
+            allowed_hosts: vec!["127.0.0.1".into()],
+        },
+        search,
+    }
+}
+
+const ARXIV_FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <id>https://arxiv.org/api/query</id>
+  <title>arXiv Query</title>
+  <updated>2026-12-10T00:00:00Z</updated>
+  <entry>
+    <id>http://arxiv.org/abs/2601.00001v1</id>
+    <updated>2026-01-01T00:00:00Z</updated>
+    <published>2026-01-01T00:00:00Z</published>
+    <title>Analytical Engines
+  Revisited</title>
+    <summary>  Notes on the engine.
+</summary>
+    <author><name>A. Lovelace</name></author>
+    <link href="http://arxiv.org/abs/2601.00001v1" rel="alternate" type="text/html"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.00002v1</id>
+    <updated>2026-01-02T00:00:00Z</updated>
+    <title>Second Paper</title>
+    <summary>Second summary.</summary>
+  </entry>
+</feed>"#;
+
+fn provider_answer(provider: &str) -> (&'static str, String) {
+    let json = |value: Value| ("application/json", value.to_string());
+    match provider {
+        "exa" => json(json!({
+            "requestId": "req-1",
+            "resolvedSearchType": "neural",
+            "results": [
+                {
+                    "id": "https://exa.example/engine",
+                    "title": "The Analytical Engine",
+                    "url": "https://exa.example/engine",
+                    "publishedDate": "2026-01-01T00:00:00.000Z",
+                    "author": null,
+                    "text": "The Analytical Engine was a proposed mechanical general-purpose computer."
+                },
+                { "id": "https://exa.example/untitled", "title": null, "url": "https://exa.example/untitled" }
+            ],
+            "costDollars": { "total": 0.005 }
+        })),
+        "brave" => json(json!({
+            "type": "search",
+            "query": { "original": "engine" },
+            "web": {
+                "type": "search",
+                "results": [
+                    { "title": "Brave result", "url": "https://brave.example/a", "description": "A <strong>snippet</strong>", "age": "1 day ago" }
+                ]
+            }
+        })),
+        "searxng" => json(json!({
+            "query": "engine",
+            "number_of_results": 0,
+            "results": [
+                { "url": "https://searx.example/a", "title": "SearXNG result", "content": "A metasearch snippet", "engine": "duckduckgo", "score": 1.0 }
+            ],
+            "answers": [],
+            "suggestions": []
+        })),
+        "openalex" => json(json!({
+            "meta": { "count": 2, "db_response_time_ms": 10, "page": 1, "per_page": 2 },
+            "results": [
+                {
+                    "id": "https://openalex.org/W1",
+                    "doi": "https://doi.org/10.1000/engine",
+                    "display_name": "Sketch of the Analytical Engine",
+                    "publication_year": 1843,
+                    "abstract_inverted_index": { "engine": [2], "The": [0], "analytical": [1] }
+                },
+                { "id": "https://openalex.org/W2", "doi": null, "display_name": "Notes", "abstract_inverted_index": null }
+            ]
+        })),
+        "arxiv" => ("application/atom+xml; charset=utf-8", ARXIV_FEED.to_owned()),
+        "github" => json(json!({
+            "total_count": 1,
+            "incomplete_results": false,
+            "items": [
+                { "id": 1, "full_name": "babbage/engine", "html_url": "https://github.com/babbage/engine", "description": "An engine emulator", "stargazers_count": 3 }
+            ]
+        })),
+        "wikipedia" => json(json!({
+            "pages": [
+                { "id": 1, "key": "Analytical_engine?", "title": "Analytical engine", "excerpt": "<span class=\"searchmatch\">Analytical</span> engine", "description": "Proposed mechanical computer", "thumbnail": null }
+            ]
+        })),
+        _ => json(json!({
+            "items": [
+                { "title": "How did the engine loop?", "link": "https://stackoverflow.com/q/1", "score": 7, "is_answered": true, "tags": ["history"] }
+            ],
+            "has_more": false,
+            "quota_max": 300,
+            "quota_remaining": 299
+        })),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Asked {
+    pub provider: &'static str,
+    pub query: Option<String>,
+    pub headers: HeaderMap,
+    pub body: Option<Value>,
+}
+
+pub struct FakeProviders {
+    pub url: String,
+    failing: Mutex<HashMap<&'static str, StatusCode>>,
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl FakeProviders {
+    pub async fn start() -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fake = Arc::new(Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            failing: Mutex::default(),
+            asked: Mutex::default(),
+        });
+        let answering = |provider: &'static str| {
+            move |State(fake): State<Arc<Self>>,
+                  RawQuery(query): RawQuery,
+                  headers: HeaderMap,
+                  body: Bytes| async move { fake.answer(provider, query, headers, &body) }
+        };
+        let router = Router::new()
+            .route("/exa/search", post(answering("exa")))
+            .route("/brave/res/v1/web/search", get(answering("brave")))
+            .route("/searxng/search", get(answering("searxng")))
+            .route("/openalex/works", get(answering("openalex")))
+            .route("/arxiv/api/query", get(answering("arxiv")))
+            .route("/github/search/repositories", get(answering("github")))
+            .route(
+                "/wikipedia/w/rest.php/v1/search/page",
+                get(answering("wikipedia")),
+            )
+            .route(
+                "/stackexchange/2.3/search/advanced",
+                get(answering("stackexchange")),
+            )
+            .with_state(Arc::clone(&fake));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        fake
+    }
+
+    fn answer(
+        &self,
+        provider: &'static str,
+        query: Option<String>,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Response {
+        self.asked.lock().unwrap().push(Asked {
+            provider,
+            query,
+            headers,
+            body: serde_json::from_slice(body).ok(),
+        });
+        if let Some(status) = self.failing.lock().unwrap().get(provider) {
+            return (*status, Json(json!({ "error": "scripted" }))).into_response();
+        }
+        let (content_type, body) = provider_answer(provider);
+        ([(CONTENT_TYPE, content_type)], body).into_response()
+    }
+
+    pub fn fail(&self, provider: &'static str, status: StatusCode) {
+        self.failing.lock().unwrap().insert(provider, status);
+    }
+
+    pub fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    pub fn asked_providers(&self) -> Vec<&'static str> {
+        self.asked().iter().map(|asked| asked.provider).collect()
     }
 }

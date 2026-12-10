@@ -7,6 +7,7 @@ use figment::Jail;
 use zumi_api::config::{Config, Environment, LogFormat};
 
 const CONFIG: &str = include_str!("../config.toml");
+const ENV_EXAMPLE: &str = include_str!("../.env.example");
 
 fn load(jail: &Jail) -> Result<Config, String> {
     Config::load(&jail.directory().join("config.toml")).map_err(|error| error.to_string())
@@ -41,6 +42,28 @@ fn reads_a_dotenv_file_next_to_the_config() {
 
         unsafe { std::env::remove_var("ZUMI_API_OBSERVABILITY__SERVICE_NAME") };
         assert_eq!(loaded?.observability.service_name, "from-dotenv");
+        Ok(())
+    });
+}
+
+#[test]
+fn reads_the_example_env_as_no_search_keys_and_no_searxng() {
+    Jail::expect_with(|jail| {
+        jail.create_file("config.toml", CONFIG)?;
+        let search_lines: Vec<&str> = ENV_EXAMPLE
+            .lines()
+            .filter(|line| line.starts_with("ZUMI_API_SEARCH__"))
+            .collect();
+        jail.create_file(".env", &search_lines.join("\n"))?;
+        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+
+        let config = load(jail)?;
+
+        assert_eq!(config.search.exa_api_key, "");
+        assert_eq!(config.search.brave_api_key, "");
+        assert_eq!(config.search.searxng_url, "");
+        assert_eq!(config.search.default_results, 5);
+        assert_eq!(config.hub.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
         Ok(())
     });
 }
@@ -92,6 +115,16 @@ fn refuses_a_bad_config() {
             "no agents",
             Some(("ZUMI_API_HARNESS__AGENTS", "[]")),
             "harness.agents",
+        ),
+        (
+            "no allowed hosts",
+            Some(("ZUMI_API_HUB__ALLOWED_HOSTS", "[]")),
+            "hub.allowed_hosts",
+        ),
+        (
+            "a default above the most results",
+            Some(("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11")),
+            "search.default_results must be from 1 to search.max_results",
         ),
     ];
     for (name, env, want) in cases {

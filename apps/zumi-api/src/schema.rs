@@ -23,6 +23,12 @@ impl Schema {
         }
     }
 
+    /// The pool on the schema.
+    #[must_use]
+    pub fn pool(&self) -> PgPool {
+        self.pool.clone()
+    }
+
     /// Creates the schema when missing and applies the migrations it hasn't had yet.
     ///
     /// # Errors

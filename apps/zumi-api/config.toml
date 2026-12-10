@@ -26,3 +26,18 @@ client_id = "zumi-api"
 url = "http://127.0.0.1:8300"
 audience = "zumi-harness"
 agents = ["zumi", "sothoth"]
+
+[hub]
+allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+
+[search]
+exa_url = "https://api.exa.ai"
+brave_url = "https://api.search.brave.com"
+openalex_url = "https://api.openalex.org"
+arxiv_url = "https://export.arxiv.org"
+github_url = "https://api.github.com"
+wikipedia_url = "https://en.wikipedia.org"
+stack_exchange_url = "https://api.stackexchange.com"
+default_results = 5
+max_results = 10
+max_text_chars = 4000

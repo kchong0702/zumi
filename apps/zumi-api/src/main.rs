@@ -26,10 +26,10 @@ async fn stopped() {
     }
 }
 
-async fn serve(config: Config) -> Result<(), Error> {
+async fn serve(config: Config, schema: Schema) -> Result<(), Error> {
     let address = (config.app.host.clone(), config.app.port);
     let version = config.app.version.clone();
-    let router = zumi_api::app(config)?;
+    let router = zumi_api::app(config, schema.pool())?;
     let listener = TcpListener::bind(address).await?;
     info!(address = %listener.local_addr()?, version, "zumi api listening");
     axum::serve(listener, router)
@@ -46,7 +46,10 @@ async fn run(config: Config, command: &[String]) -> Result<(), Error> {
         Ok(Schema::connect(options, &config.database.schema_name))
     };
     match command {
-        [] => serve(config).await,
+        [] => {
+            let schema = schema()?;
+            serve(config, schema).await
+        }
         [migrate] if migrate == "migrate" => Ok(schema()?.migrate().await?),
         [migrate, down] if migrate == "migrate" && down == "down" => Ok(schema()?.undo().await?),
         _ => Err(Error::Usage),

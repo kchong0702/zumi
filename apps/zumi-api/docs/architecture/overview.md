@@ -1,17 +1,21 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it serves the user's chat history, read from the Zumi harness with a token exchanged for the harness. Settings, usage, memory edits, schedules, the marketplace, connected accounts and the MCP hub come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/running.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it serves the user's chat history, read from the Zumi harness with a token exchanged for the harness, and the MCP hub, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/running.md) to start it.
 
 ```mermaid
 flowchart LR
   app[Tauri app] -- "GET /api/..., Keycloak token" --> history
+  harness[Zumi harness] -- "MCP at /api/mcp, token exchanged for zumi-api" --> hub
   subgraph api[Zumi API]
     history[history]
+    hub[hub] --> search[search]
   end
   history -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
+  hub -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET /{agent}/threads..." --> harness[Zumi harness]
-  api -.- schema[(zumi_api schema: migrations only)]
+  history -- "GET /{agent}/threads..." --> harness
+  search -- "Exa, Brave, SearXNG, then the site APIs" --> web[search providers]
+  hub --> schema[(zumi_api schema: tool_results)]
 ```
 
 ## Modules
@@ -21,11 +25,13 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Module          | Holds                                                                                                |
 | --------------- | ---------------------------------------------------------------------------------------------------- |
 | `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves   |
-| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak and the router for `/health` and `/api`              |
+| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak and the router for `/health` and `/api` on a pool    |
 | `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                 |
 | `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                 |
-| `schema`        | `Schema`: creates the `zumi_api` schema and applies the embedded migrations                          |
+| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations           |
 | `history`       | The chat history routes, the thread and message wire types, and the calls to the harness             |
+| `hub`           | The MCP server at `/api/mcp`: its token check, its tools and the rerun dedupe in `tool_results`      |
+| `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text    |
 | `keycloak-auth` | The workspace crate that checks app tokens (its `User` extractor) and exchanges them for the harness |
 
 ## Libraries
@@ -40,6 +46,9 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Migrations      | `sqlx::migrate!`, reversible, embedded                   | `refinery`, which has no down migrations                                                               |
 | Config          | `figment` with `dotenvy`                                 | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                 |
 | Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp` |                                                                                                        |
+| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP    | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                         |
+| arXiv's Atom    | `atom_syndication`                                       | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types      |
+| Search          | One typed call per provider with `reqwest`               | No maintained crate covers Exa, Brave and the site APIs; the providers' own SDKs are not in Rust       |
 
 ## Chat history
 
@@ -97,6 +106,75 @@ sequenceDiagram
   end
 ```
 
+## MCP hub
+
+The hub serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. It runs stateless: it keeps no MCP session, answers each request on its own, as JSON, and needs no `initialize` before a call. Clients such as the harness open a session for each call anyway.
+
+- **Tokens.** Every request needs a Keycloak bearer token that `keycloak-auth` accepts, as for `/api`: audience `zumi-api`, issued to a user. The app's own token works, and so does one the harness exchanges as `zumi-harness` for `audience=zumi-api`. Either way the caller is the user, its `sub`. A request without one gets the `keycloak-auth` extractor's 401, the same as `/api`'s first 401 row, before MCP sees it.
+- **Hosts.** The hub answers only the `Host` values in `[hub] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
+- **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers its agents only the tools marked read-only until approval cards exist (#20).
+- **Names.** The hub's own tools, such as `web_search`, have no prefix. When the hub re-serves a user's installed MCP servers (#22), each of their tools is named `<server>__<tool>`, by the server's catalog id, so one server can't shadow another's tool or the hub's own.
+- **Errors.** A call the hub can't take is a JSON-RPC error with a fixed message: `-32602` for invalid arguments, such as `count must be from 1 to 10`, and `-32603` with "The hub could not run the tool. Try again." when `tool_results` can't be read or written. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
+- **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
+
+### Rerun dedupe
+
+The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. The harness takes over a run without the caller's token today, so it has no hub tools then; the key starts to matter once taken-over runs can call the hub. The hub stores each call's result in `tool_results`, keyed by the user and that id:
+
+| Column         | Holds                                    |
+| -------------- | ---------------------------------------- |
+| `user_id`      | The caller's `sub`                       |
+| `tool_call_id` | The `Idempotency-Key` the call came with |
+| `tool`         | The tool's name                          |
+| `arguments`    | The call's arguments, as JSON            |
+| `result`       | The whole MCP `CallToolResult`, as JSON  |
+| `created_at`   | When it was stored                       |
+
+`call_tool` looks up the user and id first and returns the stored result without running the tool, when the stored call was to the same tool with the same arguments. A call with an id already stored for another tool or other arguments, as from a model that numbers its tool calls per turn, runs and is not stored. Otherwise it runs the tool and stores what it returned, unless the result is an error: a failed call did nothing worth keeping, and a rerun may succeed. Another user's call with the same id runs the tool for them. A call without the header, or with an empty one, always runs. There is no status column: a row exists only once its result does.
+
+Search has no side effects, but its result is stored too, so a rerun gets the same sources. A tool that writes to the database stores its result in the same transaction as its write, so the write and the row commit together. The lookup takes no lock, so two reruns of the same call at once would both write; the first write tool must claim the row before it writes, such as by inserting it first and updating it with the result. A tool whose effect is outside, such as sending an email, records it in an outbox in that transaction, or passes the tool call id to the provider as its idempotency key. No write tool exists yet. Nothing deletes old rows yet; a rerun comes within the harness's `[runs] resume_within_s`, so rows older than that can be dropped.
+
+```mermaid
+sequenceDiagram
+  participant H as Harness (zumi-harness)
+  participant K as Keycloak
+  participant P as Zumi API hub
+  participant D as tool_results
+  participant S as Search providers
+  H->>K: exchange the caller's harness token (audience=zumi-api)
+  K-->>H: token aud=zumi-api, azp=zumi-harness, sub=user
+  H->>P: tools/call web_search, Bearer token, Idempotency-Key: call id
+  P->>P: check the token (aud zumi-api), the user is sub
+  P->>D: result for (user, call id)?
+  alt stored
+    D-->>P: result
+  else not stored
+    P->>S: Exa, Brave, SearXNG, then the site APIs, until one answers
+    S-->>P: results
+    P->>D: store (user, call id, web_search, result)
+  end
+  P-->>H: CallToolResult: text, structuredContent.provider
+```
+
+### Web search
+
+`web_search` takes `query` and an optional `count`, from 1 to `[search] max_results`, `[search] default_results` when left out; any other count is a JSON-RPC invalid params error. It asks one provider after another and returns the first that answers:
+
+| Order | Provider  | Asked unless                      | Request                                                                            |
+| ----- | --------- | --------------------------------- | ---------------------------------------------------------------------------------- |
+| 1     | Exa       | `[search] exa_api_key` is empty   | `POST /search` with `x-api-key`, `numResults` and page text up to `max_text_chars` |
+| 2     | Brave     | `[search] brave_api_key` is empty | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                       |
+| 3     | SearXNG   | `[search] searxng_url` is empty   | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)            |
+| 4     | Site APIs | never skipped                     | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                 |
+
+A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out or 429 when Brave's quota does, can't be reached within `[app] request_timeout`, or sends an answer that can't be read. Then the next one is asked. Google and Bing are never asked.
+
+The site APIs need no key. Which one fits can't be told from the query without guessing, so all five are asked at once and their results are interleaved, one from each in turn, up to `count`; each result names its `site`. They fail together only when every one fails. When every provider has failed, the tool's result is an error, `Search failed.` followed by each provider's failure, and nothing is stored.
+
+The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and either `Page text` (Exa's) or a `Snippet`, cut at `[search] max_text_chars` characters. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text`, `isSnippet` and, from the site APIs, `site`.
+
+The Exa and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA_API_KEY` and `ZUMI_API_SEARCH__BRAVE_API_KEY`; the harness holds none.
+
 ## Postgres
 
-The service owns the `zumi_api` schema. It has no tables yet: chat history needs none. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, so the MCP hub's `tool_results` (#21) arrives as the first migration.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: today only `tool_results` (see [Rerun dedupe](#rerun-dedupe)).
