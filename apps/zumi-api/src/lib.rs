@@ -33,10 +33,8 @@ pub fn app(config: Config, pool: PgPool) -> Result<Router, Error> {
         search,
         ..
     } = config;
-    let http = reqwest::Client::builder()
-        .timeout(app.request_timeout)
-        .user_agent(format!("zumi-api/{}", app.version))
-        .build()?;
+    let client = || reqwest::Client::builder().user_agent(format!("zumi-api/{}", app.version));
+    let http = client().timeout(app.request_timeout).build()?;
     let keycloak = Arc::new(Keycloak::new(auth, http.clone())?);
     let health = json!({ "status": "ok", "version": app.version });
     Ok(Router::new()
@@ -46,6 +44,11 @@ pub fn app(config: Config, pool: PgPool) -> Result<Router, Error> {
             http.clone(),
             harness,
         )))
-        .merge(hub::router(keycloak, pool, Search::new(http, search), hub))
+        .merge(hub::router(
+            keycloak,
+            pool,
+            Search::new(client().timeout(search.timeout).build()?, search),
+            hub,
+        ))
         .layer(TraceLayer::new_for_http()))
 }

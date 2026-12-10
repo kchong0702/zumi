@@ -112,6 +112,9 @@ pub struct Search {
     pub max_results: u8,
     /// Most characters of each result's text, the rest cut.
     pub max_text_chars: usize,
+    /// Bounds each request to a search provider, from connecting to the last byte.
+    #[serde(with = "humantime_serde")]
+    pub timeout: Duration,
 }
 
 /// The MCP hub at `/api/mcp`.
@@ -192,6 +195,10 @@ impl Config {
             (
                 self.search.max_text_chars == 0,
                 "search.max_text_chars must be positive",
+            ),
+            (
+                self.search.timeout.is_zero(),
+                "search.timeout must be positive",
             ),
         ];
         required

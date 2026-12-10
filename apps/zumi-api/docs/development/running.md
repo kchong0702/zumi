@@ -48,7 +48,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p zumi-api` run
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p zumi-api`.
 
-Tests need no Keycloak, harness or search provider. `tests/service/fakes.rs` serves a fake realm, which signs app tokens with the RSA key in `crates/keycloak-auth/tests/fixtures` and answers exchanges with a token for the requested audience, a fake harness that keeps threads per user and records each request and its token, and fake search providers that answer each provider's real request paths with its real answer shape, fail with any status a test scripts, and record what they were asked. The schema and hub tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment or `.env` and creates a database per test.
+Tests need no Keycloak, harness or search provider. `tests/service/fakes.rs` serves a fake realm, which signs app tokens with the RSA key in `crates/keycloak-auth/tests/fixtures` and answers exchanges with a token for the requested audience, a fake harness that keeps threads per user and records each request and its token, and fake search providers that answer each provider's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The schema and hub tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment or `.env` and creates a database per test.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p zumi-api

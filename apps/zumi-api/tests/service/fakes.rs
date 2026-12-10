@@ -296,6 +296,7 @@ pub fn search(url: &str) -> Search {
         default_results: 2,
         max_results: 10,
         max_text_chars: 40,
+        timeout: Duration::from_secs(5),
     }
 }
 
@@ -445,9 +446,15 @@ pub struct Asked {
     pub body: Option<Value>,
 }
 
+#[derive(Clone)]
+enum Script {
+    Fail(StatusCode),
+    Hang,
+}
+
 pub struct FakeProviders {
     pub url: String,
-    failing: Mutex<HashMap<&'static str, StatusCode>>,
+    scripts: Mutex<HashMap<&'static str, Script>>,
     asked: Mutex<Vec<Asked>>,
 }
 
@@ -456,14 +463,16 @@ impl FakeProviders {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = Arc::new(Self {
             url: format!("http://{}", listener.local_addr().unwrap()),
-            failing: Mutex::default(),
+            scripts: Mutex::default(),
             asked: Mutex::default(),
         });
         let answering = |provider: &'static str| {
             move |State(fake): State<Arc<Self>>,
                   RawQuery(query): RawQuery,
                   headers: HeaderMap,
-                  body: Bytes| async move { fake.answer(provider, query, headers, &body) }
+                  body: Bytes| async move {
+                fake.answer(provider, query, headers, &body).await
+            }
         };
         let router = Router::new()
             .route("/exa/search", post(answering("exa")))
@@ -485,7 +494,7 @@ impl FakeProviders {
         fake
     }
 
-    fn answer(
+    async fn answer(
         &self,
         provider: &'static str,
         query: Option<String>,
@@ -498,15 +507,28 @@ impl FakeProviders {
             headers,
             body: serde_json::from_slice(body).ok(),
         });
-        if let Some(status) = self.failing.lock().unwrap().get(provider) {
-            return (*status, Json(json!({ "error": "scripted" }))).into_response();
+        let script = self.scripts.lock().unwrap().get(provider).cloned();
+        match script {
+            Some(Script::Fail(status)) => {
+                (status, Json(json!({ "error": "scripted" }))).into_response()
+            }
+            Some(Script::Hang) => std::future::pending().await,
+            None => {
+                let (content_type, body) = provider_answer(provider);
+                ([(CONTENT_TYPE, content_type)], body).into_response()
+            }
         }
-        let (content_type, body) = provider_answer(provider);
-        ([(CONTENT_TYPE, content_type)], body).into_response()
     }
 
     pub fn fail(&self, provider: &'static str, status: StatusCode) {
-        self.failing.lock().unwrap().insert(provider, status);
+        self.scripts
+            .lock()
+            .unwrap()
+            .insert(provider, Script::Fail(status));
+    }
+
+    pub fn hang(&self, provider: &'static str) {
+        self.scripts.lock().unwrap().insert(provider, Script::Hang);
     }
 
     pub fn asked(&self) -> Vec<Asked> {

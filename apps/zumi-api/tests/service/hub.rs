@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -278,6 +281,52 @@ async fn falls_back_in_order_when_a_provider_has_no_key_or_fails(
             "{case}"
         );
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn gives_each_provider_that_never_answers_only_the_search_timeout(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, |search| {
+        keyed(search);
+        search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+        search.timeout = Duration::from_millis(200);
+    })
+    .await;
+    for provider in ["exa", "brave", "searxng", "github"] {
+        hub.providers.hang(provider);
+    }
+
+    let started = Instant::now();
+    let result = hub
+        .call_as(ME, None, json!({ "query": "engine", "count": 10 }))
+        .await["result"]
+        .clone();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(result["structuredContent"]["provider"], "site_apis");
+    let sites: Vec<&str> = result["structuredContent"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["site"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            "openalex",
+            "arxiv",
+            "wikipedia",
+            "stack_overflow",
+            "openalex",
+            "arxiv"
+        ]
+    );
 }
 
 #[sqlx::test(migrations = false)]
