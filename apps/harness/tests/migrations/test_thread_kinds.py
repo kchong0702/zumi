@@ -101,6 +101,64 @@ def test_old_threads_become_general_and_their_runs_keep_the_client_that_sent_the
     )
 
 
+def test_one_users_threads_from_two_clients_become_general_and_deep_research(
+    database: Engine, alembic: Config
+):
+    ada = str(uuid4())
+    command.upgrade(alembic, BEFORE)
+    threads = {
+        client: _sql(
+            database,
+            "INSERT INTO threads (agent, client_id, user_id, created_at)"
+            " VALUES ('sothoth', :client, :ada, now() - :age * interval '1 hour')"
+            " RETURNING id::text",
+            client=client,
+            ada=ada,
+            age=age,
+        )[0]["id"]
+        for client, age in (("zumi-api", 1), ("zumi-channel", 2))
+    }
+    _sql(
+        database,
+        "INSERT INTO runs (id, thread_id, status, input) VALUES"
+        " ('run-1', :channel, 'finished', '{}'), ('run-2', :api, 'finished', '{}')",
+        channel=threads["zumi-channel"],
+        api=threads["zumi-api"],
+    )
+    _sql(
+        database,
+        "INSERT INTO messages (id, thread_id, run_id, role, content) VALUES"
+        " (gen_random_uuid(), :channel, 'run-1', 'user', 'Hi from chat'),"
+        " (gen_random_uuid(), :api, 'run-2', 'user', 'Hi from the app')",
+        channel=threads["zumi-channel"],
+        api=threads["zumi-api"],
+    )
+
+    command.upgrade(alembic, "head")
+
+    assert _sql(
+        database,
+        "SELECT threads.id::text, kind, runs.id AS run_id, runs.client_id, content"
+        " FROM threads JOIN runs ON runs.thread_id = threads.id"
+        " JOIN messages ON messages.run_id = runs.id ORDER BY runs.id",
+    ) == [
+        {
+            "id": threads["zumi-channel"],
+            "kind": "general",
+            "run_id": "run-1",
+            "client_id": "zumi-channel",
+            "content": "Hi from chat",
+        },
+        {
+            "id": threads["zumi-api"],
+            "kind": "deep_research",
+            "run_id": "run-2",
+            "client_id": "zumi-api",
+            "content": "Hi from the app",
+        },
+    ]
+
+
 def test_rolling_back_keeps_each_general_thread_with_runs_for_the_client_that_began_it(
     database: Engine, alembic: Config
 ):

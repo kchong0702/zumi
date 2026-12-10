@@ -28,7 +28,13 @@ def upgrade() -> None:
     )
     op.alter_column("runs", "client_id", nullable=False)
     op.add_column("threads", sa.Column("kind", sa.Text(), nullable=True))
-    op.execute("UPDATE threads SET kind = 'general'")
+    op.execute(
+        "UPDATE threads SET kind = CASE WHEN oldest.position = 1"
+        " THEN 'general' ELSE 'deep_research' END"
+        " FROM (SELECT id, row_number() OVER (PARTITION BY user_id, agent"
+        " ORDER BY created_at, id) AS position FROM threads) AS oldest"
+        " WHERE oldest.id = threads.id"
+    )
     op.alter_column("threads", "kind", nullable=False)
     op.add_column("threads", sa.Column("subject", sa.Text(), nullable=True))
     op.create_check_constraint(

@@ -67,7 +67,7 @@ class NewThread(BaseModel):
     kind: ThreadKind
     """What the conversation is for"""
 
-    subject: str | None = Field(default=None, min_length=1)
+    subject: str | None = Field(default=None, min_length=1, max_length=255)
     """The wiki subject folder the conversation is about, given only for a subject
     thread"""
 
@@ -127,13 +127,19 @@ def user_text(message: UserMessage) -> str:
 
 
 async def callers_thread(
-    thread_id: UUID,
+    thread_id: str,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> ThreadView:
     """One of the caller's threads with the agent; 404 when it has none by that id"""
-    found = await get_thread(engine, served.name, claims.user_id, thread_id)
+    try:
+        parsed_id = UUID(thread_id)
+    except ValueError as error:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"No thread {thread_id}"
+        ) from error
+    found = await get_thread(engine, served.name, claims.user_id, parsed_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
     return found
@@ -147,13 +153,7 @@ async def runs_thread(
 ) -> ThreadView:
     """The caller's thread with the agent that the run's threadId names; 404 when it
     names none of theirs"""
-    try:
-        thread_id = UUID(run.thread_id)
-    except ValueError as error:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"No thread {run.thread_id}"
-        ) from error
-    return await callers_thread(thread_id, claims, served, engine)
+    return await callers_thread(run.thread_id, claims, served, engine)
 
 
 async def started_run(
@@ -170,6 +170,13 @@ async def started_run(
     found = await get_run(engine, served.name, claims.user_id, run.run_id)
     if found is not None and found.thread_id == thread.id:
         return run.run_id
+    if found is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            RunConflict(message="The run id is taken", run_id=None).model_dump(
+                by_alias=True
+            ),
+        )
     turn = RunAgentInput(
         thread_id=str(thread.id),
         run_id=run.run_id,
@@ -283,10 +290,14 @@ async def thread_list(
     engine: Annotated[AsyncEngine, Depends(database)],
     kind: ThreadKind | None = None,
     subject: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ThreadView]:
-    """The caller's threads with the agent, newest first, only of kind and on subject
-    when given"""
-    return await list_threads(engine, served.name, claims.user_id, kind, subject)
+    """A page of the caller's threads with the agent, newest first, only of kind and
+    on subject when given"""
+    return await list_threads(
+        engine, served.name, claims.user_id, kind, subject, limit, offset
+    )
 
 
 @router.get("/{agent}/threads/{thread_id}/messages")

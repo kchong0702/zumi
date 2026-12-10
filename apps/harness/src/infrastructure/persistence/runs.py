@@ -139,13 +139,17 @@ async def list_threads(
     user_id: UUID,
     kind: ThreadKind | None,
     subject: str | None,
+    limit: int,
+    offset: int,
 ) -> list[ThreadView]:
-    """The user's threads with the agent, newest first, only of kind and on subject
-    when given"""
+    """A page of the user's threads with the agent, newest first: limit of them after
+    skipping offset, only of kind and on subject when given"""
     query = (
         select(*_THREAD_VIEW)
         .where(threads.c.agent == agent, threads.c.user_id == user_id)
-        .order_by(threads.c.created_at.desc())
+        .order_by(threads.c.created_at.desc(), threads.c.id.desc())
+        .limit(limit)
+        .offset(offset)
     )
     if kind is not None:
         query = query.where(threads.c.kind == kind)

@@ -26,6 +26,8 @@ curl http://127.0.0.1:8300/sothoth/threads/$THREAD_ID/messages \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+`GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
+
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
 The run goes on when `curl` stops. To pick it up again, send the same body with the id of the last event you got, or ask for its events:

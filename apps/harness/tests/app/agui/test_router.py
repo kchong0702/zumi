@@ -683,6 +683,7 @@ def test_a_general_or_subject_thread_is_made_once_and_deep_research_every_time(
     [
         {"kind": "subject"},
         {"kind": "subject", "subject": ""},
+        {"kind": "subject", "subject": "a" * 256},
         {"kind": "general", "subject": "ai"},
         {"kind": "deep_research", "subject": "ai"},
         {"kind": "chat"},
@@ -696,6 +697,29 @@ def test_only_a_subject_thread_names_a_subject_and_it_must(
 
     assert response.status_code == 422
     assert _rows(database, "SELECT id FROM threads") == []
+
+
+def test_the_thread_list_pages_newest_first(database: Engine, realm: Realm):
+    with TestClient(_app(ScriptedChatModel(replies=[]))) as client:
+        made = [_thread(client, realm, kind="deep_research") for _ in range(3)]
+        pages = [
+            client.get(
+                "/greeter/threads", params=params, headers=realm.headers()
+            ).json()
+            for params in ({"limit": 2}, {"limit": 2, "offset": 2})
+        ]
+        out_of_range = [
+            client.get(
+                "/greeter/threads", params=params, headers=realm.headers()
+            ).status_code
+            for params in ({"limit": 0}, {"limit": 101}, {"offset": -1})
+        ]
+
+    assert [[t["id"] for t in page] for page in pages] == [
+        [made[2], made[1]],
+        [made[0]],
+    ]
+    assert out_of_range == [422, 422, 422]
 
 
 def test_the_general_thread_and_each_subject_thread_keep_their_own_history(
@@ -759,6 +783,9 @@ def test_another_users_thread_is_not_found_for_runs_messages_or_listing(
         malformed = client.post(
             "/greeter", headers=realm.headers(), json=_body("t", "run-4")
         )
+        malformed_transcript = client.get(
+            "/greeter/threads/t/messages", headers=realm.headers()
+        )
 
     assert (run.status_code, run.json()["detail"]) == (404, f"No thread {mine}")
     assert (transcript.status_code, transcript.json()["detail"]) == (
@@ -767,6 +794,10 @@ def test_another_users_thread_is_not_found_for_runs_messages_or_listing(
     )
     assert (listed.status_code, listed.json()) == (200, [])
     assert unknown.status_code == malformed.status_code == 404
+    assert (malformed_transcript.status_code, malformed_transcript.json()) == (
+        404,
+        {"detail": "No thread t"},
+    )
     assert _rows(database, "SELECT id FROM runs") == [{"id": "run-1"}]
     assert len(model.requests) == 1
 
@@ -1510,6 +1541,29 @@ def test_a_run_beyond_max_workers_is_refused_until_a_worker_is_free(
         {"id": "run-1"},
         {"id": "run-3"},
     ]
+
+
+def test_a_run_id_on_another_of_the_callers_threads_is_refused_while_the_harness_is_full(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
+    get_settings.cache_clear()
+    model = ScriptedChatModel(replies=[_call("wait_for_registry"), AIMessage("Hi!")])
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        streamed = _start_in_background(client, realm, pool)
+        taken = client.post(
+            "/greeter",
+            headers=realm.headers(),
+            json=_body(_thread(client, realm, kind="subject", subject="ai"), "run-1"),
+        )
+        REGISTRY_ANSWERS.set()
+        _events(streamed.result(10))
+
+    assert (taken.status_code, taken.json()["detail"]) == (
+        409,
+        {"message": "The run id is taken", "runId": None},
+    )
 
 
 CLOSED: list[str] = []
