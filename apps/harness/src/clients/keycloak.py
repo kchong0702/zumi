@@ -36,3 +36,30 @@ async def exchange_token(
         )
     response.raise_for_status()
     return _ExchangedToken.model_validate_json(response.content).access_token
+
+
+class IssuedToken(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    access_token: str
+    """The harness's own access token"""
+
+    expires_in: float
+    """Seconds until the token expires"""
+
+
+async def client_token(
+    auth: AuthSettings, client_secret: SecretStr, timeout_s: float
+) -> IssuedToken:
+    """An access token for the harness's own client, through the client credentials
+    grant"""
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        response = await client.post(
+            auth.token_url,
+            auth=(auth.client_id, client_secret.get_secret_value()),
+            data={"grant_type": "client_credentials"},
+        )
+    response.raise_for_status()
+    return IssuedToken.model_validate_json(response.content)

@@ -3,7 +3,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import aclosing
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anyio
 import structlog
@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
+from src.clients.zumi_api import RunTokenAuth, ZumiApi
 from src.infrastructure.persistence import (
     RunEnd,
     RunErrorCode,
@@ -82,17 +83,28 @@ async def _resumed(
 async def _agent_events(
     served: ServedAgent,
     turn: RunAgentInput,
+    user_id: UUID,
     usage: RunUsage,
     resumed: bool,
     access_token: str | None,
+    zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, without thread snapshots, ending with
-    one RUN_FINISHED or RUN_ERROR; a resumed run opens with run_resumed"""
+    """The turn's AG-UI events after RUN_STARTED, without snapshots, run_resumed first
+    when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        async with served.open_graph(access_token) as graph:
+        registered = (
+            zumi_api is None
+            or access_token is None
+            or await zumi_api.register_run(turn.run_id, served.name, access_token)
+        )
+        async with served.open_graph(
+            None
+            if zumi_api is None
+            else RunTokenAuth(zumi_api, turn.run_id, user_id, registered)
+        ) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
                 message_id = goes_on.id or str(uuid4())
@@ -248,9 +260,9 @@ async def _end(
     run_id: str,
     tally: _RunTally,
     event: RunFinishedEvent | RunErrorEvent,
-) -> None:
-    """Ends the run with event, stamped, while owner holds it, and logs whether it
-    ended or another process has it"""
+) -> bool:
+    """Ends the run with event, stamped, while owner holds it, logs whether it ended or
+    another process has it, and says whether it ended"""
     agent, stamped = tally.stamped(event)
     end = tally.end(stamped)
     if await update_run_end(connection, run_id, owner, agent, end):
@@ -261,10 +273,11 @@ async def _end(
             status=end.status,
             error_code=end.error_code,
         )
-    else:
-        structlog.stdlib.get_logger().warning(
-            "run lost to another process", agent=agent, run_id=run_id
-        )
+        return True
+    structlog.stdlib.get_logger().warning(
+        "run lost to another process", agent=agent, run_id=run_id
+    )
+    return False
 
 
 def _cancelled(turn: RunAgentInput) -> RunFinishedEvent:
@@ -312,10 +325,11 @@ async def end_run(
     served: ServedAgent,
     run: StaleRun | UnreadableRun,
     event: RunFinishedEvent | RunErrorEvent,
-) -> None:
-    """Ends a run no process works on with event, while owner holds it"""
+) -> bool:
+    """Ends a run no process works on with event, while owner holds it, and says
+    whether it ended"""
     async with engine.connect() as connection:
-        await _end(
+        return await _end(
             connection,
             owner,
             run.id,
@@ -329,25 +343,31 @@ async def record_run(
     owner: str,
     served: ServedAgent,
     turn: RunAgentInput,
+    user_id: UUID,
     started_at: datetime,
     resumed: bool,
     access_token: str | None,
+    zumi_api: ZumiApi | None,
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs the turn on the agent as the caller with access_token, recording each event
-    while owner holds the run and calling ended once it ends; a cancel of a run in
-    cancels ends it as cancelled"""
+    """Runs user_id's turn, recording each event while owner holds the run, then calls
+    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
+    ended_here = False
     connection = await engine.connect()
     try:
         async with aclosing(
-            _agent_events(served, turn, tally.usage, resumed, access_token)
+            _agent_events(
+                served, turn, user_id, tally.usage, resumed, access_token, zumi_api
+            )
         ) as events:
             async for event in events:
                 if isinstance(event, RunFinishedEvent | RunErrorEvent):
-                    await _end(connection, owner, turn.run_id, tally, event)
+                    ended_here = await _end(
+                        connection, owner, turn.run_id, tally, event
+                    )
                     finished = True
                     ended()
                 else:
@@ -364,12 +384,14 @@ async def record_run(
             raise
         with anyio.CancelScope(shield=True):
             async with engine.connect() as ending:
-                await _end(ending, owner, turn.run_id, tally, _cancelled(turn))
+                ended_here = await _end(
+                    ending, owner, turn.run_id, tally, _cancelled(turn)
+                )
     except Exception as error:
         if finished:
             raise
         async with engine.connect() as ending:
-            await _end(
+            ended_here = await _end(
                 ending,
                 owner,
                 turn.run_id,
@@ -383,3 +405,5 @@ async def record_run(
     finally:
         with anyio.CancelScope(shield=True):
             await connection.close()
+            if ended_here and zumi_api is not None:
+                await zumi_api.end_run(turn.run_id)

@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
 
+import httpx
 import structlog
 from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
@@ -11,16 +12,18 @@ from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp.types import CallToolResult
-from pydantic import SecretStr
 
-from src.clients.keycloak import exchange_token
-from src.core.config import AuthSettings, McpHubSettings
+from src.clients.zumi_api import RunTokenAuth
+from src.core.config import McpHubSettings
 
 
 def _reason(error: BaseException) -> str:
-    """error's message, or the messages of the errors it groups"""
+    """error's message, or the messages of the errors it groups; a fixed one for an
+    HTTP failure"""
     if isinstance(error, BaseExceptionGroup):
         return "; ".join(_reason(grouped) for grouped in error.exceptions)
+    if isinstance(error, httpx.HTTPError):
+        return "The hub refused the call or failed"
     return str(error) or type(error).__name__
 
 
@@ -48,27 +51,22 @@ async def _send_tool_call_id(
 
 async def load_hub_tools(
     hub: McpHubSettings,
-    auth: AuthSettings,
-    client_secret: SecretStr | None,
-    access_token: str | None,
+    run_tokens: RunTokenAuth | None,
     taken: Collection[str],
     interceptors: Sequence[ToolCallInterceptor] = (),
 ) -> list[BaseTool]:
-    """The hub's read-only tools not named in taken, called through interceptors as
-    the caller with access_token; none when the hub or the caller's token is missing"""
-    if hub.url is None or client_secret is None or access_token is None:
+    """The hub's read-only tools not named in taken, called through interceptors with
+    the run's tokens; none without a hub"""
+    if hub.url is None or run_tokens is None:
         return []
     tools: list[BaseTool] = []
     try:
-        token = await exchange_token(
-            auth, client_secret, access_token, hub.audience, hub.timeout_s
-        )
         tools = await load_mcp_tools(
             None,
             connection=StreamableHttpConnection(
                 transport="streamable_http",
                 url=hub.url,
-                headers={"Authorization": f"Bearer {token}"},
+                auth=run_tokens,
                 timeout=hub.timeout_s,
                 sse_read_timeout=hub.timeout_s,
                 session_kwargs={

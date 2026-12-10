@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
+from src.clients.zumi_api import ZumiApi
 from src.core.config import DatabaseSettings, RunSettings
 from src.infrastructure.persistence import (
     RunChannel,
@@ -51,6 +52,7 @@ class Runner:
         database: DatabaseSettings,
         settings: RunSettings,
         agents: Sequence[ServedAgent],
+        zumi_api: ZumiApi | None,
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
@@ -72,11 +74,15 @@ class Runner:
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
 
+        self._zumi_api = zumi_api
+        """Where runs are registered and ended, none without an MCP hub"""
+
         self._workers: dict[str, asyncio.Task[None]] = {}
         """The task recording each run this process works on, until the run ends"""
 
         self._tasks: set[asyncio.Task[None]] = set()
-        """Every worker task until it stops, closing what its run held included"""
+        """Every worker task until it stops, closing what its run held included, and
+        every run the sweep ended until the Zumi API hears of it"""
 
         self._cancels: set[str] = set()
         """The runs whose workers this process cancelled because someone asked"""
@@ -102,21 +108,24 @@ class Runner:
         self,
         served: ServedAgent,
         turn: RunAgentInput,
+        user_id: UUID,
         started_at: datetime,
         resumed: bool,
         access_token: str | None,
     ) -> None:
-        """Starts the task that records the turn's run on the agent as the caller with
-        access_token"""
+        """Starts the task that records the turn's run on the agent for user_id as the
+        caller with access_token"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
                 self.owner,
                 served,
                 turn,
+                user_id,
                 started_at,
                 resumed,
                 access_token,
+                self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
             )
@@ -129,14 +138,14 @@ class Runner:
         self,
         served: ServedAgent,
         thread: UUID,
+        user_id: UUID,
         client_id: str,
         turn: RunAgentInput,
         user_text: str,
         access_token: str,
     ) -> None:
-        """Records the turn's new run on the agent, sent by client_id, with its
-        RUN_STARTED and works on it as the caller with access_token; raises RunnerFull
-        while it works on max_workers"""
+        """Records user_id's new run, sent by client_id, with its RUN_STARTED and works
+        on it as the caller with access_token; raises RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1
@@ -154,7 +163,12 @@ class Runner:
         finally:
             self._starting -= 1
         self._work(
-            served, turn, datetime.now(UTC), resumed=False, access_token=access_token
+            served,
+            turn,
+            user_id,
+            datetime.now(UTC),
+            resumed=False,
+            access_token=access_token,
         )
 
     def _cancel(self, run_id: str) -> None:
@@ -199,10 +213,19 @@ class Runner:
             served = self._agents[run.agent]
             ending = stale_end(run, self._settings.max_attempts)
             if ending is not None:
-                await end_run(self._upkeep, self.owner, served, run, ending)
+                ended = await end_run(self._upkeep, self.owner, served, run, ending)
+                if ended and self._zumi_api is not None:
+                    task = asyncio.create_task(self._zumi_api.end_run(run.id))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
             elif isinstance(run, StaleRun):
                 self._work(
-                    served, run.input, run.created_at, resumed=True, access_token=None
+                    served,
+                    run.input,
+                    run.user_id,
+                    run.created_at,
+                    resumed=True,
+                    access_token=None,
                 )
 
     async def _listen(self) -> None:

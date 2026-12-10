@@ -27,6 +27,7 @@ from src.infrastructure.persistence import metadata
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
+HARNESS_ACCOUNT = "9c1d7e3a-5b2f-4a6c-8d0e-1f3a5c7e9b2d"
 CLIENT_SECRET = "test-harness-secret"
 DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
 
@@ -120,6 +121,7 @@ class Realm:
     kid: str
     fetches: list[str] = field(default_factory=list)
     exchanged: list[str] = field(default_factory=list)
+    signed_in: list[str] = field(default_factory=list)
 
     def token(self, **claims: object) -> str:
         """A token signed by the realm's key, for USER through zumi-channel unless
@@ -163,8 +165,9 @@ class _JwksHandler(BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
     def do_POST(self) -> None:
-        """Exchanges a subject token for the audience asked for, as Keycloak's standard
-        token exchange does for the harness's client"""
+        """Signs the harness's client in with client credentials, or exchanges a subject
+        token for the audience asked for, as Keycloak's standard token exchange does for
+        the harness's client"""
         form = {
             key: values[0]
             for key, values in parse_qs(
@@ -175,6 +178,18 @@ class _JwksHandler(BaseHTTPRequestHandler):
         if self.headers["Authorization"] != f"Basic {credentials.decode()}":
             self.send_response(401)
             self.end_headers()
+            return
+        if form["grant_type"] == "client_credentials":
+            token = self.realm.token(
+                aud=["zumi-api"], azp="zumi-harness", sub=HARNESS_ACCOUNT
+            )
+            self.realm.signed_in.append(token)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": token, "expires_in": 300}).encode()
+            )
             return
         subject = jwt.decode(
             form["subject_token"],

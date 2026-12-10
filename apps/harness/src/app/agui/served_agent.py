@@ -4,6 +4,8 @@ from contextlib import AbstractAsyncContextManager
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.clients.zumi_api import RunTokenAuth
+
 
 class ServedAgent(BaseModel):
     model_config = ConfigDict(
@@ -16,6 +18,8 @@ class ServedAgent(BaseModel):
     model_provider: str
     """The provider the agent's models run on, which its usage names, such as openai"""
 
-    open_graph: Callable[[str | None], AbstractAsyncContextManager[CompiledStateGraph]]
+    open_graph: Callable[
+        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
+    ]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the caller's access token, none for a run taken over"""
+    browser, given the run's tokens, none without an MCP hub"""

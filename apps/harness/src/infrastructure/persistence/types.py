@@ -175,6 +175,9 @@ class StaleRun(BaseModel):
     agent: str
     """The agent the run's thread is with"""
 
+    user_id: UUID
+    """The user the run's thread belongs to"""
+
     input: RunAgentInput
     """The turn the run runs"""
 

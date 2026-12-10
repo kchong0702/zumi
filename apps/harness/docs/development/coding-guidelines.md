@@ -19,7 +19,9 @@ Examples in this codebase:
 | Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])` |
 | Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                         |
 | Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                |
-| Call another service as the user                   | Keycloak's standard token exchange, as the harness's own client                      |
+| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                      |
+| Call the MCP hub as the run's user                 | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection         |
+| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does  |
 | Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                   |
 | Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                         |
 | Wire singletons and dependencies                   | `dependency-injector` containers                                                     |
