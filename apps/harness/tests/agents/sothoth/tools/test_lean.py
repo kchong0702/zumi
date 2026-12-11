@@ -222,6 +222,7 @@ def _theorem(name: str, statement: str, axioms: tuple[str, ...] = ()) -> dict:
         "statement": statement,
         "declared_in_file": [],
         "theorems_in_file": [],
+        "uses_lean": False,
         "axioms": list(axioms),
     }
 
@@ -466,10 +467,14 @@ run_cmd Elab.Command.liftTermElabM do
     ]
 
 
-async def test_a_statement_with_a_private_theorem_or_too_many_steps_fails(
+async def test_a_statement_with_leans_data_a_private_theorem_or_too_many_steps_fails(
     created: list[object],
 ):
     [result] = await _check("""import Mathlib
+
+theorem name_literal : Lean.Name.mkStr1 "#x) ∧ (∀ s : ℂ, s = s" =
+    Lean.Name.mkStr1 "#x) ∧ (∀ s : ℂ, s = s" :=
+  rfl
 
 private theorem «#p : 1 = 2» : True := trivial
 
@@ -487,14 +492,15 @@ run_cmd Elab.Command.liftTermElabM do
         "Failed:\n"
         "private_theorem's statement uses a theorem of the file that is private or "
         "has a name that is not plain. Use no private theorem in a statement.\n"
+        "name_literal's statement uses Lean's metaprogramming data, such as a Name, "
+        "Syntax or Expr, which Lean prints as code. State a maths claim with no "
+        "constant from the Lean namespace.\n"
         "shared's statement is too long for Lean to print in full.\n"
         "Lean's output:\n"
     )
 
 
-async def test_a_statement_that_binds_only_plain_or_lean_made_names_passes(
-    created: list[object],
-):
+async def test_ordinary_mathlib_statements_pass(created: list[object]):
     [result] = await _check("""import Mathlib
 
 theorem n_add_zero : ∀ n : ℕ, n + 0 = n := fun _ => rfl
@@ -506,6 +512,15 @@ theorem below_pos : ∀ e > (0 : ℕ), ∃ d, d < e := fun _ h => ⟨0, h⟩
 theorem any_two : ∀ _ _ : ℕ, True := fun _ _ => trivial
 
 theorem sum_zero (n : ℕ) : ∑ i ∈ Finset.range n, i * 0 = 0 := by simp
+
+theorem sqrt_four : Real.sqrt 4 = 2 := by
+  rw [show (4 : ℝ) = 2 ^ 2 by norm_num, Real.sqrt_sq (by norm_num)]
+
+theorem two_prime : Nat.Prime 2 := Nat.prime_two
+
+theorem eps_delta : ∀ ε > (0 : ℝ), ∃ δ > (0 : ℝ), δ ≤ ε := fun ε h => ⟨ε, h, le_rfl⟩
+
+theorem fin_add : (3 : Fin 10) + 8 = 1 := by decide
 """)
 
     header, *theorems = result.splitlines()
@@ -513,10 +528,19 @@ theorem sum_zero (n : ℕ) : ∑ i ∈ Finset.range n, i * 0 = 0 := by simp
     assert [theorem.split(" : ")[0] for theorem in theorems] == [
         "any_two",
         "below_pos",
+        "eps_delta",
+        "fin_add",
         "n_add_zero",
         "pair_eta",
+        "sqrt_four",
         "sum_zero",
+        "two_prime",
     ]
+    assert (
+        "pair_eta : ∀ {x_1 : Type} [x_2 : Inhabited x_1] (x_3 : Prod x_1 x_1), "
+        "@Eq (Prod x_1 x_1) (@Prod.mk x_1 x_1 (@Prod.fst x_1 x_1 x_3) "
+        "(@Prod.snd x_1 x_1 x_3)) x_3"
+    ) in theorems
 
 
 async def test_a_proof_the_kernel_never_checked_fails_when_leanchecker_replays_it(
@@ -616,6 +640,24 @@ async def test_a_statement_that_uses_a_theorem_of_the_file_with_a_name_that_is_n
         "Failed:\nt's statement uses a theorem of the file that is private or has a "
         "name that is not plain. Use no private theorem in a statement.\n"
         "Lean's output:\nBuild completed successfully."
+    )
+
+
+async def test_a_statement_that_uses_leans_metaprogramming_data_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(
+        monkeypatch,
+        declarations=json.dumps([{**_theorem("t", "True"), "uses_lean": True}]),
+    )
+
+    [result] = await _check("")
+
+    assert result == (
+        "Failed:\nt's statement uses Lean's metaprogramming data, such as a Name, "
+        "Syntax or Expr, which Lean prints as code. State a maths claim with no "
+        "constant from the Lean namespace.\nLean's output:\nBuild completed "
+        "successfully."
     )
 
 

@@ -52,6 +52,7 @@ def main (args : List String) : IO Unit := do
              ("statement", toJson statement),
              ("declared_in_file", toJson declaredInFile),
              ("theorems_in_file", toJson theorems),
+             ("uses_lean", toJson (info.type.getUsedConstants.any (·.getRoot == `Lean))),
              ("axioms", toJson (← collectAxioms name))]
           : CoreM Json).toIO { fileName := "Proof.lean", fileMap := default, options } { env }
       declarations := declarations.push declaration
