@@ -1,7 +1,7 @@
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from hindsight_client import Hindsight
@@ -20,6 +20,17 @@ class EvalStore(MemoryStore, Protocol):
     async def drop(self, user_id: UUID) -> None:
         """Deletes everything the store holds for the user"""
         ...
+
+
+async def hindsight_extraction(url: str) -> str:
+    """How the Hindsight at url extracts what a retain keeps, as a new bank's
+    retain_extraction_mode says: chunks when it runs with no model"""
+    bank = f"memory-eval-{uuid4()}"
+    async with aclosing(Hindsight(url)) as client:
+        await client.acreate_bank(bank)
+        config = await client.aget_bank_config(bank)
+        await client.adelete_bank(bank)
+    return config["config"]["retain_extraction_mode"]
 
 
 @dataclass(frozen=True)
