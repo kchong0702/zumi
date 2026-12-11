@@ -367,7 +367,7 @@ class SandboxSettings(BaseModel):
     """The E2B template a run's browser sandbox starts from"""
 
     timeout_s: int = Field(default=1800, gt=0)
-    """E2B stops a sandbox this long after it starts, in case the harness never
+    """E2B kills a sandbox this long after it starts, in case the harness never
     does"""
 
     command_timeout_s: int = Field(default=300, gt=0)

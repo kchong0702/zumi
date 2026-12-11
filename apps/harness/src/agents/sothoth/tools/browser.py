@@ -75,7 +75,7 @@ async def _sandbox_browser(browser: E2BBrowser) -> AsyncIterator[StdioConnection
         browser.sandbox,
         browser.sandbox.browser_template,
         browser.api_key,
-        "localhost:${PORT}",
+        serves_localhost=True,
     ) as run_sandbox:
         started = await run_sandbox.start()
         path = (await started.files.read(DEVTOOLS_ACTIVE_PORT)).splitlines()[1]
