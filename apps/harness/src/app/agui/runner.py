@@ -10,11 +10,10 @@ from uuid import UUID, uuid4
 import structlog
 from ag_ui.core import RunAgentInput, UserMessage
 from fastapi.sse import ServerSentEvent
-from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import moved_on, notification_id, task_notification
+from src.agents.zumi.async_tasks import notification_id, task_notification
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
@@ -23,13 +22,13 @@ from src.infrastructure.persistence import (
     RunChannel,
     RunExists,
     StaleRun,
+    TaskNotification,
     ThreadBusy,
     claim_stale,
     create_run,
-    get_latest_run,
-    get_parent_thread,
+    delete_task_notifications,
     list_run_events,
-    list_unwoken_parents,
+    list_task_notifications,
     listen_run_notifications,
     release,
     update_cancel_requested,
@@ -71,7 +70,6 @@ class Runner:
         deep_research: DeepResearchSettings,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
-        checkpointer: Callable[[], BaseCheckpointSaver],
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
@@ -100,9 +98,6 @@ class Runner:
         self._zumi_api = zumi_api
         """Where runs are registered and ended, none without an MCP hub"""
 
-        self._checkpointer = checkpointer
-        """Where the agents keep their threads' state, the tasks they track included"""
-
         self._workers: dict[str, asyncio.Task[None]] = {}
         """The task recording each run this process works on, until the run ends"""
 
@@ -129,8 +124,9 @@ class Runner:
         task.add_done_callback(self._tasks.discard)
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
-        """Drops the run's worker once it stopped, logging what it failed with, and
-        hears of the run's end unless the process stopped it"""
+        """Drops the run's worker once it stopped, logging what it failed with, and,
+        unless the process stopped it, tells the parent threads the news they are
+        owed, the run's end included"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
@@ -141,7 +137,7 @@ class Runner:
             structlog.stdlib.get_logger().error(
                 "run worker failed", run_id=turn.run_id, exc_info=error
             )
-        self._spawn(self._wake(turn.thread_id))
+        self._spawn(self._wake_owed())
 
     def _work(
         self,
@@ -265,60 +261,54 @@ class Runner:
             return False
         return True
 
-    async def _wake(self, thread_id: str) -> None:
-        """Tells the agent of the thread's parent thread how the thread's latest run
-        ended, in a run on that thread; a busy parent hears of it at its next run"""
+    async def _wake(self, owed: TaskNotification) -> None:
+        """Tells the agent of the parent thread how the task's run ended, in a run on
+        that thread, and forgets the news once a run carries it; a busy parent hears of
+        it at its next run, and a full or stopping process leaves it to the sweep"""
         try:
-            parent = await get_parent_thread(self._engine, UUID(thread_id))
-            if parent is None or self._stopping:
+            if self._stopping:
                 return
-            latest = await get_latest_run(self._engine, UUID(thread_id))
             told = task_notification(
-                thread_id, latest, self._deep_research.max_report_chars
+                str(owed.task_id), owed.run, self._deep_research.max_report_chars
             )
-            if told is None:
-                return
-            turn = RunAgentInput(
-                thread_id=str(parent.id),
-                run_id=notification_id(latest),
-                state={},
-                messages=[UserMessage(id=notification_id(latest), content=told.text)],
-                tools=[],
-                context=[],
-                forwarded_props={"mode": Mode.normal},
-            )
-            await self.start(
-                self._agents[parent.agent],
-                parent.id,
-                parent.user_id,
-                WAKE_CLIENT,
-                turn,
-                None,
-                None,
-            )
-        except (RunnerFull, RunExists, ThreadBusy):
+            if told is not None:
+                turn = RunAgentInput(
+                    thread_id=str(owed.parent.id),
+                    run_id=notification_id(owed.run),
+                    state={},
+                    messages=[
+                        UserMessage(id=notification_id(owed.run), content=told.text)
+                    ],
+                    tools=[],
+                    context=[],
+                    forwarded_props={"mode": Mode.normal},
+                )
+                with suppress(RunExists):
+                    await self.start(
+                        self._agents[owed.parent.agent],
+                        owed.parent.id,
+                        owed.parent.user_id,
+                        WAKE_CLIENT,
+                        turn,
+                        None,
+                        None,
+                    )
+            await delete_task_notifications(self._engine, [owed.run.id])
+        except (RunnerFull, ThreadBusy):
             structlog.stdlib.get_logger().info(
                 "the parent thread hears of the run at its next run or sweep",
-                thread_id=thread_id,
+                run_id=owed.run.id,
             )
         except Exception:
             structlog.stdlib.get_logger().exception(
-                "telling the parent thread failed", thread_id=thread_id
+                "telling the parent thread failed", run_id=owed.run.id
             )
 
-    async def _wake_missed(self, thread_id: UUID) -> None:
-        """Tells the thread's agent of each of its tasks whose run ended since it last
-        looked"""
-        saved = await self._checkpointer().aget_tuple(
-            {"configurable": {"thread_id": str(thread_id)}}
-        )
-        tasks = (
-            {}
-            if saved is None
-            else saved.checkpoint["channel_values"].get("async_tasks", {})
-        )
-        for task_id in await moved_on(self._engine, tasks):
-            await self._wake(task_id)
+    async def _wake_owed(self) -> None:
+        """Tells the agents of parent threads how each run whose news they haven't
+        heard ended, one at a time"""
+        for owed in await list_task_notifications(self._engine, list(self._agents)):
+            await self._wake(owed)
 
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
@@ -342,8 +332,8 @@ class Runner:
 
     async def sweep(self) -> None:
         """Takes over the runs no process marked alive lately, as many as this process
-        has free workers for: resumes them, or ends those that can't resume; then wakes
-        the agents that may not have heard how a task's run ended"""
+        has free workers for: resumes them, or ends those that can't resume; then tells
+        the parent threads the news they are owed"""
         free = self._settings.max_workers - len(self._workers) - self._starting
         if free <= 0:
             return
@@ -374,8 +364,6 @@ class Runner:
                     )
                 ):
                     self._spawn(self._zumi_api.end_run(run.id))
-                if ended and isinstance(run, StaleRun):
-                    self._spawn(self._wake(run.input.thread_id))
             elif isinstance(run, StaleRun):
                 self._work(
                     served,
@@ -386,8 +374,7 @@ class Runner:
                     access_token=None,
                     client_id=run.client_id,
                 )
-        for thread_id in await list_unwoken_parents(self._upkeep, list(self._agents)):
-            await self._wake_missed(thread_id)
+        await self._wake_owed()
 
     async def _listen(self) -> None:
         """Wakes the readers of runs that record events and cancels the runs someone
