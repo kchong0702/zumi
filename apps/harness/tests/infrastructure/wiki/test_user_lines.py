@@ -381,6 +381,32 @@ async def test_a_line_the_user_commits_with_the_research_agents_mail_is_the_user
     assert found == [(6, NOTE)]
 
 
+async def test_lines_the_user_only_moved_are_the_users(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    scheduled = "Pods are scheduled onto nodes by the scheduler."
+    containers = "A pod runs one or more containers that share it."
+    access = _access(remote)
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "k8s/pods.md").write_text(
+            f"# Pods\n\n{scheduled}\n\n{containers}\n"
+        )
+        await save_checkout(checkout, settings, access, _no_redo, (), "write")
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "k8s/pods.md").write_text(
+            f"# Pods\n\n{containers}\n\n{scheduled}\n"
+        ),
+    )
+
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "k8s/pods.md")
+
+    assert found == [(4, ""), (5, scheduled)]
+
+
 @pytest.mark.parametrize(
     "edit",
     [
