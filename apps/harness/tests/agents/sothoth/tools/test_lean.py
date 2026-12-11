@@ -493,6 +493,20 @@ async def test_a_failed_check_gives_at_most_the_output_limit_of_reasons_and_outp
     assert result == f"Failed:\n{reasons[:100]}\nLean's output:\n{'x' * 100}"
 
 
+async def test_a_sorry_lean_reports_past_the_output_limit_still_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(
+        monkeypatch,
+        build_output="x" * 200 + "warning: declaration uses `sorry`",
+        declarations=json.dumps([_theorem("t", "True")]),
+    )
+
+    [result] = await _check("", lean_max_output_chars=100)
+
+    assert result == f"Failed:\nLean reports a sorry.\nLean's output:\n{'x' * 100}"
+
+
 async def test_a_listing_that_is_no_list_reaches_the_model_cut_to_the_output_limit(
     monkeypatch: pytest.MonkeyPatch,
 ):

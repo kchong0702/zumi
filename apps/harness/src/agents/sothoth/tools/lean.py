@@ -105,7 +105,12 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
     ]
     if failures:
         return "\n".join(
-            ["Failed:", "\n".join(failures)[:max_chars], "Lean's output:", build_output]
+            [
+                "Failed:",
+                "\n".join(failures)[:max_chars],
+                "Lean's output:",
+                build_output[:max_chars],
+            ]
         )
     return (
         "Passed: lake build succeeded, Lean's kernel accepts the file, Lean reports no "
@@ -155,11 +160,11 @@ async def _check_lean_proof(
         build = await _run(
             building, f"{LEAN_BIN}/lake build Proof", settings.command_timeout_s
         )
-        output = (build.stdout + build.stderr)[: settings.lean_max_output_chars]
+        output = build.stdout + build.stderr
         if build.exit_code != 0:
             return (
                 f"Failed: lake build exited with code {build.exit_code}.\n"
-                f"Lean's output:\n{output}"
+                f"Lean's output:\n{output[: settings.lean_max_output_chars]}"
             )
         checking = await _start(checker)
         try:
