@@ -382,12 +382,17 @@ class SandboxSettings(BaseModel):
     """The largest built proof the harness takes from the Lean sandbox that built it"""
 
     lean_max_output_chars: int = Field(default=20_000, gt=0)
-    """How much of Lean's output a failed check gives the model, and the width Lean
-    prints a statement at"""
+    """How much of Lean's output and reasons a failed check gives the model, the
+    longest list of theorems a pass gives it, and the width Lean prints a statement
+    at"""
 
     lean_max_print_steps: int = Field(default=50_000, gt=0)
     """Most steps Lean may take to print one statement, past which it leaves parts
     out (⋯) and the check fails"""
+
+    lean_max_declarations_bytes: int = Field(default=10_000_000, gt=0)
+    """The most the harness reads of the check sandbox's list of a proof's
+    declarations"""
 
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never

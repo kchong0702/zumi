@@ -56,14 +56,14 @@ class Declaration(BaseModel):
     """Every axiom the declaration depends on, as #print axioms lists them"""
 
 
-def _verdict(build_output: str, declarations: list[Declaration]) -> str:
-    """Whether a proof that built passes, with each reason it fails or the theorems
-    it proves"""
-    theorems = [
+def _verdict(build_output: str, declarations: list[Declaration], max_chars: int) -> str:
+    """Whether a proof that built passes, with up to max_chars of the reasons it fails
+    or the theorems it proves"""
+    theorems = "\n".join(
         f"{declaration.name} : {declaration.statement}"
         for declaration in declarations
         if declaration.theorem
-    ]
+    )
     failures = [
         *(
             ["Lean reports a sorry."]
@@ -96,14 +96,21 @@ def _verdict(build_output: str, declarations: list[Declaration]) -> str:
             if not STANDARD_AXIOMS.issuperset(declaration.axioms)
         ),
         *([] if theorems else ["The file states no theorem."]),
+        *(
+            [f"The theorems Lean proved take over {max_chars} characters to list."]
+            if len(theorems) > max_chars
+            else []
+        ),
     ]
     if failures:
-        return "\n".join(["Failed:", *failures, "Lean's output:", build_output])
+        return "\n".join(
+            ["Failed:", "\n".join(failures)[:max_chars], "Lean's output:", build_output]
+        )
     return (
         "Passed: lake build succeeded, Lean's kernel accepts the file, Lean reports no "
         "sorry, and every declaration depends on no axiom but propext, "
         "Classical.choice and Quot.sound. Lean proved these theorems, as it states "
-        "them:\n" + "\n".join(theorems)
+        "them:\n" + theorems
     )
 
 
@@ -184,22 +191,33 @@ async def _check_lean_proof(
             )
         axioms = await _run(
             checking,
-            f"{CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean"
-            f" {settings.lean_max_print_steps} {settings.lean_max_output_chars}",
+            f"set -o pipefail; {CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean"
+            f" {settings.lean_max_print_steps} {settings.lean_max_output_chars}"
+            f" 2>&1 | head -c {settings.lean_max_declarations_bytes + 1}",
             settings.command_timeout_s,
         )
+    if len(axioms.stdout.encode()) > settings.lean_max_declarations_bytes:
+        raise ToolException(
+            "The proof's declarations take over "
+            f"{settings.lean_max_declarations_bytes} bytes to list."
+        )
+    listed = axioms.stdout[: settings.lean_max_output_chars]
     if axioms.exit_code != 0:
         raise ToolException(
             "The proof's axioms could not be listed, Axioms.lean exiting with code "
-            f"{axioms.exit_code}: {axioms.stdout}{axioms.stderr}"
+            f"{axioms.exit_code}: {listed}"
         )
     try:
         declarations = TypeAdapter(list[Declaration]).validate_json(axioms.stdout)
     except ValidationError as error:
         raise ToolException(
-            f"Axioms.lean printed no list of declarations: {axioms.stdout}"
+            f"Axioms.lean printed no list of declarations: {listed}"
         ) from error
-    return _verdict(output, sorted(declarations, key=attrgetter("name")))
+    return _verdict(
+        output,
+        sorted(declarations, key=attrgetter("name")),
+        settings.lean_max_output_chars,
+    )
 
 
 @asynccontextmanager

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import subprocess
 from collections.abc import AsyncIterator
@@ -23,11 +24,6 @@ from src.core.config import SandboxSettings
 LEAN_IMAGE = os.environ.get("ZUMI_HARNESS_TEST_LEAN_IMAGE", "")
 """The tag to build the Lean template's Dockerfile as, for a container that stands in
 for its E2B sandbox"""
-
-pytestmark = pytest.mark.skipif(
-    not LEAN_IMAGE,
-    reason="ZUMI_HARNESS_TEST_LEAN_IMAGE is not set, so there is no Lean container to check proofs in",
-)
 
 RUN_ID = "lean-run"
 TWO_ADD_TWO = (
@@ -170,9 +166,72 @@ class DockerSandbox:
         await _docker("rm", "--force", self.container)
 
 
+@dataclass
+class ScriptedSandbox:
+    build_output: str
+    declarations: str
+    olean: bytes
+
+    def __post_init__(self) -> None:
+        self.sandbox_id = "scripted"
+        self.commands = SimpleNamespace(run=self._run)
+        self.files = SimpleNamespace(read=self._read, write=self._write)
+
+    async def _run(self, command: str, cwd: str, timeout: int) -> SimpleNamespace:
+        """Answers lake build with build_output and Axioms.lean with declarations"""
+        if "Axioms.lean" in command:
+            return SimpleNamespace(stdout=self.declarations, stderr="", exit_code=0)
+        if "lake build" in command:
+            return SimpleNamespace(stdout=self.build_output, stderr="", exit_code=0)
+        return SimpleNamespace(stdout="", stderr="", exit_code=0)
+
+    async def _read(self, path: str, format: str) -> aclosing[AsyncIterator[bytes]]:
+        """olean as one chunk of a stream"""
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield self.olean
+
+        return aclosing(chunks())
+
+    async def _write(self, path: str, content: str | bytes) -> None:
+        """Takes content and keeps nothing"""
+
+    async def kill(self) -> None:
+        """Stops nothing"""
+
+
+def _script(
+    monkeypatch: pytest.MonkeyPatch,
+    build_output: str = "Build completed successfully.",
+    declarations: str = "[]",
+    olean: bytes = b"olean",
+) -> None:
+    """Makes every sandbox E2B starts a ScriptedSandbox with these answers"""
+
+    async def create(**kwargs: object) -> ScriptedSandbox:
+        return ScriptedSandbox(build_output, declarations, olean)
+
+    monkeypatch.setattr(AsyncSandbox, "create", create)
+
+
+def _theorem(name: str, statement: str, axioms: tuple[str, ...] = ()) -> dict:
+    """A theorem as Axioms.lean lists it"""
+    return {
+        "name": name,
+        "theorem": True,
+        "statement": statement,
+        "declared_in_file": [],
+        "axioms": list(axioms),
+    }
+
+
 @pytest.fixture(scope="module")
 def lean_image() -> str:
     """The image the Lean template's Dockerfile builds, with what E2B adds"""
+    if not LEAN_IMAGE:
+        pytest.skip(
+            "ZUMI_HARNESS_TEST_LEAN_IMAGE is not set, so there is no Lean container to check proofs in"
+        )
     subprocess.run(
         [
             *("docker", "build", "--quiet", "--tag", LEAN_IMAGE, "--file", "-"),
@@ -339,3 +398,66 @@ async def test_a_proof_that_does_not_build_fails_with_leans_error(
 
     assert result.startswith("Failed: lake build exited with code 1.\nLean's output:\n")
     assert "error: Proof.lean:3:" in result
+
+
+async def test_a_pass_whose_theorems_take_more_than_the_output_limit_to_list_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(monkeypatch, declarations=json.dumps([_theorem("long", "True" * 30)]))
+
+    [result] = await _check("", lean_max_output_chars=100)
+
+    assert result == (
+        "Failed:\nThe theorems Lean proved take over 100 characters to list.\n"
+        "Lean's output:\nBuild completed successfully."
+    )
+
+
+async def test_a_failed_check_gives_at_most_the_output_limit_of_reasons_and_output(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(
+        monkeypatch,
+        build_output="x" * 200,
+        declarations=json.dumps(
+            [_theorem(f"t{n:02}", "True", ("bad",)) for n in range(20)]
+        ),
+    )
+
+    [result] = await _check("", lean_max_output_chars=100)
+
+    reasons = "\n".join(f"t{n:02} depends on bad." for n in range(20))
+    assert result == f"Failed:\n{reasons[:100]}\nLean's output:\n{'x' * 100}"
+
+
+async def test_a_listing_that_is_no_list_reaches_the_model_cut_to_the_output_limit(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(monkeypatch, declarations="y" * 200)
+
+    [result] = await _check("", lean_max_output_chars=100)
+
+    assert result == f"Axioms.lean printed no list of declarations: {'y' * 100}"
+
+
+async def test_a_built_proof_over_the_olean_limit_never_reaches_the_checker(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _script(monkeypatch, olean=b"o" * 101)
+
+    [result] = await _check("", lean_max_olean_bytes=100)
+
+    assert result == (
+        "The built proof could not be handed to the checker: it is over 100 bytes"
+    )
+
+
+async def test_the_harness_reads_at_most_the_declarations_limit_of_the_listing(
+    created: list[object],
+):
+    [result] = await _check(
+        "import Mathlib\n\ntheorem two_add_two : 2 + 2 = 4 := by norm_num\n",
+        lean_max_declarations_bytes=100,
+    )
+
+    assert result == "The proof's declarations take over 100 bytes to list."
