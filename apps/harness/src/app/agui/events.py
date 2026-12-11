@@ -15,6 +15,7 @@ from ag_ui.core import (
     RunErrorEvent,
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     RunStartedEvent,
     SubagentFinishedEvent,
     SubagentStartedEvent,
@@ -56,7 +57,8 @@ async def _resumed(
     graph: CompiledStateGraph, turn: RunAgentInput
 ) -> RunAgentInput | AIMessage:
     """The checkpoint's last AI message when it finished the turn, else the turn, after
-    the latest step's node when the checkpoint holds the turn's user message"""
+    the latest step's node when the checkpoint holds the turn's user message or no
+    longer waits for the decision the turn resumes with"""
     history = [
         state
         async for state in graph.aget_state_history(
@@ -64,7 +66,10 @@ async def _resumed(
         )
     ]
     messages = history[0].values.get("messages", []) if history else []
-    if turn.run_id not in {message.id for message in messages}:
+    if turn.resume:
+        if not history or history[0].interrupts:
+            return turn
+    elif turn.run_id not in {message.id for message in messages}:
         return turn
     if not history[0].next:
         return next(
@@ -139,6 +144,8 @@ async def _agent_events(
                 name=served.name,
                 graph=graph,
                 config={**graph.config, "callbacks": [usage]},
+                enable_legacy_on_interrupt_event=False,
+                emit_interrupt_outcome=True,
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
@@ -242,6 +249,8 @@ class _RunTally:
             if failed
             else RunStatus.cancelled
             if isinstance(event.outcome, RunFinishedCancelledOutcome)
+            else RunStatus.interrupted
+            if isinstance(event.outcome, RunFinishedInterruptOutcome)
             else RunStatus.finished
         )
         return RunEnd(

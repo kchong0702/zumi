@@ -111,9 +111,11 @@ def runner(request: Request) -> Runner:
     return request.app.state.runner
 
 
-def user_message(run: RunAgentInput) -> UserMessage:
-    """The client's last user message, the only one a run takes; 422 when it sent
-    none"""
+def user_message(run: RunAgentInput) -> UserMessage | None:
+    """The client's last user message, the only one a run takes, none for a run that
+    resumes the thread with the user's decision; 422 when it sent neither"""
+    if run.resume:
+        return None
     message = next(
         (
             message
@@ -185,15 +187,16 @@ async def started_run(
     run: RunAgentInput,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
-    message: Annotated[UserMessage, Depends(user_message)],
+    message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the last user message as a run on the named thread, or finds its run with
-    the id; 422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
+    """Starts the last user message, or the resume, as a run on the named thread, or
+    finds its run with the id; 422 for a non-UUID id, 409 for a taken id or busy
+    thread, 503 when full"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -216,7 +219,10 @@ async def started_run(
     turn = RunAgentInput(
         thread_id=str(thread.id),
         run_id=run.run_id,
-        messages=[UserMessage(id=run.run_id, content=message.content)],
+        messages=[]
+        if message is None
+        else [UserMessage(id=run.run_id, content=message.content)],
+        resume=run.resume or None,
         forwarded_props=props.model_dump(mode="json"),
     )
     try:
@@ -226,7 +232,7 @@ async def started_run(
             claims.user_id,
             claims.client_id,
             turn,
-            user_text(message),
+            None if message is None else user_text(message),
             credentials.credentials,
         )
     except RunnerFull as error:
