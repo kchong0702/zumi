@@ -212,7 +212,8 @@ async def list_deep_research_runs(
     engine: AsyncEngine, agent: str, user_id: UUID
 ) -> list[DeepResearchRun]:
     """The user's deep research threads with the agent whose latest run waits for them
-    or is running, newest first, each with the progress its runs last sent"""
+    or is running, newest first, each with its latest question, asked by the latest
+    run with the user's text, and the progress the runs since sent last"""
     latest = (
         select(runs.c.id, runs.c.status)
         .where(runs.c.thread_id == threads.c.id)
@@ -220,21 +221,25 @@ async def list_deep_research_runs(
         .limit(1)
         .lateral()
     )
-    question = (
-        select(messages.c.content)
+    asked = (
+        select(messages.c.content, runs.c.created_at)
+        .select_from(messages)
+        .join(runs, runs.c.id == messages.c.run_id)
         .where(
             messages.c.thread_id == threads.c.id,
             messages.c.role == MessageRole.user,
         )
-        .order_by(messages.c.created_at)
+        .order_by(messages.c.created_at.desc())
         .limit(1)
-        .scalar_subquery()
+        .lateral()
     )
     progress = (
         select(run_events.c.event["value"])
+        .select_from(run_events)
         .join(runs, runs.c.id == run_events.c.run_id)
         .where(
             runs.c.thread_id == threads.c.id,
+            runs.c.created_at >= asked.c.created_at,
             run_events.c.type == EventType.CUSTOM,
             run_events.c.event["name"].astext == "deep_research_progress",
         )
@@ -249,13 +254,15 @@ async def list_deep_research_runs(
                     threads.c.id,
                     latest.c.id.label("run_id"),
                     latest.c.status,
-                    question.label("question"),
-                    func.extract("epoch", func.now() - threads.c.created_at).label(
+                    asked.c.content.label("question"),
+                    func.extract("epoch", func.now() - asked.c.created_at).label(
                         "elapsed_s"
                     ),
                     progress.label("progress"),
                 )
+                .select_from(threads)
                 .join(latest, true())
+                .join(asked, true())
                 .where(
                     threads.c.agent == agent,
                     threads.c.user_id == user_id,
