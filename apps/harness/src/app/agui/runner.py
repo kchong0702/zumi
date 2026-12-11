@@ -121,10 +121,12 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
+    def _forget(
+        self, turn: RunAgentInput, client_id: str, task: asyncio.Task[None]
+    ) -> None:
         """Drops the run's worker once it stopped, logging what it failed with, and,
-        unless the process stopped it, wakes the parent threads owed news, such as of
-        the run's end"""
+        unless the process stopped it or it is a wake, whose news owed again waits for
+        the sweep, wakes the parent threads owed news, such as of the run's end"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
@@ -135,7 +137,8 @@ class Runner:
             structlog.stdlib.get_logger().error(
                 "run worker failed", run_id=turn.run_id, exc_info=error
             )
-        self._spawn(self._wake_owed())
+        if client_id != WAKE_CLIENT:
+            self._spawn(self._wake_owed())
 
     def _work(
         self,
@@ -167,7 +170,7 @@ class Runner:
         )
         self._workers[turn.run_id] = task
         self._tasks.add(task)
-        task.add_done_callback(lambda done: self._forget(turn, done))
+        task.add_done_callback(lambda done: self._forget(turn, client_id, done))
 
     async def cancel_and_wait(self, run_id: str, wait_s: float) -> bool:
         """Asks the run to cancel and says whether it ended within wait_s"""

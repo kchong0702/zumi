@@ -128,6 +128,7 @@ task_notifications = Table(
     "task_notifications",
     metadata,
     Column("run_id", Text, nullable=False),
+    Column("claimed_by", Text),
     PrimaryKeyConstraint("run_id", name="pk_task_notifications"),
     ForeignKeyConstraint(
         ["run_id"],
@@ -135,9 +136,15 @@ task_notifications = Table(
         ondelete="CASCADE",
         name="fk_task_notifications_run_id_runs",
     ),
+    ForeignKeyConstraint(
+        ["claimed_by"],
+        ["runs.id"],
+        ondelete="SET NULL",
+        name="fk_task_notifications_claimed_by_runs",
+    ),
 )
-"""Each ended run of a thread another thread started, until a wake of that parent
-thread claims it or its agent hears how the run ended"""
+"""Each ended run of a thread another thread started, until that parent thread's
+agent hears how the run ended or the wake run that claimed it, claimed_by, finishes"""
 
 run_model_usage = Table(
     "run_model_usage",
