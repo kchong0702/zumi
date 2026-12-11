@@ -370,7 +370,8 @@ async def record_run(
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
     ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled. A run
-    the harness started was never registered, so it gets no run tokens"""
+    the harness started was never registered, so it gets no run tokens and isn't ended
+    there"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False
@@ -430,5 +431,5 @@ async def record_run(
     finally:
         with anyio.CancelScope(shield=True):
             await connection.close()
-            if ended_here and zumi_api is not None:
+            if ended_here and zumi_api is not None and not harness:
                 await zumi_api.end_run(turn.run_id)
