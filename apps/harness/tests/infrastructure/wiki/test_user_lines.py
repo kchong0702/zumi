@@ -25,7 +25,12 @@ from tests.infrastructure.wiki.test_repo import (
 NOTE = "Pods are cheap to start."
 
 
-def _push_as_user(remote: Path, tmp_path: Path, edit: Callable[[Path], None]) -> None:
+def _push_as_user(
+    remote: Path,
+    tmp_path: Path,
+    edit: Callable[[Path], None],
+    email: str = "kelvin@zumi.invalid",
+) -> None:
     """Pushes edit of a fresh clone of remote as the user, the way Obsidian's git
     plugin pushes under their own name"""
     clone = tmp_path / f"user-{uuid4().hex[:8]}"
@@ -37,7 +42,7 @@ def _push_as_user(remote: Path, tmp_path: Path, edit: Callable[[Path], None]) ->
             "-c",
             "user.name=Kelvin",
             "-c",
-            "user.email=kelvin@zumi.invalid",
+            f"user.email={email}",
             "commit",
             "-qm",
             "my note",
@@ -363,3 +368,17 @@ async def test_a_crlf_page_the_run_edits_saves_and_keeps_the_users_lines(
         f"# Notes\n\n{NOTE}\nA line of the run's.\n"
     )
     assert found == [(1, "# Notes"), (2, ""), (3, NOTE)]
+
+
+async def test_a_line_the_user_commits_with_the_research_agents_mail_is_the_users(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_note, email=settings.author_email)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        found = await user_lines(settings, checkout.path, "k8s/pods.md")
+
+    assert found == [(6, NOTE)]
