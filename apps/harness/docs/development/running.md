@@ -71,7 +71,7 @@ Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandbox
 
 A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
 
-The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first.
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first. Its egress test also needs a running egress proxy, named by `ZUMI_HARNESS_TEST_EGRESS_ADDRESS` (`host:port`) and `ZUMI_HARNESS_TEST_EGRESS_PASSWORD`. It checks that a sandbox's HTTPS reaches the internet from the proxy host's address, and that a bare IP address, port 8080 and UDP outside DNS reach nothing.
 
 ## Several processes
 
