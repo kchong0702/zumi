@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from datetime import UTC
 from typing import Any, NotRequired, override
 from uuid import uuid4
 
@@ -9,7 +10,10 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.infrastructure.sources import SourceReader, SourceUnreadable, links
+from src.infrastructure.sources import CITATION, SourceReader, SourceUnreadable, links
+
+SOURCE_LIST = "\n\nSources, as fetched:\n"
+"""What starts the list of the sources an answer cites, after it"""
 
 
 class SourcesState(AgentState):
@@ -163,3 +167,43 @@ class UncitedReadsMiddleware(AgentMiddleware[SourcesState]):
         wiki's pages leave uncited"""
         await self._reader.drop_uncited(state["scope_id"], _answer(state))
         return None
+
+
+def without_source_list(answer: str) -> str:
+    """answer without the source list after it"""
+    return answer.partition(SOURCE_LIST)[0]
+
+
+class SourceListMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Lists after the answer the sources it cites, with when each was fetched"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def aafter_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Replaces the source list after the answer with one of the snapshots it
+        cites, in the order it first cites them, each with its title, address and
+        fetch time"""
+        answer = state["messages"][-1]
+        if not isinstance(answer, AIMessage) or not answer.text:
+            return None
+        text = without_source_list(answer.text)
+        reads = {
+            read.source_id: read for read in await self._reader.reads(state["scope_id"])
+        }
+        listed = "".join(
+            f"- {source_id}: {read.title or 'untitled'}, {read.canonical_url}, fetched "
+            f"{read.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
+            for source_id in dict.fromkeys(CITATION.findall(text))
+            if (read := reads.get(source_id)) is not None
+        )
+        content = f"{text}{SOURCE_LIST}{listed.rstrip()}" if listed else text
+        if content == answer.text:
+            return None
+        return {"messages": [answer.model_copy(update={"content": content})]}
