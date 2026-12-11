@@ -61,6 +61,11 @@ def task_status(run: LatestRun) -> str:
     }[run.status]
 
 
+def notification_id(run: LatestRun) -> str:
+    """The id of the notification of how run ended, which its id and status fix"""
+    return str(uuid5(UUID(run.id), task_status(run)))
+
+
 @cache
 def _notification_prompt() -> Template:
     """What Zumi is told when a task's run ends"""
@@ -89,7 +94,7 @@ def task_notification(task_id: str, run: LatestRun) -> HumanMessage | None:
                 if status == "success" and run.answer
                 else "",
             ),
-            id=str(uuid5(UUID(run.id), status)),
+            id=notification_id(run),
         ),
         source="async_subagent",
         data=event,

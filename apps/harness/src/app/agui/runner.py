@@ -12,7 +12,7 @@ from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import task_notification
+from src.agents.zumi.async_tasks import notification_id, task_notification
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
@@ -216,14 +216,14 @@ class Runner:
             if parent is None or self._stopping:
                 return
             latest = await get_latest_run(self._engine, UUID(thread_id))
-            told = None if latest is None else task_notification(thread_id, latest)
-            if told is None or told.id is None:
+            told = task_notification(thread_id, latest)
+            if told is None:
                 return
             turn = RunAgentInput(
                 thread_id=str(parent.id),
-                run_id=told.id,
+                run_id=notification_id(latest),
                 state={},
-                messages=[UserMessage(id=told.id, content=told.text)],
+                messages=[UserMessage(id=notification_id(latest), content=told.text)],
                 tools=[],
                 context=[],
                 forwarded_props={"mode": Mode.normal},
