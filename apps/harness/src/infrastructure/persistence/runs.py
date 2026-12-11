@@ -182,13 +182,14 @@ async def create_run(
     thread: UUID,
     client_id: str,
     turn: RunAgentInput,
-    user_text: str,
+    user_text: str | None,
     owner: str,
     agent: str,
     started: RunStartedEvent,
 ) -> None:
-    """Records client_id's turn as a running run of owner with the user's text and the
-    first event; raises RunExists for a known run id, ThreadBusy for a busy thread"""
+    """Records client_id's turn as a running run of owner with the first event and the
+    user's text, none for a turn that sends no message; raises RunExists for a known
+    run id, ThreadBusy for a busy thread"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
@@ -202,15 +203,16 @@ async def create_run(
                     heartbeat_at=func.now(),
                 )
             )
-            await connection.execute(
-                insert(messages).values(
-                    id=uuid4(),
-                    thread_id=thread,
-                    run_id=turn.run_id,
-                    role=MessageRole.user,
-                    content=user_text,
+            if user_text is not None:
+                await connection.execute(
+                    insert(messages).values(
+                        id=uuid4(),
+                        thread_id=thread,
+                        run_id=turn.run_id,
+                        role=MessageRole.user,
+                        content=user_text,
+                    )
                 )
-            )
             await _insert_event(connection, turn.run_id, agent, started)
     except IntegrityError as error:
         async with engine.connect() as connection:
