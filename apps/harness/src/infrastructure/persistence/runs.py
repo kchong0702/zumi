@@ -74,7 +74,7 @@ class RunLost(Exception):
 
 class NothingOwed(Exception):
     def __init__(self, thread_id: UUID) -> None:
-        """Names the thread no news is owed to, which another wake already claimed"""
+        """Names the thread a wake found no news owed to"""
         super().__init__(f"no news is owed to thread {thread_id}")
         self.thread_id = thread_id
 
