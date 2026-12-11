@@ -17,7 +17,7 @@ from langchain_core.messages import (
 from langchain_core.outputs import ChatResult
 from sqlalchemy import Engine, text
 
-from src.agents.zumi.research_mode_middleware import DEEP_RESEARCH_STARTED
+from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui.runner import Runner
 from src.core.config import BrowserServer
 from tests.agents.zumi import test_zumi
@@ -226,7 +226,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     task_id = str(
         _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")[0]["id"]
     )
-    assert _text(events) == DEEP_RESEARCH_STARTED
+    assert _text(events) == deep_research_started()
     assert isinstance(done, HumanMessage)
     assert get_notification_metadata(waiting)["data"]["status"] == "waiting"
     assert get_notification_metadata(done) == {
@@ -271,7 +271,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     assert ended_list.json() == []
     assert [(m["role"], m["content"]) for m in transcript] == [
         ("user", QUESTION),
-        ("assistant", DEEP_RESEARCH_STARTED),
+        ("assistant", deep_research_started()),
         ("assistant", "Your plan is ready."),
         ("assistant", "Your report is done."),
     ]
