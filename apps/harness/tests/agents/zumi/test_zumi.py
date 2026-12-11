@@ -1253,6 +1253,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
+            RUN_ID,
             RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,

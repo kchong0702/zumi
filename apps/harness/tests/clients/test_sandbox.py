@@ -40,6 +40,7 @@ from src.core.config import (
 from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
 
 E2B_KEY = SecretStr("e2b-team-key")
+RUN_ID = "run-1"
 PROXY_PASSWORD = "egress-password"
 SOCKS = SocksEgress(
     kind="socks5",
@@ -123,7 +124,7 @@ def e2b(monkeypatch: pytest.MonkeyPatch) -> FakeE2B:
 
 
 async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
 
         async def run(command: str) -> str:
             return (await (await sandbox.backend()).aexecute(command)).output
@@ -138,7 +139,7 @@ async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit(e2b: FakeE2B
 
 
 async def test_a_sandbox_never_used_never_starts(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY):
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID):
         pass
 
     assert e2b.sandboxes == []
@@ -146,14 +147,18 @@ async def test_a_sandbox_never_used_never_starts(e2b: FakeE2B):
 
 async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled(e2b: FakeE2B):
     with pytest.raises(RuntimeError, match="model overloaded"):
-        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+        ) as sandbox:
             await sandbox.start()
             raise RuntimeError("model overloaded")
 
     e2b.commands_wait = True
 
     async def run() -> None:
-        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+        ) as sandbox:
             await (await sandbox.backend()).aexecute("sleep forever")
 
     task = asyncio.create_task(run())
@@ -172,7 +177,9 @@ async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: Fake
     e2b.create_wait = True
 
     async def run() -> None:
-        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+        ) as sandbox:
             await sandbox.start()
 
     task = asyncio.create_task(run())
@@ -188,7 +195,7 @@ async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: Fake
 
 
 async def test_a_sandbox_refuses_to_start_once_its_run_has_ended(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
         pass
 
     with pytest.raises(SandboxClosed):
@@ -202,7 +209,9 @@ async def test_a_second_cancel_while_the_sandbox_stops_still_stops_and_logs_it(
     e2b.kill_wait = True
 
     async def run() -> None:
-        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+        ) as sandbox:
             await sandbox.start()
             await asyncio.Event().wait()
 
@@ -228,7 +237,7 @@ async def test_a_second_cancel_while_the_sandbox_stops_still_stops_and_logs_it(
 async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
     e2b.kill_fails = True
 
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
         await sandbox.start()
 
     assert len(e2b.sandboxes) == 1
@@ -303,12 +312,13 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
         domain="e2b.homelab.example", timeout_s=120, egress=egress
     )
 
-    async with open_sandbox(settings, "zumi-code", E2B_KEY) as sandbox:
+    async with open_sandbox(settings, "zumi-code", E2B_KEY, RUN_ID) as sandbox:
         await sandbox.start()
 
     assert e2b.sandboxes[0].created_with == {
         "template": "zumi-code",
         "timeout": 120,
+        "metadata": {"run_id": RUN_ID},
         "envs": envs,
         "network": network,
         "lifecycle": {"on_timeout": "kill"},
@@ -325,7 +335,8 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
             browser=BrowserSandbox(transport="e2b"),
             sandbox=SandboxSettings(egress=SOCKS),
             api_key=E2B_KEY,
-        )
+        ),
+        RUN_ID,
     ) as tools:
         names = {tool.name for tool in tools}
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
@@ -336,6 +347,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
     assert "wss://127.0.0.1:9/devtools/browser/fake-browser" in opened
     [sandbox] = e2b.sandboxes
     assert sandbox.created_with["template"] == "zumi-browser"
+    assert sandbox.created_with["metadata"] == {"run_id": RUN_ID}
     assert sandbox.created_with["envs"] == {}
     assert sandbox.created_with["network"] == {
         "allow_out": ["*"],
@@ -364,8 +376,12 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Served
     """The greeter with a tool that runs a command in the run's sandbox"""
 
     @asynccontextmanager
-    async def open_graph(_: RunTokenAuth | None) -> AsyncIterator[CompiledStateGraph]:
-        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+    async def open_graph(
+        run_id: str, _: RunTokenAuth | None
+    ) -> AsyncIterator[CompiledStateGraph]:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", E2B_KEY, run_id
+        ) as sandbox:
 
             async def run_in_sandbox(command: str) -> str:
                 """Runs a shell command in the run's sandbox"""
@@ -431,12 +447,15 @@ def test_a_run_starts_a_sandbox_only_when_a_tool_uses_it_and_stops_it_when_it_en
     replies = [_sandbox_call("python -V")] if uses_sandbox else []
     model = ScriptedChatModel(replies=[*replies, AIMessage("Done.")])
 
+    run_id = str(uuid4())
+
     with _client(model) as client:
-        events = _post_run(client, realm, str(uuid4()))
+        events = _post_run(client, realm, run_id)
 
     assert '"RUN_FINISHED"' in events[-1]
     if uses_sandbox:
         [sandbox] = e2b.sandboxes
+        assert sandbox.created_with["metadata"] == {"run_id": run_id}
         assert sandbox.ran == ["python -V"]
         assert sandbox.killed
         assert any("ran python -V" in event for event in events)

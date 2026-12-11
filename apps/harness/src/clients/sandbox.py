@@ -18,13 +18,16 @@ class RunSandbox:
         settings: SandboxSettings,
         template: str,
         api_key: SecretStr,
+        run_id: str,
         serves_localhost: bool,
     ) -> None:
-        """Holds one run's sandbox from template, which starts on first use and, when it
-        serves localhost, serves its loopback ports at its URLs as localhost"""
+        """Holds run_id's sandbox from template, which starts on first use tagged with
+        the run's id and, when it serves localhost, serves its loopback ports at its
+        URLs as localhost"""
         self._settings = settings
         self._template = template
         self._api_key = api_key
+        self._run_id = run_id
         self._serves_localhost = serves_localhost
         self._starting: asyncio.Task[AsyncSandbox] | None = None
         self._started_at = 0.0
@@ -58,6 +61,7 @@ class RunSandbox:
         sandbox = await AsyncSandbox.create(
             template=self._template,
             timeout=self._settings.timeout_s,
+            metadata={"run_id": self._run_id},
             envs={
                 name: str(egress.url)
                 for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
@@ -130,11 +134,12 @@ async def open_sandbox(
     settings: SandboxSettings,
     template: str,
     api_key: SecretStr,
+    run_id: str,
     serves_localhost: bool = False,
 ) -> AsyncIterator[RunSandbox]:
-    """Yields a run's sandbox from template, which starts on first use and stops on
+    """Yields run_id's sandbox from template, which starts on first use and stops on
     exit"""
-    sandbox = RunSandbox(settings, template, api_key, serves_localhost)
+    sandbox = RunSandbox(settings, template, api_key, run_id, serves_localhost)
     try:
         yield sandbox
     finally:

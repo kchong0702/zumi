@@ -17,7 +17,9 @@ pytestmark = pytest.mark.skipif(
 async def test_a_real_sandbox_runs_a_command_without_internet_or_secrets_and_is_stopped():
     key = SecretStr(os.environ["E2B_API_KEY"])
 
-    async with open_sandbox(SandboxSettings(timeout_s=120), "base", key) as sandbox:
+    async with open_sandbox(
+        SandboxSettings(timeout_s=120), "base", key, "e2b-test-run"
+    ) as sandbox:
         backend = await sandbox.backend()
         sandbox_id = backend.id
         environment = await backend.aexecute("echo sandboxed && env")
@@ -51,7 +53,8 @@ async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
             browser=BrowserSandbox(transport="e2b"),
             sandbox=SandboxSettings(timeout_s=120),
             api_key=key,
-        )
+        ),
+        "e2b-test-run",
     ) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
         opened = str(

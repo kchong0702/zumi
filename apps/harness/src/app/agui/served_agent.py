@@ -19,7 +19,7 @@ class ServedAgent(BaseModel):
     """The provider the agent's models run on, which its usage names, such as openai"""
 
     open_graph: Callable[
-        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
+        [str, RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
     ]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the run's tokens, none without an MCP hub"""
+    browser, given the run's id and its tokens, none without an MCP hub"""

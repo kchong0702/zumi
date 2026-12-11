@@ -28,6 +28,7 @@ from src.core.config import (
 
 @asynccontextmanager
 async def open_sothoth(
+    run_id: str,
     run_tokens: RunTokenAuth | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
@@ -41,7 +42,7 @@ async def open_sothoth(
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
-    async with open_browser(browser) as browser_tools:
+    async with open_browser(browser, run_id) as browser_tools:
         yield build_agent(
             agent,
             model=model(),

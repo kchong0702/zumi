@@ -68,13 +68,16 @@ async def _as_page(
 
 
 @asynccontextmanager
-async def _sandbox_browser(browser: E2BBrowser) -> AsyncIterator[StdioConnection]:
+async def _sandbox_browser(
+    browser: E2BBrowser, run_id: str
+) -> AsyncIterator[StdioConnection]:
     """Starts a browser sandbox and yields a Playwright MCP that drives its Chromium
     over CDP; the sandbox stops on exit"""
     async with open_sandbox(
         browser.sandbox,
         browser.sandbox.browser_template,
         browser.api_key,
+        run_id,
         serves_localhost=True,
     ) as run_sandbox:
         started = await run_sandbox.start()
@@ -94,11 +97,12 @@ async def _sandbox_browser(browser: E2BBrowser) -> AsyncIterator[StdioConnection
 @asynccontextmanager
 async def open_browser(
     browser: BrowserCommand | BrowserServer | E2BBrowser,
+    run_id: str,
 ) -> AsyncIterator[list[BaseTool]]:
     """Opens a Playwright MCP session, on a browser sandbox of its own for an E2B
     browser, and yields its browser tools; the browser closes on exit"""
     async with (
-        _sandbox_browser(browser)
+        _sandbox_browser(browser, run_id)
         if isinstance(browser, E2BBrowser)
         else nullcontext(
             StdioConnection(
