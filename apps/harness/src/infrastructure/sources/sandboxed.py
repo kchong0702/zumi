@@ -59,9 +59,11 @@ async def _in_sandbox(
     command: str,
     output: str,
     timeout: int,
+    max_bytes: int,
 ) -> bytes:
     """Uploads files to a folder of their own in the sandbox, runs command there and
-    returns the output file it wrote; raises SourceUnreadable when it fails"""
+    returns the output file it wrote; raises SourceUnreadable when it fails or the file
+    is bigger than max_bytes"""
     backend = await sandbox()
     folder = f"/tmp/zumi-sources/{uuid4().hex}"
     uploaded = await backend.aupload_files(
@@ -74,15 +76,23 @@ async def _in_sandbox(
     )
     if ran.exit_code != 0:
         raise SourceUnreadable("The sandbox could not read the source")
+    sized = await backend.aexecute(f"wc -c < {folder}/{output}", timeout=timeout)
+    if sized.exit_code != 0 or not sized.output.strip().isdigit():
+        raise SourceUnreadable("The sandbox could not read the source")
+    if int(sized.output) > max_bytes:
+        raise SourceUnreadable(
+            f"The sandbox's reading of the source is bigger than {max_bytes} bytes"
+        )
     (downloaded,) = await backend.adownload_files([f"{folder}/{output}"])
     if downloaded.content is None:
         raise SourceUnreadable("The sandbox could not read the source")
     return downloaded.content
 
 
-def _block_lines(read: _Read, formulas: bool) -> Extracted:
+def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
     """Docling's blocks split into sentences, table rows, code lines and formulas,
-    marking the formulas its model read when formulas is set"""
+    marking the formulas its model read when formulas is set and splitting at most
+    split_chars characters into sentences at once"""
     lines: list[str] = []
     machine_read: list[int] = []
     for block in read.blocks:
@@ -102,7 +112,7 @@ def _block_lines(read: _Read, formulas: bool) -> Extracted:
                 if formulas:
                     machine_read.append(len(lines))
             case _:
-                lines.extend(sentences(block.text))
+                lines.extend(sentences(block.text, split_chars))
     return Extracted(
         kind=SourceKind.pdf,
         lines=tuple(lines),
@@ -125,11 +135,14 @@ async def pdf_lines(
                 + ("formulas" if settings.pdf_formulas else "text"),
                 "blocks.json",
                 settings.pdf_timeout_s,
+                settings.max_bytes,
             )
         )
     except ValidationError as error:
         raise SourceUnreadable("Docling's answer could not be read") from error
-    return await asyncio.to_thread(_block_lines, read, settings.pdf_formulas)
+    return await asyncio.to_thread(
+        _block_lines, read, settings.pdf_formulas, settings.split_chars
+    )
 
 
 async def rendered_page(sandbox: Sandbox, url: str, settings: SourcesSettings) -> bytes:
@@ -143,4 +156,5 @@ async def rendered_page(sandbox: Sandbox, url: str, settings: SourcesSettings) -
         f" --dump-dom {shlex.quote(url)} > page.html",
         "page.html",
         settings.render_timeout_s,
+        settings.max_bytes,
     )

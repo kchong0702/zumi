@@ -84,6 +84,7 @@ fetch_timeout_s = 30
 max_bytes = 50000000
 user_agent = "Mozilla/5.0 (compatible; zumi-research-agent)"
 page_chars = 20000
+split_chars = 10000
 render_timeout_s = 60
 render_budget_s = 10
 pdf_timeout_s = 900

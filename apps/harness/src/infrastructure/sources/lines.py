@@ -19,11 +19,25 @@ def _segmenter() -> pysbd.Segmenter:
     return pysbd.Segmenter(language="en", clean=False)
 
 
-def sentences(text: str) -> list[str]:
-    """The sentences of a paragraph, each on one line"""
+def _pieces(text: str, most: int) -> list[str]:
+    """text cut at spaces into pieces of at most most characters, or at most most when
+    a piece has no space"""
+    pieces = []
+    while len(text) > most:
+        cut = text.rfind(" ", 1, most + 1)
+        cut = most if cut < 1 else cut
+        pieces.append(text[:cut])
+        text = text[cut:].lstrip()
+    return [*pieces, text]
+
+
+def sentences(text: str, split_chars: int) -> list[str]:
+    """The sentences of a paragraph, each on one line, the paragraph cut into pieces
+    of at most split_chars characters first"""
     return [
         sentence
-        for sentence in (flat(part) for part in _segmenter().segment(flat(text)))
+        for piece in _pieces(flat(text), split_chars)
+        for sentence in (flat(part) for part in _segmenter().segment(piece))
         if sentence
     ]
 

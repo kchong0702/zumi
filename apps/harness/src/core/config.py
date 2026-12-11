@@ -507,6 +507,11 @@ class SourcesSettings(BaseModel):
     page_chars: int = Field(default=20_000, gt=0)
     """Most characters of a source's text one fetch_source answer shows"""
 
+    split_chars: int = Field(default=10_000, gt=0)
+    """Longest piece of a paragraph pySBD splits into sentences at once; a longer
+    paragraph is cut at spaces into pieces this long first, since pySBD's time grows
+    with the square of a paragraph's sentences"""
+
     render_timeout_s: int = Field(default=60, gt=0)
     """Longest the sandbox's browser may take to render a page that needs
     JavaScript"""

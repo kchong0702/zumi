@@ -75,6 +75,7 @@ class FakeSandbox(BaseSandbox):
         self.outputs = outputs
         self.commands: list[str] = []
         self.uploaded: dict[str, bytes] = {}
+        self.downloaded: list[str] = []
 
     @property
     @override
@@ -84,6 +85,9 @@ class FakeSandbox(BaseSandbox):
     @override
     def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
         self.commands.append(command)
+        if command.startswith("wc -c < "):
+            size = len(self.outputs[Path(command.split()[-1]).name])
+            return ExecuteResponse(output=f"{size}\n", exit_code=0)
         return ExecuteResponse(output="", exit_code=0)
 
     @override
@@ -93,6 +97,7 @@ class FakeSandbox(BaseSandbox):
 
     @override
     def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
+        self.downloaded.extend(paths)
         return [
             FileDownloadResponse(path=path, content=self.outputs[Path(path).name])
             for path in paths

@@ -125,7 +125,9 @@ class SourceReader:
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
         sandbox's browser when the page shows no text without JavaScript"""
-        extracted = await asyncio.to_thread(page_lines, content, url)
+        extracted = await asyncio.to_thread(
+            page_lines, content, url, self._settings.split_chars
+        )
         if extracted.lines:
             return extracted, content
         if self._sandbox is None:
@@ -134,7 +136,9 @@ class SourceReader:
                 "to run it in"
             )
         rendered = await rendered_page(self._sandbox, url, self._settings)
-        return await asyncio.to_thread(page_lines, rendered, url), rendered
+        return await asyncio.to_thread(
+            page_lines, rendered, url, self._settings.split_chars
+        ), rendered
 
     async def _file(self, url: str, media_type: str, content: bytes) -> Extracted:
         """The text of a file of media_type from url, read by its kind"""

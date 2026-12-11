@@ -609,6 +609,37 @@ async def test_dropping_uncited_reads_keeps_snapshots_the_run_did_not_write(
     assert [row["kept"] for row in _ledger(database)] == [True, False]
 
 
+async def test_a_sandbox_output_bigger_than_max_bytes_is_not_taken_in():
+    sandbox = FakeSandbox({"page.html": b"<p>" + b"x" * 200 + b"</p>"})
+
+    with pytest.raises(SourceUnreadable, match="bigger than 100 bytes"):
+        await rendered_page(
+            started(sandbox), "https://example.org/", SourcesSettings(max_bytes=100)
+        )
+
+    assert sandbox.downloaded == []
+
+
+async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    words = " ".join(f"word{number}" for number in range(60))
+    page = f"<html><body><article><p>{words}</p></article></body></html>".encode()
+    reader = _reader(
+        engine,
+        run_id,
+        tmp_path,
+        {"https://example.org/": (200, "text/html", page)},
+        settings=SourcesSettings(split_chars=100),
+    )
+
+    read = await reader.read("https://example.org/", "call-1", False)
+
+    lines = str(read.text).split("\n")
+    assert max(len(line) for line in lines) <= 100
+    assert " ".join(lines) == words
+
+
 async def test_fetching_a_host_that_does_not_resolve_cannot_be_read():
     with pytest.raises(SourceUnreadable, match="could not be resolved"):
         await download(
