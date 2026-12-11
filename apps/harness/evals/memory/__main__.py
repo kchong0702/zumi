@@ -2,9 +2,8 @@ import argparse
 import asyncio
 import statistics
 import sys
+from contextlib import nullcontext
 from pathlib import Path
-
-import uvicorn
 
 from evals.memory.meter import TokenMeter
 from evals.memory.runner import (
@@ -178,29 +177,23 @@ async def _main() -> int:
             )
         )
     )
-    meter, server = None, None
-    if arguments.meter_port is not None and settings.gateway_url is not None:
-        meter = TokenMeter(str(settings.gateway_url), arguments.timeout_s)
-        server = uvicorn.Server(
-            uvicorn.Config(
-                meter, port=arguments.meter_port, lifespan="off", log_level="warning"
+    meter = (
+        None
+        if arguments.meter_port is None or settings.gateway_url is None
+        else TokenMeter(str(settings.gateway_url), arguments.timeout_s)
+    )
+    async with nullcontext() if meter is None else meter.serve(arguments.meter_port):
+        outcomes = [
+            await run_scenario(store, scenario, judge)
+            for scenario in load_scenarios(arguments.scenarios)
+        ]
+        longmemeval = (
+            None
+            if arguments.longmemeval is None or judge is None
+            else await run_longmemeval(
+                store, arguments.longmemeval, arguments.longmemeval_limit, judge
             )
         )
-    serving = None if server is None else asyncio.create_task(server.serve())
-    outcomes = [
-        await run_scenario(store, scenario, judge)
-        for scenario in load_scenarios(arguments.scenarios)
-    ]
-    longmemeval = (
-        None
-        if arguments.longmemeval is None or judge is None
-        else await run_longmemeval(
-            store, arguments.longmemeval, arguments.longmemeval_limit, judge
-        )
-    )
-    if server is not None and serving is not None:
-        server.should_exit = True
-        await serving
     print(
         _report(arguments, outcomes, judge is not None, meter, longmemeval, extraction)
     )
