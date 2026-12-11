@@ -1161,3 +1161,31 @@ async def test_a_users_page_written_back_with_only_its_carriage_returns_as_line_
         await save_checkout(checkout, settings, access, _no_redo, (), "rewrite")
 
     assert _show(remote, "rev-parse", "main") == head
+
+
+@pytest.mark.parametrize("ref", ["HEAD", None], ids=["at a ref", "in the working tree"])
+async def test_the_users_lines_of_a_page_whose_folder_git_lost_fail(
+    tmp_path: Path, ref: str | None
+):
+    settings = _settings(tmp_path)
+    repo = tmp_path / "wiki"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(repo))
+    (repo / "k8s").mkdir()
+    (repo / "k8s/pods.md").write_text(f"{NOTE}\n")
+    _git(repo, "add", "k8s/pods.md")
+    _git(
+        repo,
+        "-c",
+        "user.name=Kelvin",
+        "-c",
+        "user.email=kelvin@zumi.invalid",
+        "commit",
+        "--quiet",
+        "--message",
+        "my note",
+    )
+    tree = _git(repo, "rev-parse", "HEAD:k8s").decode().strip()
+    (repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+
+    with pytest.raises(WikiFailed):
+        await user_lines(settings, repo, "k8s/pods.md", ref)
