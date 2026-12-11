@@ -211,8 +211,9 @@ async def list_task_notifications(
     engine: AsyncEngine, agents: Collection[str]
 ) -> list[TaskNotification]:
     """The ended runs whose news the agent of their thread's parent thread, one of
-    agents, hasn't heard yet"""
+    agents, hasn't heard yet, each its thread's latest run, oldest first"""
     parent = threads.alias()
+    later = runs.alias()
     async with engine.connect() as connection:
         rows = (
             await connection.execute(
@@ -228,7 +229,14 @@ async def list_task_notifications(
                 .outerjoin(messages, _ANSWERED)
                 .join(threads, threads.c.id == runs.c.thread_id)
                 .join(parent, parent.c.id == threads.c.parent_thread_id)
-                .where(parent.c.agent.in_(agents))
+                .where(
+                    parent.c.agent.in_(agents),
+                    ~exists().where(
+                        later.c.thread_id == runs.c.thread_id,
+                        later.c.created_at > runs.c.created_at,
+                    ),
+                )
+                .order_by(runs.c.created_at)
             )
         ).all()
     return [
@@ -250,11 +258,17 @@ async def list_task_notifications(
 async def delete_task_notifications(
     engine: AsyncEngine, run_ids: Collection[str]
 ) -> None:
-    """Forgets the news of how the runs ended, which their parent threads' agents
-    heard"""
+    """Forgets the news of how the runs and the runs before them on their threads
+    ended, which their parent threads' agents heard"""
+    heard = runs.alias()
     async with engine.begin() as connection:
         await connection.execute(
-            delete(task_notifications).where(task_notifications.c.run_id.in_(run_ids))
+            delete(task_notifications).where(
+                task_notifications.c.run_id == runs.c.id,
+                runs.c.thread_id == heard.c.thread_id,
+                runs.c.created_at <= heard.c.created_at,
+                heard.c.id.in_(run_ids),
+            )
         )
 
 
