@@ -17,8 +17,9 @@ _UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://\S+")
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
 
-_FENCE = re.compile(r" {0,3}(?:```|~~~)")
-"""A line that opens or closes a fenced code block"""
+_FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+"""A line that opens or closes a fenced code block, indented as a list item may
+indent it"""
 
 
 @cache
