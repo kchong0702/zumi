@@ -77,4 +77,5 @@ class Claim(BaseModel):
     """The citations written in it as [src_<id>:<line>] or [src_<id>:<first>-<last>]"""
 
     stray_ids: tuple[str, ...]
-    """The source ids it writes outside such a citation"""
+    """The source ids, and the brackets written like a citation of one, it writes
+    outside such a citation, inline code and web addresses"""

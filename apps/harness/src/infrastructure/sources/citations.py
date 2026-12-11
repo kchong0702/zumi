@@ -8,8 +8,11 @@ from src.infrastructure.sources.types import Citation, Claim
 _CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
 """A citation of one line, [src_7f3a9c2e81b4:12], or of several, [src_7f3a9c2e81b4:12-14]"""
 
-_MENTION = re.compile(r"\bsrc_\w+")
-"""Anything written as a source id"""
+_MENTION = re.compile(r"\[src_[0-9a-f]*:[^\]\n]*\]|\bsrc_[0-9a-f]{12}\b")
+"""A source id, or anything in brackets written like a citation of one"""
+
+_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://\S+")
+"""Inline code and web addresses, where a source id isn't a stray"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
@@ -89,7 +92,7 @@ def claims(answer: str) -> list[Claim]:
                     for mention in _MENTION.finditer(text)
                     if not any(
                         match.start() <= mention.start() < match.end()
-                        for match in cited
+                        for match in [*cited, *_UNCHECKED.finditer(text)]
                     )
                 ),
             )
