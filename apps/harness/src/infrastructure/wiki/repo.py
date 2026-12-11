@@ -31,9 +31,9 @@ is empty or deleted now as it is"""
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
 
-_BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ ([0-9]+)")
+_BLAMED = re.compile(r"([0-9a-f]{40,64}) ([0-9]+) [0-9]+")
 """The line git blame --line-porcelain starts each line's details with: its commit and
-its number in the file blamed"""
+its number in the file that commit wrote it in"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -135,18 +135,20 @@ async def _stage(
     return text if code == 0 else None
 
 
-async def user_lines(
+async def _blame(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
-) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, by its number from 1 and
-    without the carriage return a CRLF line ends with, that a commit by anyone but the
-    research agent, by name and mail, wrote, a change of whitespace alone keeping its
-    author; uncommitted lines are the run's"""
+) -> list[tuple[str | None, str]]:
+    """Each line of page at ref, or in the working tree, without the carriage return a
+    CRLF line ends with, and where it was written when a commit by anyone but the
+    research agent, by name and mail, wrote it; a line moved within the page or whose
+    whitespace alone changed keeps where it was written, and uncommitted lines are the
+    run's"""
     code, blamed = await _git(
         settings,
         path,
         "blame",
         "-w",
+        "-M",
         "--line-porcelain",
         *([] if ref is None else [ref]),
         "--",
@@ -155,20 +157,44 @@ async def user_lines(
     )
     if code:
         return []
-    found: list[tuple[int, str]] = []
+    found: list[tuple[str | None, str]] = []
     agent = (settings.author_name, f"<{settings.author_email}>")
-    commit, number, name, mail = "", 0, "", ""
+    commit, number, name, mail, file = "", "", "", "", ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            if commit.strip("0") and (name, mail) != agent:
-                found.append((number, line[1:].removesuffix("\r")))
+            found.append(
+                (
+                    f"{commit} {number} {file}"
+                    if commit.strip("0") and (name, mail) != agent
+                    else None,
+                    line[1:].removesuffix("\r"),
+                )
+            )
         elif line.startswith("author "):
             name = line.removeprefix("author ")
         elif line.startswith("author-mail "):
             mail = line.removeprefix("author-mail ")
+        elif line.startswith("filename "):
+            file = line.removeprefix("filename ")
         elif header := _BLAMED.match(line):
-            commit, number = header[1], int(header[2])
+            commit, number = header[1], header[2]
     return found
+
+
+async def user_lines(
+    settings: WikiSettings, path: Path, page: str, ref: str | None = None
+) -> list[tuple[int, str]]:
+    """Each line of page at ref, or in the working tree, by its number from 1 and
+    without the carriage return a CRLF line ends with, that a commit by anyone but the
+    research agent, by name and mail, wrote, a line moved within the page or a change
+    of whitespace alone keeping its author; uncommitted lines are the run's"""
+    return [
+        (number, line)
+        for number, (written, line) in enumerate(
+            await _blame(settings, path, page, ref), 1
+        )
+        if written is not None
+    ]
 
 
 async def _last_committed_by_user(
@@ -204,27 +230,31 @@ def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
     return [(tuple(kind), start) for kind, start in zip(kinds, starts, strict=True)]
 
 
-async def _changed_user_runs(
+async def _user_lines_failures(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
-    """Each run of consecutive lines the user wrote in page at base, but runs of blank
-    lines, that HEAD's page no longer holds together, as written and in order, each
-    line in the same kinds of blocks, and starting its block or after the same lines
-    of it"""
+    """Why HEAD's page fails to keep the lines the user wrote in page at base: each
+    run of consecutive ones, but runs of blank lines, must stand in it together, as
+    written and in order, each line in the same kinds of blocks, and starting its block
+    or after the same lines of it, with git still crediting its lines to the user"""
+    blamed = await _blame(settings, path, page, base)
     runs: list[list[int]] = []
-    for number, _ in await user_lines(settings, path, page, base):
-        if runs and runs[-1][-1] == number - 2:
-            runs[-1].append(number - 1)
+    for index, (written, _) in enumerate(blamed):
+        if written is None:
+            continue
+        if runs and runs[-1][-1] == index - 1:
+            runs[-1].append(index)
         else:
-            runs.append([number - 1])
+            runs.append([index])
     if not runs:
         return []
     _, before = await _git(settings, path, "show", f"{base}:{page}")
     code, after = await _git(settings, path, "show", f"HEAD:{page}", check=False)
     old = [line.removesuffix("\r") for line in before.split("\n")]
     new = [line.removesuffix("\r") for line in after.split("\n")] if code == 0 else []
+    credited = {written for written, _ in await _blame(settings, path, page, "HEAD")}
     old_blocks, new_blocks = _blocks(old), _blocks(new)
-    changed: list[str] = []
+    failures: list[str] = []
     at = 0
     for run in runs:
         if not any(old[index].strip() for index in run):
@@ -243,11 +273,22 @@ async def _changed_user_runs(
             ),
             None,
         )
+        quoted = json.dumps("\n".join(old[index] for index in run), ensure_ascii=False)
         if found is None:
-            changed.append("\n".join(old[index] for index in run))
-        else:
-            at = found + len(run)
-    return changed
+            failures.append(
+                "it changes, splits, moves into another kind of block or drops these "
+                "lines the user wrote, which must stay as written, together and in "
+                f"order: {quoted}"
+            )
+            continue
+        at = found + len(run)
+        if any(blamed[index][0] not in credited for index in run if old[index].strip()):
+            failures.append(
+                "git no longer credits these lines the user wrote to the user, since "
+                "the edit moves them or moves lines past them; keep your lines on the "
+                f"same side of them as before: {quoted}"
+            )
+    return failures
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -416,14 +457,9 @@ async def save_checkout(
                 continue
             reasons = [
                 *(
-                    "it changes, splits, moves into another kind of block or drops "
-                    "these lines the user wrote, which must stay as written, together "
-                    f"and in order: {json.dumps(run, ensure_ascii=False)}"
-                    for run in (
-                        []
-                        if base is None or page.split("/")[0] == SOURCES
-                        else await _changed_user_runs(settings, path, base, page)
-                    )
+                    []
+                    if base is None or page.split("/")[0] == SOURCES
+                    else await _user_lines_failures(settings, path, base, page)
                 ),
                 *(
                     reason
