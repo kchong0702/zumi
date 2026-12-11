@@ -418,7 +418,10 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             return self._sent_back(
                 state,
                 calls,
-                "\n".join(str(detail["msg"]) for detail in error.errors()),
+                "\n".join(
+                    f"{'.'.join(map(str, detail['loc']))}: {detail['msg']}"
+                    for detail in error.errors()
+                ),
             )
         if refused := await self._left_out(proposed.note):
             return self._sent_back(state, calls, refused)
