@@ -252,6 +252,42 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
     assert state["messages"][-1].text == "Kubernetes came out in 2014. [unverified]"
 
 
+async def test_only_the_gate_writes_the_unverified_marker(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(
+                f"{CONTAINERS} [unverified]\n\nKubernetes came out in 2014. "
+                "[unverified]\n\nThat is all. [unverified]"
+            ),
+        ]
+    )
+    support = Support(unsupported=("2014",))
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            support,
+            gate=CompletionGateSettings(max_repairs=0),
+        ),
+        "What is a pod?",
+    )
+
+    assert [claim for claim, _ in support.asked] == [
+        CONTAINERS,
+        "Kubernetes came out in 2014.",
+        "That is all.",
+    ]
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS}\n\nKubernetes came out in 2014. [unverified]\n\nThat is all."
+    )
+
+
 async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
