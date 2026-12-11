@@ -107,6 +107,7 @@ timeout_s = 300
 max_code_bytes = 200000
 max_output_chars = 20000
 max_metrics_bytes = 10000
+folder = "/tmp/zumi-experiments"
 
 [summarization]
 trigger_tokens = 100000

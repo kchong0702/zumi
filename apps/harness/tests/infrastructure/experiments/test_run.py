@@ -1,4 +1,5 @@
 import tracemalloc
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -176,3 +177,26 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
         Verdict.failed,
         "The script ran longer than 2 s",
     )
+
+
+async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, tmp_path: Path
+):
+    declaration = await _declare(
+        engine, run_id, {"score.py": "import os\nprint(os.getcwd())\n"}
+    )
+
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        run = await run_declaration(
+            engine,
+            sandbox.start,
+            ExperimentSettings(folder=str(tmp_path.resolve())),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+    assert Path(run.output.strip()).parent == tmp_path.resolve()

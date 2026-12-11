@@ -66,7 +66,7 @@ async def _ran(
 ) -> tuple[int, dict[str, float], str | None]:
     """The exit code, metrics and failure of the declaration's script run on its files
     in a folder of their own in sandbox, handing printed what it prints"""
-    folder = f"/tmp/zumi-experiments/{uuid4().hex}"
+    folder = f"{settings.folder}/{uuid4().hex}"
     for path, text in declaration.files.items():
         await sandbox.files.write(f"{folder}/{path}", text.encode())
     try:

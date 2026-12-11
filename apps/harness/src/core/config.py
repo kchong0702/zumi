@@ -586,6 +586,9 @@ class ExperimentSettings(BaseModel):
     max_metrics_bytes: int = Field(default=10_000, gt=0)
     """Most bytes of metrics.json a run reads"""
 
+    folder: str = "/tmp/zumi-experiments"
+    """The sandbox folder that holds each run's code, in a folder of the run's own"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
