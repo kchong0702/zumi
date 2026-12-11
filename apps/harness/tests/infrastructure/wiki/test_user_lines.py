@@ -1143,3 +1143,21 @@ async def test_a_block_written_with_the_users_page_as_search_wiki_reads_it_keeps
     assert written.error is None
     assert _git(remote, "show", "main:notes.md") == fetched + b"\nA block.\n"
     assert found == lines
+
+
+async def test_a_users_page_written_back_with_only_its_carriage_returns_as_line_feeds_pushes_nothing(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "notes.md").write_bytes(b"a\rb\n")
+    )
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_bytes(b"a\nb\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "rewrite")
+
+    assert _show(remote, "rev-parse", "main") == head
