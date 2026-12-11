@@ -70,9 +70,15 @@ class NewThread(BaseModel):
     kind: ThreadKind
     """What the conversation is for"""
 
-    subject: str | None = Field(default=None, min_length=1, max_length=255)
+    subject: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^/\\\p{Cc}\p{Zl}\p{Zp}.][^/\\\p{Cc}\p{Zl}\p{Zp}]*$",
+    )
     """The wiki subject folder the conversation is about, given only for a subject
-    thread"""
+    thread: one folder name, with no slash or backslash, no control character or
+    line break, and no leading dot"""
 
     @model_validator(mode="after")
     def subject_only_on_subject_threads(self) -> Self:
