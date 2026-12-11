@@ -38,6 +38,7 @@ from tests.conftest import (
     USER,
     Realm,
     ScriptedChatModel,
+    support_verdict,
 )
 
 pytestmark = [
@@ -406,6 +407,9 @@ def _app(
     )
     container.zumi.model.override(providers.Object(zumi))
     container.sothoth.model.override(providers.Object(research))
+    container.sothoth.support_model.override(
+        providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
+    )
     return TestClient(create_app(container))
 
 
@@ -1272,6 +1276,10 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             sources=settings.sources,
             sandbox=settings.sandbox,
             e2b_api_key=None,
+            gate=settings.completion_gate,
+            support_model=lambda: ScriptedChatModel(
+                replies=[support_verdict("supported")]
+            ),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1326,6 +1334,10 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             sources=settings.sources,
             sandbox=settings.sandbox,
             e2b_api_key=None,
+            gate=settings.completion_gate,
+            support_model=lambda: ScriptedChatModel(
+                replies=[support_verdict("supported")]
+            ),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},

@@ -1,0 +1,272 @@
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.agents import build_agent, load_agents
+from src.agents.sothoth.check_support import SupportVerdict
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.sources_middleware import (
+    SourcesMiddleware,
+    UncitedReadsMiddleware,
+)
+from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.core.config import CompletionGateSettings, get_settings
+from src.infrastructure.sources.lines import source_id, text_sha256
+from tests.agents.sothoth.test_sources import _call, _reader
+from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.infrastructure.sources.test_reader import ARTICLE_LINES
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+PODS = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+FETCH_PODS = _call("fetch_source", "call-1", url="https://example.org/pods")
+CONTAINERS = f"A pod runs one or more containers [{PODS}:2]."
+
+
+@dataclass
+class Support:
+    unsupported: tuple[str, ...] = ()
+    down: bool = False
+    asked: list[tuple[str, list[str]]] = field(default_factory=list)
+
+    async def __call__(self, claim: str, lines: Sequence[str]) -> SupportVerdict:
+        """Stands in for the support check: unsupported for a claim holding any of
+        unsupported, else supported, failing to run when down"""
+        self.asked.append((claim, list(lines)))
+        if self.down:
+            raise httpx.ConnectError("The gateway is down")
+        if any(words in claim for words in self.unsupported):
+            return SupportVerdict(
+                reason="The lines don't say that.", verdict="unsupported"
+            )
+        return SupportVerdict(reason="The lines say so.", verdict="supported")
+
+
+def _graph(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki: Path,
+    model: ScriptedChatModel,
+    support: Support,
+    max_repairs: int = 1,
+    save: Callable[[], Awaitable[None]] | None = None,
+) -> CompiledStateGraph:
+    settings = get_settings()
+    reader = _reader(engine, run_id, wiki)
+    return build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        tools=[fetch_source_tool(reader, 2000)],
+        middleware=[
+            UncitedReadsMiddleware(reader),
+            *([] if save is None else [WikiMiddleware(save)]),
+            SourcesMiddleware(reader),
+            CompletionGateMiddleware(
+                reader, support, CompletionGateSettings(max_repairs=max_repairs)
+            ),
+        ],
+        wiki=wiki,
+        checkpointer=InMemorySaver(),
+    )
+
+
+async def _ask(graph: CompiledStateGraph, question: str) -> dict[str, Any]:
+    return await graph.ainvoke(
+        {"messages": [HumanMessage(question)]}, {"configurable": {"thread_id": "t"}}
+    )
+
+
+def _sent_back(request: list[BaseMessage]) -> str:
+    told = request[-1]
+    assert isinstance(told, HumanMessage)
+    return told.text
+
+
+def _outcomes(state: dict[str, Any]) -> list[str]:
+    return [round_["outcome"] for round_ in state["completion_gate"]]
+
+
+async def test_an_answer_citing_a_line_the_snapshot_lacks_is_sent_back_and_repaired(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"A pod runs one or more containers [{PODS}:40]."),
+            AIMessage(CONTAINERS),
+        ]
+    )
+    support = Support()
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, support), "What is a pod?"
+    )
+
+    assert f"[{PODS}:40] names a line {PODS} doesn't have: it has 9" in _sent_back(
+        model.requests[2]
+    )
+    assert state["messages"][-1].text == CONTAINERS
+    assert _outcomes(state) == ["sent_back", "passed"]
+    assert support.asked == [
+        (CONTAINERS, [f"[{PODS}:2] A pod runs one or more containers."])
+    ]
+
+
+async def test_an_unsupported_claim_is_sent_back_and_repaired(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]."
+    model = ScriptedChatModel(
+        replies=[FETCH_PODS, AIMessage(mars), AIMessage(CONTAINERS)]
+    )
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(unsupported=("Mars",))),
+        "What is a pod?",
+    )
+
+    told = _sent_back(model.requests[2])
+    assert (
+        f"- The first pod ran on Mars [{PODS}:3].\n  The lines don't say that." in told
+    )
+    assert CONTAINERS not in told
+    assert state["messages"][-1].text == CONTAINERS
+    assert _outcomes(state) == ["sent_back", "passed"]
+
+
+async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3].\n\nThat is all."
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(mars), AIMessage(mars)])
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(unsupported=("Mars",))),
+        "What is a pod?",
+    )
+
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]. [unverified]\n\n"
+        "That is all."
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+    assert [
+        (claim["claim"], [failure["check"] for failure in claim["failures"]])
+        for claim in state["completion_gate"][-1]["claims"]
+    ] == [
+        (CONTAINERS, []),
+        (f"The first pod ran on Mars [{PODS}:3].", ["supported"]),
+        ("That is all.", []),
+    ]
+
+
+async def test_a_citation_of_a_source_read_in_an_earlier_turn_fails_until_read_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(CONTAINERS),
+            AIMessage(CONTAINERS),
+            _call("fetch_source", "call-2", url="https://example.org/pods"),
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    first = await _ask(graph, "What is a pod?")
+    second = await _ask(graph, "And again?")
+
+    assert _outcomes(first) == ["passed"]
+    assert f"{PODS} wasn't read with fetch_source in this turn" in _sent_back(
+        model.requests[3]
+    )
+    assert second["messages"][-1].text == CONTAINERS
+    assert _outcomes(second) == ["sent_back", "passed"]
+
+
+async def test_a_citation_written_wrong_or_naming_too_many_lines_is_sent_back(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"Pods share a network [{PODS}:2-5] and [src_7f3a:4]."),
+            AIMessage(CONTAINERS),
+        ]
+    )
+
+    await _ask(_graph(engine, run_id, tmp_path, model, Support()), "What is a pod?")
+
+    told = _sent_back(model.requests[2])
+    assert f"[{PODS}:2-5] names 4 lines, more than 3" in told
+    assert "src_7f3a isn't written as [src_<12 hex digits>:<line>]" in told
+
+
+async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[AIMessage("Kubernetes came out in 2014.")])
+    support = Support(unsupported=("2014",))
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, support, max_repairs=0),
+        "When did Kubernetes come out?",
+    )
+
+    assert support.asked == [("Kubernetes came out in 2014.", [])]
+    assert state["messages"][-1].text == "Kubernetes came out in 2014. [unverified]"
+
+
+async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(down=True)), "What is a pod?"
+    )
+
+    assert len(model.requests) == 2
+    assert state["messages"][-1].text == f"{CONTAINERS} [unverified]"
+    assert state["completion_gate"][-1]["claims"][0]["failures"] == [
+        {"check": "support_unchecked", "reason": "The support check could not run"}
+    ]
+
+
+async def test_the_wiki_is_saved_only_once_the_answer_passes(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"A pod runs one or more containers [{PODS}:40]."),
+            AIMessage(CONTAINERS),
+        ]
+    )
+    saved_after: list[int] = []
+
+    async def save() -> None:
+        saved_after.append(len(model.requests))
+
+    await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(), save=save),
+        "What is a pod?",
+    )
+
+    assert saved_after == [3]
