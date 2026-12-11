@@ -76,21 +76,23 @@ class RunSandbox:
         self._started_at = time.monotonic()
         return sandbox
 
+    def _forget_failed(self, starting: asyncio.Task[AsyncSandbox]) -> None:
+        """Forgets a start that failed, so the next start tries again"""
+        failed = not starting.cancelled() and starting.exception() is not None
+        if failed and self._starting is starting:
+            self._starting = None
+
     async def start(self) -> AsyncSandbox:
         """The run's sandbox, started on the first call; a cancelled caller leaves it
-        starting, so stop still finds it, a failed start is tried again, and a stopped
-        sandbox raises SandboxClosed"""
+        starting, so stop still finds it, a start that fails is forgotten even when
+        no caller was waiting, so the next call starts again, and a stopped sandbox
+        raises SandboxClosed"""
         if self._closed:
             raise SandboxClosed()
         if self._starting is None:
             self._starting = asyncio.create_task(self._create())
-        starting = self._starting
-        try:
-            return await asyncio.shield(starting)
-        except Exception:
-            if self._starting is starting:
-                self._starting = None
-            raise
+            self._starting.add_done_callback(self._forget_failed)
+        return await asyncio.shield(self._starting)
 
     async def backend(self) -> AsyncE2BSandbox:
         """The run's sandbox as a deepagents sandbox backend, started on the first
