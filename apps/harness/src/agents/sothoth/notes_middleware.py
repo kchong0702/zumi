@@ -50,7 +50,9 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
             for page in pages
             if (self._wiki / page).is_file()
             and (
-                sentences := _sentences((self._wiki / page).read_text(errors="replace"))
+                sentences := _sentences(
+                    (self._wiki / page).read_bytes().decode(errors="replace")
+                )
             )
             != notes.get(page)
         }
