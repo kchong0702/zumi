@@ -542,7 +542,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
     ]
 
 
-def test_runs_the_harness_starts_ask_the_zumi_api_for_no_run_token(
+def test_runs_the_harness_starts_neither_ask_the_zumi_api_for_a_run_token_nor_end_there(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -559,6 +559,7 @@ def test_runs_the_harness_starts_ask_the_zumi_api_for_no_run_token(
 
     assert set(api.asked) == {asked}
     assert [run_id for run_id, _, _ in api.registered] == [asked]
+    assert api.ended == {asked}
 
 
 def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(

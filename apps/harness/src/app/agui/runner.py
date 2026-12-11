@@ -365,7 +365,14 @@ class Runner:
             ending = stale_end(run, self._settings.max_attempts)
             if ending is not None:
                 ended = await end_run(self._upkeep, self.owner, served, run, ending)
-                if ended and self._zumi_api is not None:
+                if (
+                    ended
+                    and self._zumi_api is not None
+                    and not (
+                        isinstance(run, StaleRun)
+                        and run.client_id in (HARNESS_CLIENT, WAKE_CLIENT)
+                    )
+                ):
                     self._spawn(self._zumi_api.end_run(run.id))
                 if ended and isinstance(run, StaleRun):
                     self._spawn(self._wake(run.input.thread_id))
