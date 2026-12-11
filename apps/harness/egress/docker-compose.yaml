@@ -1,0 +1,36 @@
+name: zumi-egress
+
+services:
+  sandbox-egress:
+    image: 3proxy/3proxy:1.0.5
+    restart: always
+    volumes:
+      - ./3proxy.cfg:/etc/3proxy/3proxy.cfg:ro
+    configs:
+      - source: sandbox-egress-users
+        target: /etc/3proxy/users
+    ports:
+      - "${SANDBOX_EGRESS_HTTP_BIND:-127.0.0.1}:${SANDBOX_EGRESS_HTTP_PORT:-3128}:3128"
+
+  sandbox-egress-tls:
+    image: ghostunnel/ghostunnel:v1.12.0
+    restart: always
+    depends_on:
+      - sandbox-egress
+    ports:
+      - "${SANDBOX_EGRESS_SOCKS_BIND:-127.0.0.1}:${SANDBOX_EGRESS_SOCKS_PORT:-1080}:1443"
+    volumes:
+      - ${SANDBOX_EGRESS_TLS_DIR:?set SANDBOX_EGRESS_TLS_DIR to a folder holding tls.crt and tls.key}:/certs:ro
+    command:
+      - server
+      - --listen=0.0.0.0:1443
+      - --target=sandbox-egress:1080
+      - --unsafe-target
+      - --cert=/certs/tls.crt
+      - --key=/certs/tls.key
+      - --timed-reload=1h
+      - --disable-authentication
+
+configs:
+  sandbox-egress-users:
+    content: "sandbox:CL:${ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD:?set ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD}\n"

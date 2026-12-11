@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                    |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                  |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt` |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens and MCP hub, and Keycloak's token exchange and client credentials grant             |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                  |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                            |
+| Folder               | Holds                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                           |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                         |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                        |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                                         |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                   |
 
 ## Agents
 
@@ -452,6 +452,7 @@ Playwright MCP runs with `--snapshot-mode none`: actions return only the page's 
 - **Started by the harness** (the default): `transport = "stdio"` with the `npx` command and arguments. It needs Node 22 or newer. Each run starts its own Playwright MCP and headless Chromium, with an in-memory profile (`--isolated`).
 - **A browser that is already running**, such as Chrome inside a desktop app: add `--cdp-endpoint http://host:9222` to `args`. Start that browser with `--remote-debugging-port=9222`.
 - **Your own signed-in Chrome**: add `--extension` to `args` and install the Playwright extension in Chrome.
+- **A browser sandbox on E2B** (a spike, off by default): `transport = "e2b"`. Each run starts its own sandbox from the `[sandbox] browser_template` template and drives its Chromium over CDP (see [Sandboxes](#sandboxes)). It needs `E2B_API_KEY`.
 - **Another machine**: run `npx @playwright/mcp@0.0.85 --isolated --snapshot-mode none --config playwright-mcp.json --port 8931 --host <address>` on the machine with the browser, next to a copy of `playwright-mcp.json`, and set `transport = "streamable_http"` and `url = "http://<address>:8931/mcp"`. Each run opens its own session, which gets its own browser context, so two runs never share a page. Bind it to a private address, such as a Tailscale one; anyone who can reach the port can drive the browser.
 
 An `args` in `[browser]` replaces the whole default list. To add a flag, copy the default `args` of `BrowserCommand` in `src/core/config.py`, including `--config` and the path to `playwright-mcp.json`, which keeps the block, then add the flag.
@@ -462,6 +463,56 @@ The image `docker-compose.yaml` builds has no Node, so the harness can't start P
 
 The main agent and the general-purpose subagent it starts with `task` share the run's one browser, and Playwright MCP acts on one current tab. Subagents browsing at the same time would act on the same tab.
 
+## Sandboxes
+
+Code a run executes, and a browser on E2B, run in [E2B](https://e2b.dev) sandboxes, never in the harness's process. The harness talks to E2B with its own SDK and drives a sandbox through deepagents' sandbox backend, E2B's [`langchain-e2b`](https://github.com/e2b-dev/langchain-e2b) `AsyncE2BSandbox`, which runs commands and moves files the deepagents way. `langchain-e2b` leaves starting and stopping a sandbox to its caller, so `src/clients/sandbox.py` does that:
+
+- **One per run, started on first use.** `open_sandbox` yields a `RunSandbox` for one run. It starts no sandbox until a tool asks for it with `start()`, or `backend()` for the deepagents backend, and starts one even when several tools ask at once. A run that never asks starts none. A start that fails is forgotten, even when the run that asked was cancelled meanwhile and nobody waited for it, so the next ask starts again.
+- **Tagged with its run.** Each sandbox carries the run's id in its E2B metadata as `run_id`, so one left running can be traced to its run. An agent's `open_graph` gets the run's id for this, next to its run tokens.
+- **Stopped when the run ends.** `open_sandbox` stops the sandbox when it exits, which an agent's `open_graph` does when the run finishes, fails or is cancelled, or its process hands it over. It logs `sandbox stopped` with the sandbox's id, template and the seconds it ran, which is where sandbox usage (#15) can be recorded. When E2B can't be reached to stop it, it logs the error and the run ends as it would have. The start runs as a task that a cancelled run can't interrupt, so a run cancelled while E2B is still starting its sandbox waits for the start and stops what E2B made. The stop runs shielded too, so a second cancel can't skip the kill or its log line. Once stopped, a `RunSandbox` refuses to start again and raises `SandboxClosed`.
+- **A short timeout as backup.** Each sandbox is started with `[sandbox] timeout_s` (30 minutes), after which E2B kills it, with `lifecycle.on_timeout = "kill"` set rather than left to the E2B project's default, so a sandbox whose process dies is never left running. A run longer than that loses its sandbox, and later commands in it fail.
+- **No secrets inside.** A sandbox gets no environment but the HTTP egress proxy's address (below). The E2B key goes to E2B's API only, and the SOCKS5 proxy's password goes to E2B with the network rules, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
+- **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`. The code sandbox also has `expose_localhost_ports` off, so nothing listening on its loopback is served at its URLs. Both are set on each sandbox rather than left to the E2B project's defaults.
+
+No agent uses the code sandbox yet: a tool that needs one, such as `run_experiment` (#57), gets the run's `RunSandbox` from its agent's `open_graph`, as the browser does.
+
+### Templates
+
+`src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template` and `browser_template`:
+
+| Template       | Holds                                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                          |
+| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost |
+
+### Egress
+
+A sandbox reaches the internet only through an egress proxy we run, `[sandbox.egress]`, and not at all without one. E2B enforces this with its sandbox firewall, `network.allow_out` and `deny_out`, where an allowed entry wins over a denied one:
+
+| `kind`   | E2B gets                                                                                                            | For                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| none     | `deny_out: ["0.0.0.0/0"]`                                                                                           | No internet                                                                            |
+| `socks5` | `allow_out: ["*"]`, `deny_out: ["0.0.0.0/0"]` and `egress_proxy` with the proxy's address, user, password and `tls` | E2B Cloud: its hosts tunnel the sandbox's allowed TCP through the proxy                |
+| `http`   | `allow_out: [<proxy IP>]` and `deny_out: ["0.0.0.0/0"]`, with `HTTP_PROXY` and `HTTPS_PROXY` in the sandbox         | A self-hosted E2B runtime, which refuses `egress_proxy`, with the proxy on its network |
+
+With `socks5`, E2B's "bring your own proxy" tunnels on its own hosts, after the firewall, so code in the sandbox can't see the proxy or go around it, and connections fail when the proxy is down. `"*"` admits only names E2B reads from HTTP's `Host` and TLS's SNI on ports 80 and 443, so other ports and bare IP addresses are refused, and E2B hands the name to the proxy, which resolves it. What it leaves open: a domain in `allow_out` makes E2B allow DNS to 8.8.8.8, which UDP reaches directly, not through the proxy, so a sandbox can still leak data in DNS queries. E2B reaches the proxy over the internet, since it requires a public address, so it connects over TLS by default (`tls`), checks the proxy's certificate against the public CAs and never falls back to plain text. The SOCKS5 password and the tunnelled traffic never cross the internet in the clear. `tls = false` is only for a proxy E2B reaches over a private link.
+
+With `http`, E2B matches names only on ports 80 and 443, so the proxy's URL must name it by IP address, and the settings refuse a hostname. Allowing no domain keeps E2B from opening DNS, and a program that ignores `HTTP_PROXY` reaches nothing. `ALL_TRAFFIC` is `0.0.0.0/0`, which covers no IPv6 address, so a proxy at an IPv6 address also gets `::/0` in `deny_out`. E2B's SDK passes the entry through as given; we haven't run it against E2B to see that its firewall enforces it.
+
+The proxy is [3proxy](https://github.com/3proxy/3proxy), run from `egress/docker-compose.yaml` with `egress/3proxy.cfg`: SOCKS5 with a password on port 1080 for E2B Cloud, and HTTP on port 3128 for private addresses only, for a self-hosted runtime. It allows only connections to ports 80 and 443, which web pages and package indexes use: SOCKS5 `CONNECT`, never `BIND` or `UDP ASSOCIATE`, and HTTP requests and `CONNECT`. It refuses any destination in a private, loopback, link-local, carrier-grade NAT, discard or multicast range, or in an IPv6 range that leads to an IPv4 address (IPv4-mapped, NAT64, 6to4 and Teredo), checked after it resolves the name and on the address it connects to, so a sandbox can't reach the harness's network, a cloud's metadata service or a name that resolves to either. We picked it over GOST, which checks names but never the addresses they resolve to, Smokescreen, which speaks only HTTP `CONNECT`, and Squid and Dante, which each speak only one of HTTP and SOCKS5.
+
+3proxy speaks no TLS on its SOCKS5 port, so [ghostunnel](https://github.com/ghostunnel/ghostunnel) runs beside it in the same compose file, on the compose network: it ends TLS on the published port and passes the bytes to 3proxy at `sandbox-egress:1080`, so plain SOCKS5 is never published. It has its own network namespace, so a restarted 3proxy needs no restart of ghostunnel. We picked it over stunnel, which ships no official image, and Caddy, which needs a custom build with the layer4 plugin to pass raw TCP: ghostunnel is built only to end TLS in front of one TCP service, has an official image, reads its certificate again on a timer, and limits its own file access with landlock.
+
+The proxy needs a host to itself. 3proxy refuses private addresses but not the host's own public address, so a sandbox can reach whatever else that host serves on ports 80 and 443, and with `http` egress E2B allows the proxy's address on every port.
+
+### The browser sandbox
+
+With `[browser] transport = "e2b"`, `open_browser` starts a sandbox from `browser_template` for the run, with the same egress, and starts Playwright MCP in the harness, as `BrowserCommand` does, pointed at that sandbox's Chromium. Chromium refuses CDP requests whose `Host` is not an IP address or `localhost`, so the sandbox is started with `mask_request_host = "localhost:${PORT}"`, and E2B sends its requests with that `Host`. Chromium takes CDP on loopback, so the browser sandbox has `expose_localhost_ports` on. Chromium then names `ws://localhost:9222/...` as its endpoint, which the harness can't reach, so `open_browser` reads the browser's path from Chromium's `DevToolsActivePort` file in the sandbox and gives Playwright MCP `wss://9222-<sandbox id>.<domain><path>` and the sandbox's traffic token as a CDP header. Both go in Playwright MCP's environment, as `PLAYWRIGHT_MCP_CDP_ENDPOINT` and `PLAYWRIGHT_MCP_CDP_HEADERS`, not its arguments. The sandbox stops when the run closes its browser.
+
+The sandbox starts when the run opens its browser, not on its first browser call, because Playwright MCP's tools must be listed before the agent is built. `playwright-mcp.json`'s `network.blockedOrigins` still keeps the browser off Google and Bing; its Chromium flags don't apply over CDP. With `http` egress the browser has no internet, because Chromium starts before the sandbox gets `HTTP_PROXY`.
+
+This is a spike. The local browser stays the default until a run on E2B proves it.
+
 ## Settings
 
-`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. Secrets live only in `.env`, which git ignores. `.env.example` lists them.
+`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.

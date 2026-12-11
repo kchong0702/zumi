@@ -42,6 +42,37 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+## Sandboxes
+
+Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
+
+1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code` and `zumi-browser` templates on E2B.
+3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
+   1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
+   2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
+
+      ```bash
+      ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD=<password> SANDBOX_EGRESS_TLS_DIR=<certificate folder> \
+        SANDBOX_EGRESS_SOCKS_BIND=0.0.0.0 docker compose -f apps/harness/egress/docker-compose.yaml up -d
+      ```
+
+      ghostunnel reads the certificate again every hour, so a renewed one needs no restart. On Docker Desktop for macOS, ghostunnel's landlock sandbox can't read a bind-mounted folder, so run it on Linux.
+
+   3. Point the harness at it, with the same password in its `.env` as `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`. E2B connects over TLS unless you set `tls = false`, which is only for a proxy E2B reaches over a private link:
+
+      ```toml
+      [sandbox.egress]
+      kind = "socks5"
+      address = "egress.example.com:1080"
+      ```
+
+   Give the proxy its host to itself. 3proxy refuses private addresses but not the host's own public one, so a sandbox can reach anything else the host serves on ports 80 and 443, and with `http` egress E2B lets a sandbox reach every port on the proxy's address.
+
+A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
+
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first. Its egress test also needs a running egress proxy, named by `ZUMI_HARNESS_TEST_EGRESS_ADDRESS` (`host:port`) and `ZUMI_HARNESS_TEST_EGRESS_PASSWORD`. It checks that a sandbox's HTTPS reaches the internet from the proxy host's address, and that a bare IP address, port 8080 and UDP to a server other than E2B's DNS server reach nothing.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.

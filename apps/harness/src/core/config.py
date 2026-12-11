@@ -1,5 +1,6 @@
 import os
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self, override
 
@@ -283,6 +284,120 @@ class BrowserServer(BaseModel):
     """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
 
 
+class BrowserSandbox(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["e2b"]
+    """Start a Chromium sandbox on E2B for each run and drive it over CDP from a
+    Playwright MCP started for the run"""
+
+    command: str = "npx"
+    """The program that starts Playwright MCP"""
+
+    args: tuple[str, ...] = (
+        "-y",
+        "@playwright/mcp@0.0.85",
+        "--snapshot-mode",
+        "none",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
+    )
+    """Playwright MCP's arguments; the sandbox's CDP endpoint and token reach it
+    through its environment"""
+
+
+class SocksEgress(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: Literal["socks5"]
+    """E2B tunnels each sandbox's TCP through the proxy from its own hosts, which E2B
+    Cloud supports; the sandbox never sees the proxy or its password"""
+
+    address: str
+    """The proxy's host:port, which E2B must reach, such as egress.example.com:1080"""
+
+    username: str = "sandbox"
+    """The user E2B signs in to the proxy as"""
+
+    password: SecretStr
+    """The password E2B signs in to the proxy with"""
+
+    tls: bool = True
+    """E2B reaches the proxy over TLS, which hides the password and the traffic on
+    the way; the proxy's certificate must be valid for its host and from a public
+    CA"""
+
+
+class HttpEgress(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: Literal["http"]
+    """The sandbox may reach only the proxy, which HTTP_PROXY and HTTPS_PROXY name
+    inside it; a self-hosted E2B runtime supports this"""
+
+    url: HttpUrl
+    """The proxy's URL, such as http://10.0.0.5:3128; E2B matches names only on ports
+    80 and 443, so its host must be an IP address"""
+
+    @property
+    def ip(self) -> str:
+        """The proxy's IP address, without the brackets of an IPv6 URL"""
+        return (self.url.host or "").strip("[]")
+
+    @model_validator(mode="after")
+    def _host_is_an_ip(self) -> Self:
+        """Refuses a proxy named by a hostname"""
+        ip_address(self.ip)
+        return self
+
+
+class SandboxSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    domain: str = "e2b.app"
+    """The E2B domain, whose API is api.<domain>; a self-hosted E2B sets its own"""
+
+    template: str = "zumi-code"
+    """The E2B template a run's code sandbox starts from"""
+
+    browser_template: str = "zumi-browser"
+    """The E2B template a run's browser sandbox starts from"""
+
+    timeout_s: int = Field(default=1800, gt=0)
+    """E2B kills a sandbox this long after it starts, in case the harness never
+    does"""
+
+    command_timeout_s: int = Field(default=300, gt=0)
+    """Longest one command in a sandbox may run"""
+
+    egress: SocksEgress | HttpEgress | None = Field(default=None, discriminator="kind")
+    """The egress proxy that is a sandbox's only way to the internet; a sandbox has
+    no internet without one"""
+
+
+class E2BBrowser(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    browser: BrowserSandbox
+    """The Playwright MCP that drives the sandbox's Chromium"""
+
+    sandbox: SandboxSettings
+    """The settings the browser sandbox starts with"""
+
+    api_key: SecretStr
+    """The E2B team's key, which starts and stops the sandbox"""
+
+
 class McpHubSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -374,10 +489,13 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
-    browser: BrowserCommand | BrowserServer = Field(
+    browser: BrowserCommand | BrowserServer | BrowserSandbox = Field(
         default_factory=BrowserCommand, discriminator="transport"
     )
     """How the agents reach Playwright MCP, which drives their browser"""
+
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    """The E2B sandboxes runs execute code and browse in"""
 
     mcp_hub: McpHubSettings = Field(default_factory=McpHubSettings)
     """The Zumi API's MCP hub, which holds the tools that need credentials, such as web
@@ -408,6 +526,11 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    e2b_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
+    )
+    """The E2B team's key, which starts and stops sandboxes"""
 
     client_secret: SecretStr | None = Field(
         default=None,
@@ -452,6 +575,25 @@ class Settings(BaseSettings):
         if self.mcp_hub.url is not None and self.mcp_hub.api_url is None:
             raise ValueError("mcp_hub.url is set but mcp_hub.api_url is not")
         return self
+
+    @model_validator(mode="after")
+    def _browser_sandbox_has_e2b_key(self) -> Self:
+        """Refuses a browser on E2B without the key that starts it"""
+        if isinstance(self.browser, BrowserSandbox) and self.e2b_api_key is None:
+            raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+        return self
+
+    @property
+    def browser_connection(self) -> BrowserCommand | BrowserServer | E2BBrowser:
+        """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
+        settings and key that start it"""
+        if isinstance(self.browser, BrowserSandbox):
+            if self.e2b_api_key is None:
+                raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+            return E2BBrowser(
+                browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
+            )
+        return self.browser
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:

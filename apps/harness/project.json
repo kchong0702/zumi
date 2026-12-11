@@ -20,6 +20,13 @@
         "cwd": "apps/harness"
       }
     },
+    "sandbox-templates": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "uv run python -m src.clients.sandbox_templates",
+        "cwd": "apps/harness"
+      }
+    },
     "migrate": {
       "executor": "nx:run-commands",
       "options": {

@@ -17,17 +17,24 @@ from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
-from src.core.config import BrowserCommand, BrowserServer, McpHubSettings, Settings
+from src.core.config import (
+    BrowserCommand,
+    BrowserServer,
+    E2BBrowser,
+    McpHubSettings,
+    Settings,
+)
 
 
 @asynccontextmanager
 async def open_sothoth(
+    run_id: str,
     run_tokens: RunTokenAuth | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    browser: BrowserCommand | BrowserServer,
+    browser: BrowserCommand | BrowserServer | E2BBrowser,
     hub: McpHubSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser that closes with it and needs browse, and
@@ -35,7 +42,7 @@ async def open_sothoth(
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
-    async with open_browser(browser) as browser_tools:
+    async with open_browser(browser, run_id) as browser_tools:
         yield build_agent(
             agent,
             model=model(),
@@ -86,7 +93,7 @@ class SothothContainer(containers.DeclarativeContainer):
             model=model.provider,
             recursion_limit=settings.provided.recursion_limit,
             checkpointer=checkpointer.provider,
-            browser=settings.provided.browser,
+            browser=settings.provided.browser_connection,
             hub=settings.provided.mcp_hub,
         ),
     )

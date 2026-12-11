@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -14,7 +14,9 @@ from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
 
 from src.agents.sothoth.untrusted import untrusted
-from src.core.config import BrowserCommand, BrowserServer
+from src.clients.sandbox import open_sandbox
+from src.clients.sandbox_templates import CDP_PORT, DEVTOOLS_ACTIVE_PORT
+from src.core.config import BrowserCommand, BrowserServer, E2BBrowser
 
 BROWSER_TOOLS = frozenset(
     {
@@ -66,18 +68,51 @@ async def _as_page(
 
 
 @asynccontextmanager
-async def open_browser(
-    browser: BrowserCommand | BrowserServer,
-) -> AsyncIterator[list[BaseTool]]:
-    """Opens a Playwright MCP session and yields its browser tools; the browser closes
-    on exit"""
-    async with create_session(
-        StdioConnection(
-            transport="stdio", command=browser.command, args=list(browser.args)
+async def _sandbox_browser(
+    browser: E2BBrowser, run_id: str
+) -> AsyncIterator[StdioConnection]:
+    """Starts a browser sandbox and yields a Playwright MCP that drives its Chromium
+    over CDP; the sandbox stops on exit"""
+    async with open_sandbox(
+        browser.sandbox,
+        browser.sandbox.browser_template,
+        browser.api_key,
+        run_id,
+        serves_localhost=True,
+    ) as run_sandbox:
+        started = await run_sandbox.start()
+        path = (await started.files.read(DEVTOOLS_ACTIVE_PORT)).splitlines()[1]
+        yield StdioConnection(
+            transport="stdio",
+            command=browser.browser.command,
+            args=list(browser.browser.args),
+            env={
+                "PLAYWRIGHT_MCP_CDP_ENDPOINT": f"wss://{started.get_host(CDP_PORT)}{path}",
+                "PLAYWRIGHT_MCP_CDP_HEADERS": "e2b-traffic-access-token: "
+                f"{started.traffic_access_token}",
+            },
         )
-        if isinstance(browser, BrowserCommand)
-        else StreamableHttpConnection(transport="streamable_http", url=browser.url)
-    ) as session:
+
+
+@asynccontextmanager
+async def open_browser(
+    browser: BrowserCommand | BrowserServer | E2BBrowser,
+    run_id: str,
+) -> AsyncIterator[list[BaseTool]]:
+    """Opens a Playwright MCP session, on a browser sandbox of its own for an E2B
+    browser, and yields its browser tools; the browser closes on exit"""
+    async with (
+        _sandbox_browser(browser, run_id)
+        if isinstance(browser, E2BBrowser)
+        else nullcontext(
+            StdioConnection(
+                transport="stdio", command=browser.command, args=list(browser.args)
+            )
+            if isinstance(browser, BrowserCommand)
+            else StreamableHttpConnection(transport="streamable_http", url=browser.url)
+        ) as connection,
+        create_session(connection) as session,
+    ):
         await session.initialize()
         yield [
             tool.model_copy(
