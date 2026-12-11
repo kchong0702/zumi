@@ -371,6 +371,28 @@ class SandboxSettings(BaseModel):
     browser_template: str = "zumi-browser"
     """The E2B template a run's browser sandbox starts from"""
 
+    lean_template: str = "zumi-lean"
+    """The E2B template a run's Lean sandboxes, which build and check proofs, start
+    from"""
+
+    lean_memory_mb: int = Field(default=4096, gt=0)
+    """Memory a Lean sandbox gets, which loading Mathlib needs a few GB of"""
+
+    lean_max_olean_bytes: int = Field(default=64_000_000, gt=0)
+    """The largest built proof the harness takes from the Lean sandbox that built it"""
+
+    lean_max_output_chars: int = Field(default=20_000, gt=0)
+    """How much of Lean's output and reasons a failed check gives the model, the
+    longest theorem list a pass gives it, and Lean's print width"""
+
+    lean_max_print_steps: int = Field(default=50_000, gt=0)
+    """Most steps Lean may take to print one statement, past which it leaves parts
+    out (⋯) and the check fails"""
+
+    lean_max_declarations_bytes: int = Field(default=10_000_000, gt=0)
+    """The most the harness reads of the check sandbox's list of a proof's
+    declarations"""
+
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never
     does"""

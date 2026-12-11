@@ -1,16 +1,33 @@
+import json
 import re
+import sys
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 
+import pytest
 import yaml
+from e2b import ALL_TRAFFIC, AsyncSandbox
 from fastapi.testclient import TestClient
 from langchain.agents.middleware import ToolCallRequest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import SecretStr
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.tools import BROWSER_TOOLS
 from src.app.app import create_app
+from src.app.container.sothoth import open_sothoth
 from src.clients.mcp_hub import hub_tool_error
-from src.core.config import get_settings
+from src.clients.sandbox_templates import LEAN_FILES
+from src.core.config import (
+    BrowserCommand,
+    McpHubSettings,
+    SocksEgress,
+    get_settings,
+)
 from tests.conftest import Realm, ScriptedChatModel
 
 
@@ -25,7 +42,7 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
         included |= listed
 
     assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= BROWSER_TOOLS
-    assert included == {"web_search"}
+    assert included == {"web_search", "check_lean_proof"}
 
 
 def test_find_sources_quotes_the_error_a_hub_call_that_fails_gives():
@@ -93,3 +110,170 @@ def test_the_app_serves_sothoth_over_ag_ui(realm: Realm):
         "threadId",
         "runId",
     }
+
+
+PROOF = "import Mathlib\n\ntheorem two_add_two : 2 + 2 = 4 := by norm_num\n"
+
+
+@dataclass
+class LeanSandbox:
+    sandbox_id: str
+    created_with: dict[str, object]
+    written: dict[str, str | bytes] = field(default_factory=dict)
+    ran: list[str] = field(default_factory=list)
+    killed: bool = False
+
+    def __post_init__(self) -> None:
+        self.commands = SimpleNamespace(run=self._run)
+        self.files = SimpleNamespace(read=self._read, write=self._write)
+
+    async def _run(self, command: str, **options: object) -> SimpleNamespace:
+        """Answers lake build and the axiom listing as the Lean template does for
+        PROOF"""
+        self.ran.append(command)
+        stdout = (
+            json.dumps(
+                [
+                    {
+                        "name": "two_add_two",
+                        "theorem": True,
+                        "statement": "@Eq Nat 4 4",
+                        "declared_in_file": [],
+                        "theorems_in_file": [],
+                        "uses_lean": False,
+                        "uses_string": False,
+                        "axioms": ["propext"],
+                    }
+                ]
+            )
+            if "Axioms.lean" in command
+            else "Build completed successfully."
+        )
+        return SimpleNamespace(stdout=stdout, stderr="", exit_code=0)
+
+    async def _read(self, path: str, format: str) -> aclosing[AsyncIterator[bytes]]:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"olean of "
+            yield path.encode()
+
+        return aclosing(chunks())
+
+    async def _write(self, path: str, content: str | bytes) -> None:
+        self.written[path] = content
+
+    async def kill(self) -> None:
+        self.killed = True
+
+
+async def _prove_in_sothoth(
+    e2b_api_key: SecretStr | None, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ScriptedChatModel, list[LeanSandbox]]:
+    """Runs sothoth reading prove-maths then checking PROOF, with E2B starting
+    sandboxes that answer as the Lean template does"""
+    sandboxes: list[LeanSandbox] = []
+
+    async def create(**kwargs: object) -> LeanSandbox:
+        sandboxes.append(LeanSandbox(f"sbx-{len(sandboxes)}", kwargs))
+        return sandboxes[-1]
+
+    monkeypatch.setattr(AsyncSandbox, "create", create)
+    settings = get_settings()
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "read_file",
+                        "args": {"file_path": "/prove-maths/SKILL.md"},
+                        "id": "call-1",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "check_lean_proof",
+                        "args": {"source": PROOF},
+                        "id": "call-2",
+                    }
+                ],
+            ),
+            AIMessage("Proved in Lean."),
+        ]
+    )
+    async with open_sothoth(
+        "run-1",
+        None,
+        load_agents(settings.agents)["sothoth"],
+        model=lambda: model,
+        recursion_limit=settings.recursion_limit,
+        checkpointer=InMemorySaver,
+        browser=BrowserCommand(
+            command=sys.executable,
+            args=("-c", "from mcp.server.fastmcp import FastMCP; FastMCP('b').run()"),
+        ),
+        hub=McpHubSettings(),
+        sandbox=settings.sandbox.model_copy(
+            update={
+                "egress": SocksEgress(
+                    kind="socks5",
+                    address="egress.example.com:1080",
+                    password=SecretStr("egress-password"),
+                )
+            }
+        ),
+        e2b_api_key=e2b_api_key,
+    ) as graph:
+        await graph.ainvoke(
+            {"messages": [HumanMessage("Is 2 + 2 = 4?")]},
+            {"configurable": {"thread_id": "thread-1"}},
+        )
+    return model, sandboxes
+
+
+async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_once_it_reads_prove_maths(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model, [builder, checker] = await _prove_in_sothoth(
+        SecretStr("e2b-key"), monkeypatch
+    )
+
+    assert "prove-maths" in model.requests[0][0].text
+    assert "check_lean_proof" not in model.offered_tools[0]
+    assert "check_lean_proof" in model.offered_tools[1]
+    assert model.requests[2][-1].text == (
+        "Passed: lake build succeeded, Lean's kernel accepts the file, Lean reports no "
+        "sorry, and every declaration depends on no axiom but propext, "
+        "Classical.choice and Quot.sound. Lean proved these theorems, as it states "
+        "them:\ntwo_add_two : @Eq Nat 4 4"
+    )
+    for sandbox in (builder, checker):
+        assert sandbox.created_with["template"] == "zumi-lean"
+        assert sandbox.created_with["metadata"] == {"run_id": "run-1"}
+        assert sandbox.created_with["network"] == {
+            "deny_out": [ALL_TRAFFIC],
+            "expose_localhost_ports": False,
+            "allow_public_traffic": False,
+        }
+        assert sandbox.killed
+    assert builder.written == {"/opt/proof/Proof.lean": PROOF}
+    assert builder.ran == ["/opt/lean/lake build Proof"]
+    assert checker.written == {
+        "/home/user/checked/Proof.olean": b"olean of /opt/proof/.lake/build/lib/lean/Proof.olean",
+        "/home/user/checked/Axioms.lean": (LEAN_FILES / "Axioms.lean").read_text(),
+    }
+    assert [command.rsplit("/opt/lean/", 1)[-1] for command in checker.ran] == [
+        "leanchecker Proof",
+        "lean --run /home/user/checked/Axioms.lean 50000 20000 2>&1 | head -c 10000001",
+    ]
+
+
+async def test_without_an_e2b_key_sothoth_is_never_offered_lean(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model, sandboxes = await _prove_in_sothoth(None, monkeypatch)
+
+    assert all("check_lean_proof" not in offered for offered in model.offered_tools)
+    assert sandboxes == []

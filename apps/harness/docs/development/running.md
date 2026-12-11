@@ -47,7 +47,7 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
 Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
-2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code` and `zumi-browser` templates on E2B.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`, or `lakefile.toml` or `lean-toolchain` in `src/clients/lean_project/`. `Axioms.lean` there needs no rebuild, since the harness hands it to the Lean sandbox with each proof. It builds the `zumi-code`, `zumi-browser` and `zumi-lean` templates on E2B. `zumi-lean` downloads Lean and about 7 GB of Mathlib's build cache, so it takes several minutes. Sothoth checks Lean proofs only when `E2B_API_KEY` is set.
 3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
    1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
    2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
@@ -71,7 +71,13 @@ Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandbox
 
 A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
 
-The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first. Its egress test also needs a running egress proxy, named by `ZUMI_HARNESS_TEST_EGRESS_ADDRESS` (`host:port`) and `ZUMI_HARNESS_TEST_EGRESS_PASSWORD`. It checks that a sandbox's HTTPS reaches the internet from the proxy host's address, and that a bare IP address, port 8080 and UDP to a server other than E2B's DNS server reach nothing.
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first, and its Lean test the `zumi-lean` one. Its egress test also needs a running egress proxy, named by `ZUMI_HARNESS_TEST_EGRESS_ADDRESS` (`host:port`) and `ZUMI_HARNESS_TEST_EGRESS_PASSWORD`. It checks that a sandbox's HTTPS reaches the internet from the proxy host's address, and that a bare IP address, port 8080 and UDP to a server other than E2B's DNS server reach nothing.
+
+`tests/agents/sothoth/tools/test_lean.py` checks real Lean proofs in a local container in place of the Lean sandbox. Those tests run only when `ZUMI_HARNESS_TEST_LEAN_IMAGE` names a Docker tag: it builds the Dockerfile E2B's SDK writes for the `zumi-lean` template under that tag, which downloads Mathlib the first time, and starts a container from it for each sandbox, named after the tag with a number added. Each proof loads Mathlib three times, so give Docker at least 4 GB of free memory, or each takes minutes:
+
+```bash
+ZUMI_HARNESS_TEST_LEAN_IMAGE=zumi-lean uv run pytest tests/agents/sothoth/tools/test_lean.py
+```
 
 ## Several processes
 

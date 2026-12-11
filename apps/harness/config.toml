@@ -58,6 +58,12 @@ command = "npx"
 domain = "e2b.app"
 template = "zumi-code"
 browser_template = "zumi-browser"
+lean_template = "zumi-lean"
+lean_memory_mb = 4096
+lean_max_olean_bytes = 64000000
+lean_max_output_chars = 20000
+lean_max_print_steps = 50000
+lean_max_declarations_bytes = 10000000
 timeout_s = 1800
 command_timeout_s = 300
 

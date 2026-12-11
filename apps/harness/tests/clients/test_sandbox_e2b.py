@@ -5,7 +5,7 @@ import pytest
 from e2b import AsyncSandbox, NotFoundException
 from pydantic import SecretStr
 
-from src.agents.sothoth.tools import open_browser
+from src.agents.sothoth.tools import open_browser, open_lean_proofs
 from src.clients.sandbox import open_sandbox
 from src.core.config import BrowserSandbox, E2BBrowser, SandboxSettings, SocksEgress
 
@@ -116,3 +116,22 @@ async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
         await AsyncSandbox.get_info(
             created[0].sandbox_id, api_key=key.get_secret_value()
         )
+
+
+async def test_real_lean_sandboxes_fail_a_proof_with_sorry_and_pass_a_clean_one():
+    key = SecretStr(os.environ["E2B_API_KEY"])
+
+    async with open_lean_proofs(
+        SandboxSettings(timeout_s=1800, command_timeout_s=900), key, "e2b-lean-test"
+    ) as tool:
+        failed, passed = [
+            str(await tool.ainvoke({"source": f"import Mathlib\n\n{theorem}\n"}))
+            for theorem in (
+                "theorem two_add_two : 2 + 2 = 4 := sorry",
+                "theorem two_add_two : 2 + 2 = 4 := by norm_num",
+            )
+        ]
+
+    assert failed.startswith("Failed:\nLean reports a sorry.\n")
+    assert passed.startswith("Passed:")
+    assert "\ntwo_add_two : @Eq Nat " in passed
