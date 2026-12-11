@@ -67,11 +67,7 @@ LEAN = (
         ],
         user="root",
     )
-    .copy(
-        ["lakefile.toml", "lean-toolchain", "Axioms.lean"],
-        f"{LEAN_PROJECT}/",
-        user="root",
-    )
+    .copy(["lakefile.toml", "lean-toolchain"], f"{LEAN_PROJECT}/", user="root")
     .run_cmd(
         [
             f"cd {LEAN_PROJECT}",
@@ -85,6 +81,7 @@ LEAN = (
         ],
         user="root",
     )
+    .copy("Axioms.lean", f"{LEAN_PROJECT}/", user="root")
 )
 """Lean 4 and Mathlib, pinned and built, in a Lake project the sandbox's user may
 write only Proof.lean and its build output in"""
