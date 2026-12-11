@@ -33,6 +33,10 @@ CHECK_ENV = (
 """The checks' environment: Lean on the path, and Lean's search path limited to
 Mathlib's built packages and the built proof"""
 
+NOT_RENAMED = r"(?!(.*\.)?[xu]_[0-9]+(\.|$))"
+"""Rules out a name with a part such as x_1 or u_2, which reads as a variable or
+universe the check renamed"""
+
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 """The axioms Lean's own library rests on, the only ones a proof may depend on"""
 
@@ -98,11 +102,12 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
         *(
             f"{declaration.name} is not a plain name. Name each theorem and its "
             "namespaces with ASCII letters, digits, _ and ' only, each starting with a "
-            "letter."
+            "letter and none x_ or u_ followed by digits only."
             for declaration in declarations
             if declaration.theorem
             and not re.fullmatch(
-                r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*", declaration.name
+                NOT_RENAMED + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*",
+                declaration.name,
             )
         ),
         *(
@@ -112,7 +117,8 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             if declaration.theorem
             and not all(
                 re.fullmatch(
-                    r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*", name
+                    NOT_RENAMED + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*",
+                    name,
                 )
                 for name in declaration.theorems_in_file
             )
