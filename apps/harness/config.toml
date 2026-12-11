@@ -105,6 +105,7 @@ support_max_tokens = 4000
 
 [deep_research]
 max_rounds = 3
+max_plan_refusals = 3
 resume_within_s = 14400
 max_report_chars = 20000
 
