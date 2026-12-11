@@ -97,7 +97,7 @@ def build_agent(
                 else [
                     FilesystemPermission(
                         operations=["read", "write"],
-                        paths=["/wiki/.git", "/wiki/.git/**"],
+                        paths=["/wiki/**/.git", "/wiki/**/.git/**"],
                         mode="deny",
                     ),
                     FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
