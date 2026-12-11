@@ -61,7 +61,13 @@ def page_lines(content: bytes, url: str) -> Extracted:
         return Extracted(kind=SourceKind.page, lines=(), extractor=extractor)
     page = _with_latex(loaded)
     named = next(iter(page.xpath("//link[@rel='canonical']/@href")), None)
-    canonical = None if named is None else urljoin(url, named)
+    try:
+        canonical = None if named is None else urljoin(url, named)
+        same_host = canonical is not None and (
+            urlsplit(canonical).hostname == urlsplit(url).hostname
+        )
+    except ValueError:
+        canonical, same_host = None, False
     found = trafilatura.bare_extraction(
         page,
         url=url,
@@ -98,8 +104,5 @@ def page_lines(content: bytes, url: str) -> Extracted:
         lines=tuple(lines),
         extractor=extractor,
         title=None if found is None else found.title,
-        canonical_url=canonical
-        if canonical is not None
-        and urlsplit(canonical).hostname == urlsplit(url).hostname
-        else None,
+        canonical_url=canonical if same_host else None,
     )

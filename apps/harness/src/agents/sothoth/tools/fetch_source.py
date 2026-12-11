@@ -12,10 +12,7 @@ from src.infrastructure.sources import SourceReader, SourceUnreadable, canonical
 
 
 def fetch_source_error(error: Exception, request: ToolCallRequest) -> str:
-    """The text a failed fetch_source call answers with: why the source couldn't be
-    read, or only the error's type for an unexpected one, which it logs"""
-    if isinstance(error, SourceUnreadable | ToolException):
-        return str(error)
+    """Logs an unexpected fetch_source failure and answers with only its type"""
     structlog.stdlib.get_logger().warning("fetch_source failed", exc_info=error)
     return f"fetch_source could not read the source: {type(error).__name__}"
 
@@ -30,8 +27,11 @@ async def _fetch_source(
         for message in runtime.state["messages"]
         if isinstance(message, ToolMessage) and message.name == "fetch_source"
     }
-    from_user = canonical(url) in runtime.state.get("pasted_links", ())
-    read = await reader.read(url, runtime.tool_call_id, earlier_calls, from_user)
+    try:
+        from_user = canonical(url) in runtime.state.get("pasted_links", ())
+        read = await reader.read(url, runtime.tool_call_id, earlier_calls, from_user)
+    except SourceUnreadable as error:
+        raise ToolException(str(error)) from error
     lines = (read.text or "").split("\n")
     if start > len(lines):
         raise ToolException(f"{read.source_id} has only {len(lines)} lines")
@@ -80,4 +80,5 @@ def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
             ),
             runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
+        handle_tool_error=True,
     )

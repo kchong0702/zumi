@@ -3,7 +3,6 @@ from typing import Any
 
 import httpx
 import pytest
-from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from sqlalchemy import Engine, text
@@ -11,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.sources_middleware import SourcesMiddleware
-from src.agents.sothoth.tools import fetch_source_error, fetch_source_tool
+from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
@@ -98,10 +97,7 @@ async def _run(
                 web_search, response_format="content_and_artifact"
             ),
         ],
-        middleware=[
-            ToolErrorMiddleware(fetch_source_error, tools=["fetch_source"]),
-            SourcesMiddleware(reader),
-        ],
+        middleware=[SourcesMiddleware(reader)],
         wiki=wiki,
     ).ainvoke({"messages": [HumanMessage(prompt)]})
     return state, model
@@ -259,3 +255,28 @@ async def test_a_line_longer_than_a_page_is_shown_cut(
 
     shown = next(m for m in state["messages"] if isinstance(m, ToolMessage))
     assert f'[1] {{"a": "{"x" * 73} (cut: the line has 209 characters)' in shown.text
+
+
+async def test_a_source_the_task_subagent_cannot_read_reaches_it_as_an_error(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, model = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Delegate it.",
+        [
+            _call(
+                "task",
+                "call-1",
+                description="Read https://example.org/empty",
+                subagent_type="general-purpose",
+            ),
+            _call("fetch_source", "call-2", url="https://example.org/empty"),
+            AIMessage("It could not be read."),
+            AIMessage("The page could not be read."),
+        ],
+    )
+
+    assert "shows no text without JavaScript" in model.requests[2][-1].text
+    assert state["messages"][-1].text == "The page could not be read."
