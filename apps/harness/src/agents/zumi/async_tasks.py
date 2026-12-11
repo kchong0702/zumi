@@ -4,7 +4,7 @@ from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any, Literal, override
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from ag_ui.core import RunAgentInput, UserMessage
 from deepagents.middleware.async_subagents import (
@@ -39,6 +39,7 @@ from src.infrastructure.persistence import (
     delete_task_notifications,
     get_latest_run,
     get_or_create_thread,
+    get_run,
     get_thread_user,
 )
 
@@ -125,9 +126,8 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _turn(thread_id: UUID, text: str) -> RunAgentInput:
-    """A new deep research run on the thread with text as its message"""
-    run_id = str(uuid4())
+def _turn(thread_id: UUID, text: str, run_id: str) -> RunAgentInput:
+    """A new deep research run, run_id, on the thread with text as its message"""
     return RunAgentInput(
         thread_id=str(thread_id),
         run_id=run_id,
@@ -140,16 +140,29 @@ def _turn(thread_id: UUID, text: str) -> RunAgentInput:
 
 
 async def start_research_task(
-    engine: AsyncEngine, start_run: StartRun, parent_thread_id: UUID, description: str
+    engine: AsyncEngine,
+    start_run: StartRun,
+    parent_thread_id: UUID,
+    description: str,
+    key: str,
 ) -> AsyncTask | None:
-    """Starts the research agent on description in a new deep research thread of the
-    user of parent_thread_id, as a task of that thread; none when the harness is busy"""
+    """Starts the research agent on description in a deep research thread of the user
+    of parent_thread_id, as a task of that thread, once for each key; none when the
+    harness is busy"""
     user_id = await get_thread_user(engine, parent_thread_id)
     thread = await get_or_create_thread(
-        engine, "sothoth", user_id, ThreadKind.deep_research, None, parent_thread_id
+        engine,
+        "sothoth",
+        user_id,
+        ThreadKind.deep_research,
+        None,
+        parent_thread_id,
+        uuid5(parent_thread_id, key),
     )
-    turn = _turn(thread.id, description)
-    if not await start_run("sothoth", thread.id, user_id, turn, description):
+    turn = _turn(thread.id, description, str(thread.id))
+    if await get_run(
+        engine, "sothoth", user_id, turn.run_id
+    ) is None and not await start_run("sothoth", thread.id, user_id, turn, description):
         return None
     now = _now()
     return AsyncTask(
@@ -294,6 +307,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             self._start_run,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
+            f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
         )
         if task is None:
             return "The harness is busy, so the task didn't start. Try again later."
@@ -353,7 +367,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
                 {task_id: seen},
             )
         thread_id = UUID(task["thread_id"])
-        turn = _turn(thread_id, message)
+        turn = _turn(thread_id, message, str(uuid4()))
         if not await self._start_run(
             "sothoth",
             thread_id,

@@ -23,7 +23,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy import Engine, text
 
 from src.agents.sothoth.deep_research import discarded
-from src.agents.zumi import async_tasks
+from src.agents.zumi import async_tasks, research_mode_middleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui import events
@@ -1670,3 +1670,119 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
         row["client_id"]
         for row in _rows(database, "SELECT client_id FROM runs ORDER BY created_at")
     ] == ["zumi-channel", "harness", "harness-wake", "zumi-channel", "zumi-channel"]
+
+
+def _take_over_zumi(database: Engine) -> None:
+    """Marks Zumi's running user runs as their process's last sign of life an hour
+    ago"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
+                " WHERE client_id = 'zumi-channel' AND status = 'running'"
+            )
+        )
+
+
+def test_a_task_start_a_takeover_runs_again_starts_no_second_task(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call(
+                "start_async_task", description=QUESTION, subagent_type="research-agent"
+            ),
+            AIMessage("I've started it."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    started = AsyncTasksMiddleware._start
+    died = threading.Event()
+
+    async def start(
+        self: AsyncTasksMiddleware,
+        description: str,
+        subagent_type: str,
+        runtime: ToolRuntime,
+    ) -> Any:
+        """Starts the task as Zumi's tool does, but then hangs the first time, as a
+        process that died before the tool's checkpoint"""
+        answer = await started(self, description, subagent_type, runtime)
+        if not died.is_set():
+            died.set()
+            await asyncio.Event().wait()
+        return answer
+
+    monkeypatch.setattr(AsyncTasksMiddleware, "_start", start)
+
+    dying = _app(zumi, research, browser)
+    with dying as client, ThreadPoolExecutor() as pool:
+        streamed = pool.submit(_run, client, realm, QUESTION)
+        assert died.wait(10)
+        _waiting(database)
+        client.portal.call(dying.app.state.runner.stop)
+        _take_over_zumi(database)
+        with _app(zumi, research, browser):
+            streamed.result(15)
+            _settled(database, 2)
+
+    tasks = _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")
+    assert len(tasks) == 1
+    assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
+        f"Started the task. task_id: {tasks[0]['id']}"
+    ]
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+    ]
+
+
+def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    started = research_mode_middleware.start_research_task
+    died = threading.Event()
+
+    async def start_research_task(*args: Any) -> Any:
+        """Starts the task as deep research mode does, but then hangs the first time,
+        as a process that died before the turn's checkpoint"""
+        task = await started(*args)
+        if not died.is_set():
+            died.set()
+            await asyncio.Event().wait()
+        return task
+
+    monkeypatch.setattr(
+        research_mode_middleware, "start_research_task", start_research_task
+    )
+
+    dying = _app(zumi, research, browser)
+    with dying as client, ThreadPoolExecutor() as pool:
+        streamed = pool.submit(_run, client, realm, QUESTION, mode="deep_research")
+        assert died.wait(10)
+        _waiting(database)
+        client.portal.call(dying.app.state.runner.stop)
+        _take_over_zumi(database)
+        with _app(zumi, research, browser):
+            streamed.result(15)
+            _settled(database, 3)
+
+    assert len(_rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")) == 1
+    assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
