@@ -442,6 +442,9 @@ class WikiSettings(BaseModel):
     author_email: str = "research-agent@zumi.invalid"
     """The author and committer email of every commit the research agent makes"""
 
+    commit_message: str = "Research agent edits"
+    """The message of the commit that holds a run's wiki edits"""
+
     lfs_patterns: tuple[str, ...] = (
         "*.png",
         "*.jpg",

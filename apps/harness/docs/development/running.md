@@ -21,7 +21,7 @@ docker compose exec -u git gitea gitea admin user create --admin \
   --must-change-password=false
 ```
 
-Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`.
+Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`, with the message `[wiki] commit_message`.
 
 To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Ask for your general thread, or a `subject` thread with `"subject"` or a new `deep_research` one, then run on it:
 

@@ -232,7 +232,7 @@ def _open(
 async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
     wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
-    wiki = WikiSettings(dir=tmp_path / "runs")
+    wiki = WikiSettings(dir=tmp_path / "runs", commit_message="Notes by the agent")
     await _seed(wiki_api.access, wiki)
     model = ScriptedChatModel(
         replies=[
@@ -270,8 +270,8 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
     assert (landed / "k8s/nodes.md").read_text() == (
         "# Nodes\n\nA node runs [[k8s/pods]].\n"
     )
-    assert _git(landed, "log", "-1", "--format=%an <%ae>") == (
-        "Research agent <research-agent@zumi.invalid>\n"
+    assert _git(landed, "log", "-1", "--format=%an <%ae>|%s") == (
+        "Research agent <research-agent@zumi.invalid>|Notes by the agent\n"
     )
     assert list(wiki.dir.iterdir()) == []
 
