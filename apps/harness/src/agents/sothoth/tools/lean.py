@@ -85,6 +85,16 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             else []
         ),
         *(
+            f"{declaration.name} is not a plain name. Name each theorem and its "
+            "namespaces with ASCII letters, digits, _ and ' only, each starting with a "
+            "letter."
+            for declaration in declarations
+            if declaration.theorem
+            and not re.fullmatch(
+                r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*", declaration.name
+            )
+        ),
+        *(
             f"{declaration.name}'s statement is too long for Lean to print in full."
             for declaration in declarations
             if "⋯" in declaration.statement
