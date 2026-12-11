@@ -619,6 +619,9 @@ async def test_a_proof_that_does_not_build_fails_with_leans_error(
         "Nat.«riemann hypothesis»",
         "two_add_two.1",
         "α_pos",
+        "x_1",
+        "MyClaims.u_12",
+        "x_3.two_add_two",
     ],
 )
 async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
@@ -630,13 +633,23 @@ async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
 
     assert result == (
         f"Failed:\n{name} is not a plain name. Name each theorem and its namespaces "
-        "with ASCII letters, digits, _ and ' only, each starting with a letter.\n"
+        "with ASCII letters, digits, _ and ' only, each starting with a letter and "
+        "none x_ or u_ followed by digits only.\n"
         "Lean's output:\nBuild completed successfully."
     )
 
 
 @pytest.mark.parametrize(
-    "name", ["_private.Proof.0.p", "«t : 1 = 2»", "t.«#p»", "two_add_two.1", "ε"]
+    "name",
+    [
+        "_private.Proof.0.p",
+        "«t : 1 = 2»",
+        "t.«#p»",
+        "two_add_two.1",
+        "ε",
+        "x_2",
+        "t.u_1",
+    ],
 )
 async def test_a_statement_that_uses_a_theorem_of_the_file_with_a_name_that_is_not_plain_fails(
     monkeypatch: pytest.MonkeyPatch, name: str
