@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.types import PageHit
 
 _SCHEMA = """
@@ -26,14 +27,19 @@ _WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 
 def _pages(root: Path) -> dict[str, str]:
     """The text of every markdown page under root outside hidden folders, by its path
-    from root"""
+    from root with each byte of it that isn't UTF-8 escaped, leaving out links and
+    anything else that isn't a regular file"""
     pages = {}
     for folder, folders, files in os.walk(root):
         folders[:] = [name for name in folders if not name.startswith(".")]
         for name in files:
-            if name.endswith(".md") and not name.startswith("."):
-                page = Path(folder) / name
-                pages[page.relative_to(root).as_posix()] = page.read_text(
+            page = Path(folder) / name
+            if (
+                name.endswith(".md")
+                and not name.startswith(".")
+                and page.is_file(follow_symlinks=False)
+            ):
+                pages[escaped(page.relative_to(root).as_posix())] = page.read_text(
                     encoding="utf-8", errors="replace"
                 )
     return pages
