@@ -221,7 +221,7 @@ def _theorem(name: str, statement: str, axioms: tuple[str, ...] = ()) -> dict:
         "theorem": True,
         "statement": statement,
         "declared_in_file": [],
-        "names": [],
+        "theorems_in_file": [],
         "axioms": list(axioms),
     }
 
@@ -292,7 +292,7 @@ async def test_a_proof_with_sorry_fails_and_the_clean_proof_then_passes(
         "them:"
     )
     assert theorems[0].startswith(
-        "square_nonneg : ∀ (x : Real), @LE.le Real Real.instLE "
+        "square_nonneg : ∀ (x_1 : Real), @LE.le Real Real.instLE "
         "(@OfNat.ofNat Real (nat_lit 0) (@Zero.toOfNat0 Real Real.instZero)) "
         "(@HPow.hPow Real Nat Real (@instHPow Real"
     )
@@ -375,9 +375,9 @@ theorem sum_comm (x y : ℕ) : x + y = y + x := by
     )
 
     assert result.endswith(
-        "them:\nsum_comm : ∀ (x y : Nat), @Eq Nat "
-        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x y) "
-        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) y x)"
+        "them:\nsum_comm : ∀ (x_1 x_2 : Nat), @Eq Nat "
+        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x_1 x_2) "
+        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x_2 x_1)"
     )
 
 
@@ -410,7 +410,7 @@ async def test_a_statement_lean_prints_only_in_part_within_its_steps_fails(
     )
 
 
-async def test_a_statement_that_binds_or_uses_a_name_lean_prints_unescaped_fails(
+async def test_a_pass_lists_every_variable_and_universe_under_a_name_the_check_makes(
     created: list[object],
 ):
     [result] = await _check("""import Mathlib
@@ -420,38 +420,75 @@ theorem hash_binder : ∀ («#n : ℕ) (h : n = 1» : ℕ), «#n : ℕ) (h : n =
 
 theorem hash_universe.{«#u»} : ∀ (T : Sort «#u»), T = T := fun _ => rfl
 
+theorem greek (ε : ℝ) (α : ℕ) : ε = ε ∧ α = α := ⟨rfl, rfl⟩
+
+theorem alpha_twice : (∀ x : ℕ, x = x) ∧
+    ∀ «riemann_hypothesis : ∀ s, True» : ℕ,
+      «riemann_hypothesis : ∀ s, True» = «riemann_hypothesis : ∀ s, True» :=
+  ⟨fun _ => rfl, fun _ => rfl⟩
+
+theorem real_twice : (∀ {T : Type} [Subsingleton T] (x y : T), x = y) ∧
+    ∀ {«ℝ» : Type} [Subsingleton «ℝ»] (x y : «ℝ»), x = y :=
+  ⟨fun x y => Subsingleton.elim x y, fun x y => Subsingleton.elim x y⟩
+
+open Lean Meta in
+run_cmd Elab.Command.liftTermElabM do
+  let n := mkConst ``Nat
+  let forged := KVMap.empty.insert `pp.mdata (.ofBool true)
+    |>.insert `«riemann_hypothesis : True» (.ofName `«#x) ∧ (∀ s : ℂ, s = s»)
+  for (name, binder, mdata) in ([(`end_escape, .mkSimple "n»(h", .empty),
+      (`inaccessible, .mkSimple "x✝ y", .empty), (`dotted, `Real.pi, .empty),
+      (`with_mdata, `n, forged)] : List (Name × Name × KVMap)) do
+    let type := mkForall binder .default n (.mdata mdata (mkApp3 (mkConst ``Eq [1]) n (.bvar 0) (.bvar 0)))
+    let value ← withLocalDeclD binder n fun x => do mkLambdaFVars #[x] (← mkEqRefl x)
+    addDecl (.thmDecl { name, levelParams := [], type, value })
+""")
+
+    header, *theorems = result.splitlines()
+    assert header.startswith("Passed: ")
+    assert theorems == [
+        (
+            "alpha_twice : And (∀ (x_1 : Nat), @Eq Nat x_1 x_1) "
+            "(∀ (x_2 : Nat), @Eq Nat x_2 x_2)"
+        ),
+        "dotted : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        "end_escape : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        "greek : ∀ (x_1 : Real) (x_2 : Nat), And (@Eq Real x_1 x_1) (@Eq Nat x_2 x_2)",
+        "hash_binder : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        "hash_universe : ∀ (x_1 : Sort u_1), @Eq (Sort u_1) x_1 x_1",
+        "inaccessible : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        (
+            "real_twice : And (∀ {x_1 : Type} [x_2 : Subsingleton x_1] (x_3 x_4 : x_1), "
+            "@Eq x_1 x_3 x_4) (∀ {x_5 : Type} [x_6 : Subsingleton x_5] (x_7 x_8 : x_5), "
+            "@Eq x_5 x_7 x_8)"
+        ),
+        "with_mdata : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+    ]
+
+
+async def test_a_statement_with_a_private_theorem_or_too_many_steps_fails(
+    created: list[object],
+):
+    [result] = await _check("""import Mathlib
+
 private theorem «#p : 1 = 2» : True := trivial
 
 theorem private_theorem : (fun (_ : True) => (0 : ℕ)) «#p : 1 = 2» = 0 := rfl
 
-theorem real_binder : ∀ {«ℝ» : Type} [Subsingleton «ℝ»] (x y : «ℝ»), x = y :=
-  fun x y => Subsingleton.elim x y
-
-open Lean Meta in
+open Lean in
 run_cmd Elab.Command.liftTermElabM do
-  for (name, binder) in [(`end_escape, "n»(h"), (`inaccessible, "x✝ y")] do
-    let (type, value) ← withLocalDeclD (.mkSimple binder) (mkConst ``Nat) fun n => do
-      return (← mkForallFVars #[n] (← mkEq n n), ← mkLambdaFVars #[n] (← mkEqRefl n))
-    addDecl (.thmDecl { name, levelParams := [], type, value })
+  let type := (List.range 60).foldl (fun type _ => mkForall `x .default type type) (mkConst ``True)
+  let value := mkLambda `x .default type (mkConst ``True.intro)
+  let type := mkForall `x .default type (mkConst ``True)
+  addDecl (.thmDecl { name := `shared, levelParams := [], type, value })
 """)
 
     assert result.startswith(
         "Failed:\n"
-        + "".join(
-            f"{name}'s statement has names that are not plain: {names}. Name each "
-            "variable and universe a statement binds, and each theorem it uses, with "
-            "ASCII letters, digits, _ and ' only, starting with a letter, and use no "
-            "private theorem in a statement.\n"
-            for name, names in [
-                ("end_escape", "n»(h"),
-                ("hash_binder", "#n : ℕ) (h : n = 1"),
-                ("hash_universe", "#u"),
-                ("inaccessible", "x✝ y"),
-                ("private_theorem", "_private.Proof.0.«#p : 1 = 2»"),
-                ("real_binder", "ℝ"),
-            ]
-        )
-        + "Lean's output:\n"
+        "private_theorem's statement uses a theorem of the file that is private or "
+        "has a name that is not plain. Use no private theorem in a statement.\n"
+        "shared's statement is too long for Lean to print in full.\n"
+        "Lean's output:\n"
     )
 
 
@@ -561,25 +598,24 @@ async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
 
 
 @pytest.mark.parametrize(
-    "name", ["#n", "?n", "x✝", "n»(h", "_private.Proof.0.p", "ε", "two_add_two.1"]
+    "name", ["_private.Proof.0.p", "«t : 1 = 2»", "t.«#p»", "two_add_two.1", "ε"]
 )
-async def test_a_statement_with_a_name_that_is_not_plain_fails(
+async def test_a_statement_that_uses_a_theorem_of_the_file_with_a_name_that_is_not_plain_fails(
     monkeypatch: pytest.MonkeyPatch, name: str
 ):
     _script(
         monkeypatch,
         declarations=json.dumps(
-            [{**_theorem("t", "True"), "names": ["n", "t._proof_1", name]}]
+            [{**_theorem("t", "True"), "theorems_in_file": ["t._proof_1", name]}]
         ),
     )
 
     [result] = await _check("")
 
     assert result == (
-        f"Failed:\nt's statement has names that are not plain: {name}. Name each "
-        "variable and universe a statement binds, and each theorem it uses, with "
-        "ASCII letters, digits, _ and ' only, starting with a letter, and use no "
-        "private theorem in a statement.\nLean's output:\nBuild completed successfully."
+        "Failed:\nt's statement uses a theorem of the file that is private or has a "
+        "name that is not plain. Use no private theorem in a statement.\n"
+        "Lean's output:\nBuild completed successfully."
     )
 
 

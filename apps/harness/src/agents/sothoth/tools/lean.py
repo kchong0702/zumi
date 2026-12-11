@@ -51,17 +51,16 @@ class Declaration(BaseModel):
     statement: Annotated[
         str, AfterValidator(lambda printed: re.sub(r" *\n *", " ", printed))
     ]
-    """The declaration's type as Lean prints it, on one line, which for a theorem is
-    what it proves"""
+    """The declaration's type as Lean prints it, with its variables named x_1, x_2, …
+    and its universes u_1, u_2, …, on one line, which for a theorem is what it
+    proves"""
 
     declared_in_file: tuple[str, ...]
     """The constants other than theorems that the declaration's type uses and the
     file itself declares"""
 
-    names: tuple[str, ...]
-    """The names Lean may print in the declaration's type other than constants from
-    outside the file: its universes, the theorems it uses that the file declares and
-    the variables it binds, without macro scopes"""
+    theorems_in_file: tuple[str, ...]
+    """The theorems that the declaration's type uses and the file itself declares"""
 
     axioms: tuple[str, ...]
     """Every axiom the declaration depends on, as #print axioms lists them"""
@@ -100,20 +99,15 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             )
         ),
         *(
-            f"{declaration.name}'s statement has names that are not plain: "
-            f"{', '.join(unplain)}. Name each variable and universe a statement binds, "
-            "and each theorem it uses, with ASCII letters, digits, _ and ' only, "
-            "starting with a letter, and use no private theorem in a statement."
+            f"{declaration.name}'s statement uses a theorem of the file that is private "
+            "or has a name that is not plain. Use no private theorem in a statement."
             for declaration in declarations
             if declaration.theorem
-            and (
-                unplain := sorted(
-                    name
-                    for name in declaration.names
-                    if not re.fullmatch(
-                        r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*", name
-                    )
+            and not all(
+                re.fullmatch(
+                    r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*", name
                 )
+                for name in declaration.theorems_in_file
             )
         ),
         *(
