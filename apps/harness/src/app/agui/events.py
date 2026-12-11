@@ -92,10 +92,11 @@ async def _agent_events(
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state as one
-    snapshot then JSON Patch deltas, without other snapshots or the custom event that
-    repeats a message sent whole, run_resumed first when resumed, ending in
-    RUN_FINISHED or RUN_ERROR; registers a new run first"""
+    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, once
+    it differs from the thread's at the start, as one snapshot then JSON Patch deltas,
+    without other snapshots or the custom event that repeats a message sent whole,
+    run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a
+    new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -146,6 +147,19 @@ async def _agent_events(
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
+            started = {
+                key: value
+                for key, value in (
+                    {}
+                    if resumed or not served.shared_state
+                    else (
+                        await graph.aget_state(
+                            {"configurable": {"thread_id": turn.thread_id}}
+                        )
+                    ).values
+                ).items()
+                if key in served.shared_state
+            }
             shared: dict[str, object] | None = None
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
@@ -155,7 +169,7 @@ async def _agent_events(
                             for key in served.shared_state
                             if key in event.snapshot
                         }
-                        if shared is None and state:
+                        if shared is None and state and state != started:
                             yield StateSnapshotEvent(snapshot=state)
                             shared = state
                         elif shared is not None and (

@@ -213,6 +213,51 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
     ]
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_normal_turn_after_a_research_turn_sends_no_notes(
+    database: Engine, api: WikiApiStandIn, browser: BrowserServer
+):
+    research = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/kamal.md",
+                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
+            ),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Kamal.")])
+
+    with _app(zumi, research, browser) as client:
+        thread = _thread(client, api.realm, "zumi")
+        types: list[list[str]] = []
+        for mode in ("research", "normal"):
+            response = client.post(
+                "/zumi",
+                headers=api.realm.headers(),
+                json={
+                    "threadId": thread,
+                    "runId": str(uuid4()),
+                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                    "forwardedProps": {"mode": mode},
+                },
+            )
+            types.append(
+                [
+                    event["type"]
+                    for _, event in _events(response)
+                    if event["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")
+                ]
+            )
+
+    assert types == [["STATE_SNAPSHOT", "STATE_DELTA"], []]
+
+
 async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_sentence(
     tmp_path: Path,
 ):
