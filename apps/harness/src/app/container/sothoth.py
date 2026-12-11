@@ -28,6 +28,7 @@ from src.agents.sothoth.tools import (
     fetch_source_error,
     fetch_source_tool,
     open_browser,
+    reuse_source_tool,
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
@@ -85,7 +86,10 @@ async def open_sothoth(
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
     completion gate, whose answer the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
-        hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
+        hub,
+        run_tokens,
+        {*BROWSER_TOOLS, "fetch_source", "reuse_source"},
+        [untrusted_results],
     )
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
@@ -140,6 +144,7 @@ async def open_sothoth(
             tools=[
                 *browser_tools,
                 fetch_source_tool(reader, sources.page_chars),
+                reuse_source_tool(reader, sources.page_chars),
                 *(
                     []
                     if checkout is None

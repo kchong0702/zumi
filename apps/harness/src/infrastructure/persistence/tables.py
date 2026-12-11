@@ -179,12 +179,15 @@ source_reads = Table(
     Column(
         "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
+    Column("reused", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint(
         "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
     ),
     Index("ix_source_reads_run_id", "run_id"),
     Index("ix_source_reads_scope_id_canonical_url", "scope_id", "canonical_url"),
     Index("ix_source_reads_scope_id_source_id", "scope_id", "source_id"),
+    Index("ix_source_reads_source_id", "source_id"),
+    Index("ix_source_reads_canonical_url", "canonical_url"),
 )
 """The ledger: every source a run read, with the snapshot its text became, or a search
 snippet it saw, which counts as read but partial and has no snapshot"""

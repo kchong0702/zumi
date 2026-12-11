@@ -15,6 +15,8 @@ from src.infrastructure.persistence import (
     SourceRead,
     create_source_read,
     get_scope_source,
+    get_user_latest_read,
+    get_user_source,
     list_scope_hashes,
     list_scope_sources,
     update_uncited_sources,
@@ -270,10 +272,47 @@ class SourceReader:
             text=text,
             machine_read=fetched.extracted.machine_read,
             fetched_at=datetime.now(UTC),
+            reused=False,
         )
         await create_source_read(self._engine, read)
         self._write(read)
         return read
+
+    async def reuse(
+        self, snapshot_id: str, scope_id: str, tool_call_id: str
+    ) -> tuple[SourceRead, SourceRead]:
+        """The snapshot snapshot_id as the run's user last fetched it, recorded as read
+        by tool_call_id of the research call scope_id without fetching it, and the
+        user's latest fetch of its address; raises SourceUnreadable when none is kept"""
+        held = next(
+            (
+                read
+                for read in await list_scope_sources(self._engine, scope_id)
+                if read.source_id == snapshot_id
+            ),
+            None,
+        )
+        read = held or await get_user_source(self._engine, self._run_id, snapshot_id)
+        if read is None:
+            raise SourceUnreadable(
+                f"No text of {snapshot_id} is kept, so read its address with "
+                "fetch_source"
+            )
+        if held is None:
+            read = read.model_copy(
+                update={
+                    "run_id": self._run_id,
+                    "scope_id": scope_id,
+                    "tool_call_id": tool_call_id,
+                    "reused": True,
+                }
+            )
+            await create_source_read(self._engine, read)
+            self._write(read)
+        latest = await get_user_latest_read(
+            self._engine, self._run_id, read.canonical_url
+        )
+        return read, latest or read
 
     async def record_snippet(
         self, scope_id: str, tool_call_id: str, url: str, title: str, text: str
@@ -299,6 +338,7 @@ class SourceReader:
                 text=text,
                 machine_read=(),
                 fetched_at=datetime.now(UTC),
+                reused=False,
             ),
         )
 

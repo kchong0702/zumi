@@ -35,6 +35,8 @@ from src.infrastructure.persistence.runs import (
 from src.infrastructure.persistence.sources import (
     create_source_read,
     get_scope_source,
+    get_user_latest_read,
+    get_user_source,
     list_scope_hashes,
     list_scope_sources,
     update_uncited_sources,
@@ -83,6 +85,8 @@ __all__ = [
     "get_run",
     "get_scope_source",
     "get_thread",
+    "get_user_latest_read",
+    "get_user_source",
     "list_run_events",
     "list_scope_hashes",
     "list_scope_sources",
