@@ -1,7 +1,7 @@
 import asyncio
 import socket
 from collections.abc import Iterable
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from typing import override
 from urllib.parse import urldefrag
 
@@ -12,6 +12,16 @@ import httpx
 from src.core.config import SourcesSettings
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.types import Downloaded
+
+_NAT64 = ip_network("64:ff9b::/96")
+"""The well-known NAT64 prefix, whose addresses reach the IPv4 address they end with"""
+
+
+def _public(address: IPv4Address | IPv6Address) -> bool:
+    """Whether address is public, a NAT64 address by the IPv4 address it reaches"""
+    if address in _NAT64:
+        return IPv4Address(int(address) & 0xFFFFFFFF).is_global
+    return address.is_global
 
 
 class _PublicNetwork(httpcore.AsyncNetworkBackend):
@@ -36,7 +46,7 @@ class _PublicNetwork(httpcore.AsyncNetworkBackend):
         except OSError as error:
             raise httpcore.ConnectError(f"{host} could not be resolved") from error
         addresses = [ip_address(info[4][0]) for info in resolved]
-        if not addresses or not all(address.is_global for address in addresses):
+        if not addresses or not all(_public(address) for address in addresses):
             raise httpcore.ConnectError(f"{host} is not a public address")
         for address in addresses[:-1]:
             try:
