@@ -89,8 +89,9 @@ services:
       - sh
       - -c
       - >-
-        provider=$${HINDSIGHT_API_LLM_API_KEY:+openai};
-        export HINDSIGHT_API_LLM_PROVIDER=$${provider:-none};
+        export HINDSIGHT_API_LLM_PROVIDER=none;
+        if [ -n "$$HINDSIGHT_API_LLM_API_KEY" ] && [ -n "$$HINDSIGHT_API_LLM_BASE_URL" ]; then
+        export HINDSIGHT_API_LLM_PROVIDER=openai; fi;
         exec /app/start-all.sh
     environment:
       HINDSIGHT_API_DATABASE_URL: "postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}"
