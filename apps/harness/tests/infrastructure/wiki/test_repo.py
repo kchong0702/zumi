@@ -395,3 +395,25 @@ async def test_a_git_command_that_times_out_leaves_no_process_behind(tmp_path: P
     async with asyncio.timeout(5):
         while _running(url):
             await asyncio.sleep(0.1)
+
+
+async def test_a_git_command_reaped_before_its_kill_still_reports_its_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    silent = socket.create_server(("127.0.0.1", 0))
+    url = f"http://127.0.0.1:{silent.getsockname()[1]}/user/wiki.git"
+    settings = _settings(tmp_path).model_copy(update={"git_timeout_s": 1})
+    killpg = os.killpg
+
+    def reaped_first(group: int, sig: int) -> None:
+        killpg(group, sig)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", reaped_first)
+
+    async def access() -> WikiAccess:
+        return WikiAccess(repoUrl=url, accessToken="unused", expiresIn=3600)
+
+    with silent, pytest.raises(WikiFailed):
+        async with asyncio.timeout(10), open_checkout(settings, access):
+            pass
