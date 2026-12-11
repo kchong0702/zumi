@@ -25,6 +25,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
 
@@ -83,16 +84,13 @@ class _PlanArgs(BaseModel):
     @field_validator("note")
     @classmethod
     def _a_page_path(cls, note: str) -> str:
-        """Refuses a note that isn't a markdown page's path from the wiki's root outside
-        sources/, which the research agent can't write"""
-        if (
-            not note.endswith(".md")
-            or note.startswith("sources/")
-            or any(part in ("", ".", "..") for part in note.split("/"))
-        ):
+        """Refuses a note that isn't the path from the wiki's root of a markdown page
+        the research agent may write"""
+        if not note.endswith(".md") or not wiki_writable(note):
             raise ValueError(
-                "The note must be a markdown page's path from the wiki's root, outside "
-                "sources/, such as subjects/history/first-program.md"
+                "The note must be a markdown page's path from the wiki's root that you "
+                "may write, outside sources/ and dot folders, such as "
+                "subjects/history/first-program.md"
             )
         return note
 
