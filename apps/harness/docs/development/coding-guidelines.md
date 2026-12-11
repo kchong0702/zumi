@@ -24,6 +24,7 @@ Examples in this codebase:
 | Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does   |
 | Let an agent edit a folder                         | A deepagents `FilesystemBackend` route with `FilesystemPermission` rules, as the wiki |
 | Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`  |
+| Show the client a message only once it is checked  | `ag-ui-langgraph`'s `emit-messages` metadata and `manually_emit_message` event        |
 | Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                    |
 | Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                          |
 | Wire singletons and dependencies                   | `dependency-injector` containers                                                      |

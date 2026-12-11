@@ -15,6 +15,7 @@ from src.agents import Agent, build_agent
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
+from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
@@ -82,7 +83,7 @@ async def open_sothoth(
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate"""
+    completion gate, whose answer the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )
@@ -147,6 +148,7 @@ async def open_sothoth(
             ],
             skill_tools=hub_tools,
             middleware=[
+                release_answer,
                 UncitedReadsMiddleware(reader),
                 require_deep_research,
                 *tool_calls,
@@ -175,7 +177,7 @@ async def open_sothoth(
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        )
+        ).with_config(metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):

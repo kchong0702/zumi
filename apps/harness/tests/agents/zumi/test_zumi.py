@@ -504,6 +504,55 @@ def test_in_research_modes_the_research_agent_answers_without_zumis_model(
     ]
 
 
+@pytest.mark.parametrize("agent", ["sothoth", "zumi"])
+def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
+    database: Engine, realm: Realm, browser: BrowserServer, agent: str
+):
+    draft = "Ada Lovelace wrote it [src_000000000000:1]."
+    research = ScriptedChatModel(
+        replies=[AIMessage(draft), AIMessage("Ada Lovelace, in 1843.")]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            f"/{agent}",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, agent),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Who?"}],
+                "forwardedProps": {"mode": "research"},
+            },
+        )
+        events = [event for _, event in _events(response)]
+
+    told = research.requests[1][-1]
+    assert isinstance(told, HumanMessage)
+    assert "src_000000000000 wasn't read with fetch_source in this turn" in told.text
+    assert [
+        (e["type"], e["metadata"]["agent"], e.get("delta"))
+        for e in events
+        if e["type"].startswith("TEXT_MESSAGE")
+    ] == [
+        (
+            "TEXT_MESSAGE_START",
+            "research-agent" if agent == "zumi" else "sothoth",
+            None,
+        ),
+        (
+            "TEXT_MESSAGE_CONTENT",
+            "research-agent" if agent == "zumi" else "sothoth",
+            "Ada Lovelace, in 1843.",
+        ),
+        ("TEXT_MESSAGE_END", "research-agent" if agent == "zumi" else "sothoth", None),
+    ]
+    assert not any(draft in json.dumps(e) for e in events)
+    assert not any(e["type"] == "CUSTOM" for e in events)
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
+        {"content": "Ada Lovelace, in 1843."}
+    ]
+
+
 def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

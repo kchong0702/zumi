@@ -22,7 +22,7 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
-from ag_ui_langgraph import LangGraphAgent
+from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
 from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
@@ -89,8 +89,9 @@ async def _agent_events(
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, without snapshots, run_resumed first
-    when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a new run first"""
+    """The turn's AG-UI events after RUN_STARTED, without snapshots or the custom event
+    that repeats a message sent whole, run_resumed first when resumed, ending in
+    RUN_FINISHED or RUN_ERROR; registers a new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -147,6 +148,9 @@ async def _agent_events(
                         EventType.RUN_STARTED,
                         EventType.MESSAGES_SNAPSHOT,
                         EventType.STATE_SNAPSHOT,
+                    ) or (
+                        isinstance(event, CustomEvent)
+                        and event.name == CustomEventNames.ManuallyEmitMessage
                     ):
                         continue
                     finished = finished or event.type in (
