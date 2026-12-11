@@ -63,6 +63,15 @@ class WikiAccess(BaseModel):
     """Seconds until the token expires"""
 
 
+class StoredSource(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str
+    """The Zumi API's link to the raw file, which only its owner can open"""
+
+
 class ZumiApi:
     def __init__(
         self,
@@ -180,6 +189,38 @@ class ZumiApi:
                 "This run's wiki token could not be fetched"
             ) from error
 
+    async def store_source(
+        self,
+        run_id: str,
+        user_id: UUID,
+        sha256: str,
+        media_type: str,
+        content: bytes,
+        from_user: bool,
+    ) -> str | None:
+        """Keeps a raw source file for user_id's run by its SHA-256 and returns its
+        link; logs a failure and returns None"""
+        try:
+            async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
+                response = await client.put(
+                    f"{self._api_url}/api/sources/{sha256}",
+                    headers={
+                        **await self._harness_bearer(),
+                        "Run-Id": run_id,
+                        "User-Id": str(user_id),
+                        "Source-Origin": "user" if from_user else "web",
+                        "Content-Type": media_type or "application/octet-stream",
+                    },
+                    content=content,
+                )
+            response.raise_for_status()
+            return StoredSource.model_validate_json(response.content).url
+        except (httpx.HTTPError, ValidationError):
+            structlog.stdlib.get_logger().warning(
+                "the source's raw file was not kept", run_id=run_id, exc_info=True
+            )
+            return None
+
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
         try:
@@ -253,6 +294,17 @@ class RunTokenAuth(httpx.Auth):
                 fetched_at + self._wiki.expires_in - self._api.renew_before_s
             )
         return self._wiki
+
+    async def store_source(
+        self, sha256: str, media_type: str, content: bytes, from_user: bool
+    ) -> str | None:
+        """Keeps a raw source file of the run by its SHA-256 and returns its link, none
+        for a run that isn't registered or when it could not be kept"""
+        if not self._registered:
+            return None
+        return await self._api.store_source(
+            self._run_id, self._user_id, sha256, media_type, content, from_user
+        )
 
     async def scope(self) -> frozenset[str]:
         """The scopes the run's token grants"""
