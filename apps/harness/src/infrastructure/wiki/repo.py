@@ -55,16 +55,9 @@ _MARKS = re.compile(
 definition, names a block for Obsidian's block links, or is a byte order mark, which
 can hide lines, change how they show or take the user's links"""
 
-
 _LINE_END = re.compile(r"(?<=\r)(?!\n)|\r?\n")
 """A line end as Python and markdown read it: a line feed, a CRLF, or, matching empty
 after it so that it stays with its line, a carriage return alone"""
-
-
-def _lines(text: str) -> list[str]:
-    """text split at each line end as Python and markdown read it, a carriage return
-    alone included, which stays at the end of its line"""
-    return _LINE_END.split(text)
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -208,7 +201,9 @@ async def user_lines(
     commit = ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            lines.extend((commit, part) for part in _lines(f"{line[1:]}\n")[:-1])
+            lines.extend(
+                (commit, part) for part in _LINE_END.split(f"{line[1:]}\n")[:-1]
+            )
         elif header := _BLAMED.match(line):
             commit = header[1]
     commits = {commit for commit, _ in lines if commit.strip("0")}
@@ -234,19 +229,6 @@ async def user_lines(
         for number, (commit, line) in enumerate(lines, 1)
         if commit in users
     ]
-
-
-async def _last_committed_by_user(
-    settings: WikiSettings, path: Path, ref: str, file: str
-) -> bool:
-    """Whether the last commit at ref that touched file is by anyone but the research
-    agent, by name and mail"""
-    _, author = await _git(
-        settings, path, "log", "-1", "--format=%an%x00%ae", ref, "--", file
-    )
-    return bool(author) and author.rstrip("\n") != (
-        f"{settings.author_name}\0{settings.author_email}"
-    )
 
 
 @cache
@@ -331,7 +313,7 @@ def _spans(text: str, units: list[tuple[str, ...]]) -> list[str]:
     lines = iter(
         map(
             "".join,
-            zip(_lines(text), [*_LINE_END.findall(text), ""], strict=True),
+            zip(_LINE_END.split(text), [*_LINE_END.findall(text), ""], strict=True),
         )
     )
     return ["".join(next(lines) for _ in unit) for unit in units]
@@ -352,8 +334,8 @@ async def _check_user_lines(
     code, after = await _git(
         settings, path, "show", f"HEAD:{page}", check=False, names=True
     )
-    old = _units(_lines(before))
-    new = _units(_lines(after) if code == 0 else [])
+    old = _units(_LINE_END.split(before))
+    new = _units(_LINE_END.split(after) if code == 0 else [])
     fetched = _spans(before, old)
     added: list[tuple[str, ...]] = []
     split: list[tuple[str, ...]] = []
@@ -597,8 +579,8 @@ async def save_checkout(
     for attempt in range(settings.max_push_attempts):
         if attempt:
             await _rebase(settings, path, upstream, redo)
-        base = upstream if await _exists(settings, path, upstream) else None
-        if base is not None:
+        has_upstream = await _exists(settings, path, upstream)
+        if has_upstream:
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
             )
@@ -622,39 +604,41 @@ async def save_checkout(
         failures: dict[str, list[str]] = {}
         restored: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
-            if not page.endswith(".md"):
-                if (
-                    base is not None
-                    and page.split("/")[0] != SOURCES
-                    and await _last_committed_by_user(settings, path, base, page)
-                ):
-                    failures[page] = [
-                        (
-                            "it changes, moves or deletes a file the user last "
-                            "committed, which must stay as it is"
-                        )
-                    ]
-                continue
-            failed, text = (
-                ([], None)
-                if base is None or page.split("/")[0] == SOURCES
-                else await _check_user_lines(settings, path, base, page)
-            )
-            reasons = [
-                *failed,
-                *(
-                    reason
-                    for check in (checks if (path / page).is_file() else ())
-                    for reason in check(path, page)
-                ),
-            ]
+            reasons: list[str] = []
+            if has_upstream and page.split("/")[0] != SOURCES:
+                if page.endswith(".md"):
+                    reasons, text = await _check_user_lines(
+                        settings, path, upstream, page
+                    )
+                    if text is not None:
+                        restored[page] = text
+                else:
+                    _, author = await _git(
+                        settings,
+                        path,
+                        "log",
+                        "-1",
+                        "--format=%an%x00%ae",
+                        upstream,
+                        "--",
+                        page,
+                    )
+                    if author and author.rstrip("\n") != (
+                        f"{settings.author_name}\0{settings.author_email}"
+                    ):
+                        reasons = [
+                            (
+                                "it changes, moves or deletes a file the user last "
+                                "committed, which must stay as it is"
+                            )
+                        ]
+            if page.endswith(".md") and (path / page).is_file():
+                reasons += [reason for check in checks for reason in check(path, page)]
             if reasons:
                 failures[page] = reasons
-            if text is not None:
-                restored[page] = text
         if failures:
-            if base is not None:
-                await _git(settings, path, "reset", "--quiet", "--soft", base)
+            if has_upstream:
+                await _git(settings, path, "reset", "--quiet", "--soft", upstream)
             raise PagesFailedChecks(failures)
         for page, text in restored.items():
             (path / page).write_bytes(os.fsencode(text))
