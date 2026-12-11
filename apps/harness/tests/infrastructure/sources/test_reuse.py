@@ -117,3 +117,24 @@ async def test_a_later_read_of_the_address_that_found_other_text_is_reported(
 
     assert read.text == fetched.text
     assert latest == changed
+
+
+async def test_a_later_read_of_the_same_text_that_was_left_uncited_is_reported(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    for wiki in ("a", "b", "c"):
+        (tmp_path / wiki).mkdir()
+    fetched = await _reader(engine, run_id, tmp_path / "a", PAGES).read(
+        PODS, SCOPE, "call-1", from_user=False
+    )
+    again = _reader(engine, _run_of(database, USER), tmp_path / "b", PAGES)
+    later = await again.read(PODS, "scope-b", "call-2", from_user=False)
+    await again.drop_uncited("scope-b", "")
+
+    read, latest = await _reader(
+        engine, _run_of(database, USER), tmp_path / "c", PAGES
+    ).reuse(fetched.source_id or "", "scope-c", "call-3")
+
+    assert read.fetched_at == fetched.fetched_at
+    assert latest.source_id == read.source_id
+    assert latest.fetched_at == later.fetched_at > read.fetched_at
