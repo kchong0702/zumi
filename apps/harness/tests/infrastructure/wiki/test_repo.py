@@ -399,6 +399,30 @@ async def test_git_never_sees_the_harness_secrets(
     assert "sk-not-for-git" not in seen.read_text()
 
 
+async def test_git_gets_the_variables_its_settings_name_and_no_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    remote = _remote(tmp_path)
+    seen = tmp_path / "env"
+    wrapper = tmp_path / "bin"
+    wrapper.mkdir()
+    (wrapper / "git").write_text(
+        f'#!/bin/sh\nenv >> "{seen}"\nexec {shutil.which("git")} "$@"\n'
+    )
+    (wrapper / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/zumi/ca.pem")
+    monkeypatch.setenv("NO_PROXY", "no-proxy.example")
+
+    await _seed(
+        remote,
+        _settings(tmp_path).model_copy(update={"git_env": ("SSL_CERT_FILE",)}),
+    )
+
+    assert "SSL_CERT_FILE=/etc/zumi/ca.pem" in seen.read_text().splitlines()
+    assert "no-proxy.example" not in seen.read_text()
+
+
 def _running(pattern: str) -> bool:
     return (
         subprocess.run(

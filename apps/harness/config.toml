@@ -71,6 +71,7 @@ branch = "main"
 author_name = "Research agent"
 author_email = "research-agent@zumi.invalid"
 commit_message = "Research agent edits"
+git_env = []
 git_timeout_s = 60
 max_push_attempts = 5
 search_limit = 10
