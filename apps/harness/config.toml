@@ -102,6 +102,7 @@ support_model = "glm-5.3"
 [deep_research]
 max_rounds = 3
 resume_within_s = 14400
+max_report_chars = 20000
 
 [summarization]
 trigger_tokens = 100000

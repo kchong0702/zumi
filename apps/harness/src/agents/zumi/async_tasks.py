@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.deep_research import discarded
 from src.agents.sothoth.untrusted import untrusted
+from src.core.config import DeepResearchSettings
 from src.infrastructure.persistence import (
     LatestRun,
     RunErrorCode,
@@ -71,14 +72,32 @@ def notification_id(run: LatestRun) -> str:
 
 
 @cache
+def _cut_prompt() -> Template:
+    """What Zumi is told after a report cut to fit"""
+    return Template(read_prompt(Path(__file__).with_name("report_cut.md")))
+
+
+def _report(answer: str, max_chars: int) -> str:
+    """answer inside <result untrusted>, cut to max_chars characters with a note
+    saying so when longer"""
+    shown = untrusted("result", answer[:max_chars])
+    if len(answer) <= max_chars:
+        return shown
+    return f"{shown}\n{_cut_prompt().substitute(max_report_chars=max_chars)}"
+
+
+@cache
 def _notification_prompt() -> Template:
     """What Zumi is told when a task's run ends"""
     return Template(read_prompt(Path(__file__).with_name("task_notification.md")))
 
 
-def task_notification(task_id: str, run: LatestRun) -> HumanMessage | None:
-    """What Zumi is told of how the task's latest run ended, under an id the run and
-    status fix; none while it runs or after a resume that changed nothing"""
+def task_notification(
+    task_id: str, run: LatestRun, max_report_chars: int
+) -> HumanMessage | None:
+    """What Zumi is told of how the task's latest run ended, with up to
+    max_report_chars of its report, under an id the run and status fix; none while it
+    runs or after a resume that changed nothing"""
     status = task_status(run)
     if status == "running" or run.error_code == RunErrorCode.invalid_resume:
         return None
@@ -94,7 +113,7 @@ def task_notification(task_id: str, run: LatestRun) -> HumanMessage | None:
                 task_id=task_id,
                 agent_name=RESEARCH_AGENT,
                 status=status,
-                result=f"{untrusted('result', run.answer)}\n"
+                result=f"{_report(run.answer, max_report_chars)}\n"
                 if status == "success" and run.answer
                 else "",
             ),
@@ -191,7 +210,9 @@ def _told(runtime: ToolRuntime, text: str, tasks: Mapping[str, AsyncTask]) -> Co
 class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     state_schema = AsyncSubAgentState
 
-    def __init__(self, engine: AsyncEngine, start_run: StartRun) -> None:
+    def __init__(
+        self, engine: AsyncEngine, start_run: StartRun, settings: DeepResearchSettings
+    ) -> None:
         """Gives Zumi deepagents' async task tools over the research agent's deep
         research threads, and tells it when a task's run ends"""
         super().__init__()
@@ -200,6 +221,9 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
 
         self._start_run = start_run
         """Starts a task's runs"""
+
+        self._settings = settings
+        """How much of a report Zumi is shown"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -285,7 +309,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         task, run = found
         seen = _seen(task, run)
         report = (
-            f"\n{untrusted('result', run.answer)}"
+            f"\n{_report(run.answer, self._settings.max_report_chars)}"
             if seen["status"] == "success" and run.answer
             else ""
         )
@@ -399,7 +423,12 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             "messages": [
                 message
                 for task_id, run in moved.items()
-                if (message := task_notification(task_id, run)) is not None
+                if (
+                    message := task_notification(
+                        task_id, run, self._settings.max_report_chars
+                    )
+                )
+                is not None
             ],
         }
 

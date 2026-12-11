@@ -571,6 +571,10 @@ class DeepResearchSettings(BaseModel):
     """A taken-over run on a deep research thread started this recently resumes, in
     place of [runs] resume_within_s; an older one ends as a timeout"""
 
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(

@@ -20,7 +20,12 @@ from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
-from src.core.config import McpHubSettings, Settings, SummarizationSettings
+from src.core.config import (
+    DeepResearchSettings,
+    McpHubSettings,
+    Settings,
+    SummarizationSettings,
+)
 
 
 @asynccontextmanager
@@ -38,12 +43,13 @@ async def open_zumi(
     hub: McpHubSettings,
     engine: AsyncEngine,
     start_run: StartRun,
+    deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off, the hub's read-only
     tools but web_search, and deep research as background tasks"""
     open_research = partial(open_research_agent, run_id, run_tokens)
     own_tools = [research_agent_tool(open_research)]
-    tasks = AsyncTasksMiddleware(engine, start_run)
+    tasks = AsyncTasksMiddleware(engine, start_run, deep_research)
     hub_tools = [
         tool
         for tool in await load_hub_tools(
@@ -120,6 +126,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             hub=settings.provided.mcp_hub,
             engine=engine,
             start_run=start_run,
+            deep_research=settings.provided.deep_research,
         ),
     )
     """zumi served over AG-UI, built for each run"""
