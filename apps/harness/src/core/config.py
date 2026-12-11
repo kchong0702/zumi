@@ -479,6 +479,10 @@ class WikiSettings(BaseModel):
     search_limit: int = Field(default=10, gt=0)
     """Most pages one wiki search returns"""
 
+    notes_max_chars: int = Field(default=100000, gt=0)
+    """Most characters of the pages a research call wrote that its notes show; each page
+    past it shows as None"""
+
     merge_family: Family = "openai"
     """Model family of the model that redoes a run's edit on a page another edit
     changed on the same lines"""

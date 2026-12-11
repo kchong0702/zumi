@@ -78,6 +78,7 @@ git_timeout_s = 60
 max_push_attempts = 5
 max_save_repairs = 2
 search_limit = 10
+notes_max_chars = 100000
 merge_family = "openai"
 merge_model = "gpt-6-luna"
 

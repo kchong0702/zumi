@@ -27,36 +27,39 @@ def _page(path: str) -> str | None:
 
 
 class NotesState(AgentState):
-    notes: NotRequired[dict[str, list[str]]]
-    """Each wiki page this research call wrote, by its path from the wiki's root, as
-    its sentences"""
+    notes: NotRequired[dict[str, list[str] | None]]
+    """Each wiki page this research call wrote that is still there, by its path from
+    the wiki's root, as its sentences, or None when it doesn't fit"""
 
 
 class NotesMiddleware(AgentMiddleware[NotesState]):
     state_schema = NotesState
 
-    def __init__(self, wiki: Path) -> None:
+    def __init__(self, wiki: Path, max_chars: int) -> None:
         """Keeps each page a research call writes in the checkout at wiki in its state,
-        sentence by sentence"""
+        sentence by sentence, up to max_chars characters in all"""
         super().__init__()
         self._wiki = wiki
         """The run's checkout of the user's wiki"""
+        self._max_chars = max_chars
+        """Most characters of the pages the notes show"""
 
-    def _kept(self, notes: dict[str, list[str]], pages: set[str]) -> dict[str, Any]:
-        """The update that puts each of pages into notes as it is in the checkout now,
-        empty when none changed"""
-        written = {
-            page: sentences
-            for page in pages
-            if (self._wiki / page).is_file()
-            and (
-                sentences := _sentences(
-                    (self._wiki / page).read_bytes().decode(errors="replace")
-                )
-            )
-            != notes.get(page)
-        }
-        return {"notes": {**notes, **written}} if written else {}
+    def _kept(
+        self, notes: dict[str, list[str] | None], pages: set[str]
+    ) -> dict[str, Any]:
+        """The update that puts each of pages and of notes that is still a file into
+        notes as it is in the checkout now, each that doesn't fit in max_chars with
+        those before it as None, empty when none changed"""
+        kept: dict[str, list[str] | None] = {}
+        size = 0
+        for page in [*notes, *sorted(pages - notes.keys())]:
+            if not (self._wiki / page).is_file():
+                continue
+            text = (self._wiki / page).read_bytes().decode(errors="replace")
+            fits = size + len(text) <= self._max_chars
+            kept[page] = _sentences(text) if fits else None
+            size += len(text) if fits else 0
+        return {"notes": kept} if kept != notes else {}
 
     @override
     async def abefore_agent(

@@ -14,7 +14,7 @@ class ModeState(AgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
 
-    notes: NotRequired[dict[str, list[str]]]
+    notes: NotRequired[dict[str, list[str] | None]]
     """The wiki pages the last research mode turn's research call wrote, sentence by
     sentence"""
 
