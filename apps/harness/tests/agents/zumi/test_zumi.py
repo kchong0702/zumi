@@ -30,6 +30,7 @@ from src.app.container import Container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
+from src.infrastructure.persistence import create_engine
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
@@ -1263,6 +1264,10 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             hub=settings.mcp_hub,
             wiki=settings.wiki,
             merge_model=lambda: research,
+            engine=create_engine(settings.database, settings.database.pool_size),
+            sources=settings.sources,
+            sandbox=settings.sandbox,
+            e2b_api_key=None,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},

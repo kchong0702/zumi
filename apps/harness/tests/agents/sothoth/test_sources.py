@@ -1,0 +1,261 @@
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from langchain.agents.middleware import ToolErrorMiddleware
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.agents import build_agent, load_agents
+from src.agents.sothoth.sources_middleware import SourcesMiddleware
+from src.agents.sothoth.tools import fetch_source_error, fetch_source_tool
+from src.core.config import SourcesSettings, get_settings
+from src.infrastructure.sources import SourceReader
+from src.infrastructure.sources.lines import source_id, text_sha256
+from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+PAGES: dict[str, bytes] = {
+    "https://example.org/empty": b"",
+    "https://example.org/data.json": b'{"a": "' + b"x" * 200 + b'"}',
+    "https://example.org/pods": ARTICLE,
+    "https://example.org/nodes": ARTICLE.replace(b"Pods", b"Nodes").replace(
+        b'href="/pods"', b""
+    ),
+}
+
+
+def _call(name: str, call_id: str, **args: Any) -> AIMessage:
+    return AIMessage(
+        content="", tool_calls=[{"name": name, "args": args, "id": call_id}]
+    )
+
+
+def _reader(engine: AsyncEngine, run_id: str, wiki: Path) -> SourceReader:
+    return SourceReader(
+        engine,
+        run_id,
+        SourcesSettings(),
+        httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                headers={
+                    "Content-Type": "application/json"
+                    if request.url.path.endswith(".json")
+                    else "text/html"
+                },
+                content=PAGES[str(request.url)],
+            )
+        ),
+        lambda video, languages: pytest.fail("no video is read"),
+        None,
+        None,
+        wiki,
+    )
+
+
+def web_search(query: str) -> tuple[str, dict[str, Any]]:
+    """Stands in for the hub's web_search"""
+    return "Two results.", {
+        "structured_content": {
+            "provider": "brave",
+            "results": [
+                {
+                    "title": "Pods",
+                    "url": "https://example.org/pods?utm_source=search",
+                    "text": "A pod runs one or more containers.",
+                    "isSnippet": True,
+                },
+                {"title": "Bad", "url": "ftp://example.org/x", "text": "x"},
+            ],
+        }
+    }
+
+
+async def _run(
+    engine: AsyncEngine, run_id: str, wiki: Path, prompt: str, replies: list[AIMessage]
+) -> tuple[dict[str, Any], ScriptedChatModel]:
+    settings = get_settings()
+    reader = _reader(engine, run_id, wiki)
+    model = ScriptedChatModel(replies=replies)
+    state = await build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        tools=[
+            fetch_source_tool(reader, 80),
+            StructuredTool.from_function(
+                web_search, response_format="content_and_artifact"
+            ),
+        ],
+        middleware=[
+            ToolErrorMiddleware(fetch_source_error, tools=["fetch_source"]),
+            SourcesMiddleware(reader),
+        ],
+        wiki=wiki,
+    ).ainvoke({"messages": [HumanMessage(prompt)]})
+    return state, model
+
+
+def _ledger(database: Engine) -> list[tuple[Any, ...]]:
+    with database.connect() as connection:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                text(
+                    "SELECT kind, canonical_url, source_id, from_user, "
+                    "text IS NOT NULL FROM source_reads ORDER BY id"
+                )
+            )
+        ]
+
+
+async def test_fetch_source_shows_numbered_lines_in_pages_and_keeps_only_cited_ones(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    state, model = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Compare https://example.org/pods with nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/pods", start=4),
+            _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            AIMessage("Done."),
+        ],
+    )
+
+    pods, _, nodes = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+    pods_id = _ledger(database)[0][2]
+    assert pods.text.startswith(
+        f"Source {pods_id}, lines 1 to 3 of {len(ARTICLE_LINES)}."
+    )
+    assert "Call fetch_source again with start 4 for the rest." in pods.text
+    assert "<fetch_source untrusted>" in pods.text
+    assert "[2] A pod runs one or more containers." in pods.text
+    assert "[4] It shares a network." in model.requests[2][-1].text
+    assert state["pasted_links"] == ["https://example.org/pods"]
+    assert [row[3] for row in _ledger(database)] == [True, False]
+    assert nodes.status == "success"
+
+
+async def test_snapshots_the_answer_does_not_cite_are_dropped_when_the_agent_ends(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Compare pods with nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+            AIMessage(f"A pod runs containers [{pods_id}:2]."),
+        ],
+    )
+
+    assert [path.stem for path in (tmp_path / "sources").iterdir()] == [pods_id]
+    assert [(row[0], row[2] == pods_id, row[4]) for row in _ledger(database)] == [
+        ("page", True, True),
+        ("page", False, False),
+    ]
+
+
+async def test_web_search_results_are_recorded_as_partial_reads(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Find pods.",
+        [_call("web_search", "call-1", query="pods"), AIMessage("Found.")],
+    )
+
+    assert _ledger(database) == [
+        ("snippet", "https://example.org/pods", None, False, True)
+    ]
+
+
+async def test_the_agent_cannot_write_into_the_wikis_sources(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Fake a source.",
+        [
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/Sources/src_000000000000.md",
+                content="[1] Made up.",
+            ),
+            AIMessage("Tried."),
+        ],
+    )
+
+    refused = state["messages"][2]
+    assert isinstance(refused, ToolMessage)
+    assert "denied" in refused.text.lower()
+    assert not (tmp_path / "Sources").exists()
+
+
+async def test_a_source_that_cannot_be_read_reaches_the_model_as_an_error(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read these.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/empty"),
+            _call("fetch_source", "call-2", url="http://[server-ip]:8080/api"),
+            AIMessage("Neither could be read."),
+        ],
+    )
+
+    empty, placeholder = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+    assert (empty.status, empty.text) == (
+        "error",
+        (
+            "https://example.org/empty shows no text without JavaScript, and this run has "
+            "no sandbox to run it in"
+        ),
+    )
+    assert placeholder.status == "error"
+    assert "is not a valid address" in placeholder.text
+    assert _ledger(database) == []
+
+
+async def test_a_line_longer_than_a_page_is_shown_cut(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read the data.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/data.json"),
+            AIMessage("Done."),
+        ],
+    )
+
+    shown = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert f'[1] {{"a": "{"x" * 73} (cut: the line has 209 characters)' in shown.text

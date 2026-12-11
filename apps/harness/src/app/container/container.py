@@ -49,6 +49,7 @@ class Container(containers.DeclarativeContainer):
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
+        engine=engine,
     )
     """sothoth, the research agent"""
 

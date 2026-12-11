@@ -40,10 +40,32 @@ BROWSER = (
 )
 """Headless Chromium taking CDP on localhost, which E2B serves at the sandbox's URL"""
 
+DOCLING_MODELS = "/opt/docling-models"
+"""Where the extraction template keeps Docling's models"""
+
+EXTRACT = (
+    Template()
+    .from_python_image("3.13")
+    .apt_install("chromium-headless-shell", no_install_recommends=True)
+    .run_cmd(
+        "pip install --no-cache-dir --extra-index-url"
+        " https://download.pytorch.org/whl/cpu docling==2.158.0",
+        user="root",
+    )
+    .run_cmd(
+        f"docling-tools models download -o {DOCLING_MODELS} layout tableformer"
+        " code_formula picture_classifier easyocr",
+        user="root",
+    )
+    .set_envs({"DOCLING_ARTIFACTS_PATH": DOCLING_MODELS, "HF_HUB_OFFLINE": "1"})
+)
+"""Docling with its models, which reads PDFs, and headless Chromium, which renders
+pages that need JavaScript"""
+
 
 async def main() -> None:
-    """Builds the code and browser templates on E2B under the names the settings
-    give them"""
+    """Builds the code, browser and extraction templates on E2B under the names the
+    settings give them"""
     settings = get_settings()
     if settings.e2b_api_key is None:
         raise SystemExit("E2B_API_KEY is not set")
@@ -51,6 +73,7 @@ async def main() -> None:
     for template, name in (
         (CODE, settings.sandbox.template),
         (BROWSER, settings.sandbox.browser_template),
+        (EXTRACT, settings.sandbox.extract_template),
     ):
         await AsyncTemplate.build(
             template,

@@ -21,10 +21,14 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     for skill in agent.skills.glob("*/SKILL.md"):
         _, frontmatter, body = skill.read_text().split("---", 2)
         listed = set(yaml.safe_load(frontmatter)["metadata"]["include_tools"].split())
-        assert set(re.findall(r"`(\w+)`", body)) <= BROWSER_TOOLS | listed
+        assert set(re.findall(r"`(\w+)`", body)) <= BROWSER_TOOLS | listed | {
+            "fetch_source"
+        }
         included |= listed
 
-    assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= BROWSER_TOOLS
+    assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= (
+        BROWSER_TOOLS | {"fetch_source"}
+    )
     assert included == {"web_search"}
 
 

@@ -23,6 +23,7 @@ from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
+from src.infrastructure.persistence import create_engine
 from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
 from tests.agents.zumi.test_zumi import _harness, _serve
 from tests.conftest import USER, Realm, ScriptedChatModel
@@ -226,6 +227,10 @@ def _open(
         hub=settings.mcp_hub.model_copy(update={"url": None}),
         wiki=wiki,
         merge_model=lambda: merge_model or ScriptedChatModel(replies=[]),
+        engine=create_engine(settings.database, settings.database.pool_size),
+        sources=settings.sources,
+        sandbox=settings.sandbox,
+        e2b_api_key=None,
     )
 
 
@@ -506,5 +511,6 @@ def test_every_tool_the_wiki_prompt_names_is_one_sothoth_has_with_the_wiki():
         "read_file",
         "write_file",
         "edit_file",
+        "fetch_source",
         *BROWSER_TOOLS,
     }
