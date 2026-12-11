@@ -153,7 +153,7 @@ The wiki tests run against a bare git repo, and against Gitea too when `ZUMI_HAR
 ZUMI_HARNESS_TEST_GITEA_URL=http://127.0.0.1:3300 ZUMI_HARNESS_TEST_GITEA_ADMIN=zumi-admin:<password> uv run pytest tests/agents/sothoth/test_wiki.py
 ```
 
-Tests that call a real Hindsight run only when `ZUMI_HARNESS_TEST_HINDSIGHT_URL` points at one, such as `http://127.0.0.1:8890`. Each works in a bank of its own and deletes it, but one uses the test user's fixed id, so don't point it at a Hindsight that holds that user's memories. pytest's header names the Hindsight and its retain extraction mode: `chunks` means it runs with no model, so those tests prove recall, isolation, edits, invalidation and poisoning, but not what a model extracts or skips.
+Tests that call a real Hindsight run only when `ZUMI_HARNESS_TEST_HINDSIGHT_URL` points at one, such as `http://127.0.0.1:8890`. Each works in a bank of its own and deletes it, but one uses the test user's fixed id, so don't point it at a Hindsight that holds that user's memories. pytest's header names the Hindsight and its retain extraction mode, read from a bank it makes and deletes, or says `unreachable` when Hindsight doesn't answer. The mode does not say whether a model was called. Against a Hindsight compose started with no model, the tests prove recall, isolation, edits, invalidation and poisoning, but not what a model extracts or skips.
 
 ## Memory eval
 

@@ -98,12 +98,7 @@ def _report(
             []
             if extraction is None
             else [
-                f"Hindsight's retain extraction mode: {extraction}"
-                + (
-                    ", so it ran with no model and kept each message as written."
-                    if extraction == "chunks"
-                    else ", so its model extracted what each retain keeps."
-                ),
+                f"Hindsight's retain extraction mode: {extraction}.",
                 "",
             ]
         ),
