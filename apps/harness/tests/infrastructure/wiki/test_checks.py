@@ -77,7 +77,7 @@ def _wiki(root: Path, page: str) -> Path:
 def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link: str):
     root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
 
-    assert links_work(root, "notes.md", "") == []
+    assert links_work(root, "notes.md", "", ()) == []
 
 
 @pytest.mark.parametrize(
@@ -110,7 +110,7 @@ def test_a_link_to_a_file_that_doesnt_exist_fails(
 ):
     root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
 
-    assert links_work(root, "notes.md", "") == [_broken(missing)]
+    assert links_work(root, "notes.md", "", ()) == [_broken(missing)]
 
 
 @pytest.mark.parametrize(
@@ -129,13 +129,13 @@ def test_a_link_whose_target_isnt_plain_text_fails(
 ):
     root = _wiki(tmp_path, f"# Notes\n\n{link} and {link}\n")
 
-    assert links_work(root, "notes.md", "") == [
+    assert links_work(root, "notes.md", "", ()) == [
         (
             f"it has links whose target isn't plain text: {shown}. Write a link's "
             "target as plain text, without emphasis, escapes, entities, code or HTML"
         )
     ]
-    assert links_work(root, "notes.md", f"{link}\n\n{link}") == []
+    assert links_work(root, "notes.md", f"{link}\n\n{link}", ()) == []
 
 
 def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
@@ -145,15 +145,17 @@ def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
         f"{fetched}\nA third [[someday]], [[Later]] and [[pods]].\n",
     )
 
-    assert links_work(root, "notes.md", fetched) == [_broken("[[later]], [[someday]]")]
-    assert links_work(root, "notes.md", (root / "notes.md").read_text()) == []
+    assert links_work(root, "notes.md", fetched, ()) == [
+        _broken("[[later]], [[someday]]")
+    ]
+    assert links_work(root, "notes.md", (root / "notes.md").read_text(), ()) == []
 
 
 def test_a_page_whose_bytes_arent_utf8_is_checked(tmp_path: Path):
     root = _wiki(tmp_path, "")
     (root / "notes.md").write_bytes(b"caf\xe9 [[missing]] [[pods]]\n")
 
-    assert links_work(root, "notes.md", "caf\udce9 [[pods]]\n")[0].startswith(
+    assert links_work(root, "notes.md", "caf\udce9 [[pods]]\n", ())[0].startswith(
         "it links to pages that don't exist: [[missing]]."
     )
 
@@ -199,3 +201,63 @@ async def test_a_source_snapshot_is_saved_whatever_links_its_text_holds(
         )
 
     assert _show(remote, "show", "main:sources/src_000000000000.md") == snapshot
+
+
+async def test_a_run_may_delete_or_move_a_page_only_once_no_link_to_it_breaks(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    async with open_checkout(settings, _access(remote)) as checkout:
+        for page, text in {
+            "argocd.md": "# ArgoCD\n",
+            "k8s/pods.md": "# Pods\n",
+            "kamal.md": "Like [[argocd]], on [[k8s/pods]] and [[pods]].\n",
+        }.items():
+            (checkout.path / page).parent.mkdir(exist_ok=True)
+            (checkout.path / page).write_text(text)
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "argocd.md").unlink()
+        (checkout.path / "apps").mkdir()
+        (checkout.path / "k8s/pods.md").rename(checkout.path / "apps/pods.md")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(
+                checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "move"
+            )
+        (checkout.path / "kamal.md").write_text("Like ArgoCD, on [[apps/pods]].\n")
+        await save_checkout(
+            checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "move"
+        )
+
+    assert str(failed.value) == (
+        "kamal.md: it links to pages the run deletes or moves: [[argocd]], "
+        "[[k8s/pods]]. Keep each page where it was, or change the links to it"
+    )
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "apps/pods.md",
+        "kamal.md",
+    ]
+
+
+async def test_a_moved_page_keeps_the_links_it_had(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "old").mkdir()
+        (checkout.path / "old/kamal.md").write_text("# Kamal\n\nLike [[someday]].\n")
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "new").mkdir()
+        (checkout.path / "old/kamal.md").rename(checkout.path / "new/kamal.md")
+        await save_checkout(
+            checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "move"
+        )
+
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "new/kamal.md",
+    ]
