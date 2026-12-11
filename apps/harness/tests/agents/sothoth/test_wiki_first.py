@@ -285,7 +285,7 @@ async def test_a_contradiction_is_flagged_beside_the_users_line_which_stays_as_w
                 "call-4",
                 file_path="/wiki/k8s/pods.md",
                 old_string="Pods share a network.",
-                new_string=f"{NOTE}\n{flag}",
+                new_string=f"{NOTE}\n\n{flag}",
             ),
             AIMessage(answer),
         ]
@@ -311,13 +311,13 @@ async def test_a_contradiction_is_flagged_beside_the_users_line_which_stays_as_w
     told = model.requests[4][-1]
     assert isinstance(told, HumanMessage)
     assert (
-        "k8s/pods.md: it changes, splits, moves into another kind of block or drops "
-        "these lines the user wrote, which must stay as written, together and in "
-        f'order: "{NOTE}"'
+        "k8s/pods.md: the user wrote lines on this page, so you may only add blocks to "
+        "it; it changes, deletes, moves or joins this block of the page as it was, "
+        f'which must stay as it is, in order: "A pod runs containers.\\n{NOTE}"'
     ) in told.text
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "k8s/pods.md").read_text() == PODS.replace(
-        "A pod runs containers.\n", f"A pod runs containers.\n{NOTE}\n{flag}\n"
+        "A pod runs containers.\n", f"A pod runs containers.\n{NOTE}\n\n{flag}\n"
     )
     assert _git(landed, "log", "-1", "--format=%an") == "Research agent\n"
     assert "author-mail <kelvin@zumi.invalid>" in _git(
