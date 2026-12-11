@@ -48,7 +48,9 @@ def _targets(text: str) -> Counter[str]:
     prose = ""
     written: dict[int, str] = {}
     for token in _markdown().parse(text):
-        for child in token.children or () if token.type == "inline" else ():
+        if token.type != "inline":
+            continue
+        for child in token.children or ():
             if child.type == "text" or (
                 child.type == "text_special" and child.content == "|"
             ):
