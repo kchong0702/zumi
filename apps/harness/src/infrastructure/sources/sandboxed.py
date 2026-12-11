@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import shlex
 from collections.abc import Awaitable, Callable
 from functools import cache
@@ -61,9 +63,10 @@ async def _in_sandbox(
     timeout: int,
     max_bytes: int,
 ) -> bytes:
-    """Uploads files to a folder of their own in the sandbox, runs command there and
-    returns the output file it wrote; raises SourceUnreadable when it fails or the file
-    is bigger than max_bytes"""
+    """Uploads files to a folder of their own in the sandbox, runs command there with
+    what it prints thrown away and returns the output file it wrote, reading at most
+    max_bytes + 1 bytes of it; raises SourceUnreadable when it fails or the file is
+    bigger than max_bytes"""
     backend = await sandbox()
     folder = f"/tmp/zumi-sources/{uuid4().hex}"
     uploaded = await backend.aupload_files(
@@ -72,21 +75,27 @@ async def _in_sandbox(
     if any(upload.error for upload in uploaded):
         raise SourceUnreadable("The sandbox could not take the source")
     ran = await backend.aexecute(
-        f"mkdir -p {folder} && cd {folder} && {command}", timeout=timeout
+        f"mkdir -p {folder} && cd {folder} && ({command}) > /dev/null 2>&1",
+        timeout=timeout,
     )
     if ran.exit_code != 0:
         raise SourceUnreadable("The sandbox could not read the source")
-    sized = await backend.aexecute(f"wc -c < {folder}/{output}", timeout=timeout)
-    if sized.exit_code != 0 or not sized.output.strip().isdigit():
+    taken = await backend.aexecute(
+        f"test -f {folder}/{output} && head -c {max_bytes + 1} {folder}/{output} "
+        "2> /dev/null | base64",
+        timeout=timeout,
+    )
+    if taken.exit_code != 0:
         raise SourceUnreadable("The sandbox could not read the source")
-    if int(sized.output) > max_bytes:
+    try:
+        content = base64.b64decode(taken.output)
+    except binascii.Error as error:
+        raise SourceUnreadable("The sandbox could not read the source") from error
+    if len(content) > max_bytes:
         raise SourceUnreadable(
             f"The sandbox's reading of the source is bigger than {max_bytes} bytes"
         )
-    (downloaded,) = await backend.adownload_files([f"{folder}/{output}"])
-    if downloaded.content is None:
-        raise SourceUnreadable("The sandbox could not read the source")
-    return downloaded.content
+    return content
 
 
 def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
