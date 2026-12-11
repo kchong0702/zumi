@@ -385,12 +385,13 @@ async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_aga
     )
 
     refusals = [
-        m.text
+        m
         for m in model.requests[-1]
         if isinstance(m, ToolMessage) and m.name == "write_research_plan"
     ]
     assert len(refusals) == 2
-    assert all("leaves drafts/pods.md out" in text for text in refusals)
+    assert all(m.status == "error" for m in refusals)
+    assert all("leaves drafts/pods.md out" in m.text for m in refusals)
     assert [event["note"] for event in proposed] == [PLAN["note"]]
     assert state.get("research_plan") is None
 
