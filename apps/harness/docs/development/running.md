@@ -80,3 +80,12 @@ Each of those tests works in a schema of its own and drops it. The recovery test
 
 Tests that call a real Hindsight run only when `ZUMI_HARNESS_TEST_HINDSIGHT_URL` points at one, such as `http://127.0.0.1:8890`. Each works in a bank of its own and deletes it, but one uses the test user's fixed id, so don't point it at a Hindsight that holds that user's memories.
 
+## Memory eval
+
+`evals/memory/` scores a memory store on our own scenarios and on LongMemEval. It is not part of `uv run pytest`'s default run; run it from `apps/harness` with:
+
+```bash
+uv run python -m evals.memory --store hindsight --url http://127.0.0.1:8890
+```
+
+See `evals/memory/README.md` for what it measures, the stores it can run and what it needs.

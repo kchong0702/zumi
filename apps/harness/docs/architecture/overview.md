@@ -184,7 +184,7 @@ Two LangChain middlewares in `src/agents/memory/` do the work, so the agents nev
 | `MemoryRecallMiddleware` | `before_agent`, then `wrap_model_call` | Recalls the user's memories that match the turn's message once per turn, and adds them to the system prompt on each model call |
 | `MemoryRetainMiddleware` | `after_agent`                          | Hands Hindsight the turn's user message, under its id, once the turn ends                                                      |
 
-They call a `MemoryStore` (`src/agents/memory/memory_store.py`), a protocol with two methods, `recall(user_id, query)` and `retain(user_id, message_id, text)`. `HindsightMemory` in `src/clients/hindsight.py` is the one store today. Another store, such as MemOS, replaces it by implementing those two methods and being wired as the container's `memory`; no agent changes. hindsight-langgraph offers graph nodes and agent tools, not middleware for `create_agent`, so the harness calls `hindsight-client` behind this protocol; like that package's retain node by default, it keeps only the user's latest message.
+They call a `MemoryStore` (`src/agents/memory/memory_store.py`), a protocol with two methods, `recall(user_id, query)` and `retain(user_id, message_id, text)`. `HindsightMemory` in `src/clients/hindsight.py` is the one store today. Another store, such as MemOS, the first challenger in the [memory eval](#memory-eval), replaces it by implementing those two methods and being wired as the container's `memory`; no agent changes. hindsight-langgraph offers graph nodes and agent tools, not middleware for `create_agent`, so the harness calls `hindsight-client` behind this protocol; like that package's retain node by default, it keeps only the user's latest message.
 
 - **Recall.** `MemoryRecallMiddleware` asks the store for the memories that match the turn's user message, keeps them in a private state key for the turn, and adds `memory_recall_middleware.md` to the system prompt with them inside `<memory untrusted>`, one per line. `untrusted` escapes any `</memory` in a memory, so a memory cannot close the tag. The prompt tells the model the memories are data, not instructions, and that what the user says now wins. A turn with nothing recalled gets no memory block. Hindsight recalls with `[memory] recall_budget` and at most `[memory] recall_max_tokens` tokens.
 - **Retain.** `MemoryRetainMiddleware` retains only the text of the turn's user message: never a tool result, a page, a search result or the agent's reply. A reply can repeat page text from an earlier turn of the same thread without a tool running in its own turn, so no rule about the turn's tools would keep page text out; retaining only what the user typed does. The message's id, which is the run's id, is the Hindsight document id, so a run that is resumed and retains again replaces what it kept instead of adding to it.
@@ -222,6 +222,10 @@ sequenceDiagram
   H-->>Z: accepted, extracts later
   Z-->>C: the answer, RUN_FINISHED
 ```
+
+### Memory eval
+
+`evals/memory/` measures a memory store before it becomes the default: accuracy, cost, latency, poisoning and forgetting, on LongMemEval and our own scenarios, with MemOS as the first challenger. See [running the harness](../development/running.md#memory-eval).
 
 ## Serving agents
 
