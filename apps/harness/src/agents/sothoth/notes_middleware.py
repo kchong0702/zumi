@@ -1,3 +1,4 @@
+import asyncio
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, NotRequired, override
@@ -33,8 +34,9 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
     ) -> dict[str, Any]:
         """The update that puts each of pages and of notes that is still a file into
         notes as it is in the checkout now, cut after each sentence and fenced code
-        block as the completion gate splits an answer, each that doesn't fit in
-        max_chars with those before it as None, empty when none changed"""
+        block as the completion gate splits an answer unless notes hold it so already,
+        each that doesn't fit in max_chars with those before it as None, empty when
+        none changed"""
         kept: dict[str, list[str] | None] = {}
         size = 0
         for page in [*notes, *sorted(pages - notes.keys())]:
@@ -42,16 +44,19 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
                 continue
             text = (self._wiki / page).read_bytes().decode(errors="replace")
             fits = size + len(text) <= self._max_chars
+            shown = notes.get(page)
             kept[page] = (
-                [
+                None
+                if not fits
+                else shown
+                if shown is not None and "".join(shown) == text
+                else [
                     text[start:end]
                     for start, end in pairwise(
                         [0, *(claim.end for claim in claims(text)), len(text)]
                     )
                     if end > start
                 ]
-                if fits
-                else None
             )
             size += len(text) if fits else 0
         return {"notes": kept} if kept != notes else {}
@@ -86,7 +91,8 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
             if isinstance(message, ToolMessage) and message.status == "success"
         }
         return (
-            self._kept(
+            await asyncio.to_thread(
+                self._kept,
                 state.get("notes", {}),
                 {
                     path.removeprefix("/wiki/")
@@ -108,4 +114,4 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
     ) -> dict[str, Any] | None:
         """Keeps each page as the wiki's save left it"""
         notes = state.get("notes", {})
-        return self._kept(notes, set(notes)) or None
+        return await asyncio.to_thread(self._kept, notes, set(notes)) or None

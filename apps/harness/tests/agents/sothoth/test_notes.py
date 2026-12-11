@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +15,7 @@ from langgraph.runtime import Runtime
 from sqlalchemy import Engine
 
 from src.agents import build_agent, load_agents
+from src.agents.sothoth import notes_middleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
@@ -357,3 +360,38 @@ async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     )
 
     assert update == {"notes": {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}}
+
+
+async def test_the_notes_split_only_a_changed_page_and_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    (tmp_path / "a.md").write_text("A one. A two.")
+    (tmp_path / "b.md").write_text("B one. B two.")
+    split: list[str] = []
+    splitting = threading.Event()
+    ticked = threading.Event()
+    claims = notes_middleware.claims
+
+    def claims_once_the_loop_ticks(text: str):
+        split.append(text)
+        splitting.set()
+        assert ticked.wait(5), "the event loop stood still"
+        return claims(text)
+
+    async def ticker() -> None:
+        while not splitting.is_set():
+            await asyncio.sleep(0.01)
+        ticked.set()
+
+    monkeypatch.setattr(notes_middleware, "claims", claims_once_the_loop_ticks)
+    ticking = asyncio.create_task(ticker())
+    update = await NotesMiddleware(tmp_path, max_chars=1000).aafter_agent(
+        {"messages": [], "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one."]}},
+        Runtime(),
+    )
+    await ticking
+
+    assert update == {
+        "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one.", " B two."]}
+    }
+    assert split == ["B one. B two."]
