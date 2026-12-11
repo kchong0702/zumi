@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
+from typing import Protocol
 from uuid import UUID
 
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
@@ -27,6 +28,20 @@ from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpHubSettings, Settings, SummarizationSettings
 
 
+class OpenSothoth(Protocol):
+    def __call__(
+        self,
+        run_id: str,
+        run_tokens: RunTokenAuth | None,
+        user_id: UUID,
+        *,
+        retains: bool,
+    ) -> AbstractAsyncContextManager[CompiledStateGraph]:
+        """Opens the research agent's graph for run_id of user_id with the run's
+        tokens, keeping what the user said only when it retains"""
+        ...
+
+
 @asynccontextmanager
 async def open_zumi(
     run_id: str,
@@ -36,7 +51,7 @@ async def open_zumi(
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    open_research_agent: Callable[..., AbstractAsyncContextManager[CompiledStateGraph]],
+    open_research_agent: OpenSothoth,
     summarization: SummarizationSettings,
     hub: McpHubSettings,
     memory: MemoryStore | None,
