@@ -1,12 +1,15 @@
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial, update_wrapper
 from operator import attrgetter
+from typing import Annotated
 
 from e2b import AsyncSandbox, CommandExitException, CommandResult, TimeoutException
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -45,9 +48,11 @@ class Declaration(BaseModel):
     theorem: bool
     """Whether the declaration is a theorem the file states, not one Lean made"""
 
-    statement: str
-    """The declaration's type as Lean prints it, which for a theorem is what it
-    proves"""
+    statement: Annotated[
+        str, AfterValidator(lambda printed: re.sub(r" *\n *", " ", printed))
+    ]
+    """The declaration's type as Lean prints it, on one line, which for a theorem is
+    what it proves"""
 
     declared_in_file: tuple[str, ...]
     """The constants other than theorems that the declaration's type uses and the

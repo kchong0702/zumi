@@ -463,6 +463,38 @@ async def test_a_proof_that_does_not_build_fails_with_leans_error(
     assert "error: Proof.lean:3:" in result
 
 
+async def test_a_statement_lean_wraps_onto_several_lines_passes_listed_on_one(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    four = "(@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
+    _script(
+        monkeypatch,
+        declarations=json.dumps([_theorem("four", f"@Eq Nat\n  {four}\n  {four}")]),
+    )
+
+    [result] = await _check("")
+
+    assert result.startswith("Passed: ")
+    assert result.endswith(f"them:\nfour : @Eq Nat {four} {four}")
+
+
+@pytest.mark.parametrize("character", ["\x1b", " ", "\t"])
+async def test_a_statement_with_a_character_that_cannot_be_printed_fails(
+    monkeypatch: pytest.MonkeyPatch, character: str
+):
+    _script(
+        monkeypatch,
+        declarations=json.dumps([_theorem("t", f"True{character}")]),
+    )
+
+    [result] = await _check("")
+
+    assert result.startswith(
+        "Failed:\nA declaration's name or statement has a character that can't be "
+        "printed.\n"
+    )
+
+
 async def test_a_pass_whose_theorems_take_more_than_the_output_limit_to_list_fails(
     monkeypatch: pytest.MonkeyPatch,
 ):
