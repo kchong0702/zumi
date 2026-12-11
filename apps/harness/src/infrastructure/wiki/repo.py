@@ -657,7 +657,11 @@ async def save_checkout(
                 settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
             for page in set(tree.split("\0")[:-1]) - set(pages.split("\0")[:-1]):
-                if page.endswith(".md") and page.split("/")[0] != SOURCES:
+                if (
+                    page.endswith(".md")
+                    and page.split("/")[0] != SOURCES
+                    and (path / page).is_file()
+                ):
                     fetched[page] = await asyncio.to_thread(
                         (path / page).read_text,
                         encoding="utf-8",
