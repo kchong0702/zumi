@@ -1451,6 +1451,67 @@ def test_a_wake_that_fails_before_it_hears_its_news_owes_it_again_until_the_swee
     assert owed == [{"claimed_by": None}]
 
 
+def test_a_wake_that_keeps_failing_before_it_hears_its_news_leaves_it_to_zumis_next_turn(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    looked = async_tasks.moved_on
+    failing = threading.Event()
+    failing.set()
+
+    async def moved_on(engine: Any, tasks: Any) -> Any:
+        """Fails as a look at Zumi's tasks would with a checkpoint it can't read, until
+        the test lets it look"""
+        if failing.is_set():
+            raise RuntimeError("the checkpoint can't be read")
+        return await looked(engine, tasks)
+
+    monkeypatch.setattr(async_tasks, "moved_on", moved_on)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.1")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WAKE_ATTEMPTS", "2")
+    get_settings.cache_clear()
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        deadline = time.monotonic() + 10
+        while (
+            len(
+                _rows(
+                    database,
+                    "SELECT id FROM runs"
+                    " WHERE client_id = 'harness-wake' AND status = 'error'",
+                )
+            )
+            < 2
+        ):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        time.sleep(1)
+        wakes = _rows(
+            database, "SELECT status FROM runs WHERE client_id = 'harness-wake'"
+        )
+        owed = _rows(
+            database, "SELECT claimed_by, wake_attempts FROM task_notifications"
+        )
+        failing.clear()
+        _run(client, realm, "Hello")
+        _settled(database, 5)
+        left = _rows(database, "SELECT run_id FROM task_notifications")
+
+    assert wakes == [{"status": "error"}, {"status": "error"}]
+    assert owed == [{"claimed_by": None, "wake_attempts": 2}]
+    assert len(zumi.requests) == 1
+    assert _humans(zumi, 0)[-2] == "Hello"
+    assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
+        "waiting"
+    )
+    assert left == []
+
+
 def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_running(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

@@ -69,8 +69,8 @@ async def test_each_parent_owed_news_is_listed_once_the_one_owed_longest_first(
     _task(database, sooner, [(3, "finished", True)])
     _task(database, heard, [(5, "finished", False)])
 
-    owed = await list_owed_parents(engine, ["zumi"])
-    others = await list_owed_parents(engine, ["sothoth"])
+    owed = await list_owed_parents(engine, ["zumi"], 3)
+    others = await list_owed_parents(engine, ["sothoth"], 3)
 
     assert [parent.id for parent in owed] == [sooner, later]
     assert others == []

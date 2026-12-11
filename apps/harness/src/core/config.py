@@ -217,6 +217,10 @@ class RunSettings(BaseModel):
     cancel_wait_s: float = Field(default=20, gt=0)
     """Longest cancel_async_task waits for the task's run it cancels to end"""
 
+    max_wake_attempts: int = Field(default=3, ge=1)
+    """Most wake runs that may fail to tell a parent thread a task's news; after
+    them the thread's next run tells it"""
+
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
         """Refuses a dead_after_s shorter than two heartbeats"""

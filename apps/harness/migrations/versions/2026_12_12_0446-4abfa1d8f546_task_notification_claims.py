@@ -24,6 +24,12 @@ def upgrade() -> None:
     op.add_column(
         "task_notifications", sa.Column("claimed_by", sa.Text(), nullable=True)
     )
+    op.add_column(
+        "task_notifications",
+        sa.Column(
+            "wake_attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+    )
     op.create_foreign_key(
         "fk_task_notifications_claimed_by_runs",
         "task_notifications",
@@ -43,5 +49,6 @@ def downgrade() -> None:
         "task_notifications",
         type_="foreignkey",
     )
+    op.drop_column("task_notifications", "wake_attempts")
     op.drop_column("task_notifications", "claimed_by")
     # ### end Alembic commands ###

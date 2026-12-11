@@ -129,6 +129,7 @@ task_notifications = Table(
     metadata,
     Column("run_id", Text, nullable=False),
     Column("claimed_by", Text),
+    Column("wake_attempts", Integer, nullable=False, server_default=text("0")),
     PrimaryKeyConstraint("run_id", name="pk_task_notifications"),
     ForeignKeyConstraint(
         ["run_id"],
@@ -144,7 +145,8 @@ task_notifications = Table(
     ),
 )
 """Each ended run of a thread another thread started, until that parent thread's
-agent hears how the run ended or the wake run that claimed it, claimed_by, finishes"""
+agent hears how the run ended or the wake run that claimed it, claimed_by, finishes,
+with how many wake runs failed with it, wake_attempts"""
 
 run_model_usage = Table(
     "run_model_usage",
