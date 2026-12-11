@@ -90,6 +90,7 @@ class Container(containers.DeclarativeContainer):
         upkeep=upkeep_engine,
         database=settings.provided.database,
         settings=settings.provided.runs,
+        deep_research=settings.provided.deep_research,
         agents=agents,
         zumi_api=zumi_api,
         checkpointer=checkpointer.provider,

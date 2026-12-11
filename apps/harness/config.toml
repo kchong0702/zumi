@@ -105,6 +105,7 @@ support_max_tokens = 4000
 
 [deep_research]
 max_rounds = 3
+resume_within_s = 14400
 
 [summarization]
 trigger_tokens = 100000

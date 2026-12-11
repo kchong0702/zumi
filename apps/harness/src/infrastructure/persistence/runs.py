@@ -13,6 +13,7 @@ from sqlalchemy import (
     Row,
     Text,
     and_,
+    case,
     cast,
     func,
     insert,
@@ -558,10 +559,13 @@ async def claim_stale(
     agents: Collection[str],
     dead_after_s: float,
     resume_within_s: float,
+    deep_research_resume_within_s: float,
     limit: int,
 ) -> list[StaleRun | UnreadableRun]:
     """Makes owner the owner of up to limit running runs of agents not marked alive
-    for dead_after_s, locking each so only one of two racing processes gets it"""
+    for dead_after_s, locking each so only one of two racing processes gets it; one
+    resumes when it started within resume_within_s, or deep_research_resume_within_s
+    on a deep research thread"""
     stale = (
         select(runs.c.id)
         .join(threads, threads.c.id == runs.c.thread_id)
@@ -589,7 +593,15 @@ async def claim_stale(
                 runs.c.input,
                 runs.c.created_at,
                 (
-                    runs.c.created_at >= func.now() - timedelta(seconds=resume_within_s)
+                    runs.c.created_at
+                    >= func.now()
+                    - case(
+                        (
+                            threads.c.kind == ThreadKind.deep_research,
+                            timedelta(seconds=deep_research_resume_within_s),
+                        ),
+                        else_=timedelta(seconds=resume_within_s),
+                    )
                 ).label("resumable"),
                 runs.c.cancel_requested_at.is_not(None).label("cancel_requested"),
                 runs.c.attempts,
