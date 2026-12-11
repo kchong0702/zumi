@@ -580,6 +580,26 @@ async def save_checkout(
             _, pages = await _git(
                 settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
+        removed: set[str] = set()
+        moved: dict[str, str] = {}
+        if has_upstream:
+            _, gone = await _git(
+                settings,
+                path,
+                "diff",
+                "--name-status",
+                "--find-renames",
+                "--diff-filter=DR",
+                "-z",
+                upstream,
+                "HEAD",
+                names=True,
+            )
+            fields = iter(gone.split("\0")[:-1])
+            for status in fields:
+                removed.add(old := next(fields))
+                if status.startswith("R"):
+                    moved[next(fields)] = old
         failures: dict[str, list[str]] = {}
         restored: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
@@ -621,7 +641,7 @@ async def save_checkout(
                         settings,
                         path,
                         "show",
-                        f"{upstream}:{page}",
+                        f"{upstream}:{moved.get(page, page)}",
                         check=False,
                         names=True,
                     )
@@ -631,10 +651,27 @@ async def save_checkout(
                 reasons += [
                     reason
                     for check in checks
-                    for reason in check(path, page, before if code == 0 else "")
+                    for reason in check(
+                        path, page, before if code == 0 else "", removed
+                    )
                 ]
             if reasons:
                 failures[page] = reasons
+        if removed:
+            _, tree = await _git(
+                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
+            )
+            for page in set(tree.split("\0")[:-1]) - set(pages.split("\0")[:-1]):
+                if page.endswith(".md") and page.split("/")[0] != SOURCES:
+                    text = (path / page).read_text(
+                        encoding="utf-8", errors="surrogateescape"
+                    )
+                    if reasons := [
+                        reason
+                        for check in checks
+                        for reason in check(path, page, text, removed)
+                    ]:
+                        failures[page] = reasons
         if failures:
             if has_upstream:
                 await _git(settings, path, "reset", "--quiet", "--soft", upstream)
