@@ -4,7 +4,7 @@ from functools import partial, update_wrapper
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import ConfigDict, Field, create_model
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.infrastructure.wiki import Checkout, search
 
 
