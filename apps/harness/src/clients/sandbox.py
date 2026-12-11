@@ -24,56 +24,61 @@ class RunSandbox:
         self._template = template
         self._api_key = api_key
         self._mask_request_host = mask_request_host
-        self._lock = asyncio.Lock()
-        self._sandbox: AsyncSandbox | None = None
+        self._starting: asyncio.Task[AsyncSandbox] | None = None
         self._started_at = 0.0
 
+    async def _create(self) -> AsyncSandbox:
+        """Starts the sandbox; it reaches the internet only through the egress proxy,
+        not at all without one, and its URLs need its token"""
+        egress = self._settings.egress
+        match egress:
+            case SocksEgress():
+                rules: SandboxNetworkOpts = {
+                    "allow_out": ["*"],
+                    "deny_out": [ALL_TRAFFIC],
+                    "egress_proxy": {
+                        "address": egress.address,
+                        "username": egress.username,
+                        "password": egress.password.get_secret_value(),
+                    },
+                }
+            case HttpEgress():
+                rules = {
+                    "allow_out": [egress.ip],
+                    "deny_out": [ALL_TRAFFIC],
+                }
+            case None:
+                rules = {"deny_out": [ALL_TRAFFIC]}
+        if self._mask_request_host is not None:
+            rules["mask_request_host"] = self._mask_request_host
+        sandbox = await AsyncSandbox.create(
+            template=self._template,
+            timeout=self._settings.timeout_s,
+            envs={
+                name: str(egress.url)
+                for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+            }
+            if isinstance(egress, HttpEgress)
+            else {},
+            network={**rules, "allow_public_traffic": False},
+            api_key=self._api_key.get_secret_value(),
+            domain=self._settings.domain,
+        )
+        self._started_at = time.monotonic()
+        return sandbox
+
     async def start(self) -> AsyncSandbox:
-        """The run's sandbox, started on the first call; it reaches the internet only
-        through the egress proxy, not at all without one, and its URLs need its token"""
-        async with self._lock:
-            if self._sandbox is None:
-                egress = self._settings.egress
-                match egress:
-                    case SocksEgress():
-                        rules: SandboxNetworkOpts = {
-                            "allow_out": ["*"],
-                            "deny_out": [ALL_TRAFFIC],
-                            "egress_proxy": {
-                                "address": egress.address,
-                                "username": egress.username,
-                                "password": egress.password.get_secret_value(),
-                            },
-                        }
-                    case HttpEgress():
-                        rules = {
-                            "allow_out": [egress.ip],
-                            "deny_out": [ALL_TRAFFIC],
-                        }
-                    case None:
-                        rules = {"deny_out": [ALL_TRAFFIC]}
-                if self._mask_request_host is not None:
-                    rules["mask_request_host"] = self._mask_request_host
-                self._sandbox = await AsyncSandbox.create(
-                    template=self._template,
-                    timeout=self._settings.timeout_s,
-                    envs={
-                        name: str(egress.url)
-                        for name in (
-                            "HTTP_PROXY",
-                            "HTTPS_PROXY",
-                            "http_proxy",
-                            "https_proxy",
-                        )
-                    }
-                    if isinstance(egress, HttpEgress)
-                    else {},
-                    network={**rules, "allow_public_traffic": False},
-                    api_key=self._api_key.get_secret_value(),
-                    domain=self._settings.domain,
-                )
-                self._started_at = time.monotonic()
-            return self._sandbox
+        """The run's sandbox, started on the first call; a cancelled caller leaves it
+        starting, so stop still finds it, and a failed start is tried again"""
+        if self._starting is None:
+            self._starting = asyncio.create_task(self._create())
+        starting = self._starting
+        try:
+            return await asyncio.shield(starting)
+        except Exception:
+            if self._starting is starting:
+                self._starting = None
+            raise
 
     async def backend(self) -> AsyncE2BSandbox:
         """The run's sandbox as a deepagents sandbox backend, started on the first
@@ -83,13 +88,19 @@ class RunSandbox:
         )
 
     async def stop(self) -> None:
-        """Stops the sandbox when it started, and logs how long it ran"""
-        if self._sandbox is None:
+        """Stops the sandbox once it has started, even when it is still starting, and
+        logs how long it ran"""
+        if self._starting is None:
             return
-        sandbox, self._sandbox = self._sandbox, None
-        log = structlog.stdlib.get_logger().bind(
+        starting, self._starting = self._starting, None
+        log = structlog.stdlib.get_logger().bind(template=self._template)
+        try:
+            sandbox = await asyncio.shield(starting)
+        except Exception as error:
+            log.error("sandbox start failed", exc_info=error)
+            return
+        log = log.bind(
             sandbox_id=sandbox.sandbox_id,
-            template=self._template,
             seconds=round(time.monotonic() - self._started_at, 3),
         )
         try:

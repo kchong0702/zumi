@@ -57,8 +57,7 @@ GREETER = AgentSettings(
 class FakeSandbox:
     sandbox_id: str
     created_with: dict[str, object]
-    commands_started: threading.Event
-    commands_wait: bool
+    e2b: "FakeE2B"
     ran: list[str] = field(default_factory=list)
     killed: bool = False
     traffic_access_token: str = "traffic-token"
@@ -68,10 +67,10 @@ class FakeSandbox:
         self.files = SimpleNamespace(read=self._read)
 
     async def _run(self, command: str, cwd: str, timeout: int) -> SimpleNamespace:
-        """Runs command as E2B's commands.run would, waiting forever when told to"""
+        """Runs command as E2B's commands.run would, waiting while told to"""
         self.ran.append(command)
-        self.commands_started.set()
-        while self.commands_wait:
+        self.e2b.commands_started.set()
+        while self.e2b.commands_wait:
             await asyncio.sleep(0.01)
         return SimpleNamespace(stdout=f"ran {command}", stderr="", exit_code=0)
 
@@ -83,33 +82,34 @@ class FakeSandbox:
         return "127.0.0.1:9"
 
     async def kill(self) -> None:
+        """Kills the sandbox as E2B would, waiting while told to"""
+        if self.e2b.kill_fails:
+            raise ConnectionError("E2B is unreachable")
+        self.e2b.killing.set()
+        while self.e2b.kill_wait:
+            await asyncio.sleep(0.01)
         self.killed = True
 
 
 @dataclass
 class FakeE2B:
+    create_wait: bool = False
     commands_wait: bool = False
+    kill_wait: bool = False
     kill_fails: bool = False
     sandboxes: list[FakeSandbox] = field(default_factory=list)
     commands_started: threading.Event = field(default_factory=threading.Event)
+    killing: threading.Event = field(default_factory=threading.Event)
 
     async def create(self, **kwargs: object) -> FakeSandbox:
-        """Starts a sandbox as AsyncSandbox.create does, after a pause"""
-        await asyncio.sleep(0.01)
-        sandbox = FakeSandbox(
-            f"sbx-{len(self.sandboxes)}",
-            kwargs,
-            self.commands_started,
-            self.commands_wait,
-        )
-        if self.kill_fails:
-            sandbox.kill = _unreachable
+        """Starts a sandbox as AsyncSandbox.create does: E2B makes it, then answers
+        after a pause, or once no longer told to wait"""
+        sandbox = FakeSandbox(f"sbx-{len(self.sandboxes)}", kwargs, self)
         self.sandboxes.append(sandbox)
+        await asyncio.sleep(0.01)
+        while self.create_wait:
+            await asyncio.sleep(0.01)
         return sandbox
-
-
-async def _unreachable() -> None:
-    raise ConnectionError("E2B is unreachable")
 
 
 @pytest.fixture
@@ -164,6 +164,25 @@ async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled(e2b: Fake
     failed, cancelled = e2b.sandboxes
     assert failed.killed
     assert cancelled.killed
+
+
+async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: FakeE2B):
+    e2b.create_wait = True
+
+    async def run() -> None:
+        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+            await sandbox.start()
+
+    task = asyncio.create_task(run())
+    while not e2b.sandboxes:
+        await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    e2b.create_wait = False
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert e2b.sandboxes[0].killed
 
 
 async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
