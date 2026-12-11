@@ -1231,11 +1231,12 @@ async def test_a_crlf_page_of_the_users_keeps_its_crlfs_when_their_gitattributes
     _push_as_user(
         remote, tmp_path, lambda clone: (clone / "notes.md").write_bytes(b"a\r\nb\r\n")
     )
-    _push_as_user(
-        remote,
-        tmp_path,
-        lambda clone: (clone / ".gitattributes").write_text("* text=auto\n"),
-    )
+
+    def add_attributes(clone: Path) -> None:
+        (clone / ".git/info/attributes").write_text("* -text\n")
+        (clone / ".gitattributes").write_text("* text\n")
+
+    _push_as_user(remote, tmp_path, add_attributes)
     access = _access(remote)
     head = _show(remote, "rev-parse", "main")
 
