@@ -429,7 +429,11 @@ async def _rebase(
 ) -> None:
     """Rebases the run's commits on upstream, redoing each page they conflict on with
     redo"""
-    await _git(settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False)
+    code, _ = await _git(
+        settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False
+    )
+    if code and not await _rebasing(settings, path):
+        raise WikiFailed(_FAILED)
     while await _rebasing(settings, path):
         _, conflicted = await _git(
             settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
