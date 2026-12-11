@@ -12,7 +12,10 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, build_agent
+from src.agents.sothoth.check_support import check_support
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
+from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
@@ -41,6 +44,7 @@ from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     BrowserCommand,
     BrowserServer,
+    CompletionGateSettings,
     E2BBrowser,
     McpHubSettings,
     SandboxSettings,
@@ -74,9 +78,12 @@ async def open_sothoth(
     sources: SourcesSettings,
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr | None,
+    gate: CompletionGateSettings,
+    support_model: Callable[[], BaseChatModel],
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, and a checkout of the user's wiki that is saved when it ends"""
+    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
+    completion gate, whose answer the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )
@@ -141,6 +148,7 @@ async def open_sothoth(
             ],
             skill_tools=hub_tools,
             middleware=[
+                release_answer,
                 UncitedReadsMiddleware(reader),
                 require_deep_research,
                 *tool_calls,
@@ -162,11 +170,14 @@ async def open_sothoth(
                     ]
                 ),
                 SourcesMiddleware(reader),
+                CompletionGateMiddleware(
+                    reader, partial(check_support, support_model), gate
+                ),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        )
+        ).with_config(metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):
@@ -203,6 +214,17 @@ class SothothContainer(containers.DeclarativeContainer):
     """A new chat model that redoes a run's wiki edit on a page another edit changed on
     the same lines"""
 
+    support_model = providers.Factory(
+        llm_provider,
+        settings.provided.completion_gate.support_family,
+        settings.provided.completion_gate.support_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that checks whether the source lines a claim cites support
+    it"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -222,6 +244,8 @@ class SothothContainer(containers.DeclarativeContainer):
             sources=settings.provided.sources,
             sandbox=settings.provided.sandbox,
             e2b_api_key=settings.provided.e2b_api_key,
+            gate=settings.provided.completion_gate,
+            support_model=support_model.provider,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

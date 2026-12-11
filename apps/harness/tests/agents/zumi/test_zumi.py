@@ -38,6 +38,7 @@ from tests.conftest import (
     USER,
     Realm,
     ScriptedChatModel,
+    support_verdict,
 )
 
 pytestmark = [
@@ -406,6 +407,9 @@ def _app(
     )
     container.zumi.model.override(providers.Object(zumi))
     container.sothoth.model.override(providers.Object(research))
+    container.sothoth.support_model.override(
+        providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
+    )
     return TestClient(create_app(container))
 
 
@@ -500,6 +504,106 @@ def test_in_research_modes_the_research_agent_answers_without_zumis_model(
     ]
 
 
+@pytest.mark.parametrize("agent", ["sothoth", "zumi"])
+def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
+    database: Engine, realm: Realm, browser: BrowserServer, agent: str
+):
+    draft = "Ada Lovelace wrote it [src_000000000000:1]."
+    research = ScriptedChatModel(
+        replies=[AIMessage(draft), AIMessage("Ada Lovelace, in 1843.")]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            f"/{agent}",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, agent),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Who?"}],
+                "forwardedProps": {"mode": "research"},
+            },
+        )
+        events = [event for _, event in _events(response)]
+
+    told = research.requests[1][-1]
+    assert isinstance(told, HumanMessage)
+    assert "src_000000000000 wasn't read with fetch_source in this turn" in told.text
+    assert [
+        (e["type"], e["metadata"]["agent"], e.get("delta"))
+        for e in events
+        if e["type"].startswith("TEXT_MESSAGE")
+    ] == [
+        (
+            "TEXT_MESSAGE_START",
+            "research-agent" if agent == "zumi" else "sothoth",
+            None,
+        ),
+        (
+            "TEXT_MESSAGE_CONTENT",
+            "research-agent" if agent == "zumi" else "sothoth",
+            "Ada Lovelace, in 1843.",
+        ),
+        ("TEXT_MESSAGE_END", "research-agent" if agent == "zumi" else "sothoth", None),
+    ]
+    assert not any(draft in json.dumps(e) for e in events)
+    assert not any(e["type"] == "CUSTOM" for e in events)
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
+        {"content": "Ada Lovelace, in 1843."}
+    ]
+
+
+def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    research = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content=[{"type": "reasoning", "reasoning": "Read the skill first."}],
+                tool_calls=[
+                    {
+                        "name": "read_file",
+                        "args": {"file_path": "/find-sources/SKILL.md"},
+                        "id": "c-read",
+                    }
+                ],
+            ),
+            AIMessage("Ada Lovelace, in 1843."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            "/sothoth",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "sothoth"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Who?"}],
+            },
+        )
+        events = [event for _, event in _events(response)]
+
+    assert [
+        (e["type"], e.get("delta") or e.get("toolCallName"))
+        for e in events
+        if not e["type"].startswith(("STEP_", "RUN_"))
+    ] == [
+        ("REASONING_START", None),
+        ("REASONING_MESSAGE_START", None),
+        ("REASONING_MESSAGE_CONTENT", "Read the skill first."),
+        ("REASONING_MESSAGE_END", None),
+        ("REASONING_END", None),
+        ("TOOL_CALL_START", "read_file"),
+        ("TOOL_CALL_ARGS", '{"file_path": "/find-sources/SKILL.md"}'),
+        ("TOOL_CALL_END", None),
+        ("TOOL_CALL_RESULT", None),
+        ("TEXT_MESSAGE_START", None),
+        ("TEXT_MESSAGE_CONTENT", "Ada Lovelace, in 1843."),
+        ("TEXT_MESSAGE_END", None),
+    ]
+
+
 def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
@@ -535,6 +639,9 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
         ("RUN_FINISHED", "zumi"),
     ]
     assert _text(events) == "Ada Lovelace, in 1843."
+    assert [e["messageId"] for e in events if e["type"] == "TEXT_MESSAGE_START"] == [
+        e["messageId"] for e in first if e["type"] == "TEXT_MESSAGE_START"
+    ]
     assert len(research.requests) == 1
 
 
@@ -1272,6 +1379,10 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             sources=settings.sources,
             sandbox=settings.sandbox,
             e2b_api_key=None,
+            gate=settings.completion_gate,
+            support_model=lambda: ScriptedChatModel(
+                replies=[support_verdict("supported")]
+            ),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1326,6 +1437,10 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             sources=settings.sources,
             sandbox=settings.sandbox,
             e2b_api_key=None,
+            gate=settings.completion_gate,
+            support_model=lambda: ScriptedChatModel(
+                replies=[support_verdict("supported")]
+            ),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},

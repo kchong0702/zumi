@@ -105,6 +105,12 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
 
+### The completion gate
+
+The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), and the support model (`support_family` and `support_model`), which must be one `[models]` offers. The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is shown followed by `[unverified]`. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
+
+The gate's tests use a stand-in support check. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.

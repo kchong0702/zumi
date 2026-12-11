@@ -1,0 +1,150 @@
+from src.infrastructure.sources import claims
+
+SOURCE = "src_7f3a9c2e81b4"
+
+
+def _found(answer: str) -> list[tuple[str, list[str], tuple[str, ...]]]:
+    return [
+        (
+            claim.text,
+            [citation.written for citation in claim.citations],
+            claim.stray_ids,
+        )
+        for claim in claims(answer)
+    ]
+
+
+def test_each_sentence_is_a_claim_with_the_citations_written_in_it():
+    answer = (
+        f"Pods run containers [{SOURCE}:2]. Dr. Smith wrote one in 2015 "
+        f"[{SOURCE}:3-4]!\n\n- They share a network.\n"
+    )
+
+    assert _found(answer) == [
+        (f"Pods run containers [{SOURCE}:2].", [f"[{SOURCE}:2]"], ()),
+        (f"Dr. Smith wrote one in 2015 [{SOURCE}:3-4]!", [f"[{SOURCE}:3-4]"], ()),
+        ("- They share a network.", [], ()),
+    ]
+
+
+def test_a_citation_opening_a_sentence_belongs_to_the_sentence_before_it():
+    assert _found(f"Pods run containers. [{SOURCE}:2] They share a network.") == [
+        (f"Pods run containers. [{SOURCE}:2]", [f"[{SOURCE}:2]"], ()),
+        ("They share a network.", [], ()),
+    ]
+
+
+def test_a_line_that_is_only_citations_belongs_to_the_claim_before_it():
+    answer = f"- Pods run containers.\n  [{SOURCE}:2] [{SOURCE}:3]\n\nThey share one."
+
+    assert _found(answer) == [
+        (
+            f"- Pods run containers.\n  [{SOURCE}:2] [{SOURCE}:3]",
+            [f"[{SOURCE}:2]", f"[{SOURCE}:3]"],
+            (),
+        ),
+        ("They share one.", [], ()),
+    ]
+
+
+def test_a_fenced_code_block_is_one_claim():
+    answer = f"A pod:\n```yaml\nkind: Pod\nname: web\n```\n[{SOURCE}:8]\nDone."
+
+    assert _found(answer) == [
+        ("A pod:", [], ()),
+        (
+            f"```yaml\nkind: Pod\nname: web\n```\n[{SOURCE}:8]",
+            [f"[{SOURCE}:8]"],
+            (),
+        ),
+        ("Done.", [], ()),
+    ]
+
+
+def test_a_fenced_code_block_indented_in_a_list_item_is_one_claim():
+    answer = (
+        f"1. A pod:\n\n    ~~~\n    x = 1. y = 2.\n    ~~~\n    [{SOURCE}:8]\n2. Done."
+    )
+
+    assert _found(answer) == [
+        ("1. A pod:", [], ()),
+        (f"~~~\n    x = 1. y = 2.\n    ~~~\n    [{SOURCE}:8]", [f"[{SOURCE}:8]"], ()),
+        ("2. Done.", [], ()),
+    ]
+
+
+def test_a_source_id_outside_a_well_formed_citation_is_a_stray():
+    assert _found(f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.") == [
+        (
+            f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.",
+            [],
+            ("[src_7f3a:2]", f"[{SOURCE}:1,2]", SOURCE),
+        )
+    ]
+
+
+def test_words_that_only_start_like_a_source_id_and_code_and_links_are_not_strays():
+    answer = (
+        f"Set `src_dir` and `{SOURCE}`, import src_utils, and read "
+        f"https://e.org/src_files/{SOURCE}.md [{SOURCE}:2]."
+    )
+
+    assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
+
+
+def test_a_sentence_never_ends_inside_a_web_address():
+    first = f"Read https://e.org/a?b=1&c=2 now [{SOURCE}:2]."
+    answer = f"{first} It is at https://e.org/x?y=1"
+
+    assert [answer[: claim.end] for claim in claims(answer)] == [first, answer]
+
+
+def test_a_claim_ends_where_its_text_ends_in_the_answer():
+    answer = f"Pods run containers [{SOURCE}:2].   \nThey share a network."
+
+    assert [answer[: claim.end] for claim in claims(answer)] == [
+        f"Pods run containers [{SOURCE}:2].",
+        answer,
+    ]
+
+
+def test_a_broken_citation_right_after_a_link_is_a_stray():
+    for answer in (
+        "See [the guide](https://x.com/guide)[src_7f3a:2].",
+        "See (https://x.com/r,[src_7f3a:4]).",
+        "See <https://x.com/r>[src_7f3a:4].",
+    ):
+        assert _found(answer)[0][2] != (), answer
+
+
+def test_a_citation_right_after_a_link_counts():
+    answer = f"See [the guide](https://x.com/guide)[{SOURCE}:2]."
+
+    assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
+
+
+def test_a_bracket_written_like_a_citation_in_any_form_is_a_stray():
+    for written in (
+        "[src_7F3A9C2E81B4:1]",
+        "[SRC_7f3a9c2e81b4:1]",
+        "[src_x:0]",
+        "[src_7f3a9c2e81b4]",
+        "\uff3bsrc_7f3a9c2e81b4:1\uff3d",
+        "[Src_7f3a9c2e81b4:1\uff3d",
+    ):
+        assert _found(f"Pods run containers {written}.")[0][2] == (written,), written
+
+
+def test_a_citation_written_in_inline_code_or_fenced_code_is_not_one():
+    answer = f"Write `[{SOURCE}:2]` like so.\n```\n[{SOURCE}:3] src_7f3a9c2e81b4\n```"
+
+    assert _found(answer) == [
+        (f"Write `[{SOURCE}:2]` like so.", [], ()),
+        (f"```\n[{SOURCE}:3] src_7f3a9c2e81b4\n```", [], ()),
+    ]
+
+
+def test_a_source_id_in_fenced_code_is_not_a_stray():
+    answer = "```\nsrc_7f3a9c2e81b4 [src_7f3a:2]\n```"
+
+    assert _found(answer) == [(answer, [], ())]

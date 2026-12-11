@@ -81,3 +81,12 @@ def test_a_socks_egress_proxy_takes_its_password_from_the_environment(
 
     assert isinstance(egress, SocksEgress)
     assert egress.password.get_secret_value() == "egress-password"
+
+
+def test_a_support_model_the_config_does_not_offer_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL", "glm-9")
+
+    with pytest.raises(ValidationError, match="support checks run glm glm-9"):
+        Settings()
