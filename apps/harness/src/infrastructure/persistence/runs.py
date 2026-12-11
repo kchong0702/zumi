@@ -585,6 +585,7 @@ async def claim_stale(
                 runs.c.id,
                 threads.c.agent,
                 threads.c.user_id,
+                runs.c.client_id,
                 runs.c.input,
                 runs.c.created_at,
                 (

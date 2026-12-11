@@ -256,6 +256,9 @@ class StaleRun(BaseModel):
     user_id: UUID
     """The user the run's thread belongs to"""
 
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
+
     input: RunAgentInput
     """The turn the run runs"""
 
