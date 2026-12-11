@@ -736,6 +736,65 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
     ]
 
 
+def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waited(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = _HeldZumiModel(replies=[AIMessage("Hi, and your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    cancelled = Runner.cancel_and_wait
+    rewoken = threading.Event()
+
+    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
+        """Cancels as the runner does, but the first time starts another wake on the
+        thread before the user's run is recorded, as another run's end could"""
+        ended = await cancelled(self, run_id, wait_s)
+        if not rewoken.is_set():
+            rewoken.set()
+            async with self._engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO task_notifications (run_id)"
+                        " SELECT id FROM runs WHERE status = 'interrupted'"
+                    )
+                )
+            await self._wake_owed()
+        return ended
+
+    monkeypatch.setattr(Runner, "cancel_and_wait", cancel_and_wait)
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        _run(client, realm, QUESTION, mode="deep_research")
+        assert ZUMI_CALLED.wait(10)
+        greeted = pool.submit(_run, client, realm, "Hello")
+        deadline = time.monotonic() + 15
+        while not greeted.done() and not _rows(
+            database,
+            "SELECT id FROM runs WHERE client_id = 'zumi-channel'"
+            " AND status = 'running'",
+        ):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        ZUMI_MAY_ANSWER.set()
+        answer = _text(greeted.result(10))
+        _settled(database, 6)
+
+    assert rewoken.is_set()
+    assert answer == "Hi, and your plan is ready."
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "cancelled"},
+        {"client_id": "harness-wake", "status": "cancelled"},
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
 def test_runs_the_harness_starts_neither_ask_the_zumi_api_for_a_run_token_nor_end_there(
     database: Engine,
     realm: Realm,
