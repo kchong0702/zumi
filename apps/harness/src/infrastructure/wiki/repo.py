@@ -224,8 +224,8 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change; a rejected push rebases them on what landed and tries again. A
-    new wiki's .gitattributes alone is no edit"""
+    pages they change; a push rejected because other edits landed rebases them on those
+    and tries again. A new wiki's .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -246,14 +246,6 @@ async def save_checkout(
         return
     for attempt in range(settings.max_push_attempts):
         if attempt:
-            await _git(
-                settings,
-                path,
-                "fetch",
-                "--quiet",
-                "origin",
-                token=(await access()).access_token,
-            )
             await _rebase(settings, path, upstream, redo)
         if await _exists(settings, path, upstream):
             _, ahead = await _git(
@@ -300,4 +292,21 @@ async def save_checkout(
         if not any(line.startswith("!\t") for line in pushed.splitlines()):
             structlog.stdlib.get_logger().warning("git push failed", output=pushed)
             raise WikiFailed(_FAILED)
+        _, landed = await _git(
+            settings, path, "rev-parse", "--verify", "--quiet", upstream, check=False
+        )
+        await _git(
+            settings,
+            path,
+            "fetch",
+            "--quiet",
+            "origin",
+            token=(await access()).access_token,
+        )
+        _, landing = await _git(
+            settings, path, "rev-parse", "--verify", "--quiet", upstream, check=False
+        )
+        if landing == landed:
+            structlog.stdlib.get_logger().warning("git push refused", output=pushed)
+            raise WikiFailed("The wiki's server refused the run's edits")
     raise WikiFailed("Other edits to the wiki kept landing first")
