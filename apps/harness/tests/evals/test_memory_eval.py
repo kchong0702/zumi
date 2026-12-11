@@ -100,7 +100,6 @@ async def test_a_store_never_gets_the_page_a_tool_returned_nor_a_summary_of_it()
 async def test_hindsight_passes_every_check_of_the_memory_eval():
     store = HindsightEvalStore(
         HindsightMemory(
-            HINDSIGHT_URL,
             MemorySettings(url=HINDSIGHT_URL, retain_async=False),
             retain_mission(),
         ),
