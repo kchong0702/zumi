@@ -122,14 +122,7 @@ async def open_sothoth(
             if e2b_api_key is None
             else [
                 declare_experiment_tool(engine, experiments, wiki, checkout, run_id),
-                run_experiment_tool(
-                    engine,
-                    experiments,
-                    run_id,
-                    await stack.enter_async_context(
-                        open_sandbox(sandbox, sandbox.template, e2b_api_key, run_id)
-                    ),
-                ),
+                run_experiment_tool(engine, experiments, sandbox, e2b_api_key, run_id),
             ]
         )
         reader = SourceReader(
