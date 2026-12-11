@@ -1,7 +1,13 @@
+import json
+import socket
+import threading
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import override
 from uuid import UUID
 
+import httpx
 import pytest
 
 from evals.memory.meter import TokenMeter
@@ -103,3 +109,35 @@ def test_the_meter_adds_the_usage_of_json_and_streamed_answers():
     meter.count(b'{"object": "list", "usage": {"prompt_tokens": 5, "total_tokens": 5}}')
 
     assert (meter.input_tokens, meter.output_tokens) == (132, 32)
+
+
+class _Gateway(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(
+            json.dumps({"usage": {"prompt_tokens": 9, "completion_tokens": 4}}).encode()
+        )
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+async def test_the_meter_answers_a_call_made_as_soon_as_it_serves():
+    gateway = ThreadingHTTPServer(("127.0.0.1", 0), _Gateway)
+    threading.Thread(target=gateway.serve_forever, daemon=True).start()
+    meter = TokenMeter(f"http://127.0.0.1:{gateway.server_port}", 10)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+
+    async with meter.serve(port), httpx.AsyncClient() as client:
+        response = await client.post(
+            f"http://127.0.0.1:{port}/chat/completions", json={}
+        )
+    gateway.shutdown()
+
+    assert response.status_code == 200
+    assert (meter.calls, meter.input_tokens, meter.output_tokens) == (1, 9, 4)
