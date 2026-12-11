@@ -161,10 +161,19 @@ async def user_lines(
     carriage return it ends with, that a commit by anyone but the research agent, by
     name and mail, wrote, a change of whitespace alone keeping its author; uncommitted
     lines are the run's. Raises WikiFailed when git can't blame a page that is there"""
-    code, kind = await _git(
-        settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}", check=False
+    found, _ = await _git(
+        settings,
+        path,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"{ref or 'HEAD'}:{page}",
+        check=False,
     )
-    if code or kind != "blob\n" or (ref is None and not (path / page).is_file()):
+    if found or (ref is None and not (path / page).is_file()):
+        return []
+    _, kind = await _git(settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}")
+    if kind != "blob\n":
         return []
     _, blamed = await _git(
         settings,
