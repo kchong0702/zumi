@@ -36,7 +36,13 @@ from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
 from tests.agents.sothoth.test_sources import PAGES
 from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import (
+    DATABASE_URL,
+    USER,
+    Realm,
+    ScriptedChatModel,
+    support_verdict,
+)
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
 GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
@@ -244,6 +250,8 @@ def _open(
         sources=settings.sources,
         sandbox=settings.sandbox,
         e2b_api_key=None,
+        gate=settings.completion_gate,
+        support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
     )
 
 
