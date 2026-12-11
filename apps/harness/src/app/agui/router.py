@@ -223,7 +223,10 @@ async def started_run(
         if message is None
         else [UserMessage(id=run.run_id, content=message.content)],
         resume=run.resume or None,
-        forwarded_props=props.model_dump(mode="json"),
+        forwarded_props={
+            **props.model_dump(mode="json"),
+            "deep_research": thread.kind == ThreadKind.deep_research,
+        },
     )
     try:
         await runs.start(

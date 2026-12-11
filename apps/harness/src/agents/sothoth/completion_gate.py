@@ -21,6 +21,7 @@ from openai import OpenAIError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
+from src.agents.sothoth.deep_research import DeepResearchState
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
@@ -66,7 +67,7 @@ class GateRound(TypedDict):
     """Every claim of the answer, as checked"""
 
 
-class GateState(SourcesState):
+class GateState(SourcesState, DeepResearchState):
     completion_gate: NotRequired[list[GateRound]]
     """The gate's rounds on this research call's answers, in order"""
 
@@ -253,7 +254,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with every UNVERIFIED outside fenced code removed, sending the
         model back to fix the ones that fail while it has repairs left, else marking
-        them unverified"""
+        them unverified; deep research whose plan the user discarded has none"""
+        if state.get("deep_research") and state.get("research_plan") is None:
+            return None
         answer = state["messages"][-1]
         text = _unmarked(answer.text)
         found = claims(text)

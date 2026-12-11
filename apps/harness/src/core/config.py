@@ -555,6 +555,15 @@ class CompletionGateSettings(BaseModel):
     offers"""
 
 
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_rounds: int = Field(default=3, ge=1)
+    """Most rounds deep research takes on its plan before its report is checked"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -646,6 +655,9 @@ class Settings(BaseSettings):
         default_factory=CompletionGateSettings
     )
     """How the research agent's answers are checked before the user sees them"""
+
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
