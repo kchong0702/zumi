@@ -712,6 +712,18 @@ async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
     )
 
 
+@pytest.mark.parametrize("name", ["x_1_pos", "u_2'", "MyClaims.x_10a", "ux_1"])
+async def test_a_theorem_whose_name_only_starts_like_a_renamed_variable_passes(
+    monkeypatch: pytest.MonkeyPatch, name: str
+):
+    _script(monkeypatch, declarations=json.dumps([_theorem(name, "True")]))
+
+    [result] = await _check("")
+
+    assert result.startswith("Passed: ")
+    assert result.endswith(f"them:\n{name} : True")
+
+
 @pytest.mark.parametrize(
     "name",
     [
