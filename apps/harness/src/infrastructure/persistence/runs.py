@@ -179,8 +179,9 @@ async def get_parent_thread(
     return None if row is None else ParentThread.model_validate(row._asdict())
 
 
-async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun | None:
-    """The thread's latest run, with the agent's answer when it finished with one"""
+async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
+    """The latest run of a thread that has one, with the agent's answer when it
+    finished with one"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
@@ -201,8 +202,8 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun | No
                 .order_by(runs.c.created_at.desc())
                 .limit(1)
             )
-        ).first()
-    return None if row is None else LatestRun.model_validate(row._asdict())
+        ).one()
+    return LatestRun.model_validate(row._asdict())
 
 
 async def list_deep_research_runs(
