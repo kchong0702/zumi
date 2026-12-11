@@ -1,3 +1,7 @@
+import asyncio
+import os
+import shutil
+import socket
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -312,3 +316,48 @@ async def test_a_link_in_the_wiki_is_checked_out_as_a_plain_file(tmp_path: Path)
 
     assert not linked
     assert text == str(tmp_path / "user/secret.txt")
+
+
+async def test_git_never_sees_the_harness_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    remote = _remote(tmp_path)
+    seen = tmp_path / "env"
+    wrapper = tmp_path / "bin"
+    wrapper.mkdir()
+    (wrapper / "git").write_text(
+        f'#!/bin/sh\nenv >> "{seen}"\nexec {shutil.which("git")} "$@"\n'
+    )
+    (wrapper / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-not-for-git")
+
+    await _seed(remote, _settings(tmp_path))
+
+    assert "PATH=" in seen.read_text()
+    assert "sk-not-for-git" not in seen.read_text()
+
+
+def _running(pattern: str) -> bool:
+    return (
+        subprocess.run(
+            ["pgrep", "-f", pattern], check=False, capture_output=True
+        ).returncode
+        == 0
+    )
+
+
+async def test_a_git_command_that_times_out_leaves_no_process_behind(tmp_path: Path):
+    silent = socket.create_server(("127.0.0.1", 0))
+    url = f"http://127.0.0.1:{silent.getsockname()[1]}/user/wiki.git"
+    settings = _settings(tmp_path).model_copy(update={"git_timeout_s": 1})
+
+    async def access() -> WikiAccess:
+        return WikiAccess(repoUrl=url, accessToken="unused", expiresIn=3600)
+
+    with silent, pytest.raises(WikiFailed):
+        async with asyncio.timeout(10), open_checkout(settings, access):
+            pass
+    async with asyncio.timeout(5):
+        while _running(url):
+            await asyncio.sleep(0.1)
