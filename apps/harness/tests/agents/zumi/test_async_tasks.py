@@ -17,6 +17,7 @@ from langchain_core.messages import (
 from langchain_core.outputs import ChatResult
 from sqlalchemy import Engine, text
 
+from src.agents.sothoth.deep_research import discarded
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui.runner import Runner
 from src.core.config import BrowserServer, get_settings
@@ -542,6 +543,27 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     assert [m.text for m in zumi.requests[2] if m.type == "tool"][-1].endswith(
         "status: cancelled"
     )
+
+
+def test_a_report_that_reads_like_a_discarded_plan_reaches_zumi_as_a_success(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
+    )
+    research = _HeldChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(discarded())]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 5)
+
+    told = zumi.requests[1][-1]
+    assert get_notification_metadata(told)["data"]["status"] == "success"
 
 
 def test_zumi_is_told_a_long_report_only_up_to_max_report_chars(
