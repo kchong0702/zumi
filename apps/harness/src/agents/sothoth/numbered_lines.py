@@ -1,6 +1,6 @@
 from langchain_core.tools import ToolException
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.infrastructure.persistence import SourceRead
 
 
