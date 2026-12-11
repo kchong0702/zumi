@@ -23,7 +23,7 @@ from langchain_core.messages import (
 from langchain_core.tools import StructuredTool
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
@@ -42,7 +42,8 @@ class ResearchPlan(TypedDict):
     """What the research answers, in order, numbered from 1"""
 
     note: str
-    """The wiki note the report updates or creates, as its path in the wiki"""
+    """The page of the user's wiki the report updates or creates, as its path from
+    the wiki's root"""
 
 
 def _merged(
@@ -75,9 +76,25 @@ class _PlanArgs(BaseModel):
     """The sub-questions the user's question depends on, each one that sources can
     answer on its own"""
 
-    note: str = Field(min_length=1)
-    """The wiki note the report will update, or create when none fits, as its path in
-    the wiki, such as subjects/history/first-program.md"""
+    note: str
+    """The page of the user's wiki the report will update, or create when there is
+    none, as its path from the wiki's root, such as subjects/history/first-program.md"""
+
+    @field_validator("note")
+    @classmethod
+    def _a_page_path(cls, note: str) -> str:
+        """Refuses a note that isn't a markdown page's path from the wiki's root outside
+        sources/, which the research agent can't write"""
+        if (
+            not note.endswith(".md")
+            or note.startswith("sources/")
+            or any(part in ("", ".", "..") for part in note.split("/"))
+        ):
+            raise ValueError(
+                "The note must be a markdown page's path from the wiki's root, outside "
+                "sources/, such as subjects/history/first-program.md"
+            )
+        return note
 
 
 class _MarkArgs(BaseModel):
@@ -109,22 +126,33 @@ def _deep_research_prompt() -> Template:
 
 
 @cache
+def _note_prompt() -> Template:
+    """What the model is told about the plan's note once the plan starts in a run with
+    the wiki"""
+    return Template(read_prompt(Path(__file__).with_name("deep_research_note.md")))
+
+
+@cache
 def _round_prompt() -> Template:
     """What the model is told when it is sent into the next round"""
     return Template(read_prompt(Path(__file__).with_name("deep_research_round.md")))
 
 
 async def _report_progress(
-    plan: ResearchPlan, marks: Mapping[str, SubQuestionMark], round_: int, rounds: int
+    plan: ResearchPlan,
+    note: str | None,
+    marks: Mapping[str, SubQuestionMark],
+    round_: int,
+    rounds: int,
 ) -> None:
     """Sends the client deep_research_progress: the round, 0 while the plan waits,
-    and each sub-question's mark"""
+    the note the report goes in, none without the wiki, and each sub-question's mark"""
     await adispatch_custom_event(
         "deep_research_progress",
         {
             "round": round_,
             "maxRounds": rounds,
-            "note": plan["note"],
+            "note": note,
             "steps": [
                 {
                     "question": question,
@@ -141,12 +169,17 @@ async def _report_progress(
 class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     state_schema = DeepResearchState
 
-    def __init__(self, settings: DeepResearchSettings) -> None:
-        """Makes deep research plan first, research in rounds and mark each
-        sub-question, reporting its progress to the client"""
+    def __init__(self, settings: DeepResearchSettings, wiki: bool) -> None:
+        """Makes deep research plan first, research in rounds, mark each sub-question
+        and, in a run with the wiki, write the report into the plan's note, reporting
+        its progress to the client"""
         super().__init__()
         self._settings = settings
         """How many rounds the research takes at most"""
+
+        self._wiki = wiki
+        """Whether the run has the user's wiki, so the report goes into the plan's
+        note"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -236,13 +269,24 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                 {"type": "text", "text": f"\n\n{prompt}"},
             ]
         )
-        if request.state.get("research_plan") is None:
+        plan: ResearchPlan | None = request.state.get("research_plan")
+        if plan is None:
             return await handler(
                 request.override(
                     system_message=system_message,
                     tools=[write_plan],
                     tool_choice="write_research_plan",
                 )
+            )
+        if self._wiki:
+            system_message = SystemMessage(
+                content_blocks=[
+                    *system_message.content_blocks,
+                    {
+                        "type": "text",
+                        "text": f"\n\n{_note_prompt().substitute(note=plan['note'])}",
+                    },
+                ]
             )
         return await handler(
             request.override(system_message=system_message, tools=[*tools, mark])
@@ -276,6 +320,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         if state.get("deep_research") and plan is not None:
             await _report_progress(
                 plan,
+                plan["note"] if self._wiki else None,
                 state.get("plan_marks", {}),
                 state["research_round"],
                 self._settings.max_rounds,
@@ -302,6 +347,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                     sub_questions=list(proposed.get("sub_questions", [])),
                     note=str(proposed.get("note", "")),
                 ),
+                str(proposed.get("note", "")),
                 {},
                 0,
                 self._settings.max_rounds,

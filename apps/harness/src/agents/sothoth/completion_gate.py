@@ -44,15 +44,21 @@ GateCheck = Literal[
     "supported",
     "support_unchecked",
     "plan_covered",
+    "note_written",
 ]
-"""A check of the gate; support_unchecked is the support check failing to run, and
-plan_covered checks each sub-question of a deep research plan is marked"""
+"""A check of the gate; support_unchecked is the support check failing to run,
+plan_covered checks each sub-question of a deep research plan is marked and
+note_written that the run wrote the plan's note in the wiki"""
 
-UNCOVERED = "The research plan's sub-questions this report leaves uncovered:"
-"""What heads the list of planned sub-questions still unmarked after the repairs"""
+UNCOVERED = "The parts of the research plan this report leaves undone:"
+"""What heads the list of planned sub-questions still unmarked, and the note still
+unwritten, after the repairs"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
+
+WrittenPages = Callable[[], Awaitable[frozenset[str]]]
+"""The files the run wrote in the wiki, by their paths from its root"""
 
 
 class ClaimFailure(TypedDict):
@@ -216,10 +222,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         reader: SourceReader,
         check_support: CheckSupport,
         settings: CompletionGateSettings,
+        written: WrittenPages | None,
     ) -> None:
         """Checks each claim of the agent's answer when it ends, in code and then with
-        check_support, sends the agent back to fix the claims that fail, and marks the
-        ones that still fail unverified"""
+        check_support, and in a run with the wiki that a deep research report is in
+        its plan's note, sends the agent back to fix what fails, and marks what still
+        fails unverified"""
         super().__init__()
         self._reader = reader
         """Reads the research call's snapshots from the ledger"""
@@ -230,6 +238,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self._settings = settings
         """How many lines a citation names, how often the agent is sent back and how
         many support checks run at once"""
+
+        self._written = written
+        """The files the run wrote in its wiki, none for a run without the wiki"""
 
     @override
     async def awrap_model_call(
@@ -337,6 +348,24 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 self._settings.max_cited_lines,
             )
         )
+        if (
+            plan is not None
+            and self._written is not None
+            and plan["note"] not in await self._written()
+        ):
+            uncovered.append(
+                {
+                    "claim": f"The note {plan['note']}",
+                    "failures": [
+                        {
+                            "check": "note_written",
+                            "reason": f"The report isn't written into the plan's note: "
+                            f"write it into /wiki/{plan['note']}, updating the page "
+                            "when it is there and creating it when it isn't",
+                        }
+                    ],
+                }
+            )
         fixable = [
             claim
             for claim in [*checked, *uncovered]

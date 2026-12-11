@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -58,6 +58,7 @@ def _graph(
     model: ScriptedChatModel,
     support: Support,
     rounds: int = 3,
+    with_wiki: bool = True,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -78,9 +79,11 @@ def _graph(
             ),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
-                reader, support, CompletionGateSettings(max_repairs=1)
+                reader, support, CompletionGateSettings(max_repairs=1), None
             ),
-            DeepResearchMiddleware(DeepResearchSettings(max_rounds=rounds)),
+            DeepResearchMiddleware(
+                DeepResearchSettings(max_rounds=rounds), wiki=with_wiki
+            ),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -189,6 +192,55 @@ async def test_the_research_runs_the_plan_as_the_user_edited_it(
     assert state["research_plan"] == edited
     assert progress[0]["note"] == "pods.md"
     assert state["messages"][-1].text == CONTAINERS
+
+
+async def test_research_without_the_wiki_shows_and_writes_no_note(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), with_wiki=False)
+
+    proposed = await _planned(graph)
+    _, progress = await _step(graph, Command(resume={"type": "approve"}))
+
+    assert [event["note"] for event in proposed] == [PLAN["note"]]
+    assert {event["note"] for event in progress} == {None}
+    assert "plan's note" not in model.requests[1][0].text
+
+
+@pytest.mark.parametrize(
+    "note", ["/wiki/pods.md", "pods", "sources/pods.md", "k8s/../pods.md", "k8s//a.md"]
+)
+async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, note: str
+):
+    model = ScriptedChatModel(replies=[WRITE_PLAN, WRITE_PLAN])
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+    state, _ = await _step(
+        graph,
+        Command(
+            resume={
+                "type": "edit",
+                "edited_action": {
+                    "name": "write_research_plan",
+                    "args": {**PLAN, "note": note},
+                },
+            }
+        ),
+    )
+
+    refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert refused.status == "error"
+    assert "The note must be a markdown page's path" in refused.text
+    assert state.get("research_plan") is None
+    assert [
+        interrupt.value["name"]
+        for interrupt in (await graph.aget_state(CONFIG)).interrupts
+    ] == ["write_research_plan"]
 
 
 async def test_a_discarded_plan_ends_the_research_with_nothing_researched(

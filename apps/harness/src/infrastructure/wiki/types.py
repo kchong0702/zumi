@@ -14,6 +14,9 @@ class Checkout(BaseModel):
     index: Path
     """The run's SQLite search index of the working tree's pages"""
 
+    base: str | None
+    """The commit the working tree started from, none for a new wiki"""
+
 
 class Conflict(BaseModel):
     model_config = ConfigDict(
