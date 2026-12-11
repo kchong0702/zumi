@@ -226,7 +226,13 @@ async def ignored_page(checkout: Checkout, settings: WikiSettings, page: str) ->
     """Whether the wiki's ignore rules leave page, by its path from the wiki's root, out
     of what the run saves"""
     code, _ = await _git(
-        settings, checkout.path, "check-ignore", "--quiet", "--", page, check=False
+        settings,
+        checkout.path,
+        "check-ignore",
+        "--quiet",
+        "--",
+        f"./{page}",
+        check=False,
     )
     if code > 1:
         raise WikiFailed(_FAILED)
