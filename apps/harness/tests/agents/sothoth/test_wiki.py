@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
+from sqlalchemy import Engine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.tools import BROWSER_TOOLS
@@ -24,8 +25,10 @@ from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
-from tests.agents.zumi.test_zumi import _harness, _serve
-from tests.conftest import USER, Realm, ScriptedChatModel
+from tests.agents.zumi import test_zumi
+from tests.agents.zumi.test_zumi import ZumiApiStandIn, _app, _harness, _serve
+from tests.app.agui.test_router import _body, _events, _text, _thread
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
 GITEA_ADMIN = os.environ.get("ZUMI_HARNESS_TEST_GITEA_ADMIN", "")
@@ -40,9 +43,9 @@ class WikiApi:
 
 
 def _wiki_api(api: WikiApi, realm: Realm) -> FastAPI:
-    """A Zumi API that hands the harness a token for USER's wiki repo, as #60's
-    contract says"""
-    app = FastAPI()
+    """A Zumi API that registers runs, as #84's contract says, and hands the harness a
+    token for USER's wiki repo, as #60's says"""
+    app = test_zumi._zumi_api(ZumiApiStandIn(realm))
 
     @app.post("/api/wiki-tokens")
     async def wiki_token(request: Request) -> Response:
@@ -415,13 +418,16 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     model = ScriptedChatModel(
         replies=[
             _call(
-                "write_file", "call-1", file_path="/wiki/a.md", content="# A\nTODO\n"
+                "write_file",
+                "call-1",
+                file_path="/wiki/letters/a.md",
+                content="# A\nTODO\n",
             ),
             AIMessage("A is a letter."),
             _call(
                 "edit_file",
                 "call-2",
-                file_path="/wiki/a.md",
+                file_path="/wiki/letters/a.md",
                 old_string="TODO",
                 new_string="The first letter.",
             ),
@@ -451,9 +457,9 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
-    assert "a.md: it says TODO" in told.text
+    assert "letters/a.md: it says TODO" in told.text
     assert result["messages"][-1].text == "A is the first letter."
-    assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
+    assert (_landed(wiki_repo, tmp_path) / "letters/a.md").read_text() == (
         "# A\nThe first letter.\n"
     )
 
@@ -508,3 +514,77 @@ def test_every_tool_the_wiki_prompt_names_is_one_sothoth_has_with_the_wiki():
         "edit_file",
         *BROWSER_TOOLS,
     }
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under_argocd(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    question = "How do Argo CD sync waves order a deploy?"
+    answer = "Argo CD applies resources wave by wave, lowest sync-wave first."
+    note = "# Sync waves\n\nArgo CD applies lower sync-waves first.\n"
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/argocd/sync-waves.md",
+                content=note,
+            ),
+            AIMessage(answer),
+            AIMessage("You have no Argo CD notes from this chat."),
+        ]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), model, browser) as client:
+        kamal = _thread(client, realm, "sothoth", "subject", "kamal")
+        argocd = _thread(client, realm, "sothoth", "subject", "argocd")
+        asked = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json=_body(kamal, str(uuid4()), question),
+                )
+            )
+        ]
+        _events(
+            client.post(
+                "/sothoth",
+                headers=realm.headers(),
+                json=_body(argocd, str(uuid4()), "What did I ask about sync waves?"),
+            )
+        )
+        transcripts = {
+            thread: [
+                message["content"]
+                for message in client.get(
+                    f"/sothoth/threads/{thread}/messages", headers=realm.headers()
+                ).json()
+            ]
+            for thread in (kamal, argocd)
+        }
+
+    assert asked[-1]["type"] == "RUN_FINISHED"
+    assert _text(asked) == answer
+    assert transcripts[kamal] == [question, answer]
+    assert question not in transcripts[argocd]
+    assert "This is the user's chat about kamal" in model.requests[0][0].text
+    assert "This is the user's chat about argocd" in model.requests[2][0].text
+    assert [m.text for m in model.requests[2] if isinstance(m, HumanMessage)] == [
+        "What did I ask about sync waves?"
+    ]
+    landed = _landed(wiki_api.access, tmp_path)
+    assert (landed / "argocd/sync-waves.md").read_text() == note
