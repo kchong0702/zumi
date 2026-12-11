@@ -3,7 +3,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, override
@@ -21,8 +21,10 @@ from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import Settings, get_settings
+from src.infrastructure.persistence import create_engine as create_async_engine
 from src.infrastructure.persistence import metadata
 
 ISSUER = "http://127.0.0.1/realms/zumi"
@@ -263,3 +265,34 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     with engine.begin() as connection:
         connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     engine.dispose()
+
+
+@pytest.fixture
+def run_id(database: Engine) -> str:
+    """A run of USER's general thread, in the test's schema"""
+    run = str(uuid4())
+    with database.begin() as connection:
+        thread = connection.execute(
+            text(
+                "INSERT INTO threads (agent, user_id, kind) "
+                "VALUES ('sothoth', :user, 'general') RETURNING id"
+            ),
+            {"user": USER},
+        ).scalar_one()
+        connection.execute(
+            text(
+                "INSERT INTO runs (id, thread_id, client_id, status, input) "
+                "VALUES (:run, :thread, 'zumi-channel', 'running', '{}')"
+            ),
+            {"run": run, "thread": thread},
+        )
+    return run
+
+
+@pytest.fixture
+async def engine(database: Engine) -> AsyncIterator[AsyncEngine]:
+    """The app's engine on the test's schema"""
+    settings = get_settings()
+    engine = create_async_engine(settings.database, 2)
+    yield engine
+    await engine.dispose()

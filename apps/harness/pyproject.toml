@@ -33,6 +33,12 @@ dependencies = [
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
     "langchain-e2b>=0.0.7",
+    "trafilatura>=2.4.0",
+    "pysbd>=0.3.4",
+    "youtube-transcript-api>=1.2.6",
+    "anyio>=4.16.0",
+    "httpcore>=1.0.9",
+    "lxml>=6.2.1",
 ]
 
 [dependency-groups]
@@ -67,3 +73,4 @@ venvPath = "../.."
 venv = ".venv"
 typeCheckingMode = "off"
 reportImplicitOverride = "error"
+ignore = ["sandbox"]
