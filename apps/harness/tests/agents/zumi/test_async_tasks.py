@@ -48,6 +48,10 @@ RESEARCH_STALLED = threading.Event()
 """Set once the stalling research model is stalled"""
 RESEARCH_MAY_GO_ON = threading.Event()
 """Lets the stalling research model go on"""
+ZUMI_CALLED = threading.Event()
+"""Set once Zumi's held model is called"""
+ZUMI_MAY_ANSWER = threading.Event()
+"""Lets Zumi's held model answer"""
 
 
 @pytest.fixture(autouse=True)
@@ -57,15 +61,26 @@ def held() -> Iterator[None]:
     RESEARCH_MAY_ANSWER.clear()
     RESEARCH_STALLED.clear()
     RESEARCH_MAY_GO_ON.clear()
+    ZUMI_CALLED.clear()
+    ZUMI_MAY_ANSWER.clear()
     yield
     RESEARCH_MAY_ANSWER.set()
     RESEARCH_MAY_GO_ON.set()
+    ZUMI_MAY_ANSWER.set()
 
 
 class _HeldChatModel(ScriptedChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
         assert RESEARCH_MAY_ANSWER.wait(10)
+        return super()._generate(*args, **kwargs)
+
+
+class _HeldZumiModel(ScriptedChatModel):
+    @override
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        ZUMI_CALLED.set()
+        assert ZUMI_MAY_ANSWER.wait(10)
         return super()._generate(*args, **kwargs)
 
 
@@ -362,6 +377,52 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
         row["status"]
         for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
     ] == ["finished", "interrupted", "finished", "interrupted", "finished", "finished"]
+
+
+def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = _HeldZumiModel(
+        replies=[AIMessage("Hello."), AIMessage("Your plan is ready.")]
+    )
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+    woken = Runner._wake
+    tried = threading.Event()
+
+    async def wake(self: Runner, thread_id: str) -> None:
+        """Wakes as the runner does, telling the test once it tried for the task"""
+        await woken(self, thread_id)
+        if thread_id != zumis_thread:
+            tried.set()
+
+    monkeypatch.setattr(Runner, "_wake", wake)
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        zumis_thread = _thread(client, realm, "zumi")
+        _run(client, realm, QUESTION, mode="deep_research")
+        greeted = pool.submit(_run, client, realm, "Hello")
+        assert ZUMI_CALLED.wait(10)
+        RESEARCH_MAY_ANSWER.set()
+        assert tried.wait(10)
+        ZUMI_MAY_ANSWER.set()
+        greeted.result(10)
+        _settled(database, 4)
+
+    assert [_text(greeted.result())] == ["Hello."]
+    assert get_notification_metadata(zumi.requests[1][-1])["data"]["status"] == (
+        "waiting"
+    )
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "finished"},
+    ]
 
 
 def test_a_research_mode_question_is_researched_while_a_notification_waits(
