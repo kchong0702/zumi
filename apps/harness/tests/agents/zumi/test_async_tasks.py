@@ -18,6 +18,7 @@ from langchain_core.outputs import ChatResult
 from sqlalchemy import Engine, text
 
 from src.agents.zumi.research_mode_middleware import DEEP_RESEARCH_STARTED
+from src.app.agui.runner import Runner
 from src.core.config import BrowserServer
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import _app, _call, _humans, _run, _system
@@ -128,7 +129,8 @@ def _decide(
         database,
         "SELECT runs.id, runs.thread_id FROM runs"
         " JOIN threads ON threads.id = runs.thread_id"
-        " WHERE threads.agent = 'sothoth' AND runs.status = 'interrupted'",
+        " WHERE threads.agent = 'sothoth' AND runs.status = 'interrupted'"
+        " ORDER BY runs.created_at",
     )[0]
     asked = _events(
         client.get(f"/sothoth/runs/{waiting['id']}/events", headers=realm.headers())
@@ -317,6 +319,72 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         row["status"]
         for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
     ] == ["finished", "interrupted", "finished", "finished", "finished"]
+
+
+def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
+    )
+    research = _HeldChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
+    empty_plan = {
+        "type": "edit",
+        "edited_action": {
+            "name": "write_research_plan",
+            "args": {"sub_questions": [], "note": "history/first-program.md"},
+        },
+    }
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        refused = _decide(client, realm, database, empty_plan)
+        _settled(database, 4)
+        listed = client.get("/sothoth/deep-research", headers=realm.headers()).json()
+        _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 6)
+
+    assert refused[-1]["type"] == "RUN_ERROR"
+    assert refused[-1]["code"] == "invalid_resume"
+    assert [(entry["status"], entry["steps"]) for entry in listed] == [
+        ("awaiting_approval", 2)
+    ]
+    assert REPORT in zumi.requests[-1][-1].text
+    assert [
+        get_notification_metadata(request[-1])["data"]["status"]
+        for request in zumi.requests
+    ] == ["waiting", "success"]
+    assert [
+        row["status"]
+        for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
+    ] == ["finished", "interrupted", "finished", "interrupted", "finished", "finished"]
+
+
+def test_a_research_mode_question_is_researched_while_a_notification_waits(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def busy_parent(self: Runner, thread_id: str) -> None:
+        """Stands in for a wake that finds Zumi's thread busy"""
+
+    monkeypatch.setattr(Runner, "_wake", busy_parent)
+    research = _HeldChatModel(
+        replies=[WRITE_PLAN, AIMessage("Charles Babbage designed it.")]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 2)
+        _run(client, realm, "Who designed the Analytical Engine?", mode="research")
+
+    assert _humans(research, 1) == ["Who designed the Analytical Engine?"]
 
 
 def test_zumi_starts_and_lists_a_task_with_deepagents_tools(

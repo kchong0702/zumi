@@ -50,9 +50,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Outside normal mode, ends the turn before Zumi's model sees it: with the
-        research agent's answer, under the id it was sent with, in research mode, or
-        once the deep research task started in deep research mode"""
+        """Outside normal mode, ends the turn before Zumi's model sees it, with the
+        research agent's answer or once the deep research task started"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None

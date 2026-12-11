@@ -114,9 +114,8 @@ def _round_prompt() -> Template:
 async def _report_progress(
     plan: ResearchPlan, marks: Mapping[str, SubQuestionMark], round_: int, rounds: int
 ) -> None:
-    """Sends the client the round, out of rounds, and each sub-question's mark, as
-    the custom event deep_research_progress; round 0 is the plan waiting for the
-    user"""
+    """Sends the client deep_research_progress: the round, 0 while the plan waits,
+    and each sub-question's mark"""
     await adispatch_custom_event(
         "deep_research_progress",
         {
@@ -192,7 +191,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         citation: str | None = None,
     ) -> str | Command:
         """mark_sub_question"""
-        plan: ResearchPlan = runtime.state["research_plan"]
+        plan: ResearchPlan | None = runtime.state.get("research_plan")
+        if plan is None:
+            return "No plan has started, so there is nothing to mark."
         if number > len(plan["sub_questions"]):
             return f"The plan has {len(plan['sub_questions'])} sub-questions."
         if (status == "answered") != (citation is not None):
@@ -217,9 +218,8 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        """In deep research, adds its prompt and makes the model call
-        write_research_plan until the plan starts, then offers mark_sub_question as
-        well; offers neither otherwise"""
+        """In deep research, adds its prompt and forces write_research_plan until the
+        plan starts, then offers mark_sub_question; offers neither otherwise"""
         write_plan, mark = self.tools
         tools = [tool for tool in request.tools if tool not in self.tools]
         if not request.state.get("deep_research"):
