@@ -175,7 +175,8 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
     upkeep_pool_size: int = Field(default=2, gt=0)
-    """Connections the engine that marks runs alive and sweeps keeps open"""
+    """Connections the engine that marks runs alive, sweeps, lists the parent threads
+    owed news and hands runs over keeps open"""
 
 
 class RunSettings(BaseModel):
@@ -209,11 +210,37 @@ class RunSettings(BaseModel):
     retry_after_s: int = Field(default=5, gt=0)
     """The Retry-After a run refused by a process at max_workers gets"""
 
+    wake_cancel_s: float = Field(default=20, gt=0)
+    """Longest a user's new run waits for the wake run on its thread it cancels to
+    end, before it is refused as the thread being busy"""
+
+    cancel_wait_s: float = Field(default=20, gt=0)
+    """Longest cancel_async_task waits for the task's run it cancels to end"""
+
+    max_wake_attempts: int = Field(default=3, ge=1)
+    """Most wake runs that may fail to tell a parent thread a task's news; after
+    them the thread's next run tells it"""
+
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
         """Refuses a dead_after_s shorter than two heartbeats"""
         if self.dead_after_s < 2 * self.heartbeat_s:
             raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
+        return self
+
+    @model_validator(mode="after")
+    def _cancel_waits_outlast_a_heartbeat_and_a_poll(self) -> Self:
+        """Refuses a wake_cancel_s or cancel_wait_s no longer than a heartbeat, which
+        sees every cancel a notification missed, and a poll, which sees every end one
+        missed"""
+        for field, wait_s in (
+            ("wake_cancel_s", self.wake_cancel_s),
+            ("cancel_wait_s", self.cancel_wait_s),
+        ):
+            if wait_s <= self.heartbeat_s + self.poll_s:
+                raise ValueError(
+                    f"runs.{field} must be longer than heartbeat_s and poll_s together"
+                )
         return self
 
 
@@ -555,6 +582,27 @@ class CompletionGateSettings(BaseModel):
     offers"""
 
 
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_rounds: int = Field(default=3, ge=1)
+    """Most rounds deep research takes on its plan before its report is checked"""
+
+    resume_within_s: float = Field(default=14400, gt=0)
+    """A taken-over run on a deep research thread started this recently resumes, in
+    place of [runs] resume_within_s; an older one ends as a timeout"""
+
+    max_plan_refusals: int = Field(default=3, ge=0)
+    """Most times a research call sends a proposed plan back to the model; the next
+    plan that fails its checks ends the research with no plan"""
+
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -646,6 +694,9 @@ class Settings(BaseSettings):
         default_factory=CompletionGateSettings
     )
     """How the research agent's answers are checked before the user sees them"""
+
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""

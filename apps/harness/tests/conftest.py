@@ -263,7 +263,8 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[Realm]:
 @pytest.fixture
 def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     """A schema of its own holding the harness's tables, which the app uses; readers
-    look again only after 30 s, so a test that follows a run needs NOTIFY to work"""
+    look again only after 30 s, so a test that follows a run needs NOTIFY to work, and
+    a user's run waits up to 45 s for a wake it cancels"""
     schema = f"harness_test_{uuid4().hex[:8]}"
     engine = create_engine(
         DATABASE_URL, connect_args={"options": f"-c search_path={schema}"}
@@ -274,6 +275,8 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__URL", DATABASE_URL)
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_CANCEL_S", "45")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__CANCEL_WAIT_S", "45")
     get_settings.cache_clear()
     yield engine
     with engine.begin() as connection:

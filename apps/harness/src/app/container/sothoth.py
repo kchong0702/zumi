@@ -4,7 +4,7 @@ from functools import partial
 
 import structlog
 from dependency_injector import containers, providers
-from langchain.agents.middleware import ToolErrorMiddleware
+from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.agents import Agent, build_agent
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
-from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
     SourcesMiddleware,
@@ -45,6 +45,7 @@ from src.core.config import (
     BrowserCommand,
     BrowserServer,
     CompletionGateSettings,
+    DeepResearchSettings,
     E2BBrowser,
     McpHubSettings,
     SandboxSettings,
@@ -59,6 +60,8 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    unsaved_page,
+    written_pages,
 )
 
 
@@ -80,10 +83,10 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends"""
+    """Builds sothoth for one run with a browser, sources, the hub's tools by skill, a
+    wiki checkout, deep research and the completion gate"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )
@@ -150,7 +153,16 @@ async def open_sothoth(
             middleware=[
                 release_answer,
                 UncitedReadsMiddleware(reader),
-                require_deep_research,
+                HumanInTheLoopMiddleware(
+                    {
+                        "write_research_plan": {
+                            "allowed_decisions": ["approve", "edit", "reject"],
+                            "description": "Start the research with this plan, edit "
+                            "it first, or discard it",
+                        }
+                    },
+                    interrupt_mode="per_call",
+                ),
                 *tool_calls,
                 *(
                     []
@@ -171,7 +183,16 @@ async def open_sothoth(
                 ),
                 SourcesMiddleware(reader),
                 CompletionGateMiddleware(
-                    reader, partial(check_support, support_model), gate
+                    reader,
+                    partial(check_support, support_model),
+                    gate,
+                    None
+                    if checkout is None
+                    else partial(written_pages, checkout, wiki),
+                ),
+                DeepResearchMiddleware(
+                    deep_research,
+                    None if checkout is None else partial(unsaved_page, checkout, wiki),
                 ),
             ],
             subagent_middleware=tool_calls,
@@ -246,6 +267,7 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            deep_research=settings.provided.deep_research,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

@@ -9,16 +9,23 @@ from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddle
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, described
 from src.agents.prompt import read_prompt
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
-from src.core.config import McpHubSettings, Settings, SummarizationSettings
+from src.core.config import (
+    DeepResearchSettings,
+    McpHubSettings,
+    Settings,
+    SummarizationSettings,
+)
 
 
 @asynccontextmanager
@@ -34,15 +41,20 @@ async def open_zumi(
     ],
     summarization: SummarizationSettings,
     hub: McpHubSettings,
+    engine: AsyncEngine,
+    start_run: StartRun,
+    cancel_run: CancelRun,
+    deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools but web_search, both with the run's tokens"""
+    """Builds zumi for one run with the research agent hand-off, the hub's read-only
+    tools but web_search, and deep research as background tasks"""
     open_research = partial(open_research_agent, run_id, run_tokens)
     own_tools = [research_agent_tool(open_research)]
+    tasks = AsyncTasksMiddleware(engine, start_run, cancel_run, deep_research)
     hub_tools = [
         tool
         for tool in await load_hub_tools(
-            hub, run_tokens, {tool.name for tool in own_tools}
+            hub, run_tokens, {tool.name for tool in [*own_tools, *tasks.tools]}
         )
         if tool.name != "web_search"
     ]
@@ -62,7 +74,8 @@ async def open_zumi(
             ),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
-            ResearchModeMiddleware(open_research),
+            ResearchModeMiddleware(open_research, engine, start_run),
+            tasks,
         ],
         checkpointer=checkpointer(),
         name=agent.name,
@@ -81,6 +94,15 @@ class ZumiContainer(containers.DeclarativeContainer):
 
     open_research_agent = providers.Dependency()
     """Opens the research agent's graph"""
+
+    engine = providers.Dependency(instance_of=AsyncEngine)
+    """The engine on the harness's own tables, which hold deep research tasks' runs"""
+
+    start_run = providers.Dependency()
+    """Starts a run as the harness, for a deep research task"""
+
+    cancel_run = providers.Dependency()
+    """Cancels a deep research task's run and waits a while for it to end"""
 
     model = providers.Factory(
         llm_provider,
@@ -106,6 +128,10 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_research_agent=open_research_agent,
             summarization=settings.provided.summarization,
             hub=settings.provided.mcp_hub,
+            engine=engine,
+            start_run=start_run,
+            cancel_run=cancel_run,
+            deep_research=settings.provided.deep_research,
         ),
     )
     """zumi served over AG-UI, built for each run"""

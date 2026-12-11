@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
@@ -165,6 +166,85 @@ class RunView(BaseModel):
     """When the run ended"""
 
 
+class ParentThread(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: UUID
+    """The thread whose agent started the thread"""
+
+    agent: str
+    """The agent that thread is with"""
+
+    user_id: UUID
+    """The user both threads belong to"""
+
+
+class LatestRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: str
+    """The run"""
+
+    status: RunStatus
+    """Where it is"""
+
+    error_code: RunErrorCode | None
+    """Why it failed, when it did"""
+
+    answer: str | None
+    """The agent's final answer, when it finished with one"""
+
+    discarded: bool
+    """Whether the user discarded the run's deep research plan"""
+
+
+class DeepResearchRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    thread_id: UUID
+    """The deep research thread"""
+
+    run_id: str
+    """Its latest run, which waits for the user or is running"""
+
+    status: Literal["awaiting_approval", "running"]
+    """awaiting_approval while the plan waits for the user to start, edit or discard
+    it, running while the agent plans or researches"""
+
+    question: str
+    """What the user asked last on the thread, the question or a follow-up"""
+
+    elapsed_s: float
+    """Seconds since the research of that question started"""
+
+    steps: int | None
+    """How many sub-questions its plan has, none before it is written"""
+
+    steps_done: int | None
+    """How many of them are marked answered or not found, none before the plan is
+    written"""
+
+    round: int | None
+    """The round the research is in, 0 while the plan waits, none before it is
+    written"""
+
+    max_rounds: int | None
+    """Most rounds it takes, none before the plan is written"""
+
+    note: str | None
+    """The wiki note the report updates or creates, none before the plan is written"""
+
+
 class StaleRun(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -178,6 +258,9 @@ class StaleRun(BaseModel):
 
     user_id: UUID
     """The user the run's thread belongs to"""
+
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
 
     input: RunAgentInput
     """The turn the run runs"""
@@ -205,6 +288,9 @@ class UnreadableRun(BaseModel):
 
     agent: str
     """The agent the run's thread is with"""
+
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
 
     created_at: datetime
     """When the run started"""

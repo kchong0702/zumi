@@ -12,6 +12,8 @@ from src.infrastructure.persistence import create_engine, create_pool
 
 
 class Container(containers.DeclarativeContainer):
+    __self__ = providers.Self()
+
     settings = providers.Singleton(get_settings)
     """The app's settings"""
 
@@ -30,8 +32,8 @@ class Container(containers.DeclarativeContainer):
         settings.provided.database,
         settings.provided.database.upkeep_pool_size,
     )
-    """The engine that marks runs alive, sweeps and hands runs over, apart from the
-    one requests and workers use"""
+    """The engine that marks runs alive, sweeps, lists the parent threads owed news and
+    hands runs over, apart from the one requests and workers use"""
 
     pool = providers.Singleton(create_pool, settings.provided.database)
     """The connection pool LangGraph's checkpointer uses"""
@@ -53,12 +55,30 @@ class Container(containers.DeclarativeContainer):
     )
     """sothoth, the research agent"""
 
+    start_run = providers.Callable(
+        lambda container, *run: container.runner().start_task(*run), __self__
+    )
+    """Starts a run as the harness on the runner, which is made after the agents it
+    serves"""
+
+    cancel_run = providers.Callable(
+        lambda container, run_id: container.runner().cancel_and_wait(
+            run_id, container.settings().runs.cancel_wait_s
+        ),
+        __self__,
+    )
+    """Cancels a task's run on the runner and waits up to [runs] cancel_wait_s for it
+    to end"""
+
     zumi = providers.Container(
         ZumiContainer,
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
         open_research_agent=sothoth.served.provided.open_graph,
+        engine=engine,
+        start_run=start_run.provider,
+        cancel_run=cancel_run.provider,
     )
     """zumi, the orchestrator"""
 
@@ -80,6 +100,7 @@ class Container(containers.DeclarativeContainer):
         upkeep=upkeep_engine,
         database=settings.provided.database,
         settings=settings.provided.runs,
+        deep_research=settings.provided.deep_research,
         agents=agents,
         zumi_api=zumi_api,
     )

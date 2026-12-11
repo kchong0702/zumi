@@ -28,6 +28,7 @@ from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.infrastructure.persistence import (
+    DeepResearchRun,
     RunExists,
     RunView,
     ThreadBusy,
@@ -37,6 +38,7 @@ from src.infrastructure.persistence import (
     get_or_create_thread,
     get_run,
     get_thread,
+    list_deep_research_runs,
     list_thread_messages,
     list_threads,
     update_cancel_requested,
@@ -111,9 +113,11 @@ def runner(request: Request) -> Runner:
     return request.app.state.runner
 
 
-def user_message(run: RunAgentInput) -> UserMessage:
-    """The client's last user message, the only one a run takes; 422 when it sent
-    none"""
+def user_message(run: RunAgentInput) -> UserMessage | None:
+    """The client's last user message, the only one a run takes, none for a run that
+    resumes the thread with the user's decision; 422 when it sent neither"""
+    if run.resume:
+        return None
     message = next(
         (
             message
@@ -185,15 +189,15 @@ async def started_run(
     run: RunAgentInput,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
-    message: Annotated[UserMessage, Depends(user_message)],
+    message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the last user message as a run on the named thread, or finds its run with
-    the id; 422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
+    """Starts the last user message or the resume as a run on the thread, or finds it;
+    422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -216,8 +220,14 @@ async def started_run(
     turn = RunAgentInput(
         thread_id=str(thread.id),
         run_id=run.run_id,
-        messages=[UserMessage(id=run.run_id, content=message.content)],
-        forwarded_props=props.model_dump(mode="json"),
+        messages=[]
+        if message is None
+        else [UserMessage(id=run.run_id, content=message.content)],
+        resume=run.resume or None,
+        forwarded_props={
+            **props.model_dump(mode="json"),
+            "deep_research": thread.kind == ThreadKind.deep_research,
+        },
     )
     try:
         await runs.start(
@@ -226,7 +236,7 @@ async def started_run(
             claims.user_id,
             claims.client_id,
             turn,
-            user_text(message),
+            None if message is None else user_text(message),
             credentials.credentials,
         )
     except RunnerFull as error:
@@ -343,6 +353,17 @@ async def thread_list(
     return await list_threads(
         engine, served.name, claims.user_id, kind, subject, limit, offset
     )
+
+
+@router.get("/{agent}/deep-research")
+async def deep_research_list(
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> list[DeepResearchRun]:
+    """The caller's deep research with the agent that waits for them or is running,
+    newest first"""
+    return await list_deep_research_runs(engine, served.name, claims.user_id)
 
 
 @router.get("/{agent}/threads/{thread_id}/messages")

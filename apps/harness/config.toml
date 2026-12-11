@@ -40,6 +40,9 @@ poll_s = 5
 max_workers = 4
 max_attempts = 3
 retry_after_s = 5
+wake_cancel_s = 20
+cancel_wait_s = 20
+max_wake_attempts = 3
 
 [auth]
 issuer = "http://localhost:8180/realms/zumi"
@@ -97,6 +100,12 @@ max_repairs = 2
 max_concurrent_checks = 4
 support_family = "glm"
 support_model = "glm-5.3"
+
+[deep_research]
+max_rounds = 3
+max_plan_refusals = 3
+resume_within_s = 14400
+max_report_chars = 20000
 
 [summarization]
 trigger_tokens = 100000

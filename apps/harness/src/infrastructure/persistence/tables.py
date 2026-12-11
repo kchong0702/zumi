@@ -5,10 +5,12 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
     MetaData,
+    PrimaryKeyConstraint,
     Table,
     Text,
     UniqueConstraint,
@@ -29,6 +31,7 @@ threads = Table(
     Column("user_id", Uuid, nullable=False),
     Column("kind", Text, nullable=False),
     Column("subject", Text),
+    Column("parent_thread_id", Uuid, ForeignKey("threads.id")),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
@@ -52,8 +55,8 @@ threads = Table(
     ),
     Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
-"""One conversation of a user with an agent: their general chat, their chat about a
-wiki subject, or one deep research run"""
+"""One conversation of a user with an agent: their general chat, a wiki subject's
+chat, or one deep research run, naming the thread that started it"""
 
 runs = Table(
     "runs",
@@ -85,6 +88,7 @@ runs = Table(
         "heartbeat_at",
         postgresql_where=text("status = 'running'"),
     ),
+    Index("ix_runs_thread_id_created_at", "thread_id", "created_at"),
 )
 """Each run of an agent on a thread, with the turn it ran and the process working
 on it"""
@@ -116,8 +120,33 @@ messages = Table(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
     Index("ix_messages_thread_id_created_at", "thread_id", "created_at"),
+    Index("ix_messages_run_id", "run_id"),
 )
 """The transcript: each run's user text and the agent's final answer"""
+
+task_notifications = Table(
+    "task_notifications",
+    metadata,
+    Column("run_id", Text, nullable=False),
+    Column("claimed_by", Text),
+    Column("wake_attempts", Integer, nullable=False, server_default=text("0")),
+    PrimaryKeyConstraint("run_id", name="pk_task_notifications"),
+    ForeignKeyConstraint(
+        ["run_id"],
+        ["runs.id"],
+        ondelete="CASCADE",
+        name="fk_task_notifications_run_id_runs",
+    ),
+    ForeignKeyConstraint(
+        ["claimed_by"],
+        ["runs.id"],
+        ondelete="SET NULL",
+        name="fk_task_notifications_claimed_by_runs",
+    ),
+)
+"""Each ended run of a thread another thread started, until that parent thread's
+agent hears how the run ended or the wake run that claimed it, claimed_by, finishes,
+with how many wake runs failed with it, wake_attempts"""
 
 run_model_usage = Table(
     "run_model_usage",
