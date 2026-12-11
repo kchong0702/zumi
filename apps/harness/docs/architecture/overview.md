@@ -538,6 +538,9 @@ What this doesn't cover yet:
 - **#51's page checks.** They must pass on the user's page as last fetched, or a page could fail both checks whatever the model does.
 - **Marks the check over-counts.** A `%%`, `$$`, `[^label]:` or line ending in a space and `^` with letters, digits or `-` anywhere in an added block, such as in a code block, a Mermaid comment or maths, counts as a mark too, so the research agent can't add one to the user's page even where it hides nothing.
 - **Obsidian's own parsing.** Blocks are split as CommonMark splits them; where Obsidian's parser joins or splits blocks differently, the check sees what CommonMark sees.
+- **The user's deletions.** The check keeps the lines the user wrote, not the lines they took out. A line the user deleted from a page of the research agent's can be put back by a later run, and on a page the user wrote in, text they deleted can come back in a new block.
+- **Links Obsidian resolves by name.** A heading the run adds above the user's heading with the same text can take the user's `[[Page#Heading]]` links, and a new page with the same name as one in another folder can take their `[[Page]]` links, since Obsidian picks the target by name.
+- **What other plugins run.** Dataview's inline queries, `` `= …` `` and `` `$= …` `` by default, use prefixes the user can change in Dataview's settings, so the check doesn't look for them, nor for the code blocks other plugins run.
 
 ### Search and links
 
