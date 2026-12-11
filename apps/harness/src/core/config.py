@@ -284,6 +284,30 @@ class BrowserServer(BaseModel):
     """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
 
 
+class BrowserSandbox(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["e2b"]
+    """Start a Chromium sandbox on E2B for each run and drive it over CDP from a
+    Playwright MCP started for the run"""
+
+    command: str = "npx"
+    """The program that starts Playwright MCP"""
+
+    args: tuple[str, ...] = (
+        "-y",
+        "@playwright/mcp@0.0.85",
+        "--snapshot-mode",
+        "none",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
+    )
+    """Playwright MCP's arguments; the sandbox's CDP endpoint and token reach it
+    through its environment"""
+
+
 class SocksEgress(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -441,7 +465,7 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
-    browser: BrowserCommand | BrowserServer = Field(
+    browser: BrowserCommand | BrowserServer | BrowserSandbox = Field(
         default_factory=BrowserCommand, discriminator="transport"
     )
     """How the agents reach Playwright MCP, which drives their browser"""
@@ -526,6 +550,13 @@ class Settings(BaseSettings):
             )
         if self.mcp_hub.url is not None and self.mcp_hub.api_url is None:
             raise ValueError("mcp_hub.url is set but mcp_hub.api_url is not")
+        return self
+
+    @model_validator(mode="after")
+    def _browser_sandbox_has_e2b_key(self) -> Self:
+        """Refuses a browser on E2B without the key that starts it"""
+        if isinstance(self.browser, BrowserSandbox) and self.e2b_api_key is None:
+            raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
         return self
 
     @model_validator(mode="after")

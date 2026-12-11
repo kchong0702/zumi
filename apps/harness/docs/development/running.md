@@ -44,7 +44,7 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
 
 ## Sandboxes
 
-Runs execute code in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
+Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
 2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code` and `zumi-browser` templates on E2B.
@@ -65,7 +65,7 @@ Runs execute code in E2B sandboxes (see [sandboxes](../architecture/overview.md#
 
 A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
 
-The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set.
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first.
 
 ## Several processes
 

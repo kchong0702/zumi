@@ -4,8 +4,9 @@ import pytest
 from e2b import AsyncSandbox, NotFoundException
 from pydantic import SecretStr
 
+from src.agents.sothoth.tools import open_browser
 from src.clients.sandbox import open_sandbox
-from src.core.config import SandboxSettings
+from src.core.config import BrowserSandbox, SandboxSettings
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("E2B_API_KEY"),
@@ -30,3 +31,27 @@ async def test_a_real_sandbox_runs_a_command_without_internet_or_secrets_and_is_
     assert online.exit_code != 0
     with pytest.raises(NotFoundException):
         await AsyncSandbox.get_info(sandbox_id, api_key=key.get_secret_value())
+
+
+async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped():
+    key = SecretStr(os.environ["E2B_API_KEY"])
+    created: list[AsyncSandbox] = []
+
+    async def create(**kwargs: object) -> AsyncSandbox:
+        sandbox = await AsyncSandbox.create(**kwargs)
+        created.append(sandbox)
+        return sandbox
+
+    async with open_browser(
+        BrowserSandbox(transport="e2b"), SandboxSettings(timeout_s=120), key, create
+    ) as tools:
+        navigate = next(tool for tool in tools if tool.name == "browser_navigate")
+        opened = str(
+            await navigate.ainvoke({"url": "data:text/html,<title>Sandboxed</title>"})
+        )
+
+    assert "Page Title: Sandboxed" in opened
+    with pytest.raises(NotFoundException):
+        await AsyncSandbox.get_info(
+            created[0].sandbox_id, api_key=key.get_secret_value()
+        )

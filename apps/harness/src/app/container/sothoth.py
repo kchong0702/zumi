@@ -7,6 +7,7 @@ from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.require_deep_research import require_deep_research
@@ -17,7 +18,14 @@ from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
-from src.core.config import BrowserCommand, BrowserServer, McpHubSettings, Settings
+from src.core.config import (
+    BrowserCommand,
+    BrowserSandbox,
+    BrowserServer,
+    McpHubSettings,
+    SandboxSettings,
+    Settings,
+)
 
 
 @asynccontextmanager
@@ -27,7 +35,9 @@ async def open_sothoth(
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    browser: BrowserCommand | BrowserServer,
+    browser: BrowserCommand | BrowserServer | BrowserSandbox,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr | None,
     hub: McpHubSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser that closes with it and needs browse, and
@@ -35,7 +45,7 @@ async def open_sothoth(
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
-    async with open_browser(browser) as browser_tools:
+    async with open_browser(browser, sandbox, e2b_api_key) as browser_tools:
         yield build_agent(
             agent,
             model=model(),
@@ -87,6 +97,8 @@ class SothothContainer(containers.DeclarativeContainer):
             recursion_limit=settings.provided.recursion_limit,
             checkpointer=checkpointer.provider,
             browser=settings.provided.browser,
+            sandbox=settings.provided.sandbox,
+            e2b_api_key=settings.provided.e2b_api_key,
             hub=settings.provided.mcp_hub,
         ),
     )

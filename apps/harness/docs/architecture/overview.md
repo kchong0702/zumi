@@ -452,6 +452,7 @@ Playwright MCP runs with `--snapshot-mode none`: actions return only the page's 
 - **Started by the harness** (the default): `transport = "stdio"` with the `npx` command and arguments. It needs Node 22 or newer. Each run starts its own Playwright MCP and headless Chromium, with an in-memory profile (`--isolated`).
 - **A browser that is already running**, such as Chrome inside a desktop app: add `--cdp-endpoint http://host:9222` to `args`. Start that browser with `--remote-debugging-port=9222`.
 - **Your own signed-in Chrome**: add `--extension` to `args` and install the Playwright extension in Chrome.
+- **A browser sandbox on E2B** (a spike, off by default): `transport = "e2b"`. Each run starts its own sandbox from the `[sandbox] browser_template` template and drives its Chromium over CDP (see [Sandboxes](#sandboxes)). It needs `E2B_API_KEY`.
 - **Another machine**: run `npx @playwright/mcp@0.0.85 --isolated --snapshot-mode none --config playwright-mcp.json --port 8931 --host <address>` on the machine with the browser, next to a copy of `playwright-mcp.json`, and set `transport = "streamable_http"` and `url = "http://<address>:8931/mcp"`. Each run opens its own session, which gets its own browser context, so two runs never share a page. Bind it to a private address, such as a Tailscale one; anyone who can reach the port can drive the browser.
 
 An `args` in `[browser]` replaces the whole default list. To add a flag, copy the default `args` of `BrowserCommand` in `src/core/config.py`, including `--config` and the path to `playwright-mcp.json`, which keeps the block, then add the flag.
@@ -464,7 +465,7 @@ The main agent and the general-purpose subagent it starts with `task` share the 
 
 ## Sandboxes
 
-Code a run executes runs in [E2B](https://e2b.dev) sandboxes, never in the harness's process. The harness talks to E2B with its own SDK and drives a sandbox through deepagents' sandbox backend, E2B's [`langchain-e2b`](https://github.com/e2b-dev/langchain-e2b) `AsyncE2BSandbox`, which runs commands and moves files the deepagents way. `langchain-e2b` leaves starting and stopping a sandbox to its caller, so `src/clients/sandbox.py` does that:
+Code a run executes, and a browser on E2B, run in [E2B](https://e2b.dev) sandboxes, never in the harness's process. The harness talks to E2B with its own SDK and drives a sandbox through deepagents' sandbox backend, E2B's [`langchain-e2b`](https://github.com/e2b-dev/langchain-e2b) `AsyncE2BSandbox`, which runs commands and moves files the deepagents way. `langchain-e2b` leaves starting and stopping a sandbox to its caller, so `src/clients/sandbox.py` does that:
 
 - **One per run, started on first use.** `open_sandbox` yields a `RunSandbox` for one run. It starts no sandbox until a tool asks for it with `start()`, or `backend()` for the deepagents backend, and starts one even when several tools ask at once. A run that never asks starts none.
 - **Stopped when the run ends.** `open_sandbox` stops the sandbox when it exits, which an agent's `open_graph` does when the run finishes, fails or is cancelled, or its process hands it over. It logs `sandbox stopped` with the sandbox's id, template and the seconds it ran, which is where sandbox usage (#15) can be recorded. When E2B can't be reached to stop it, it logs the error and the run ends as it would have.
@@ -472,7 +473,7 @@ Code a run executes runs in [E2B](https://e2b.dev) sandboxes, never in the harne
 - **No secrets inside.** A sandbox gets no environment but the HTTP egress proxy's address (below). The E2B key goes to E2B's API only, and the SOCKS5 proxy's password goes to E2B with the network rules, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
 - **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`.
 
-No agent uses the code sandbox yet: a tool that needs one, such as `run_experiment` (#57), gets the run's `RunSandbox` from its agent's `open_graph`.
+No agent uses the code sandbox yet: a tool that needs one, such as `run_experiment` (#57), gets the run's `RunSandbox` from its agent's `open_graph`, as the browser does.
 
 ### Templates
 
@@ -498,6 +499,14 @@ With `socks5`, E2B's "bring your own proxy" tunnels on its own hosts, after the 
 With `http`, E2B matches names only on ports 80 and 443, so the proxy's URL must name it by IP address, and the settings refuse a hostname. Allowing no domain keeps E2B from opening DNS, and a program that ignores `HTTP_PROXY` reaches nothing.
 
 The proxy is [3proxy](https://github.com/3proxy/3proxy), run from `egress/docker-compose.yaml` with `egress/3proxy.cfg`: SOCKS5 with a password on port 1080 for E2B Cloud, and HTTP on port 3128 for private addresses only, for a self-hosted runtime. It refuses any destination in a private, loopback, link-local, carrier-grade NAT or multicast range, checked after it resolves the name and on the address it connects to, so a sandbox can't reach the harness's network, a cloud's metadata service or a name that resolves to either. We picked it over GOST, which checks names but never the addresses they resolve to, Smokescreen, which speaks only HTTP `CONNECT`, and Squid and Dante, which each speak only one of HTTP and SOCKS5.
+
+### The browser sandbox
+
+With `[browser] transport = "e2b"`, `open_browser` starts a sandbox from `browser_template` for the run, with the same egress, and starts Playwright MCP in the harness, as `BrowserCommand` does, pointed at that sandbox's Chromium. Chromium refuses CDP requests whose `Host` is not an IP address or `localhost`, so the sandbox is started with `mask_request_host = "localhost:${PORT}"`, and E2B sends its requests with that `Host`. Chromium then names `ws://localhost:9222/...` as its endpoint, which the harness can't reach, so `open_browser` reads the browser's path from Chromium's `DevToolsActivePort` file in the sandbox and gives Playwright MCP `wss://9222-<sandbox id>.<domain><path>` and the sandbox's traffic token as a CDP header. Both go in Playwright MCP's environment, as `PLAYWRIGHT_MCP_CDP_ENDPOINT` and `PLAYWRIGHT_MCP_CDP_HEADERS`, not its arguments. The sandbox stops when the run closes its browser.
+
+The sandbox starts when the run opens its browser, not on its first browser call, because Playwright MCP's tools must be listed before the agent is built. `playwright-mcp.json`'s `network.blockedOrigins` still keeps the browser off Google and Bing; its Chromium flags don't apply over CDP. With `http` egress the browser has no internet, because Chromium starts before the sandbox gets `HTTP_PROXY`.
+
+This is a spike. The local browser stays the default until a run on E2B proves it.
 
 ## Settings
 
