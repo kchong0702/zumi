@@ -32,8 +32,8 @@ class Container(containers.DeclarativeContainer):
         settings.provided.database,
         settings.provided.database.upkeep_pool_size,
     )
-    """The engine that marks runs alive, sweeps and hands runs over, apart from the
-    one requests and workers use"""
+    """The engine that marks runs alive, sweeps, lists the parent threads owed news and
+    hands runs over, apart from the one requests and workers use"""
 
     pool = providers.Singleton(create_pool, settings.provided.database)
     """The connection pool LangGraph's checkpointer uses"""

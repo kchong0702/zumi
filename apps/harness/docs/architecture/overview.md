@@ -417,12 +417,12 @@ sequenceDiagram
 
 Each process opens, on one Postgres:
 
-| Connections                   | For                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------ |
-| `[database] pool_size`, + 10  | The engine requests and workers use; SQLAlchemy opens up to 10 more past `pool_size` |
-| `[database] pool_size`        | The checkpointer's psycopg pool                                                      |
-| `[database] upkeep_pool_size` | The engine the heartbeat, the sweep and the hand-over use, 2 by default              |
-| 1                             | The `LISTEN` connection                                                              |
+| Connections                   | For                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `[database] pool_size`, + 10  | The engine requests and workers use; SQLAlchemy opens up to 10 more past `pool_size`                             |
+| `[database] pool_size`        | The checkpointer's psycopg pool                                                                                  |
+| `[database] upkeep_pool_size` | The engine the heartbeat, the sweep, the listing of parent threads owed news and the hand-over use, 2 by default |
+| 1                             | The `LISTEN` connection                                                                                          |
 
 A worker holds one connection of the request engine for its whole run, and briefly a second one to end the run after an error or a cancel, so `[runs] max_workers` workers take up to twice that many. Keep `2 × max_workers` below `pool_size + 10`, so requests and readers always find one: the defaults, 4 workers on a pool of 5, leave at least 7. The heartbeat and the sweep have their own engine, so busy workers and readers can't hold up marking runs alive, which would let another process take them over. A process therefore holds up to `2 × pool_size + 10 + upkeep_pool_size + 1` connections, 23 by default; size Postgres's `max_connections` for that many per process.
 
@@ -499,7 +499,7 @@ Zumi's lifelong general thread uses LangChain's `SummarizationMiddleware` instea
 
 ### The container
 
-`Container` wires the settings, the agent registry, the engine on the harness's tables, the smaller `upkeep_engine` the runner marks runs alive and sweeps with, the checkpointer's pool and saver, the realm's keys, the `agents` list, `zumi_api`, the Zumi API's client, which is None when `[mcp_hub] url` is not set, and the `runner`, which takes the `[runs]` settings and `zumi_api`. It is the only place that reads the settings: `create_app` puts the engine, the keys, the `[auth]` settings, the agents and the runner on `app.state`, the app's lifespan keeps the runner's sweep, heartbeat and listener going, and each agent's container passes the settings its model, tools and graph need. To serve a new agent, add `src/app/container/<agent>.py` with a `<Agent>Container` that takes the settings, the registry and the checkpointer as dependencies and provides the agent's `ServedAgent`, with its `model_provider` from the registry, and a `model` factory on `llm_provider`. Wire it in `Container` with `providers.Container`, and add its `served` to `agents`. `ZumiContainer` also takes Sothoth's `open_graph`, so `Container` wires Sothoth first.
+`Container` wires the settings, the agent registry, the engine on the harness's tables, the smaller `upkeep_engine` the runner marks runs alive, sweeps, lists the parent threads owed news and hands runs over with, the checkpointer's pool and saver, the realm's keys, the `agents` list, `zumi_api`, the Zumi API's client, which is None when `[mcp_hub] url` is not set, and the `runner`, which takes the `[runs]` settings and `zumi_api`. It is the only place that reads the settings: `create_app` puts the engine, the keys, the `[auth]` settings, the agents and the runner on `app.state`, the app's lifespan keeps the runner's sweep, heartbeat and listener going, and each agent's container passes the settings its model, tools and graph need. To serve a new agent, add `src/app/container/<agent>.py` with a `<Agent>Container` that takes the settings, the registry and the checkpointer as dependencies and provides the agent's `ServedAgent`, with its `model_provider` from the registry, and a `model` factory on `llm_provider`. Wire it in `Container` with `providers.Container`, and add its `served` to `agents`. `ZumiContainer` also takes Sothoth's `open_graph`, so `Container` wires Sothoth first.
 
 ## Wiki
 
