@@ -155,21 +155,20 @@ def _honesty_failures(
         return failures
     for number in claim.numbers:
         typed = Decimal(number.replace(",", ""))
-        cite = next(
-            (
-                f"[run_{run}:{metric}]"
-                for run, metrics in logged.items()
-                for metric, value in metrics.items()
-                if typed in (Decimal(repr(value)), Decimal(rendered(value)))
-            ),
-            None,
-        )
-        if cite is not None:
+        cites = [
+            f"[run_{run}:{metric}]"
+            for run, metrics in logged.items()
+            for metric, value in metrics.items()
+            if typed in (Decimal(repr(value)), Decimal(rendered(value)))
+        ]
+        if cites:
             failures.append(
                 {
                     "check": "experiment_honesty",
-                    "reason": f"{number} is a result a run logged: write {cite} where "
-                    "it goes instead of typing it",
+                    "reason": f"{number} is the value {' or '.join(cites)} logged: if "
+                    "you mean that result, write its citation instead; if not, write "
+                    "the number another way, such as in words, or cite source lines "
+                    "that write it",
                 }
             )
     return failures

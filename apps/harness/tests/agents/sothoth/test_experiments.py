@@ -140,8 +140,8 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
 
     final = events[-1]["data"]["output"]
     told = _sent_back(model.requests[3])
-    assert "0.90 is a result a run logged: write [run_1:accuracy]" in told
-    assert "200 is a result a run logged: write [run_1:trials]" in told
+    assert "0.90 is the value [run_1:accuracy] logged" in told
+    assert "200 is the value [run_1:trials] logged" in told
     assert final["messages"][-1].text == (
         "Accuracy was 0.9 [run_1:accuracy] over 200 [run_1:trials] trials."
     )
