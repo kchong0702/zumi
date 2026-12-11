@@ -49,6 +49,11 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--timeout-s", type=float, default=settings.memory.timeout_s)
     parser.add_argument("--top-k", type=int, default=10, help="MemOS's results")
     parser.add_argument(
+        "--meter-host",
+        default="127.0.0.1",
+        help="the address the meter listens on; 0.0.0.0 lets a container reach it",
+    )
+    parser.add_argument(
         "--meter-port",
         type=int,
         help="counts the tokens of model calls the store sends to this port",
@@ -180,7 +185,11 @@ async def _main() -> int:
         if arguments.meter_port is None or settings.gateway_url is None
         else TokenMeter(str(settings.gateway_url), arguments.timeout_s)
     )
-    async with nullcontext() if meter is None else meter.serve(arguments.meter_port):
+    async with (
+        nullcontext()
+        if meter is None
+        else meter.serve(arguments.meter_host, arguments.meter_port)
+    ):
         outcomes = [
             await run_scenario(store, scenario, judge)
             for scenario in load_scenarios(arguments.scenarios)
