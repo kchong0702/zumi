@@ -11,9 +11,9 @@ _CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
 _MENTION = re.compile(r"\[src_[0-9a-f]*:[^\]\n]*\]|\bsrc_[0-9a-f]{12}\b")
 """A source id, or anything in brackets written like a citation of one"""
 
-_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://\S+")
+_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://[^\s\[\]()<>]+")
 """Inline code and web addresses, where a source id isn't a stray and no sentence
-ends"""
+ends; an address stops at a bracket, a parenthesis or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""

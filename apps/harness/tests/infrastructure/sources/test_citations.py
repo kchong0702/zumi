@@ -100,3 +100,18 @@ def test_a_claim_ends_where_its_text_ends_in_the_answer():
         f"Pods run containers [{SOURCE}:2].",
         answer,
     ]
+
+
+def test_a_broken_citation_right_after_a_link_is_a_stray():
+    for answer in (
+        "See [the guide](https://x.com/guide)[src_7f3a:2].",
+        "See (https://x.com/r,[src_7f3a:4]).",
+        "See <https://x.com/r>[src_7f3a:4].",
+    ):
+        assert _found(answer)[0][2] != (), answer
+
+
+def test_a_citation_right_after_a_link_counts():
+    answer = f"See [the guide](https://x.com/guide)[{SOURCE}:2]."
+
+    assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
