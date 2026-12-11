@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware, Results
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
@@ -75,6 +75,7 @@ def _graph(
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
     tools: Sequence[BaseTool] = (),
+    results: Results | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -88,7 +89,10 @@ def _graph(
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
-                reader, support, partial(list_scope_results, engine), gate
+                reader,
+                support,
+                results or partial(list_scope_results, engine),
+                gate,
             ),
         ],
         wiki=wiki,
@@ -382,3 +386,36 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
 
     assert len(support.asked) == 3
     assert support.most_running == 2
+
+
+def _logged(metrics: dict[str, float]) -> Results:
+    async def results(scope_id: str) -> dict[int, dict[str, float]]:
+        return {1: metrics}
+
+    return results
+
+
+async def test_a_typed_number_a_run_logged_is_sent_back_naming_each_metric_it_equals(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage("We split the data 2 ways."), AIMessage("We split it.")]
+    )
+
+    await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"seed": 2, "folds": 2, "accuracy": 0.9}),
+        ),
+        "How was it split?",
+    )
+
+    assert _sent_back(model.requests[1]).splitlines()[3] == (
+        "  2 is the value [run_1:seed] or [run_1:folds] logged: if you mean that "
+        "result, write its citation instead; if not, write the number another way, "
+        "such as in words, or cite source lines that write it"
+    )
