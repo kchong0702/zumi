@@ -1273,6 +1273,56 @@ async def test_a_file_the_user_last_committed_stays_as_it_is_when_their_gitattri
     assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
 
 
+def _push_a_picture_kept_out_of_lfs(remote: Path, tmp_path: Path) -> None:
+    """Pushes a picture as the user, then a .gitattributes that would keep it in Git
+    LFS, the way a git client without Git LFS leaves it in the repo as it is"""
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "pic.png").write_bytes(b"PNG\n")
+    )
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / ".gitattributes").write_text(
+            "*.png filter=lfs diff=lfs merge=lfs -text\n"
+        ),
+    )
+
+
+async def test_a_run_that_edits_nothing_in_a_wiki_with_a_users_file_out_of_lfs_pushes_nothing(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_a_picture_kept_out_of_lfs(remote, tmp_path)
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        await save_checkout(checkout, settings, access, _no_redo, (), "none")
+
+    assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_a_users_file_out_of_lfs_stays_as_it_is_while_the_runs_files_land(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_a_picture_kept_out_of_lfs(remote, tmp_path)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_text("# Notes\n")
+        (checkout.path / "chart.png").write_bytes(b"PNG\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert _git(remote, "show", "main:pic.png") == b"PNG\n"
+    assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
+    assert _git(remote, "show", "main:chart.png").startswith(
+        b"version https://git-lfs.github.com/spec/v1\n"
+    )
+
+
 async def test_a_run_that_changes_a_file_the_user_last_committed_named_like_a_pathspec_is_refused(
     tmp_path: Path,
 ):

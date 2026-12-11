@@ -520,10 +520,31 @@ async def save_checkout(
     writing back the user's units as fetched on such a page when the run wrote them
     otherwise, pushing nothing when that leaves no edit; a push rejected because other
     edits landed rebases them on those and tries again. A new wiki's .gitattributes
-    alone is no edit"""
+    alone is no edit, nor is a file whose bytes are as committed"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
+    if await _exists(settings, path, "HEAD"):
+        _, changed = await _git(
+            settings, path, "diff-index", "--cached", "-z", "HEAD", names=True
+        )
+        fields = changed.split("\0")[:-1]
+        bases = {
+            page: entry.split()[2]
+            for entry, page in zip(fields[::2], fields[1::2], strict=True)
+            if (path / page).is_file()
+        }
+        if bases:
+            _, blobs = await _git(
+                settings, path, "hash-object", "--no-filters", "--", *bases
+            )
+            kept = [
+                page
+                for page, blob in zip(bases, blobs.split(), strict=True)
+                if blob == bases[page]
+            ]
+            if kept:
+                await _git(settings, path, "reset", "--quiet", "HEAD", "--", *kept)
     _, staged = await _git(
         settings, path, "diff", "--cached", "--name-only", "-z", names=True
     )
