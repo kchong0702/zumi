@@ -19,12 +19,14 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import SecretStr
 from sqlalchemy import Engine
+from structlog.testing import capture_logs
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.app.agui import ServedAgent
 from src.app.app import create_app
 from src.app.container import Container
+from src.clients.errors import SandboxClosed
 from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
@@ -181,6 +183,44 @@ async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: Fake
     e2b.create_wait = False
     with pytest.raises(asyncio.CancelledError):
         await task
+
+    assert e2b.sandboxes[0].killed
+
+
+async def test_a_sandbox_refuses_to_start_once_its_run_has_ended(e2b: FakeE2B):
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+        pass
+
+    with pytest.raises(SandboxClosed):
+        await sandbox.start()
+    assert e2b.sandboxes == []
+
+
+async def test_a_second_cancel_while_the_sandbox_stops_still_stops_and_logs_it(
+    e2b: FakeE2B,
+):
+    e2b.kill_wait = True
+
+    async def run() -> None:
+        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
+            await sandbox.start()
+            await asyncio.Event().wait()
+
+    with capture_logs() as logs:
+        task = asyncio.create_task(run())
+        while not e2b.sandboxes:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        while not e2b.killing.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        e2b.kill_wait = False
+        async with asyncio.timeout(5):
+            while not any(log["event"] == "sandbox stopped" for log in logs):
+                await asyncio.sleep(0.01)
 
     assert e2b.sandboxes[0].killed
 

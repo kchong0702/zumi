@@ -8,6 +8,7 @@ from e2b import ALL_TRAFFIC, AsyncSandbox, SandboxNetworkOpts
 from langchain_e2b import AsyncE2BSandbox
 from pydantic import SecretStr
 
+from src.clients.errors import SandboxClosed
 from src.core.config import HttpEgress, SandboxSettings, SocksEgress
 
 
@@ -26,6 +27,7 @@ class RunSandbox:
         self._mask_request_host = mask_request_host
         self._starting: asyncio.Task[AsyncSandbox] | None = None
         self._started_at = 0.0
+        self._closed = False
 
     async def _create(self) -> AsyncSandbox:
         """Starts the sandbox; it reaches the internet only through the egress proxy,
@@ -69,7 +71,10 @@ class RunSandbox:
 
     async def start(self) -> AsyncSandbox:
         """The run's sandbox, started on the first call; a cancelled caller leaves it
-        starting, so stop still finds it, and a failed start is tried again"""
+        starting, so stop still finds it, a failed start is tried again, and a stopped
+        sandbox raises SandboxClosed"""
+        if self._closed:
+            raise SandboxClosed()
         if self._starting is None:
             self._starting = asyncio.create_task(self._create())
         starting = self._starting
@@ -87,12 +92,8 @@ class RunSandbox:
             sandbox=await self.start(), timeout=self._settings.command_timeout_s
         )
 
-    async def stop(self) -> None:
-        """Stops the sandbox once it has started, even when it is still starting, and
-        logs how long it ran"""
-        if self._starting is None:
-            return
-        starting, self._starting = self._starting, None
+    async def _stop(self, starting: asyncio.Task[AsyncSandbox]) -> None:
+        """Kills the sandbox once starting has started it, and logs how long it ran"""
         log = structlog.stdlib.get_logger().bind(template=self._template)
         try:
             sandbox = await asyncio.shield(starting)
@@ -111,6 +112,14 @@ class RunSandbox:
             )
             return
         log.info("sandbox stopped")
+
+    async def stop(self) -> None:
+        """Stops the sandbox for good, even while it is still starting; a cancel while
+        it stops leaves it stopping"""
+        self._closed = True
+        starting, self._starting = self._starting, None
+        if starting is not None:
+            await asyncio.shield(self._stop(starting))
 
 
 @asynccontextmanager
