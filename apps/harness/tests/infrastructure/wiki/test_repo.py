@@ -223,3 +223,55 @@ async def test_a_run_out_of_push_attempts_gives_up_without_redoing_its_edit(
     assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
         "line 3", "first run"
     )
+
+
+async def test_an_empty_redo_of_a_page_that_exists_now_fails_the_save(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async def empty(conflict: Conflict) -> str:
+        return ""
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 3", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        landed = _show(remote, "rev-parse", "main")
+        with pytest.raises(WikiFailed):
+            await save_checkout(second, settings, access, empty, (), "second")
+
+    assert _show(remote, "rev-parse", "main") == landed
+
+
+async def test_an_empty_redo_of_a_page_deleted_meanwhile_leaves_it_deleted(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async def empty(conflict: Conflict) -> str:
+        return ""
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").unlink()
+        (first.path / "k8s/nodes.md").write_text("# Nodes\n")
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, empty, (), "second")
+
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "k8s/nodes.md",
+    ]

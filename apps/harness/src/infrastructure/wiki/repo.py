@@ -19,8 +19,8 @@ Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
 
 Redo = Callable[[Conflict], Awaitable[str]]
-"""The page with the run's edit redone on its current text, empty to leave it
-deleted"""
+"""The page with the run's edit redone on its current text, empty to leave a page
+that is empty now deleted"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
@@ -138,19 +138,21 @@ async def _rebase(
             await _git(settings, path, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
-            text = await redo(
-                Conflict(
-                    path=page,
-                    before=await _stage(settings, path, 1, page),
-                    edited=await _stage(settings, path, 3, page),
-                    current=await _stage(settings, path, 2, page),
-                )
+            conflict = Conflict(
+                path=page,
+                before=await _stage(settings, path, 1, page),
+                edited=await _stage(settings, path, 3, page),
+                current=await _stage(settings, path, 2, page),
             )
+            text = await redo(conflict)
             if text:
                 (path / page).write_text(text, encoding="utf-8")
                 await _git(settings, path, "add", "--", page)
-            else:
+            elif not conflict.current:
                 await _git(settings, path, "rm", "--quiet", "--force", "--", page)
+            else:
+                await _git(settings, path, "rebase", "--abort")
+                raise WikiFailed("The merge model emptied a page that isn't empty now")
         unchanged, _ = await _git(
             settings, path, "diff", "--cached", "--quiet", check=False
         )
