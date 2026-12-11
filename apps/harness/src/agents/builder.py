@@ -114,6 +114,14 @@ def build_agent(
                         ],
                         mode="deny",
                     ),
+                    FilesystemPermission(
+                        operations=["write"],
+                        paths=[
+                            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]",
+                            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]/**",
+                        ],
+                        mode="deny",
+                    ),
                     FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
                 ]
             ),

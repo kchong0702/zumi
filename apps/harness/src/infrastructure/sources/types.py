@@ -62,6 +62,21 @@ class Citation(BaseModel):
     """The citation as the answer writes it, such as [src_7f3a9c2e81b4:12-13]"""
 
 
+class ResultCitation(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    run: int
+    """The cited experiment run's id, 12 for run_12"""
+
+    metric: str
+    """The cited metric, as the run's metrics.json names it"""
+
+    written: str
+    """The citation as the answer writes it, such as [run_12:accuracy]"""
+
+
 class Claim(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -76,6 +91,13 @@ class Claim(BaseModel):
     citations: tuple[Citation, ...]
     """The citations written in it as [src_<id>:<line>] or [src_<id>:<first>-<last>]"""
 
+    results: tuple[ResultCitation, ...]
+    """The experiment results cited in it as [run_<id>:<metric>]"""
+
+    numbers: tuple[str, ...]
+    """The numbers it writes outside citations, code and web addresses, but for an
+    ordered list's"""
+
     stray_ids: tuple[str, ...]
-    """The source ids, and the brackets written like a citation of one, it writes
-    outside such a citation, inline code and web addresses"""
+    """The source ids, and the brackets written like a citation of a source or a
+    result, it writes outside such a citation, inline code and web addresses"""

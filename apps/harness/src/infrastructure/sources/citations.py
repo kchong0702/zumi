@@ -1,18 +1,30 @@
 import re
 from collections import defaultdict, deque
+from collections.abc import Mapping
 from functools import cache
 
 import pysbd
 
-from src.infrastructure.sources.types import Citation, Claim
+from src.infrastructure.sources.types import Citation, Claim, ResultCitation
 
 _CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
 """A citation of one line, [src_7f3a9c2e81b4:12], or of several, [src_7f3a9c2e81b4:12-14]"""
 
-_BRACKETED = re.compile(r"[\[［]src_[^\]］\n]*[\]］]?", re.IGNORECASE)
-"""Anything in brackets, half-width or full-width, that starts like a citation, or
-such an opening bracket with the rest of its line when no bracket closes it, so a
-line is read once"""
+_RESULT = re.compile(r"\[run_([0-9]+):([A-Za-z_][A-Za-z0-9_]*)\]")
+"""A citation of a metric an experiment run logged, [run_12:accuracy]"""
+
+_BRACKETED = re.compile(r"[\[［](?:src|run)_[^\]］\n]*[\]］]?", re.IGNORECASE)
+"""Anything in brackets, half-width or full-width, that starts like a citation of a
+source or a result, or such an opening bracket with the rest of its line when no
+bracket closes it, so a line is read once"""
+
+_NUMBER = re.compile(
+    r"(?<![\w.,-])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?!\w|[.,]\d)"
+)
+"""A number as prose writes it, such as 0.93, -2, 1,200 or 3e-4"""
+
+_LIST_ITEM = re.compile(r"\s*\d+[.)]\s")
+"""An ordered list item's number"""
 
 _SOURCE_ID = re.compile(r"\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
 """A source id"""
@@ -25,7 +37,7 @@ _UNCHECKED = re.compile(r"\\[\\`]|`+|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?
 of the characters a web address's scheme holds with the rest of the address when one
 follows; an address stops at a bracket, a parenthesis or an angle bracket"""
 
-_LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
+_LEADING = re.compile(r"(?:\s*\[(?:src|run)_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
 
 _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
@@ -78,6 +90,31 @@ def _unchecked(text: str) -> list[tuple[int, int]]:
                 at = later.popleft() + len(found[0])
                 spans.append((found.start(), at))
     return spans
+
+
+def _free(text: str) -> list[tuple[int, int]]:
+    """Where text's fenced code, inline code and web addresses start and end"""
+    return [*fenced(text), *_unchecked(text)]
+
+
+def with_results(
+    text: str, values: Mapping[int, Mapping[str, str]], shown: bool
+) -> str:
+    """text with the value values gives each result citation outside code and web
+    addresses written before it when shown, or taken from before it when not"""
+    free = _free(text)
+    kept = ""
+    end = 0
+    for match in _RESULT.finditer(text):
+        value = values.get(int(match[1]), {}).get(match[2])
+        if value is None or any(first <= match.start() < last for first, last in free):
+            continue
+        before = re.sub(
+            rf"(?<![\w.,-]){re.escape(value)} $", "", text[end : match.start()]
+        )
+        kept += before + (f"{value} " if shown else "") + match[0]
+        end = match.end()
+    return kept + text[end:]
 
 
 @cache
@@ -135,11 +172,11 @@ def _spans(answer: str) -> list[tuple[int, int]]:
 def claims(answer: str) -> list[Claim]:
     """Each sentence of answer, split by pySBD line by line, and each fenced code
     block, with the citations written in it outside inline code, web addresses and
-    fenced code"""
+    fenced code, and the numbers it writes"""
     found = []
     for begin, end in _spans(answer):
         text = answer[begin:end].strip()
-        free = [*fenced(text), *_unchecked(text)]
+        free = _free(text)
         cited = [
             match
             for match in _CITED.finditer(text)
@@ -150,6 +187,12 @@ def claims(answer: str) -> list[Claim]:
             for match in _BRACKETED.finditer(text)
             if match[0].endswith(("]", "］"))
         ]
+        results = [
+            match
+            for match in _RESULT.finditer(text)
+            if not any(first <= match.start() < last for first, last in free)
+        ]
+        listed = _LIST_ITEM.match(text)
         found.append(
             Claim(
                 text=text,
@@ -162,6 +205,22 @@ def claims(answer: str) -> list[Claim]:
                         written=match[0],
                     )
                     for match in cited
+                ),
+                results=tuple(
+                    ResultCitation(run=int(match[1]), metric=match[2], written=match[0])
+                    for match in results
+                ),
+                numbers=tuple(
+                    number[0]
+                    for number in _NUMBER.finditer(text)
+                    if not any(
+                        first <= number.start() < last
+                        for first, last in [
+                            *free,
+                            *(match.span() for match in [*cited, *results]),
+                            *([listed.span()] if listed else []),
+                        ]
+                    )
                 ),
                 stray_ids=tuple(
                     mention[0]
@@ -183,7 +242,7 @@ def claims(answer: str) -> list[Claim]:
                         first <= mention.start() < last
                         for first, last in [
                             *free,
-                            *(match.span() for match in cited),
+                            *(match.span() for match in [*cited, *results]),
                         ]
                     )
                 ),

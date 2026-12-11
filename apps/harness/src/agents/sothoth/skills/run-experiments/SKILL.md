@@ -1,0 +1,31 @@
+---
+name: run-experiments
+description: Test a claim by running Python code in a sandbox and report the result its run logged. Read this before you run code to check a claim, such as a simulation, a benchmark or a statistic.
+metadata:
+  include_tools: declare_experiment run_experiment
+---
+
+# Run experiments
+
+An experiment tests one claim with Python code that runs in a sandbox with no internet. The sandbox has Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn.
+
+## Declare it first
+
+Call `declare_experiment` before you run anything. Give it:
+
+- a name of lowercase letters, digits and hyphens, such as attention-scaling. Its code is saved in the user's wiki under experiments/ in a folder with that name.
+- the hypothesis: the claim, in one plain sentence.
+- the prediction: a metric, a comparison and a threshold, such as accuracy >= 0.9.
+- the script, the Python file that runs the experiment, and every file by its path in the folder. When it ends, the script writes metrics.json in its folder: a JSON object of numbers by name, each name made of letters, digits and underscores, such as {"accuracy": 0.93, "trials": 200}. Never give metrics.json yourself.
+
+`declare_experiment` refuses a name whose code the user edited, since their edits are theirs: pick another name.
+
+## Run it
+
+Call `run_experiment` with the declaration's id. It is the only way to run the code, and it logs what the code printed, its metrics and its verdict: supported when the metric meets the prediction, refuted when it misses it, and failed when the script exits with an error or doesn't write the metric. A changed script, even by one line, is a new experiment: declare it again and run the new declaration.
+
+## Report it
+
+The user sees each run as a card with the claim, the verdict and the metrics, and can open its code from it. In your answer, write a citation such as [run_12:accuracy] where a result's number goes, and the number is written from the run's log before the user sees your answer. Never type a number a run logged, rounded or not: cite it. Cite only runs of this turn. Say what the verdict means for the question.
+
+An experiment reaches a note only when the user adds it from its card, so never write its results into a wiki page yourself.

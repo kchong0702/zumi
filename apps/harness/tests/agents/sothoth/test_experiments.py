@@ -1,0 +1,270 @@
+import subprocess
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.tools import BaseTool
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.agents.sothoth.tools import declare_experiment_tool, run_experiment_tool
+from src.clients.sandbox import open_sandbox
+from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
+from src.infrastructure.wiki import Checkout
+from tests.agents.sothoth.test_completion_gate import (
+    ONE_REPAIR,
+    Support,
+    _graph,
+    _outcomes,
+    _sent_back,
+)
+from tests.agents.sothoth.test_sources import _call
+from tests.clients.local_e2b import LocalE2B
+from tests.conftest import DATABASE_URL, ScriptedChatModel
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+SCORE = (
+    "import json\n"
+    "hits = sum(1 for n in range(200) if n % 10)\n"
+    "json.dump({'accuracy': hits / 200, 'trials': 200}, open('metrics.json', 'w'))\n"
+)
+DECLARE = AIMessage(
+    content="",
+    tool_calls=[
+        {
+            "name": "declare_experiment",
+            "id": "call-declare",
+            "args": {
+                "name": "modulo-hits",
+                "hypothesis": "Nine in ten numbers aren't multiples of ten.",
+                "metric": "accuracy",
+                "comparison": ">=",
+                "threshold": 0.8,
+                "script": "score.py",
+                "files": {"score.py": SCORE},
+            },
+        }
+    ],
+)
+
+
+@pytest.fixture
+async def tools(
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
+) -> AsyncIterator[list[BaseTool]]:
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        yield [
+            declare_experiment_tool(
+                engine, ExperimentSettings(), WikiSettings(), None, run_id
+            ),
+            run_experiment_tool(engine, ExperimentSettings(), run_id, sandbox),
+        ]
+
+
+async def _events(graph: CompiledStateGraph, question: str) -> list[dict[str, Any]]:
+    return [
+        event
+        async for event in graph.astream_events(
+            {"messages": [HumanMessage(question)]},
+            {"configurable": {"thread_id": "t"}},
+            version="v2",
+        )
+    ]
+
+
+async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
+):
+    answer = "Nine in ten numbers aren't multiples of ten: [run_1:accuracy]."
+    model = ScriptedChatModel(
+        replies=[
+            DECLARE,
+            _call("run_experiment", "call-run", declaration=1),
+            AIMessage(answer),
+        ]
+    )
+    support = Support()
+
+    events = await _events(
+        _graph(engine, run_id, tmp_path, model, support, tools=tools), "Check it"
+    )
+
+    cards = [
+        event["data"]
+        for event in events
+        if event["event"] == "on_custom_event" and event["name"] == "experiment"
+    ]
+    final = events[-1]["data"]["output"]
+    assert [
+        (card["name"], card["verdict"], card["result"], card["run"], card["startedBy"])
+        for card in cards
+    ] == [
+        (
+            "modulo-hits",
+            "supported",
+            {"accuracy": "0.9", "trials": "200"},
+            "run_1",
+            "research_agent",
+        )
+    ]
+    assert final["messages"][-1].text == (
+        "Nine in ten numbers aren't multiples of ten: 0.9 [run_1:accuracy]."
+    )
+    assert _outcomes(final) == ["passed"]
+    assert support.asked == [(answer, ["[run_1:accuracy] accuracy = 0.9"])]
+    assert "[run_1:accuracy]" in model.requests[2][-1].text
+
+
+async def test_a_result_the_model_types_instead_of_citing_fails_experiment_honesty(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
+):
+    model = ScriptedChatModel(
+        replies=[
+            DECLARE,
+            _call("run_experiment", "call-run", declaration=1),
+            AIMessage("Accuracy was 0.90 over 200 trials."),
+            AIMessage("Accuracy was [run_1:accuracy] over [run_1:trials] trials."),
+        ]
+    )
+
+    events = await _events(
+        _graph(engine, run_id, tmp_path, model, Support(), ONE_REPAIR, tools=tools),
+        "Check it",
+    )
+
+    final = events[-1]["data"]["output"]
+    told = _sent_back(model.requests[3])
+    assert "0.90 is a result a run logged: write [run_1:accuracy]" in told
+    assert "200 is a result a run logged: write [run_1:trials]" in told
+    assert final["messages"][-1].text == (
+        "Accuracy was 0.9 [run_1:accuracy] over 200 [run_1:trials] trials."
+    )
+    assert _outcomes(final) == ["sent_back", "passed"]
+
+
+async def test_a_result_of_no_run_of_this_turn_stays_unverified(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
+):
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("Accuracy was [run_7:accuracy]."),
+            AIMessage("Accuracy was [run_7:accuracy]."),
+        ]
+    )
+
+    events = await _events(
+        _graph(engine, run_id, tmp_path, model, Support(), ONE_REPAIR, tools=tools),
+        "Check it",
+    )
+
+    final = events[-1]["data"]["output"]
+    assert "run_7 isn't a run of run_experiment in this turn" in _sent_back(
+        model.requests[1]
+    )
+    assert final["messages"][-1].text == (
+        "Couldn't verify: ` Accuracy was [run_7:accuracy]. `\n\n"
+        "Accuracy was [run_7:accuracy]. [unverified]"
+    )
+
+
+async def test_a_declaration_of_another_turn_or_changed_code_needs_declaring_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call("run_experiment", "call-run", declaration=99),
+            AIMessage("I could not run it."),
+        ]
+    )
+
+    await _events(
+        _graph(engine, run_id, tmp_path, model, Support(), tools=tools), "Check it"
+    )
+
+    assert "No declaration 99 in this turn" in model.requests[1][-1].text
+
+
+def _init(wiki: Path) -> None:
+    wiki.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=wiki, check=True)
+
+
+def _commit(wiki: Path, email: str, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=wiki, check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            f"user.email={email}",
+            "-c",
+            "user.name=Someone",
+            "commit",
+            "-qm",
+            message,
+        ],
+        cwd=wiki,
+        check=True,
+        capture_output=True,
+    )
+
+
+async def test_declaring_writes_the_code_to_the_wiki_unless_the_user_edited_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    wiki = tmp_path / "wiki"
+    _init(wiki)
+    checkout = Checkout(path=wiki, index=tmp_path / "index.db")
+    declare = declare_experiment_tool(
+        engine, ExperimentSettings(), WikiSettings(), checkout, run_id
+    )
+    model = ScriptedChatModel(
+        replies=[DECLARE, AIMessage("Declared."), DECLARE, AIMessage("Refused.")]
+    )
+    graph = _graph(engine, run_id, wiki, model, Support(), tools=[declare])
+
+    await _events(graph, "Declare it")
+    written = (wiki / "experiments" / "modulo-hits" / "score.py").read_text()
+    _commit(wiki, WikiSettings().author_email, "research")
+    (wiki / "experiments" / "modulo-hits" / "score.py").write_text("print('mine')\n")
+    _commit(wiki, "user@example.org", "my edit")
+    await _events(graph, "Declare it again")
+
+    assert written == SCORE
+    assert "The user edited experiments/modulo-hits, so its code is theirs" in (
+        model.requests[3][-1].text
+    )
+    assert (wiki / "experiments" / "modulo-hits" / "score.py").read_text() == (
+        "print('mine')\n"
+    )
+
+
+async def test_the_agent_cannot_write_into_the_wikis_experiments(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/Experiments/modulo-hits/score.py",
+                content="print(1)\n",
+            ),
+            AIMessage("Tried."),
+        ]
+    )
+
+    await _events(_graph(engine, run_id, tmp_path, model, Support()), "Fake it")
+
+    assert "denied" in model.requests[1][-1].text.lower()
+    assert not (tmp_path / "Experiments").exists()

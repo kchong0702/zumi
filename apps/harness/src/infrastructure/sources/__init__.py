@@ -1,4 +1,4 @@
-from src.infrastructure.sources.citations import claims, fenced
+from src.infrastructure.sources.citations import claims, fenced, with_results
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.reader import Captions, SourceReader, StoreRaw
@@ -10,7 +10,7 @@ from src.infrastructure.sources.snapshots import (
     holds_snapshot,
 )
 from src.infrastructure.sources.transcripts import youtube_transcript
-from src.infrastructure.sources.types import Citation, Claim
+from src.infrastructure.sources.types import Citation, Claim, ResultCitation
 from src.infrastructure.sources.urls import canonical, links
 
 __all__ = [
@@ -20,6 +20,7 @@ __all__ = [
     "Citation",
     "Claim",
     "PublicTransport",
+    "ResultCitation",
     "Sandbox",
     "SourceReader",
     "SourceUnreadable",
@@ -30,5 +31,6 @@ __all__ = [
     "fenced",
     "holds_snapshot",
     "links",
+    "with_results",
     "youtube_transcript",
 ]
