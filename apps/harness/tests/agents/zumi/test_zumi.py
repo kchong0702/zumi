@@ -588,6 +588,9 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
         ("RUN_FINISHED", "zumi"),
     ]
     assert _text(events) == "Ada Lovelace, in 1843."
+    assert [e["messageId"] for e in events if e["type"] == "TEXT_MESSAGE_START"] == [
+        e["messageId"] for e in first if e["type"] == "TEXT_MESSAGE_START"
+    ]
     assert len(research.requests) == 1
 
 

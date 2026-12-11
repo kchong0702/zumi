@@ -28,7 +28,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Outside normal mode, adds the research agent's answer to the turn's message
-        to the thread and ends the turn before Zumi's model sees it"""
+        to the thread, under the id it was sent with, and ends the turn before Zumi's
+        model sees it"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None
@@ -41,6 +42,6 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             self._open_research_agent, message.text, deep=mode == Mode.deep_research
         )
         return {
-            "messages": [AIMessage(answer, name="research-agent")],
+            "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
             "jump_to": "end",
         }
