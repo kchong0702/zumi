@@ -269,6 +269,10 @@ class BrowserCommand(BaseModel):
     """Playwright MCP's arguments, which pick the browser it drives, such as
     --cdp-endpoint for a Chrome that is already running"""
 
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
 
 class BrowserServer(BaseModel):
     model_config = ConfigDict(
@@ -281,6 +285,10 @@ class BrowserServer(BaseModel):
 
     url: str
     """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
 
 
 class McpHubSettings(BaseModel):
