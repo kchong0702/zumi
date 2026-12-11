@@ -251,8 +251,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, without its source list and with every UNVERIFIED
-        outside fenced code removed, sending the model back to fix the ones that fail
+        """Checks the answer's claims, sending the model back to fix the ones that fail
         while it has repairs left, else marking them unverified"""
         answer = state["messages"][-1]
         text = _unmarked(without_source_list(answer.text))

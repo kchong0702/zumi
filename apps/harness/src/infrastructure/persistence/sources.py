@@ -48,8 +48,7 @@ async def get_scope_source(
 
 
 def _fetched_by_user(run_id: str) -> Select:
-    """A query for the latest snapshot run_id's user fetched in any run, to narrow with
-    more conditions"""
+    """A query for the latest snapshot run_id's user fetched in any run"""
     run = runs.alias("run")
     thread = threads.alias("thread")
     return (

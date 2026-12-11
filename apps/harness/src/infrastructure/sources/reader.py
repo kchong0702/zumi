@@ -281,9 +281,8 @@ class SourceReader:
     async def reuse(
         self, snapshot_id: str, scope_id: str, tool_call_id: str
     ) -> tuple[SourceRead, SourceRead]:
-        """The snapshot snapshot_id as the run's user last fetched it, recorded as read
-        by tool_call_id of the research call scope_id without fetching it, and the
-        user's latest fetch of its address; raises SourceUnreadable when none is kept"""
+        """The user's last fetch of snapshot_id, recorded as read by tool_call_id, and
+        their latest fetch of its address; raises SourceUnreadable when none is kept"""
         held = next(
             (
                 read

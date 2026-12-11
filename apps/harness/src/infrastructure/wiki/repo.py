@@ -60,10 +60,8 @@ after it so that it stays with its line, a carriage return alone"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
-    """git's environment: only the harness's PATH, HOME, LANG and the variables
-    settings.git_env names, no user or system config, literal paths, the research agent
-    as author and committer, Git LFS files left as pointers, links checked out as plain
-    files, and token as the HTTP username if given"""
+    """git's environment, without the harness's other variables or git config,
+    committing as the research agent and sending token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -108,9 +106,8 @@ async def _git(
     names: bool = False,
     stdin: bytes | None = None,
 ) -> tuple[int, str]:
-    """git's exit code and output for args in cwd, given stdin as its input if set,
-    decoded as file names, keeping every byte, when names is set; raises WikiFailed when
-    it times out, killing every process it started, or fails while check is set"""
+    """git's exit code and output, as file names if names is set, for args in cwd fed
+    stdin; raises WikiFailed on a timeout, killing its processes, or checked failure"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -168,10 +165,8 @@ async def _stage(
 async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, numbered from 1 as Python
-    splits it and without its carriage return, that a commit by anyone but the research
-    agent wrote, ignoring whitespace; raises WikiFailed when git can't find or blame
-    page"""
+    """Each numbered line of page at ref, or in the working tree, that a commit by
+    anyone but the research agent wrote; raises WikiFailed if git can't blame page"""
     missing, _ = await _git(
         settings, path, "rev-parse", "--verify", "--quiet", ref or "HEAD", check=False
     )
@@ -235,8 +230,7 @@ def _markdown() -> MarkdownIt:
 
 def _units(lines: list[str]) -> list[tuple[str, ...]]:
     """lines split into their front matter, each top-level markdown block or link
-    definition of the rest without its trailing blank lines, merged where they share a
-    line, and each other line on its own"""
+    definition without its trailing blank lines, and each other line on its own"""
     fences = [
         index for index, line in enumerate(lines) if line.rstrip(" \t\r") == "---"
     ]
@@ -317,9 +311,8 @@ def _spans(text: str, units: list[tuple[str, ...]]) -> list[str]:
 async def _check_user_lines(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> tuple[list[str], str | None]:
-    """Why HEAD's page fails when the user wrote in page at base: a unit of base's page
-    not kept, or an added unit marked or after a carriage return alone; else HEAD's page
-    with base's units written back byte for byte, None when that is HEAD's page"""
+    """Why HEAD's page does more than add allowed blocks to the user's page at base, or
+    else HEAD's page with base's units written back as they were, None if unchanged"""
     if not await user_lines(settings, path, page, base):
         return [], None
     _, before = await _git(settings, path, "show", f"{base}:{page}", names=True)
@@ -454,9 +447,8 @@ async def _rebase(
 async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
-    """Clones the user's wiki into a folder of the run's own, removed when it closes,
-    where git changes no file's bytes between the repo and the folder but for Git LFS;
-    a new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
+    """Clones the user's wiki, byte for byte but for Git LFS, into a folder of the run's
+    own removed when it closes; a new repo gets a .gitattributes for lfs_patterns"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
@@ -506,10 +498,8 @@ async def save_checkout(
     checks: Sequence[PageCheck],
     message: str,
 ) -> None:
-    """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change and that the user's lines and files stay, else uncommitting them;
-    a push rejected because other edits landed rebases them on those and tries again.
-    Neither a new wiki's .gitattributes alone nor a file as committed is an edit"""
+    """Commits the run's edits as the research agent and pushes them once they pass the
+    checks, else uncommits them, rebasing on other edits after each rejected push"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")

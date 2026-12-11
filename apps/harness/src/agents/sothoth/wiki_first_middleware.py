@@ -40,9 +40,8 @@ class WikiFirstMiddleware(AgentMiddleware):
     def __init__(
         self, user_lines: Callable[[str], Awaitable[list[tuple[int, str]]]]
     ) -> None:
-        """Tells the model to read the wiki first and only add blocks to a page the user
-        wrote in, and lists the lines user_lines finds the user wrote after each wiki
-        page read_file shows"""
+        """Tells the model to read the wiki first, and lists after each wiki page it
+        reads the lines user_lines finds the user wrote"""
         super().__init__()
         self._user_lines = user_lines
         """The numbers and text of the lines the user wrote in a page, given by its path

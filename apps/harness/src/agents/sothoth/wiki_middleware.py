@@ -76,8 +76,7 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
 
     def __init__(self, save: Callable[[], Awaitable[None]], max_repairs: int) -> None:
         """Tells the model about the user's wiki and saves its edits with save when the
-        agent ends, sending it back at most max_repairs times to fix pages that fail a
-        check"""
+        agent ends, sending it back at most max_repairs times to fix failing pages"""
         super().__init__()
         self._save = save
         """Saves the run's wiki edits"""
@@ -114,9 +113,8 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
     async def aafter_agent(
         self, state: WikiState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Saves the run's wiki edits, or tells the model which pages fail which
-        checks, inside <failures untrusted> since a reason may quote a page, and sends
-        it back to fix them while it has repairs left, else raises WikiFailed"""
+        """Saves the run's wiki edits, or sends the model back with the pages that fail
+        checks while it has repairs left, else raises WikiFailed"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
