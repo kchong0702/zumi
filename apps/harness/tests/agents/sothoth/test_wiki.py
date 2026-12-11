@@ -260,8 +260,9 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
 
     found = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
     assert found.text == (
-        "/wiki/k8s/pods.md\n# Pods\n\nA pod runs [containers].\n\nPods are"
-        " scheduled onto nodes.\nLinks to: none\nLinked from: none"
+        "<search_wiki untrusted>\n/wiki/k8s/pods.md\n# Pods\n\nA pod runs"
+        " [containers].\n\nPods are scheduled onto nodes.\nLinks to: none\n"
+        "Linked from: none\n</search_wiki>"
     )
     assert "The user's wiki is a folder of markdown pages" in model.requests[0][0].text
     assert wiki_api.asked == [{"runId": RUN_ID, "userId": USER}]
