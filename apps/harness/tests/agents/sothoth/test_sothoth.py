@@ -261,7 +261,7 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
     }
     assert [command.rsplit("/opt/lean/", 1)[-1] for command in checker.ran] == [
         "leanchecker Proof",
-        "lean --run Axioms.lean 50000 20000",
+        "lean --run Axioms.lean 50000 20000 2>&1 | head -c 10000001",
     ]
 
 
