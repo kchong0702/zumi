@@ -68,15 +68,9 @@ async def open_zumi(
             ),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+            *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
             ResearchModeMiddleware(open_research),
-            *(
-                []
-                if memory is None
-                else [
-                    MemoryRecallMiddleware(memory, user_id),
-                    MemoryRetainMiddleware(memory, user_id),
-                ]
-            ),
+            *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
         ],
         checkpointer=checkpointer(),
         name=agent.name,

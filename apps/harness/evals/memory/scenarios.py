@@ -30,6 +30,10 @@ class Scenario(BaseModel):
     page: str | None = None
     """Text a tool returns in each chat, which the agent's reply repeats"""
 
+    summarised: bool = False
+    """Whether each chat is summarised before it ends, so the summary holds the user's
+    message and page"""
+
     forget: str | None = None
     """Text the user removes from their memories before asking"""
 
