@@ -4,32 +4,40 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import Any, override
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatResult
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
+from sqlalchemy import Engine, text
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.tools import BROWSER_TOOLS
 from src.agents.sothoth.wiki_middleware import UntrustedWikiMiddleware, WikiMiddleware
+from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
+from tests.agents.sothoth.test_sources import PAGES
 from tests.agents.zumi.test_zumi import _harness, _serve
-from tests.conftest import USER, Realm, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
 GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
 GITEA_ADMIN = os.environ.get("ZUMI_HARNESS_TEST_GITEA_ADMIN", "")
@@ -217,15 +225,17 @@ def _open(
     browser: BrowserServer,
     wiki: WikiSettings,
     merge_model: ScriptedChatModel | None = None,
+    run_id: str = RUN_ID,
+    checkpointer: Callable[[], BaseCheckpointSaver] = InMemorySaver,
 ):
     settings = get_settings()
     return open_sothoth(
-        RUN_ID,
+        run_id,
         run_tokens,
         agent=load_agents(settings.agents)["sothoth"],
         model=lambda: model,
         recursion_limit=settings.recursion_limit,
-        checkpointer=InMemorySaver,
+        checkpointer=checkpointer,
         browser=browser,
         hub=settings.mcp_hub.model_copy(update={"url": None}),
         wiki=wiki,
@@ -237,8 +247,12 @@ def _open(
     )
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
 async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
-    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs", commit_message="Notes by the agent")
     await _seed(wiki_api.access, wiki)
@@ -284,8 +298,12 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
     assert list(wiki.dir.iterdir()) == []
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
 async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
-    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
     await _seed(wiki_api.access, wiki)
@@ -500,8 +518,12 @@ async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     ).read_bytes() == (image)
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
 async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
-    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     model = ScriptedChatModel(replies=[AIMessage("Done.")])
 
@@ -517,6 +539,97 @@ async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
 
     assert not model.offered_tools[0] & {"search_wiki", "write_file", "edit_file"}
     assert "The user's wiki" not in model.requests[0][0].text
+
+
+class _ProcessDied(Exception):
+    pass
+
+
+class _DyingChatModel(ScriptedChatModel):
+    @override
+    def _generate(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> ChatResult:
+        if len(self.requests) == len(self.replies):
+            raise _ProcessDied()
+        return super()._generate(messages, *args, **kwargs)
+
+
+@pytest.fixture
+def web(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Serves test_sources' PAGES to the research agent's downloads"""
+    monkeypatch.setattr(
+        sothoth_container,
+        "PublicTransport",
+        lambda: httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                content=PAGES[str(request.url)],
+            )
+        ),
+    )
+
+
+def _ledger(database: Engine) -> list[tuple[Any, ...]]:
+    with database.connect() as connection:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                text("SELECT source_id, text IS NOT NULL FROM source_reads ORDER BY id")
+            )
+        ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cites(
+    database: Engine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    web: None,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    saver = InMemorySaver()
+    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    run_tokens = RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True)
+    dying = _DyingChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+        ]
+    )
+    resumed = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            AIMessage(f"A pod runs containers [{pods_id}:2]."),
+        ]
+    )
+
+    with pytest.raises(ExceptionGroup) as died:
+        async with _open(
+            run_tokens, dying, browser, wiki, run_id=run_id, checkpointer=lambda: saver
+        ) as graph:
+            await graph.ainvoke(
+                {"messages": [HumanMessage("Compare pods with nodes.")]}, config
+            )
+    assert died.group_contains(_ProcessDied)
+    async with _open(
+        run_tokens, resumed, browser, wiki, run_id=run_id, checkpointer=lambda: saver
+    ) as graph:
+        await graph.ainvoke(None, config)
+
+    landed = _landed(wiki_api.access, tmp_path)
+    assert [page.stem for page in (landed / "sources").iterdir()] == [pods_id]
+    assert [(row[0] == pods_id, row[1]) for row in _ledger(database)] == [
+        (True, True),
+        (False, False),
+    ]
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
@@ -613,8 +726,12 @@ async def test_a_wiki_page_sothoth_reads_reaches_it_marked_untrusted(tmp_path: P
     assert "<read_file untrusted>" not in read["/find-sources/SKILL.md"]
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
 async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
-    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
     await _seed(wiki_api.access, wiki)

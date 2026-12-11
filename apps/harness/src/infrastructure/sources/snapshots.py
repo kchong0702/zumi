@@ -1,5 +1,4 @@
 import re
-from collections.abc import Iterable
 from pathlib import Path
 
 import yaml
@@ -39,7 +38,7 @@ def holds_snapshot(page: str, snapshot_id: str) -> bool:
     return source_id(text_sha256(snapshot_text(tuple(lines)))) == snapshot_id
 
 
-def write_snapshot(wiki: Path, read: SourceRead, machine_read: Iterable[int]) -> bool:
+def write_snapshot(wiki: Path, read: SourceRead) -> bool:
     """Writes read's snapshot into the wiki unless a file numbering its lines is there,
     writing over one that numbers other lines, and says whether it made a new file"""
     if read.source_id is None or read.text is None:
@@ -59,7 +58,7 @@ def write_snapshot(wiki: Path, read: SourceRead, machine_read: Iterable[int]) ->
             "sha256": read.sha256,
             "kind": str(read.kind),
             "extractor": read.extractor,
-            "machine_read": list(machine_read),
+            "machine_read": list(read.machine_read),
         },
         sort_keys=False,
         allow_unicode=True,

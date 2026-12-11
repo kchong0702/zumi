@@ -23,7 +23,9 @@ async def _fetch_source(
     snapshot you can cite, and shows its lines from start"""
     try:
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
-        read = await reader.read(url, runtime.tool_call_id, from_user)
+        read = await reader.read(
+            url, runtime.state["scope_id"], runtime.tool_call_id, from_user
+        )
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
     lines = (read.text or "").split("\n")

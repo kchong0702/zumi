@@ -1232,6 +1232,7 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
     ],
 )
 async def test_the_research_agent_browses_only_while_the_run_token_grants_browse(
+    database: Engine,
     api: ZumiApiStandIn,
     hub: Hub,
     scope: str,

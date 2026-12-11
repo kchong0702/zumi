@@ -247,8 +247,8 @@ class SourceRead(BaseModel):
     """The run that read the source"""
 
     scope_id: str
-    """The research call that read it: the SourceReader of one opening of the research
-    agent, which its task subagent shares"""
+    """The research call that read it: the research agent's work on one message, which
+    its task subagent and a run that took it over share"""
 
     tool_call_id: str
     """The tool call that read it"""
@@ -291,6 +291,10 @@ class SourceRead(BaseModel):
     text: str | None
     """The snapshot's numbered lines joined by newlines, the first line being 1; none
     once the run ended without citing it"""
+
+    machine_read: tuple[int, ...]
+    """The lines, counted from 1, whose maths a model read from the original's
+    picture"""
 
     fetched_at: datetime
     """When the source was read"""
