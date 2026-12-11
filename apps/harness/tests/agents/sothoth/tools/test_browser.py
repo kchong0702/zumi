@@ -1,3 +1,4 @@
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -94,5 +95,38 @@ async def test_the_browser_never_opens_google_or_bing():
                     assert (
                         "net::ERR_" in opened or "Page URL: chrome-error://" in opened
                     ), f"{opened_url}: {opened}"
+    finally:
+        server.shutdown()
+
+
+class _LocalPage(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>Local page</title>")
+
+
+async def test_a_navigation_right_after_a_failed_one_loads_the_page():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _LocalPage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        closed_port = closed.getsockname()[1]
+    try:
+        async with open_browser(BrowserCommand()) as tools:
+            navigate = next(tool for tool in tools if tool.name == "browser_navigate")
+            for _ in range(5):
+                failed = str(
+                    await navigate.ainvoke({"url": f"http://127.0.0.1:{closed_port}/"})
+                )
+                assert "net::ERR_CONNECTION_REFUSED" in failed, failed
+                opened = str(
+                    await navigate.ainvoke(
+                        {"url": f"http://127.0.0.1:{server.server_port}/"}
+                    )
+                )
+                assert "### Error" not in opened, opened
+                assert "Ran Playwright code" in opened, opened
     finally:
         server.shutdown()
