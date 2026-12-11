@@ -216,6 +216,47 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     return LatestRun.model_validate(row._asdict())
 
 
+async def list_unwoken_parents(
+    engine: AsyncEngine, agents: Collection[str]
+) -> list[UUID]:
+    """The threads with one of agents that started a thread whose latest run ended
+    after their own latest run, which ended too, started"""
+    parent = threads.alias()
+    parent_latest = (
+        select(runs.c.status, runs.c.created_at)
+        .where(runs.c.thread_id == parent.c.id)
+        .order_by(runs.c.created_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    child_latest = (
+        select(runs.c.status, runs.c.finished_at)
+        .where(runs.c.thread_id == threads.c.id)
+        .order_by(runs.c.created_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    async with engine.connect() as connection:
+        return list(
+            (
+                await connection.scalars(
+                    select(parent.c.id)
+                    .distinct()
+                    .select_from(parent)
+                    .join(threads, threads.c.parent_thread_id == parent.c.id)
+                    .join(parent_latest, true())
+                    .join(child_latest, true())
+                    .where(
+                        parent.c.agent.in_(agents),
+                        parent_latest.c.status != RunStatus.running,
+                        child_latest.c.status != RunStatus.running,
+                        parent_latest.c.created_at < child_latest.c.finished_at,
+                    )
+                )
+            ).all()
+        )
+
+
 async def list_deep_research_runs(
     engine: AsyncEngine, agent: str, user_id: UUID
 ) -> list[DeepResearchRun]:

@@ -19,7 +19,7 @@ from sqlalchemy import Engine, text
 
 from src.agents.sothoth.deep_research import discarded
 from src.agents.zumi.research_mode_middleware import deep_research_started
-from src.app.agui.runner import Runner
+from src.app.agui.runner import WAKE_CLIENT, Runner, RunnerFull
 from src.core.config import BrowserServer, get_settings
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
@@ -434,6 +434,8 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
             tried.set()
 
     monkeypatch.setattr(Runner, "_wake", wake)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.2")
+    get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
         zumis_thread = _thread(client, realm, "zumi")
@@ -456,6 +458,46 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def test_a_wake_lost_to_a_full_harness_is_started_by_the_sweep(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+    started = Runner.start
+    refused = threading.Event()
+
+    async def start(self: Runner, *args: Any) -> None:
+        """Starts as the runner does, but refuses the first wake as full"""
+        if args[3] == WAKE_CLIENT and not refused.is_set():
+            refused.set()
+            raise RunnerFull(1)
+        await started(self, *args)
+
+    monkeypatch.setattr(Runner, "start", start)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.2")
+    get_settings.cache_clear()
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        assert refused.wait(10)
+        _settled(database, 3)
+
+    assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
+        "waiting"
+    )
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness-wake", "status": "finished"},
     ]
 
