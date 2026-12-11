@@ -101,7 +101,7 @@ async def open_sothoth(
                                 run_tokens.wiki_access,
                                 partial(redo_edit, merge_model),
                                 PAGE_CHECKS,
-                                "Research agent edits",
+                                wiki.commit_message,
                             )
                         )
                     ]
