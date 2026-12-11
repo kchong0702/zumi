@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+
+import pytest
 
 from src.infrastructure.wiki import PageHit, search
 
@@ -80,3 +83,15 @@ def test_search_never_follows_a_link_out_of_the_wiki(tmp_path: Path):
     hits = search(tmp_path / "index.sqlite", root, "secret", 10)
 
     assert hits == []
+
+
+def test_search_finds_a_page_whose_name_isnt_utf8_escaped(tmp_path: Path):
+    root = _wiki(tmp_path)
+    try:
+        (root / os.fsdecode(b"caf\xe9.md")).write_text("A caf\u00e9 pod.\n")
+    except OSError:
+        pytest.skip("this filesystem refuses a file name that isn't UTF-8")
+
+    hits = search(tmp_path / "index.sqlite", root, "café", 10)
+
+    assert [hit.path for hit in hits] == ["caf\\xe9.md"]
