@@ -555,6 +555,23 @@ async def test_a_merge_the_model_cut_at_max_tokens_is_never_pushed(
     )
 
 
+async def test_the_merge_model_is_asked_about_a_page_whose_name_isnt_utf8_escaped(
+    tmp_path: Path,
+):
+    merger = ScriptedChatModel(replies=[AIMessage(PODS)])
+
+    page = await redo_edit(
+        lambda: merger,
+        tmp_path,
+        Conflict(path="caf\udce9.md", before=PODS, edited=PODS, current=PODS),
+    )
+
+    asked = merger.requests[0][0].text
+    assert page == PODS
+    assert "caf\\xe9.md" in asked
+    assert asked.encode()
+
+
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
 async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     wiki_repo: WikiAccess, tmp_path: Path
