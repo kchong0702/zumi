@@ -77,9 +77,8 @@ def without_source_list(answer: str) -> str:
 
 
 def _answer(state: SourcesState) -> str:
-    """The text of every message the agent wrote since the message that started this
-    research call, the answers a check sent back included, each without the source
-    list at its end"""
+    """The text, without source lists, of every message the agent wrote since the
+    message that started this research call"""
     messages = state["messages"]
     start = next(
         (
@@ -210,8 +209,7 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Replaces the source list at the end of the answer with one of the snapshots
-        it cites, in the order it first cites them, each with its title on one line,
-        address and fetch time, after closing fenced code the answer ends inside"""
+        it cites, in order, each with its title, address and fetch time"""
         answer = state["messages"][-1]
         if not isinstance(answer, AIMessage) or not answer.text:
             return None
