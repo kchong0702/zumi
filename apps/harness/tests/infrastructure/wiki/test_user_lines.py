@@ -505,3 +505,81 @@ async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed
         )
 
     assert found == fetched == [(6, NOTE)]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda text: text.replace(PARAGRAPH, f"<details>\n\n{PARAGRAPH}\n</details>\n"),
+        lambda text: text.replace(PARAGRAPH, f"<div hidden>\n\n{PARAGRAPH}\n</div>\n"),
+        lambda text: text.replace("line 2\n", "line 2 <span hidden>\n"),
+        lambda text: text.replace(PARAGRAPH, f"%%\n\n{PARAGRAPH}\n%%\n"),
+        lambda text: text.replace("line 2\n", "line 2 %%\n"),
+        lambda text: text.replace(PARAGRAPH, f"$$\n\n{PARAGRAPH}\n$$\n"),
+        lambda text: "---\n" + text.replace(PARAGRAPH, f"{PARAGRAPH}\n---\n"),
+        lambda text: text.replace(PARAGRAPH, f"[^1]: Footnote.\n{PARAGRAPH}"),
+    ],
+    ids=[
+        "inside details",
+        "inside a hidden div",
+        "after an inline tag",
+        "inside a comment of Obsidian's",
+        "after an inline comment of Obsidian's",
+        "inside a maths block",
+        "inside front matter",
+        "carrying on a footnote",
+    ],
+)
+async def test_a_run_that_could_hide_the_users_lines_is_refused(
+    tmp_path: Path, edit: Callable[[str], str]
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_paragraph)
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(edit(page.read_text()))
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+    assert list(failed.value.failures) == ["k8s/pods.md"]
+    assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_html_after_the_users_last_line_lands_but_not_moved_above_it(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_paragraph)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(page.read_text() + "\n<div hidden>\n\nline 6\n\n</div>\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        landed = _show(remote, "rev-parse", "main")
+        page.write_text(
+            page.read_text()
+            .replace("\n<div hidden>\n\nline 6\n\n</div>\n", "\nline 6\n")
+            .replace(PARAGRAPH, f"<div hidden>\n\n{PARAGRAPH}\n</div>\n")
+        )
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "move")
+
+    assert failed.value.failures == {
+        "k8s/pods.md": [
+            (
+                "it adds, removes, moves or changes HTML, a %% or $$, or a footnote "
+                "definition above this line the user wrote, which could hide it or "
+                "change how it shows; keep those above the user's lines as they were: "
+                '"Pods are cheap to start."'
+            )
+        ]
+    }
+    assert _show(remote, "rev-parse", "main") == landed
