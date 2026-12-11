@@ -1,0 +1,237 @@
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.agents import build_agent, load_agents
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.deep_research import DISCARDED, DeepResearchMiddleware
+from src.agents.sothoth.sources_middleware import (
+    SourcesMiddleware,
+    UncitedReadsMiddleware,
+)
+from src.agents.sothoth.tools import fetch_source_tool
+from src.core.config import CompletionGateSettings, DeepResearchSettings, get_settings
+from tests.agents.sothoth.test_completion_gate import (
+    CONTAINERS,
+    FETCH_PODS,
+    PODS,
+    Support,
+)
+from tests.agents.sothoth.test_sources import _call, _reader
+from tests.conftest import DATABASE_URL, ScriptedChatModel
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+QUESTION = "What does a pod run?"
+PLAN = {
+    "sub_questions": ["What does a pod run?", "Who wrote the first pod?"],
+    "note": "kubernetes/pods.md",
+}
+WRITE_PLAN = _call("write_research_plan", "call-plan", **PLAN)
+MARK_FIRST = _call(
+    "mark_sub_question",
+    "call-mark-1",
+    number=1,
+    status="answered",
+    citation=f"[{PODS}:2]",
+)
+MARK_SECOND = _call("mark_sub_question", "call-mark-2", number=2, status="not_found")
+CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
+
+
+def _graph(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki: Path,
+    model: ScriptedChatModel,
+    support: Support,
+    rounds: int = 3,
+) -> CompiledStateGraph:
+    settings = get_settings()
+    reader = _reader(engine, run_id, wiki)
+    return build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        tools=[fetch_source_tool(reader, 2000)],
+        middleware=[
+            UncitedReadsMiddleware(reader),
+            HumanInTheLoopMiddleware(
+                {
+                    "write_research_plan": {
+                        "allowed_decisions": ["approve", "edit", "reject"]
+                    }
+                },
+                interrupt_mode="per_call",
+            ),
+            SourcesMiddleware(reader),
+            CompletionGateMiddleware(
+                reader, support, CompletionGateSettings(max_repairs=1)
+            ),
+            DeepResearchMiddleware(DeepResearchSettings(max_rounds=rounds)),
+        ],
+        wiki=wiki,
+        checkpointer=InMemorySaver(),
+    )
+
+
+async def _step(
+    graph: CompiledStateGraph, given: dict[str, Any] | Command
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The graph's state after it ran given, and the deep_research_progress events it
+    sent"""
+    progress = [
+        event["data"]
+        async for event in graph.astream_events(given, CONFIG, version="v2")
+        if event["event"] == "on_custom_event"
+        and event["name"] == "deep_research_progress"
+    ]
+    return (await graph.aget_state(CONFIG)).values, progress
+
+
+async def _planned(graph: CompiledStateGraph) -> list[dict[str, Any]]:
+    """Asks the question in deep research, returning the progress it sent before it
+    stopped for the plan"""
+    _, progress = await _step(
+        graph, {"messages": [HumanMessage(QUESTION)], "deep_research": True}
+    )
+    interrupts = (await graph.aget_state(CONFIG)).interrupts
+    assert [interrupt.value["name"] for interrupt in interrupts] == [
+        "write_research_plan"
+    ]
+    return progress
+
+
+def _steps(*statuses: str) -> list[dict[str, str]]:
+    return [
+        {"question": question, "status": status}
+        for question, status in zip(PLAN["sub_questions"], statuses, strict=True)
+    ]
+
+
+async def test_deep_research_plans_first_and_researches_once_the_user_starts_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    proposed = await _planned(graph)
+    state, progress = await _step(graph, Command(resume={"type": "approve"}))
+
+    assert model.offered_tools[0] == {"write_research_plan"}
+    assert "write_research_plan" not in model.offered_tools[1]
+    assert "mark_sub_question" in model.offered_tools[1]
+    assert "The user asked for deep research" in model.requests[0][0].text
+    assert proposed == [
+        {
+            "round": 0,
+            "maxRounds": 3,
+            "note": PLAN["note"],
+            "steps": _steps("open", "open"),
+        }
+    ]
+    assert [event["steps"] for event in progress] == [
+        _steps("open", "open"),
+        _steps("open", "open"),
+        _steps("answered", "open"),
+        _steps("answered", "not_found"),
+    ]
+    assert {event["round"] for event in progress} == {1}
+    assert state["research_plan"] == PLAN
+    assert state["plan_marks"] == {
+        "1": {"status": "answered", "citation": f"[{PODS}:2]"},
+        "2": {"status": "not_found", "citation": None},
+    }
+    assert state["messages"][-1].text == CONTAINERS
+    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+
+
+async def test_the_research_runs_the_plan_as_the_user_edited_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    edited = {"sub_questions": ["What does a pod run?"], "note": "pods.md"}
+    model = ScriptedChatModel(
+        replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, AIMessage(CONTAINERS)]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+    state, progress = await _step(
+        graph,
+        Command(
+            resume={
+                "type": "edit",
+                "edited_action": {"name": "write_research_plan", "args": edited},
+            }
+        ),
+    )
+
+    assert state["research_plan"] == edited
+    assert progress[0]["note"] == "pods.md"
+    assert state["messages"][-1].text == CONTAINERS
+
+
+async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[WRITE_PLAN, AIMessage(CONTAINERS)])
+    support = Support()
+    graph = _graph(engine, run_id, tmp_path, model, support)
+
+    await _planned(graph)
+    state, progress = await _step(graph, Command(resume={"type": "reject"}))
+
+    assert state["messages"][-1].text == DISCARDED
+    assert len(model.requests) == 1
+    assert state.get("research_plan") is None
+    assert progress == []
+    assert support.asked == []
+
+
+async def test_a_round_that_leaves_sub_questions_unmarked_is_followed_by_the_next(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            AIMessage(CONTAINERS),
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+    state, progress = await _step(graph, Command(resume={"type": "approve"}))
+
+    told = model.requests[4][-1]
+    assert isinstance(told, HumanMessage)
+    assert told.text.startswith("Round 2 of 3.")
+    assert "2. Who wrote the first pod?" in told.text
+    assert "1. What does a pod run?" not in told.text
+    assert state["research_round"] == 2
+    assert [event["round"] for event in progress][-2:] == [2, 2]
+    assert progress[-1]["steps"] == _steps("answered", "not_found")
+    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
