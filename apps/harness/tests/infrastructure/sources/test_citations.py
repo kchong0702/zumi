@@ -219,3 +219,38 @@ def test_a_cited_result_gets_its_value_written_once_and_loses_it_again():
     )
     assert with_results(shown, values, shown=True) == shown
     assert with_results(shown, values, shown=False) == answer
+
+
+def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
+    answer = (
+        "It was .876543 or +3 or \u22122 or -0.5, in 0.90-0.95, near .95 "
+        "[run_1:accuracy], \u22120.95 [run_1:accuracy], +0.95 % [run_1:accuracy], "
+        "0.94, [run_1:accuracy] and 0.93 (95% CI) [run_1:accuracy]."
+    )
+
+    (claim,) = claims(answer)
+
+    assert claim.numbers == (
+        ".876543",
+        "+3",
+        "\u22122",
+        "-0.5",
+        "0.90",
+        "0.95",
+        "0.94",
+        "0.93",
+        "95",
+    )
+    assert [result.typed for result in claim.results] == [
+        ".95",
+        "\u22120.95",
+        "+0.95",
+        None,
+        None,
+    ]
+
+
+def test_a_value_after_a_sign_is_not_taken_as_the_value_its_citation_shows():
+    answer = "It was \u22120.95 [run_1:accuracy] or +0.95 [run_1:accuracy]."
+
+    assert with_results(answer, {1: {"accuracy": "0.95"}}, shown=False) == answer

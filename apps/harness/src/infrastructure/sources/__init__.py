@@ -1,6 +1,7 @@
 from src.infrastructure.sources.citations import (
     claims,
     fenced,
+    magnitude,
     numbers,
     with_results,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "fenced",
     "holds_snapshot",
     "links",
+    "magnitude",
     "numbers",
     "with_results",
     "youtube_transcript",

@@ -485,3 +485,50 @@ async def test_a_number_typed_right_before_a_result_citation_fails_unless_it_is_
     assert "91 is typed right before [run_1:accuracy]" in told
     assert state["messages"][-1].text == "Accuracy was 0.912346 [run_1:accuracy]."
     assert _outcomes(state) == ["sent_back", "passed"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (
+            "Accuracy was .912346 [run_1:accuracy].",
+            ".912346 is typed right before [run_1:accuracy]",
+        ),
+        (
+            "Accuracy was \u22120.912346 [run_1:accuracy].",
+            "\u22120.912346 is typed right before [run_1:accuracy]",
+        ),
+        (
+            "Accuracy was .912346, as [run_1:accuracy] shows.",
+            ".912346 is the value [run_1:accuracy] logged",
+        ),
+        (
+            "The loss moved by \u22120.912346.",
+            "\u22120.912346 is the value [run_1:accuracy] logged",
+        ),
+        (
+            "Accuracy ranged 0.9-0.912346.",
+            "0.912346 is the value [run_1:accuracy] logged",
+        ),
+    ],
+)
+async def test_a_logged_number_typed_with_a_sign_or_no_leading_digit_still_fails(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, answer: str, reason: str
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage(answer), AIMessage("Accuracy was [run_1:accuracy].")]
+    )
+
+    await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert reason in _sent_back(model.requests[1])
