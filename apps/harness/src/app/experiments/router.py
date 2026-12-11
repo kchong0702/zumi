@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Annotated
@@ -22,6 +22,7 @@ from src.infrastructure.experiments import (
     EXPERIMENTS,
     NAME_PATTERN,
     ExperimentCard,
+    ExperimentSlots,
     ExperimentUnrunnable,
     checked_code,
     code_sha256,
@@ -80,7 +81,11 @@ class Experiments:
     """E2B's API key; none runs no experiment"""
 
     settings: ExperimentSettings
-    """How long an experiment runs and how much of it is logged"""
+    """How long an experiment runs, how much of it is logged and how many run at
+    once"""
+
+    slots: ExperimentSlots
+    """The experiments this process runs, by who runs them"""
 
 
 class ExperimentView(BaseModel):
@@ -263,11 +268,35 @@ def e2b_api_key(setup: Annotated[Experiments, Depends(experiments)]) -> SecretSt
     return setup.e2b_api_key
 
 
+async def experiment_slot(
+    claims: Annotated[Claims, Depends(verified_claims)],
+    setup: Annotated[Experiments, Depends(experiments)],
+) -> AsyncIterator[None]:
+    """Holds a slot for the caller's run while its response streams; 429 with
+    Retry-After when the process or the caller runs as many experiments as they
+    may"""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(
+                setup.slots.held(
+                    f"user {claims.user_id}", setup.settings.max_running_per_user
+                )
+            )
+        except ExperimentUnrunnable as error:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                str(error),
+                headers={"Retry-After": str(setup.settings.retry_after_s)},
+            ) from error
+        yield
+
+
 @router.post("/{name}/runs", response_class=EventSourceResponse)
 async def run_experiment(
     name: Name,
     latest: Annotated[Declaration, Depends(latest_declaration)],
     key: Annotated[SecretStr, Depends(e2b_api_key)],
+    _: Annotated[None, Depends(experiment_slot)],
     claims: Annotated[Claims, Depends(verified_claims)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     setup: Annotated[Experiments, Depends(experiments)],

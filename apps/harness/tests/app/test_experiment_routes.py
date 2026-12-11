@@ -1,3 +1,4 @@
+import asyncio
 import json
 import subprocess
 from collections.abc import Iterator
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
@@ -447,3 +449,83 @@ async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
         ("started", {"name": "modulo-hits"}),
         ("failed", {"message": "The script 'score.py' isn't a .py file in files"}),
     ]
+
+
+@pytest.mark.parametrize(
+    ("max_running", "max_running_per_user", "refused"),
+    [
+        (
+            8,
+            2,
+            (
+                "As many of your experiments as may run at once are running: run this "
+                "one once one of them ends"
+            ),
+        ),
+        (
+            2,
+            3,
+            (
+                "As many experiments as the harness runs at once are running: try again "
+                "later"
+            ),
+        ),
+    ],
+)
+async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    max_running: int,
+    max_running_per_user: int,
+    refused: str,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    clone = _clone(api, tmp_path, "slow")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\ntime.sleep(2)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+    monkeypatch.setenv("ZUMI_HARNESS_EXPERIMENTS__MAX_RUNNING", str(max_running))
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_EXPERIMENTS__MAX_RUNNING_PER_USER", str(max_running_per_user)
+    )
+    get_settings.cache_clear()
+    registered = len(api.registered)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(Container())),
+        base_url="http://harness",
+    ) as client:
+
+        async def run(after_s: float) -> httpx.Response:
+            await asyncio.sleep(after_s)
+            return await client.post(
+                "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+            )
+
+        responses = await asyncio.gather(run(0), run(0), run(0), run(1))
+
+    statuses = [response.status_code for response in responses]
+    assert (sorted(statuses[:3]), statuses[3]) == ([200, 200, 429], 429)
+    assert {
+        (response.json()["detail"], response.headers["Retry-After"])
+        for response in responses
+        if response.status_code == 429
+    } == {(refused, "5")}
+    assert len(api.registered) == registered + 2
+    assert len(local_e2b.sandboxes) == 1 + 2
