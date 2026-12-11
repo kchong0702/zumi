@@ -165,6 +165,39 @@ class RunView(BaseModel):
     """When the run ended"""
 
 
+class ParentThread(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: UUID
+    """The thread whose agent started the thread"""
+
+    agent: str
+    """The agent that thread is with"""
+
+    user_id: UUID
+    """The user both threads belong to"""
+
+
+class LatestRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: str
+    """The thread's latest run"""
+
+    status: RunStatus
+    """Where it is"""
+
+    error_code: RunErrorCode | None
+    """Why it failed, when it did"""
+
+    answer: str | None
+    """The agent's final answer, when it finished with one"""
+
+
 class StaleRun(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True

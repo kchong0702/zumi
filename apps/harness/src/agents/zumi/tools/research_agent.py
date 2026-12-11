@@ -13,13 +13,13 @@ OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]
 
 
 async def run_research_agent(
-    open_research_agent: OpenResearchAgent, task: str, deep: bool
+    open_research_agent: OpenResearchAgent, task: str
 ) -> BaseMessage:
     """The research agent's final message, its answer to task, given task as its only
-    message and told to research deeply when deep"""
+    message"""
     async with open_research_agent() as graph:
         result = await graph.ainvoke(
-            {"messages": [HumanMessage(task)], "deep_research": deep},
+            {"messages": [HumanMessage(task)]},
             {"metadata": {"lc_agent_name": "research-agent"}},
         )
     return result["messages"][-1]
@@ -29,7 +29,7 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
     """Hands a question to the research agent, which researches it and answers with
     the sources it cites. It sees only task, nothing else of this conversation"""
     try:
-        return (await run_research_agent(open_research_agent, task, deep=False)).text
+        return (await run_research_agent(open_research_agent, task)).text
     except GraphBubbleUp:
         raise
     except Exception as error:

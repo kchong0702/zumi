@@ -28,6 +28,8 @@ from src.infrastructure.persistence.tables import (
     threads,
 )
 from src.infrastructure.persistence.types import (
+    LatestRun,
+    ParentThread,
     RunEnd,
     RunView,
     StaleRun,
@@ -92,14 +94,22 @@ async def get_or_create_thread(
     user_id: UUID,
     kind: ThreadKind,
     subject: str | None,
+    parent_thread_id: UUID | None = None,
 ) -> ThreadView:
     """The user's general thread with the agent, or their thread on subject, made on
-    first use; a new thread every time for any other kind"""
+    first use; a new thread every time for any other kind, started by the agent of
+    parent_thread_id when given"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(
                 upsert(threads)
-                .values(agent=agent, user_id=user_id, kind=kind, subject=subject)
+                .values(
+                    agent=agent,
+                    user_id=user_id,
+                    kind=kind,
+                    subject=subject,
+                    parent_thread_id=parent_thread_id,
+                )
                 .on_conflict_do_nothing()
                 .returning(*_THREAD_VIEW)
             )
@@ -131,6 +141,56 @@ async def get_thread(
             )
         ).first()
     return None if thread is None else ThreadView.model_validate(thread._asdict())
+
+
+async def get_thread_user(engine: AsyncEngine, thread_id: UUID) -> UUID:
+    """The user the thread belongs to"""
+    async with engine.connect() as connection:
+        return await connection.scalar(
+            select(threads.c.user_id).where(threads.c.id == thread_id)
+        )
+
+
+async def get_parent_thread(
+    engine: AsyncEngine, thread_id: UUID
+) -> ParentThread | None:
+    """The thread whose agent started the thread, when one did"""
+    parent = threads.alias()
+    async with engine.connect() as connection:
+        row = (
+            await connection.execute(
+                select(parent.c.id, parent.c.agent, parent.c.user_id)
+                .join(threads, threads.c.parent_thread_id == parent.c.id)
+                .where(threads.c.id == thread_id)
+            )
+        ).first()
+    return None if row is None else ParentThread.model_validate(row._asdict())
+
+
+async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun | None:
+    """The thread's latest run, with the agent's answer when it finished with one"""
+    async with engine.connect() as connection:
+        row = (
+            await connection.execute(
+                select(
+                    runs.c.id,
+                    runs.c.status,
+                    runs.c.error_code,
+                    messages.c.content.label("answer"),
+                )
+                .outerjoin(
+                    messages,
+                    and_(
+                        messages.c.run_id == runs.c.id,
+                        messages.c.role == MessageRole.assistant,
+                    ),
+                )
+                .where(runs.c.thread_id == thread_id)
+                .order_by(runs.c.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+    return None if row is None else LatestRun.model_validate(row._asdict())
 
 
 async def list_threads(

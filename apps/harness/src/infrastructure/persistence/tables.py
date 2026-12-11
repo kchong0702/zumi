@@ -29,6 +29,7 @@ threads = Table(
     Column("user_id", Uuid, nullable=False),
     Column("kind", Text, nullable=False),
     Column("subject", Text),
+    Column("parent_thread_id", Uuid, ForeignKey("threads.id")),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
@@ -53,7 +54,8 @@ threads = Table(
     Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
 """One conversation of a user with an agent: their general chat, their chat about a
-wiki subject, or one deep research run"""
+wiki subject, or one deep research run, which names the thread whose agent started
+it"""
 
 runs = Table(
     "runs",
