@@ -150,7 +150,7 @@ async def test_the_meter_answers_a_call_made_as_soon_as_it_serves():
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
 
-    async with meter.serve(port), httpx.AsyncClient() as client:
+    async with meter.serve("127.0.0.1", port), httpx.AsyncClient() as client:
         response = await client.post(
             f"http://127.0.0.1:{port}/chat/completions", json={}
         )
@@ -158,6 +158,33 @@ async def test_the_meter_answers_a_call_made_as_soon_as_it_serves():
 
     assert response.status_code == 200
     assert (meter.calls, meter.input_tokens, meter.output_tokens) == (1, 9, 4)
+
+
+def _own_address() -> str:
+    """The address of this machine on its network, not a loopback one"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))
+        return probe.getsockname()[0]
+
+
+async def test_the_meter_is_reached_on_the_address_it_is_told_to_listen_on_only():
+    gateway = ThreadingHTTPServer(("127.0.0.1", 0), _Gateway)
+    threading.Thread(target=gateway.serve_forever, daemon=True).start()
+    meter = TokenMeter(f"http://127.0.0.1:{gateway.server_port}", 10)
+    address = _own_address()
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+
+    async with meter.serve("127.0.0.1", port), httpx.AsyncClient() as client:
+        with pytest.raises(httpx.ConnectError):
+            await client.post(f"http://{address}:{port}/chat/completions", json={})
+    async with meter.serve("0.0.0.0", port), httpx.AsyncClient() as client:
+        response = await client.post(
+            f"http://{address}:{port}/chat/completions", json={}
+        )
+    gateway.shutdown()
+
+    assert response.status_code == 200
 
 
 async def test_the_judge_takes_the_verdict_the_model_gives_as_structured_output():

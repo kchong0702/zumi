@@ -65,14 +65,14 @@ class TokenMeter:
         )(scope, receive, send)
 
     @asynccontextmanager
-    async def serve(self, port: int) -> AsyncIterator[None]:
-        """Serves the meter on 127.0.0.1:port, already listening when the block starts,
+    async def serve(self, host: str, port: int) -> AsyncIterator[None]:
+        """Serves the meter on host:port, already listening when the block starts,
         until it ends"""
         server = uvicorn.Server(
             uvicorn.Config(self, lifespan="off", log_level="warning")
         )
         serving = asyncio.create_task(
-            server.serve([socket.create_server(("127.0.0.1", port))])
+            server.serve([socket.create_server((host, port))])
         )
         try:
             yield
