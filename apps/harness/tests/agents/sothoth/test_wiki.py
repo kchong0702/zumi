@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -163,6 +165,30 @@ def _landed(access: WikiAccess, tmp_path: Path) -> Path:
         ],
         check=True,
         env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+    )
+    return clone
+
+
+def _landed_with_lfs(access: WikiAccess, tmp_path: Path) -> Path:
+    """A fresh clone of the wiki repo's main branch with its Git LFS files
+    downloaded"""
+    clone = tmp_path / f"landed-{uuid4().hex[:8]}"
+    basic = base64.b64encode(f"{access.access_token}:".encode()).decode()
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            f"http.extraHeader=Authorization: Basic {basic}",
+            "-c",
+            "filter.lfs.process=git-lfs filter-process",
+            "-c",
+            "filter.lfs.required=true",
+            "clone",
+            "--quiet",
+            access.repo_url,
+            str(clone),
+        ],
+        check=True,
     )
     return clone
 
@@ -331,6 +357,26 @@ async def test_two_runs_saving_at_the_same_moment_both_land(
     landed = _landed(wiki_repo, tmp_path)
     assert (landed / "k8s/nodes.md").read_text() == "# Nodes\n"
     assert (landed / "k8s/services.md").read_text() == "# Services\n"
+
+
+@pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
+async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    image = bytes(range(256)) * 4
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with open_checkout(wiki, access) as checkout:
+        (checkout.path / "media").mkdir()
+        (checkout.path / "media/diagram.png").write_bytes(image)
+        await save_checkout(checkout, wiki, access, _no_redo, (), "diagram")
+
+    assert (
+        _landed_with_lfs(wiki_repo, tmp_path) / "media/diagram.png"
+    ).read_bytes() == (image)
 
 
 async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
