@@ -84,6 +84,17 @@ class _HeldZumiModel(ScriptedChatModel):
         return super()._generate(*args, **kwargs)
 
 
+class _StallingZumiModel(ScriptedChatModel):
+    @override
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        """Stalls on the first call until the test lets it go on, and answers the
+        next at once"""
+        if not ZUMI_CALLED.is_set():
+            ZUMI_CALLED.set()
+            assert ZUMI_MAY_ANSWER.wait(10)
+        return super()._generate(*args, **kwargs)
+
+
 class _StallingChatModel(ScriptedChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
@@ -268,9 +279,9 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     ) == [
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "interrupted"},
-        {"client_id": "harness", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
         {"client_id": "zumi-channel", "status": "finished"},
-        {"client_id": "harness", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
 
 
@@ -421,7 +432,47 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "zumi-channel", "status": "finished"},
-        {"client_id": "harness", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = _StallingZumiModel(
+        replies=[AIMessage("Hi, and your plan is ready."), AIMessage("Late.")]
+    )
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        assert ZUMI_CALLED.wait(10)
+        response = client.post(
+            "/zumi",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "zumi"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Hello"}],
+            },
+        )
+        ZUMI_MAY_ANSWER.set()
+
+    assert response.status_code == 200
+    assert _text([event for _, event in _events(response)]) == (
+        "Hi, and your plan is ready."
+    )
+    told, asked = [m for m in zumi.requests[0] if m.type == "human"][-2:]
+    assert get_notification_metadata(told)["data"]["status"] == "waiting"
+    assert asked.text == "Hello"
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "cancelled"},
+        {"client_id": "zumi-channel", "status": "finished"},
     ]
 
 
