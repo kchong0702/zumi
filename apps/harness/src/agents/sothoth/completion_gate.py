@@ -1,7 +1,6 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from string import Template
@@ -32,6 +31,7 @@ from src.infrastructure.sources import (
     SourceReader,
     claims,
     fenced,
+    magnitude,
     numbers,
     with_results,
 )
@@ -133,7 +133,7 @@ def _honesty_failures(
 ) -> list[ClaimFailure]:
     """Why claim fails experiment honesty: it types no number right before a result
     it cites, each result it cites is a metric a run in logged logged, and it types no
-    number a run logged that the lines it cites, cited, don't write"""
+    number a run logged, sign aside, that the lines it cites, cited, don't write"""
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
@@ -161,18 +161,16 @@ def _honesty_failures(
                     + (", ".join(metrics) or "no metrics"),
                 }
             )
-    quoted = {
-        Decimal(number.replace(",", "")) for line in cited for number in numbers(line)
-    }
+    quoted = {magnitude(number) for line in cited for number in numbers(line)}
     for number in claim.numbers:
-        typed = Decimal(number.replace(",", ""))
+        typed = magnitude(number)
         if typed in quoted:
             continue
         cites = [
             f"[run_{run}:{metric}]"
             for run, metrics in logged.items()
             for metric, value in metrics.items()
-            if typed in (Decimal(repr(value)), Decimal(rendered(value)))
+            if typed in (magnitude(repr(value)), magnitude(rendered(value)))
         ]
         if cites:
             failures.append(

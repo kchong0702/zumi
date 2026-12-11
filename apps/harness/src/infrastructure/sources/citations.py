@@ -1,6 +1,7 @@
 import re
 from collections import defaultdict, deque
 from collections.abc import Mapping
+from decimal import Decimal
 from functools import cache
 
 import pysbd
@@ -19,9 +20,11 @@ source or a result, or such an opening bracket with the rest of its line when no
 bracket closes it, so a line is read once"""
 
 _NUMBER = re.compile(
-    r"(?<![\w.,-])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?(?!\w|[.,]\d)"
+    r"(?<![\w.,])[-+\u2212]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?:[eE][-+]?\d+)?(?!\w|[.,]\d)"
 )
-"""A number as prose writes it, such as 0.93, -2, 1,200 or 3e-4"""
+"""A number as prose writes it, signed with +, - or \u2212 or not, such as 0.93, .93,
+\u22122, 1,200 or 3e-4; the end of a range such as 0.9-0.95 is a number of its own"""
 
 _BETWEEN = re.compile(r"[ \t]*%?[ \t]*")
 """What may stand between a number and the result citation it is typed right before"""
@@ -100,6 +103,11 @@ def numbers(text: str) -> list[str]:
     return [number[0] for number in _NUMBER.finditer(text)]
 
 
+def magnitude(number: str) -> Decimal:
+    """The size of a number as prose writes it, its sign aside"""
+    return abs(Decimal(number.replace(",", "").replace("\u2212", "-")))
+
+
 def _free(text: str) -> list[tuple[int, int]]:
     """Where text's fenced code, inline code and web addresses start and end"""
     return [*fenced(text), *_unchecked(text)]
@@ -119,7 +127,9 @@ def with_results(
         if value is None or any(first <= match.start() < last for first, last in free):
             continue
         before = re.sub(
-            rf"(?<![\w.,-]){re.escape(value)}[ \t]+$", "", text[end : match.start()]
+            rf"(?<![\w.,+\-\u2212]){re.escape(value)}[ \t]+$",
+            "",
+            text[end : match.start()],
         )
         kept += before + (f"{value} " if shown else "") + match[0]
         end = match.end()
