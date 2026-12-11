@@ -97,6 +97,7 @@ class ZumiContainer(containers.DeclarativeContainer):
         ServedAgent,
         name="zumi",
         model_provider=registry.provided["zumi"].model_provider,
+        shared_state=("notes",),
         open_graph=providers.Factory(
             partial,
             open_zumi,
