@@ -15,12 +15,14 @@ from langchain_core.messages import (
     get_notification_metadata,
 )
 from langchain_core.outputs import ChatResult
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy import Engine, text
 
 from src.agents.sothoth.deep_research import discarded
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui.runner import WAKE_CLIENT, Runner, RunnerFull
 from src.core.config import BrowserServer, get_settings
+from src.infrastructure.persistence import TaskNotification
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
     Hub,
@@ -167,6 +169,14 @@ def _settled(database: Engine, runs: int) -> None:
         if len(statuses) >= runs and {"status": "running"} not in statuses:
             return
         assert time.monotonic() < deadline, statuses
+        time.sleep(0.05)
+
+
+def _waiting(database: Engine) -> None:
+    """Waits until a run waits for the user"""
+    deadline = time.monotonic() + 15
+    while not _rows(database, "SELECT id FROM runs WHERE status = 'interrupted'"):
+        assert time.monotonic() < deadline
         time.sleep(0.05)
 
 
@@ -427,18 +437,16 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
     woken = Runner._wake
     tried = threading.Event()
 
-    async def wake(self: Runner, thread_id: str) -> None:
-        """Wakes as the runner does, telling the test once it tried for the task"""
-        await woken(self, thread_id)
-        if thread_id != zumis_thread:
-            tried.set()
+    async def wake(self: Runner, owed: TaskNotification) -> None:
+        """Wakes as the runner does, telling the test once it tried"""
+        await woken(self, owed)
+        tried.set()
 
     monkeypatch.setattr(Runner, "_wake", wake)
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.2")
     get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
-        zumis_thread = _thread(client, realm, "zumi")
         _run(client, realm, QUESTION, mode="deep_research")
         greeted = pool.submit(_run, client, realm, "Hello")
         assert ZUMI_CALLED.wait(10)
@@ -459,6 +467,55 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def test_the_sweep_never_reloads_zumis_state_for_news_its_run_already_heard(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = _HeldZumiModel(
+        replies=[_call("list_async_tasks"), AIMessage("Your plan is ready.")]
+    )
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+    loaded = AsyncPostgresSaver.aget_tuple
+    loads: list[str] = []
+
+    async def aget_tuple(self: AsyncPostgresSaver, config: Any) -> Any:
+        """Loads as the saver does, noting each thread it loads"""
+        loads.append(config["configurable"]["thread_id"])
+        return await loaded(self, config)
+
+    monkeypatch.setattr(AsyncPostgresSaver, "aget_tuple", aget_tuple)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.1")
+    get_settings.cache_clear()
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        zumis_thread = _thread(client, realm, "zumi")
+        _run(client, realm, QUESTION, mode="deep_research")
+        greeted = pool.submit(_run, client, realm, "Hello")
+        assert ZUMI_CALLED.wait(10)
+        RESEARCH_MAY_ANSWER.set()
+        _waiting(database)
+        ZUMI_MAY_ANSWER.set()
+        greeted.result(10)
+        _settled(database, 3)
+        heard = loads.count(zumis_thread)
+        time.sleep(1)
+        swept = loads.count(zumis_thread)
+
+    assert [m.text for m in zumi.requests[1] if m.type == "tool"][-1].endswith(
+        "status: waiting"
+    )
+    assert swept == heard
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "zumi-channel", "status": "finished"},
     ]
 
 
@@ -685,7 +742,7 @@ def test_a_research_mode_question_is_researched_while_a_notification_waits(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    async def busy_parent(self: Runner, thread_id: str) -> None:
+    async def busy_parent(self: Runner, owed: TaskNotification) -> None:
         """Stands in for a wake that finds Zumi's thread busy"""
 
     monkeypatch.setattr(Runner, "_wake", busy_parent)
