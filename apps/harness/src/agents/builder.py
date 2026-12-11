@@ -6,6 +6,7 @@ from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from deepagents.middleware.filesystem import FilesystemMiddleware
 from deepagents.middleware.skills import SkillsMiddleware
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -37,11 +38,14 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    subagent_middleware: Sequence[AgentMiddleware] = (),
     checkpointer: BaseCheckpointSaver | None = None,
     wiki: Path | None = None,
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills, edits
-    the wiki checkout at /wiki/ when given one and is offered skill_tools by skill"""
+    the wiki checkout at /wiki/ when given one and is offered skill_tools by skill, and
+    whose general-purpose task subagent has the same files and skills and
+    subagent_middleware"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -56,39 +60,41 @@ def build_agent(
     )
     descriptions = agent.profile.tool_description_overrides
 
+    files = FilesystemMiddleware(
+        backend=backend,
+        tools=[
+            "ls",
+            "read_file",
+            "glob",
+            "grep",
+            *([] if wiki is None else ["write_file", "edit_file"]),
+        ],
+    )
+    skill_middleware = (
+        [
+            SkillsMiddleware(
+                backend=skills,
+                sources=["/"],
+                tools=partial(
+                    _skill_tool,
+                    {tool.name: described(tool, descriptions) for tool in skill_tools},
+                ),
+            )
+        ]
+        if agent.skills.is_dir()
+        else []
+    )
+
     built = create_deep_agent(
         model=model,
         tools=[described(tool, descriptions) for tool in tools],
         system_prompt=read_prompt(agent.system_prompt),
-        middleware=[
-            FilesystemMiddleware(
-                backend=backend,
-                tools=[
-                    "ls",
-                    "read_file",
-                    "glob",
-                    "grep",
-                    *([] if wiki is None else ["write_file", "edit_file"]),
-                ],
-            ),
-            *middleware,
-            *(
-                [
-                    SkillsMiddleware(
-                        backend=skills,
-                        sources=["/"],
-                        tools=partial(
-                            _skill_tool,
-                            {
-                                tool.name: described(tool, descriptions)
-                                for tool in skill_tools
-                            },
-                        ),
-                    )
-                ]
-                if agent.skills.is_dir()
-                else []
-            ),
+        middleware=[files, *middleware, *skill_middleware],
+        subagents=[
+            {
+                **GENERAL_PURPOSE_SUBAGENT,
+                "middleware": [files, *subagent_middleware, *skill_middleware],
+            }
         ],
         permissions=[
             *(

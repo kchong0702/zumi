@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.sources_middleware import (
+    SnippetsMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
@@ -98,6 +99,7 @@ async def _run(
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
     model = ScriptedChatModel(replies=replies)
+    snippets = SnippetsMiddleware(reader)
     state = await build_agent(
         load_agents(settings.agents)["sothoth"],
         model=model,
@@ -110,9 +112,11 @@ async def _run(
         ],
         middleware=[
             UncitedReadsMiddleware(reader),
+            snippets,
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
         ],
+        subagent_middleware=[snippets],
         wiki=wiki,
     ).ainvoke({"messages": [HumanMessage(prompt)]})
     return state, model
