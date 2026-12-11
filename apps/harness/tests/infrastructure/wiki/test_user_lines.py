@@ -240,3 +240,30 @@ async def test_the_users_lines_are_the_committed_lines_the_research_agent_did_no
 
     assert found == [(7, NOTE)]
     assert new == []
+
+
+async def test_a_crlf_page_the_run_edits_saves_and_keeps_the_users_lines(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_bytes(
+            f"# Notes\r\n\r\n{NOTE}\r\n".encode()
+        ),
+    )
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "notes.md"
+        page.write_text(page.read_text() + "A line of the run's.\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+
+    assert _show(remote, "show", "main:notes.md") == (
+        f"# Notes\n\n{NOTE}\nA line of the run's.\n"
+    )
+    assert found == [(1, "# Notes"), (2, ""), (3, NOTE)]
