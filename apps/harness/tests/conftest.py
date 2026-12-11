@@ -13,6 +13,7 @@ from uuid import uuid4
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from e2b import AsyncSandbox
 from langchain_core.language_models import BaseChatModel, LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.messages.tool import tool_call_chunk
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.core.config import Settings, get_settings
 from src.infrastructure.persistence import create_engine as create_async_engine
 from src.infrastructure.persistence import metadata
+from tests.clients.local_e2b import LocalE2B
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
@@ -323,3 +325,11 @@ async def engine(database: Engine) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(settings.database, 2)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def local_e2b(monkeypatch: pytest.MonkeyPatch) -> LocalE2B:
+    """An E2B stand-in whose sandboxes run their commands on this machine"""
+    fake = LocalE2B()
+    monkeypatch.setattr(AsyncSandbox, "create", fake.create)
+    return fake

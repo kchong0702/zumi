@@ -568,6 +568,24 @@ class CompletionGateSettings(BaseModel):
     there fails support_unchecked"""
 
 
+class ExperimentSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: int = Field(default=300, gt=0)
+    """Most seconds an experiment's script may run"""
+
+    max_code_bytes: int = Field(default=200_000, gt=0)
+    """Most bytes of code one experiment may hold, its files together"""
+
+    max_output_chars: int = Field(default=20_000, gt=0)
+    """Most characters of what a run printed that its log keeps, its last ones"""
+
+    max_metrics_bytes: int = Field(default=10_000, gt=0)
+    """Most bytes of metrics.json a run reads"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -659,6 +677,10 @@ class Settings(BaseSettings):
         default_factory=CompletionGateSettings
     )
     """How the research agent's answers are checked before the user sees them"""
+
+    experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
+    """How long the research agent's experiments may run and how much of them is
+    logged"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
