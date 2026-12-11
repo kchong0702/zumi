@@ -21,6 +21,7 @@ from openai import OpenAIError
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.sources_middleware import SourcesState
+from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources import Claim, SourceReader, claims
 
@@ -256,7 +257,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                             failures="\n".join(
                                 f"- {claim['claim']}\n  "
                                 + "; ".join(
-                                    failure["reason"] for failure in claim["failures"]
+                                    untrusted("reason", failure["reason"])
+                                    if failure["check"] == "supported"
+                                    else failure["reason"]
+                                    for failure in claim["failures"]
                                 )
                                 for claim in fixable
                             ),
