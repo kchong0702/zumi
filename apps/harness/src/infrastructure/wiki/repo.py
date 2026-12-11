@@ -6,7 +6,7 @@ import signal
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import structlog
 
@@ -14,7 +14,7 @@ from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
 from src.infrastructure.wiki.checks import PageCheck
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
-from src.infrastructure.wiki.types import Checkout, Conflict
+from src.infrastructure.wiki.types import Checkout, Conflict, Unsaved
 
 Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
@@ -222,9 +222,19 @@ async def open_checkout(
         await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
-async def ignored_page(checkout: Checkout, settings: WikiSettings, page: str) -> bool:
-    """Whether the wiki's ignore rules leave page, by its path from the wiki's root, out
-    of what the run saves"""
+async def unsaved_page(
+    checkout: Checkout, settings: WikiSettings, page: str
+) -> Unsaved | None:
+    """What keeps the run from saving a file at page, by its path from the wiki's
+    root: a file of the checkout where one of its folders would be, a folder at page,
+    or the wiki's ignore rules; none when nothing does. Raises WikiFailed when git
+    fails"""
+    for folder in reversed(PurePosixPath(page).parents[:-1]):
+        found = checkout.path / folder
+        if found.exists() and not found.is_dir():
+            return Unsaved(reason="file", path=str(folder))
+    if (checkout.path / page).is_dir():
+        return Unsaved(reason="folder", path=page)
     code, _ = await _git(
         settings,
         checkout.path,
@@ -236,7 +246,7 @@ async def ignored_page(checkout: Checkout, settings: WikiSettings, page: str) ->
     )
     if code > 1:
         raise WikiFailed(_FAILED)
-    return code == 0
+    return Unsaved(reason="ignored", path=page) if code == 0 else None
 
 
 async def written_pages(checkout: Checkout, settings: WikiSettings) -> frozenset[str]:
