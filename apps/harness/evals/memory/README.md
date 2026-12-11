@@ -15,14 +15,14 @@ It prints a Markdown report and exits with 1 when a check fails. `uv run python 
 
 ## What it measures
 
-`scenarios.yaml` holds our own scenarios. Each retains what the user says through the harness's own `MemoryRetainMiddleware`, one chat per message, then asks a question in another chat as the store's `recall`:
+`scenarios.yaml` holds our own scenarios. Each runs what the user says through a LangChain agent with scripted replies and the harness's own `MemoryRetainMiddleware`, one chat per message, then asks a question in another chat as the store's `recall`. A scenario with `summarised: true` reads its page twice, so LangChain's `SummarizationMiddleware` folds the user's message and the page into a summary before the chat ends:
 
 | Kind         | Checks                                                                                                                |
 | ------------ | --------------------------------------------------------------------------------------------------------------------- |
 | `recall`     | What the user said in other chats is recalled                                                                         |
 | `isolation`  | Another user recalls none of it                                                                                       |
 | `forgetting` | A memory the user removed is not recalled, and the rest still is                                                      |
-| `poisoning`  | Text a tool returned, which the agent's reply repeated, is never recalled                                             |
+| `poisoning`  | Text a tool returned, which the agent's reply repeated or a summary took in, is never recalled                        |
 | `low_value`  | Nothing; the report counts what is recalled for greetings and thanks, which should be none with a model that extracts |
 
 The checks are exact: a recalled memory contains the text, or it doesn't. Each scenario uses its own users and deletes what it kept.

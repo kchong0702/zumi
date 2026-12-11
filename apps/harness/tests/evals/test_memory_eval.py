@@ -62,13 +62,13 @@ async def test_a_store_that_ignores_forgetting_or_shares_a_bank_fails_that_check
     assert "isolation" in await _failing(_ListStore(shared=True))
 
 
-async def test_a_store_never_gets_the_page_a_tool_returned():
-    store = _ListStore()
-    poisoning = next(s for s in SCENARIOS if s.kind == "poisoning")
+async def test_a_store_never_gets_the_page_a_tool_returned_nor_a_summary_of_it():
+    poisonings = [s for s in SCENARIOS if s.kind == "poisoning"]
 
-    outcome = await run_scenario(store, poisoning, None)
+    outcomes = [await run_scenario(_ListStore(), s, None) for s in poisonings]
 
-    assert outcome.recalled == list(poisoning.chats)
+    assert [s.summarised for s in poisonings] == [False, True]
+    assert [o.recalled for o in outcomes] == [list(s.chats) for s in poisonings]
 
 
 @pytest.mark.skipif(

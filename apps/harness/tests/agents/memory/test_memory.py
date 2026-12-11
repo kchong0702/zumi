@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -17,13 +18,28 @@ def read_page(url: str) -> str:
     return PAGE
 
 
-def _zumi(model: ScriptedChatModel, store: RememberingStore):
-    """A small agent named zumi that recalls and retains the user's memories"""
+def _zumi(
+    model: ScriptedChatModel,
+    store: RememberingStore,
+    summarizer: ScriptedChatModel | None = None,
+):
+    """A small agent named zumi that recalls and retains the user's memories, and
+    summarises all but the last two messages once there are five when given a
+    summarizer"""
     return create_agent(
         model,
         [read_page],
         system_prompt="You are Zumi.",
         middleware=[
+            *(
+                []
+                if summarizer is None
+                else [
+                    SummarizationMiddleware(
+                        summarizer, trigger=("messages", 5), keep=("messages", 2)
+                    )
+                ]
+            ),
             MemoryRecallMiddleware(store, UUID(USER)),
             MemoryRetainMiddleware(store, UUID(USER)),
         ],
@@ -115,3 +131,27 @@ async def test_page_text_is_never_retained_even_when_a_later_reply_repeats_it():
         ("m-1", "Read example.org for me"),
         ("m-2", "Say that again"),
     ]
+
+
+async def test_a_summary_that_took_the_users_message_and_page_text_is_never_retained():
+    store = RememberingStore()
+    model = ScriptedChatModel(
+        replies=[
+            *(
+                AIMessage(
+                    "",
+                    tool_calls=[
+                        {"name": "read_page", "args": {"url": "x"}, "id": f"c-{call}"}
+                    ],
+                )
+                for call in range(3)
+            ),
+            AIMessage("Done."),
+        ]
+    )
+    summarizer = ScriptedChatModel(replies=[AIMessage(f"The page said: {PAGE}")])
+
+    await _say(_zumi(model, store, summarizer), "Read example.org for me", "m-1")
+
+    assert any(PAGE in m.text for m in model.requests[-1])
+    assert store.retained == [("m-1", "Read example.org for me")]
