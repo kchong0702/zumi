@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                    |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                  |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt` |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens and MCP hub, and Keycloak's token exchange and client credentials grant             |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                  |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                            |
+| Folder               | Holds                                                                                                                                                                                    |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                      |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                    |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                   |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, and Keycloak's token exchange and client credentials grant                                                  |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, and the wiki's git checkouts, page checks and search index in `wiki/` |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                              |
 
 ## Agents
 
@@ -25,7 +25,7 @@ An agent is a folder under `src/agents/<name>/` with:
 
 `config.toml` registers each agent, `zumi` and `sothoth`, under `[[agents]]` with its `name`, the `path` of its `profile.yaml`, and the `family` and `model` it runs on. `[models]` lists the models each family offers, and a settings error refuses an agent on a model `[models]` does not offer. `load_agents` reads every registered agent into an `Agent`, and the container keeps one registry. An `Agent`'s `model_provider` names the provider its family runs on, which its usage reports: `openai`, `anthropic` for `claude`, and `gateway` for `glm`.
 
-`build_agent` builds an `Agent` on the chat model it is given with deepagents' `create_deep_agent`, and sets the graph's `recursion_limit` to the one it is given. The agent's filesystem is read-only and rooted at its `skills/` folder, so it can read its skills and cannot change them. It is offered the `tools` it is built with, and each `skill_tools` tool once it reads a skill that lists the tool. An agent without a `skills/` folder has no skills middleware. A `middleware` whose name matches one of deepagents' own, such as `SummarizationMiddleware`, replaces it. Sothoth is built with `build_agent`. Zumi is not, because a deep agent always adds tools Zumi must not have (see [Zumi](#zumi)).
+`build_agent` builds an `Agent` on the chat model it is given with deepagents' `create_deep_agent`, and sets the graph's `recursion_limit` to the one it is given. The agent's filesystem is read-only and rooted at its `skills/` folder, so it can read its skills and cannot change them. Given a `wiki` folder, it also routes `/wiki/` to that folder with deepagents' `FilesystemBackend` and offers `write_file` and `edit_file`, which `FilesystemPermission` rules let write only under `/wiki/`; the rules also refuse reading or writing `/wiki/.git`, so `ls`, `glob` and `grep` never show it. `SkillsMiddleware` reads skills from the `skills/` folder's own backend, so a `SKILL.md` in the wiki never becomes a skill. It is offered the `tools` it is built with, and each `skill_tools` tool once it reads a skill that lists the tool. An agent without a `skills/` folder has no skills middleware. A `middleware` whose name matches one of deepagents' own, such as `SummarizationMiddleware`, replaces it. Sothoth is built with `build_agent`. Zumi is not, because a deep agent always adds tools Zumi must not have (see [Zumi](#zumi)).
 
 `llm_provider` makes the chat model of a family: `claude` on Anthropic, `openai` on OpenAI's Responses API, both reasoning at `reasoning_effort`, and `glm` on an OpenAI-compatible gateway set by `AIGW_BASE_URL` and `AIGW_API_KEY`. It takes those settings as arguments from the container, so neither it nor `build_agent` reads the settings itself.
 
@@ -41,7 +41,7 @@ Its tools and middleware live in `src/agents/zumi/`:
 | the hub's read tools     | Tools      | The read-only tools of the Zumi API's MCP hub but `web_search`, loaded for each run (see [MCP hub](#mcp-hub)) |
 | `ResearchModeMiddleware` | Middleware | Sends the message straight to the research agent in research and deep research modes (see [Modes](#modes))    |
 
-`system.md` tells Zumi to put the point in its first sentence, to call `ask_research_agent` for anything that needs research, and to send questions about the user's notes or what they studied to the research agent, because Zumi can't read them. Zumi has no wiki or learner-model tools. The research agent has none yet either, so today it answers such questions from the web or says it found nothing.
+`system.md` tells Zumi to put the point in its first sentence, to call `ask_research_agent` for anything that needs research, and to send questions about the user's notes or what they studied to the research agent, because Zumi can't read them. Zumi has no wiki or learner-model tools. The research agent reads and edits the user's wiki (see [Wiki](#wiki)) and has no learner model yet.
 
 `open_zumi` in `src/app/container/zumi.py` loads the hub's tools for one run and builds the agent with LangChain's `create_agent` on a new chat model, with `system.md`, `recursion_limit`, `ask_research_agent` and the hub's read tools, LangChain's `SummarizationMiddleware`, deepagents' `PatchToolCallsMiddleware`, LangChain's `ToolErrorMiddleware` for the hub's tools, `ResearchModeMiddleware` and the checkpointer. Zumi's model is offered exactly `ask_research_agent` and the hub's read tools. It is not a deep agent: `create_deep_agent` always adds a filesystem and a `task` tool whose general-purpose subagent would let Zumi's own model do the research agent's work, and deepagents drops `task` only through a harness profile registered for a whole provider or model, which Sothoth shares. `PatchToolCallsMiddleware` answers any tool call a cancelled run left without a result, so the lifelong thread can go on. Hindsight memory (#42) will add Zumi's last agreed tools. `ZumiContainer` takes Sothoth's `open_graph` from `SothothContainer`, so the research agent Zumi runs is the same build that is served at `/sothoth`, opened for each task with its own browser.
 
@@ -142,11 +142,13 @@ A run another process takes over skips the exchange and the `PUT`, and starts at
 
 Sothoth is the research agent, served at `/sothoth` and registered in `config.toml` on `openai` `gpt-6-luna`. Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its browser tools live in `src/agents/sothoth/tools/` and its one skill in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the hub:
 
-| Name           | Kind       | Codename   | Does                                                                            |
-| -------------- | ---------- | ---------- | ------------------------------------------------------------------------------- |
-| `browser_*`    | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser)) |
-| `find-sources` | Skill      | Divination | Says when and how to search, and what to do without search                      |
-| `web_search`   | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))         |
+| Name             | Kind       | Codename   | Does                                                                                       |
+| ---------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------ |
+| `browser_*`      | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))            |
+| `find-sources`   | Skill      | Divination | Says when and how to search, and what to do without search                                 |
+| `web_search`     | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                    |
+| `search_wiki`    | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))           |
+| `WikiMiddleware` | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki)) |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -169,7 +171,7 @@ Sothoth gets every read-only hub tool as a skill tool, so it is offered one only
 
 `require_deep_research` (in `src/agents/sothoth/require_deep_research.py`) adds a `deep_research` key to Sothoth's state. When it is true, it adds `require_deep_research.md` to the system prompt, which tells Sothoth to go deep even when a quick answer looks enough.
 
-`open_sothoth` in `src/app/container/sothoth.py` loads the hub's read-only tools with the run's tokens, opens a browser for one run and builds the agent with a new chat model, `recursion_limit`, the browser tools, the hub's tools as `skill_tools`, `require_deep_research`, `ToolErrorMiddleware` with `hub_tool_error` for the hub's tools, `ToolScopeMiddleware`, which lets it browse only while the run's token grants `browse` (see [Run tokens](#run-tokens)), and the checkpointer. The hub's answers go through `untrusted_results`, which wraps each text block in a tag named after the tool, such as `<web_search untrusted>`. It asks the container's `model` factory for the chat model, so a missing API key fails the run rather than the app, and the checkpointer's provider for the saver. The `ServedAgent` named `sothoth` serves it, so each run gets its own browser, closed when the run ends. Because the tools come from the browser session and the run's tokens, the graph is built per run; the checkpointer still carries the conversation across runs. `tests/agents/sothoth/test_sothoth.py` checks that `system.md` names only browser tools, that each skill names only those and the tools it includes, and that `web_search` appears only after Sothoth reads `find-sources`. `tests/agents/zumi/test_zumi.py` checks, against a stand-in Zumi API and a stand-in hub that takes only run tokens for a registered run, that the research agent searches with the run's token, with the tool call id, the result inside `<web_search untrusted>` and the provider in its usage, that a run is registered when it starts and ended when it ends, that a run outliving its first run token keeps calling the hub, that a 401 gets a new token once, that a refused run token reaches the model as the tool's error, that a hub that refuses an ended run tells the model only a fixed reason, that a run taken over without the caller's token still calls the hub, that a run taken over whose id another user holds at the Zumi API gets no run token and may not browse, that the research agent browses inside a Zumi run, that it browses only while the run's token grants `browse`, and that a run the Zumi API won't register asks for no run token and may not browse. `tests/agents/sothoth/tools/test_browser.py` checks, against a real Playwright MCP server and a local page, that Sothoth gets exactly the allowed browser tools, that what they return is inside `<page untrusted>`, which a page cannot close, and that the browser the app starts can't open Google or Bing, including their country domains and subdomains.
+`open_sothoth` in `src/app/container/sothoth.py` loads the hub's read-only tools with the run's tokens, opens a browser and a checkout of the user's wiki for one run (see [Wiki](#wiki)) and builds the agent with a new chat model, `recursion_limit`, the browser tools, the hub's tools as `skill_tools`, `require_deep_research`, `ToolErrorMiddleware` with `hub_tool_error` for the hub's tools, `ToolScopeMiddleware`, which lets it browse only while the run's token grants `browse` (see [Run tokens](#run-tokens)), and the checkpointer. The hub's answers go through `untrusted_results`, which wraps each text block in a tag named after the tool, such as `<web_search untrusted>`. It asks the container's `model` factory for the chat model, so a missing API key fails the run rather than the app, and the checkpointer's provider for the saver. The `ServedAgent` named `sothoth` serves it, so each run gets its own browser, closed when the run ends. Because the tools come from the browser session and the run's tokens, the graph is built per run; the checkpointer still carries the conversation across runs. `tests/agents/sothoth/test_sothoth.py` checks that `system.md` names only browser tools, that each skill names only those and the tools it includes, and that `web_search` appears only after Sothoth reads `find-sources`. `tests/agents/zumi/test_zumi.py` checks, against a stand-in Zumi API and a stand-in hub that takes only run tokens for a registered run, that the research agent searches with the run's token, with the tool call id, the result inside `<web_search untrusted>` and the provider in its usage, that a run is registered when it starts and ended when it ends, that a run outliving its first run token keeps calling the hub, that a 401 gets a new token once, that a refused run token reaches the model as the tool's error, that a hub that refuses an ended run tells the model only a fixed reason, that a run taken over without the caller's token still calls the hub, that a run taken over whose id another user holds at the Zumi API gets no run token and may not browse, that the research agent browses inside a Zumi run, that it browses only while the run's token grants `browse`, and that a run the Zumi API won't register asks for no run token and may not browse. `tests/agents/sothoth/tools/test_browser.py` checks, against a real Playwright MCP server and a local page, that Sothoth gets exactly the allowed browser tools, that what they return is inside `<page untrusted>`, which a page cannot close, and that the browser the app starts can't open Google or Bing, including their country domains and subdomains.
 
 ## Serving agents
 
@@ -417,6 +419,92 @@ Zumi's lifelong general thread uses LangChain's `SummarizationMiddleware` instea
 ### The container
 
 `Container` wires the settings, the agent registry, the engine on the harness's tables, the smaller `upkeep_engine` the runner marks runs alive and sweeps with, the checkpointer's pool and saver, the realm's keys, the `agents` list, `zumi_api`, the Zumi API's client, which is None when `[mcp_hub] url` is not set, and the `runner`, which takes the `[runs]` settings and `zumi_api`. It is the only place that reads the settings: `create_app` puts the engine, the keys, the `[auth]` settings, the agents and the runner on `app.state`, the app's lifespan keeps the runner's sweep, heartbeat and listener going, and each agent's container passes the settings its model, tools and graph need. To serve a new agent, add `src/app/container/<agent>.py` with a `<Agent>Container` that takes the settings, the registry and the checkpointer as dependencies and provides the agent's `ServedAgent`, with its `model_provider` from the registry, and a `model` factory on `llm_provider`. Wire it in `Container` with `providers.Container`, and add its `served` to `agents`. `ZumiContainer` also takes Sothoth's `open_graph`, so `Container` wires Sothoth first.
+
+## Wiki
+
+Each user's wiki is a private git repo of markdown pages on Gitea, one repo per user, which the user also opens in Obsidian. It follows Letta's MemFS pattern without Letta: the files in git are the memory, each run edits its own checkout, and git merges the runs. Only the research agent reads and edits it. The code lives in `src/infrastructure/wiki/`, and the research agent's side in `src/agents/sothoth/`.
+
+### Wiki tokens
+
+The harness holds no Gitea credential. Each run asks the Zumi API for a token that reaches only its user's repo (#60), the way it asks for run tokens (see [Run tokens](#run-tokens)): `RunTokenAuth.wiki_access` calls `ZumiApi.wiki_access`, which sends, with the harness's own client credentials token:
+
+```http
+POST /api/wiki-tokens
+{"runId": "<runId>", "userId": "<userId>"}
+```
+
+The Zumi API checks that the run is registered and is that user's, creates the user's private repo when it is their first, and answers:
+
+```json
+{
+  "repoUrl": "http://gitea:3000/<owner>/<repo>.git",
+  "accessToken": "<token>",
+  "expiresIn": 900
+}
+```
+
+The token is short-lived and pushes only to `repoUrl`. git sends it as the username of HTTP Basic auth with an empty password, which Gitea takes for git and for Git LFS alike (it refuses a token sent as `Bearer` on its LFS endpoints). The header goes in `http.extraHeader`, passed through `GIT_CONFIG_*` environment variables, so the token never reaches git's command line, a config file or the repo. `RunTokenAuth` keeps it until `[mcp_hub] renew_before_s` seconds before it expires, like a run token. Any failure, an unregistered run included, raises `WikiAccessUnavailable` (`src/clients/errors.py`) with the fixed message "This run's wiki token could not be fetched". The Zumi API side, #60, isn't built yet, so until it is, every run's request fails and the research agent runs without the wiki.
+
+### A run's checkout
+
+`open_sothoth` opens the wiki only for a run with run tokens. `open_checkout` in `src/infrastructure/wiki/repo.py` makes a folder of the run's own under `[wiki] dir`, inits a repo on `[wiki] branch` there, fetches the user's repo and checks out the branch, and removes the folder when the run ends. Several runs of one user, such as two research tasks Zumi starts at once, each get their own folder and share nothing on disk. An empty repo, which the Zumi API has just created, gets a `.gitattributes` that keeps `[wiki] lfs_patterns`, such as images, videos and PDFs, in Git LFS, committed when the run saves. When the token can't be fetched or git fails, `open_sothoth` logs it and the research agent runs without the wiki: no `/wiki/`, no `search_wiki` and no `WikiMiddleware`.
+
+Every git command runs as a subprocess with no system or user git config, the research agent's fixed identity, `[wiki] author_name` and `author_email`, as author and committer, and at most `[wiki] git_timeout_s` seconds. Git LFS files stay pointers in the checkout (`git-lfs smudge --skip`), so a run never downloads the user's media. `filter.lfs.required` is set, so a machine without `git-lfs` fails, rather than committing an image into git, when it touches one. Diagrams are files in the repo like any page.
+
+The research agent edits the checkout with deepagents' own file tools at `/wiki/` (see [Agents](#agents)). `WikiMiddleware` adds `wiki_middleware.md` to its system prompt, which says where the wiki is, to find pages with `search_wiki` and open them with `read_file`, to write and change pages with `write_file` and `edit_file`, to link pages with Obsidian wikilinks, and that edits are saved when it finishes.
+
+### Saving
+
+`WikiMiddleware`'s `after_agent` hook saves the run's edits with `save_checkout` once the agent ends:
+
+1. It commits every change in the checkout, as the research agent, so #48 can tell the user's own lines from the agent's by git authorship.
+2. It runs every check in `PAGE_CHECKS` (`src/infrastructure/wiki/checks.py`) on each markdown page the run's commits change, compared with the branch as last fetched. A check takes the checkout's root and the page's path and returns why the page fails, nothing when it passes. When a page fails, nothing is pushed and the hook sends the model back with the failures and "fix the pages, then end with your whole answer again", through `jump_to: "model"`; the next end saves again. `PAGE_CHECKS` is empty until later tickets add their checks, such as #51's wikilink check.
+3. It pushes to the branch. When the push is rejected because other edits landed first, it fetches and rebases the run's commits on them. Edits to different lines merge on their own. For each page the run and another edit changed on the same lines, `redo_edit` asks `[wiki] merge_family` and `merge_model` to redo the run's edit on the page as it is now, with `redo_edit.md` and the page before the run's edit, as the run left it and as it is now, and its reply becomes the page; an empty reply deletes it. Then it goes back to step 2, so the checks run again on the merged pages and a merge that fails them is never pushed.
+4. It gives up after `[wiki] max_push_attempts` pushes.
+
+A run whose edits can't be saved, because git fails, its token can't be fetched or other edits kept landing first, raises `WikiFailed` or `WikiAccessUnavailable` from the hook and ends with `RUN_ERROR` (code `model_error`, as for anything else the graph raises), after its answer streamed. For Zumi's `ask_research_agent` that is the tool's error, so Zumi's model sees that the research agent failed and its answer is lost. A failed save is never silent.
+
+```mermaid
+sequenceDiagram
+  participant S as Research agent run
+  participant A as Zumi API
+  participant G as Gitea
+  participant M as Merge model
+  S->>A: POST /api/wiki-tokens {runId, userId}
+  A-->>S: {repoUrl, accessToken, expiresIn}
+  S->>G: fetch, the token as the Basic username
+  S->>S: edit pages in /wiki/, commit as the research agent
+  S->>S: run the page checks on changed pages
+  S->>G: push
+  G-->>S: rejected, another run landed first
+  S->>G: fetch
+  S->>S: rebase, different lines merge on their own
+  S->>M: same lines: redo this run's edit on the page as it is now
+  M-->>S: the page
+  S->>S: run the page checks on the merged pages
+  S->>G: push
+  G-->>S: ok
+```
+
+### Search and links
+
+`search_wiki` (`src/agents/sothoth/tools/search_wiki.py`) searches a SQLite index of the checkout's markdown pages, `index.sqlite` beside the checkout, with SQLite's FTS5 from Python's own `sqlite3`. Each search first brings the index up to date with the files, reindexing only pages whose SHA-256 changed and dropping removed ones, in the same transaction as the query, so it always sees the run's own edits. It returns, best first and at most `[wiki] search_limit`, each page that holds every word given, with the part that matched, the pages it names in `[[wikilinks]]` and the pages whose wikilinks name it by its path or file name. Pages in hidden folders, such as `.git` and `.obsidian`, are left out. An index that is lost or unreadable is deleted and rebuilt from the files on the next search.
+
+```mermaid
+flowchart LR
+  sothoth[Research agent] -- "read_file, write_file, edit_file on /wiki/" --> checkout[(the run's checkout)]
+  sothoth -- search_wiki --> index[(index.sqlite, FTS5)]
+  index -- "synced from the files" --> checkout
+  checkout -- "fetch, push with the wiki token" --> gitea[Gitea: one private repo per user, LFS]
+  sothoth -- "wiki token" --> api[Zumi API]
+  api -- "creates the repo, issues the token" --> gitea
+  obsidian[Obsidian] -- "the user's own commits" --> gitea
+```
+
+What the wiki doesn't cover yet:
+
+- **A run that stops loses its edits.** The checkout lives on the process's disk. A run that is cancelled or fails saves nothing, and a run another process takes over starts from a new checkout, so the edits the first process made before it stopped are lost even though the resumed run's checkpoint shows them done.
+- **The user's media.** A run checks out LFS pointers only, so the research agent can't read an image, and it adds no media itself.
 
 ## Observability
 

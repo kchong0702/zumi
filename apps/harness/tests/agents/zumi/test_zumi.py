@@ -1260,6 +1260,8 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             checkpointer=InMemorySaver,
             browser=BrowserServer(transport="streamable_http", url=url),
             hub=settings.mcp_hub,
+            wiki=settings.wiki,
+            merge_model=lambda: research,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
