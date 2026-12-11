@@ -397,7 +397,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         }
 
     @override
-    @hook_config(can_jump_to=["model", "end"])
+    @hook_config(can_jump_to=["model"])
     async def aafter_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
