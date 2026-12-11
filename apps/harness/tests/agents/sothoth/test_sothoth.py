@@ -259,9 +259,9 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
     assert checker.written == {
         "/home/user/checked/Proof.olean": b"olean of /opt/proof/.lake/build/lib/lean/Proof.olean"
     }
-    assert [command.rsplit(" ", 2)[-2:] for command in checker.ran] == [
-        ["/opt/lean/leanchecker", "Proof"],
-        ["--run", "Axioms.lean"],
+    assert [command.rsplit("/opt/lean/", 1)[-1] for command in checker.ran] == [
+        "leanchecker Proof",
+        "lean --run Axioms.lean 50000 20000",
     ]
 
 

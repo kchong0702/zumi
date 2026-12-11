@@ -184,7 +184,8 @@ async def _check_lean_proof(
             )
         axioms = await _run(
             checking,
-            f"{CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean",
+            f"{CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean"
+            f" {settings.lean_max_print_steps} {settings.lean_max_output_chars}",
             settings.command_timeout_s,
         )
     if axioms.exit_code != 0:
