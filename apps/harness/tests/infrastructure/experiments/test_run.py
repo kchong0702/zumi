@@ -1,8 +1,11 @@
+import asyncio
 import tracemalloc
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
 import pytest
+from e2b import AsyncSandbox
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -22,7 +25,7 @@ from src.infrastructure.persistence import (
     create_declaration,
     list_scope_results,
 )
-from tests.clients.local_e2b import LocalE2B
+from tests.clients.local_e2b import LocalE2B, LocalSandbox
 from tests.conftest import DATABASE_URL, USER
 
 pytestmark = [
@@ -227,3 +230,32 @@ async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
         )
 
     assert Path(run.output.strip()).parent == tmp_path.resolve()
+
+
+async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
+    engine: AsyncEngine,
+    run_id: str,
+    local_e2b: LocalE2B,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    declaration = await _declare(engine, run_id, {"score.py": SCORE})
+
+    async def slowly(**kwargs: object) -> LocalSandbox:
+        await asyncio.sleep(1)
+        return await local_e2b.create(**kwargs)
+
+    monkeypatch.setattr(AsyncSandbox, "create", slowly)
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        run = await run_declaration(
+            engine,
+            sandbox.start,
+            ExperimentSettings(),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+    assert run.finished_at - run.started_at < timedelta(seconds=0.5)
