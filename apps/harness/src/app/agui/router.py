@@ -217,7 +217,7 @@ async def started_run(
         thread_id=str(thread.id),
         run_id=run.run_id,
         messages=[UserMessage(id=run.run_id, content=message.content)],
-        forwarded_props=props.model_dump(mode="json"),
+        forwarded_props={**props.model_dump(mode="json"), "subject": thread.subject},
     )
     try:
         await runs.start(

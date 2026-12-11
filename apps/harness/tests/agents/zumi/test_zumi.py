@@ -551,7 +551,9 @@ def test_a_later_normal_turn_sees_a_research_mode_answer(
     ]
 
 
-@pytest.mark.parametrize("props", [{"mode": "turbo"}, {"mode": "normal", "x": 1}])
+@pytest.mark.parametrize(
+    "props", [{"mode": "turbo"}, {"mode": "normal", "x": 1}, {"subject": "argocd"}]
+)
 def test_an_unknown_mode_or_prop_is_refused_before_anything_is_recorded(
     database: Engine, realm: Realm, browser: BrowserServer, props: dict[str, object]
 ):
