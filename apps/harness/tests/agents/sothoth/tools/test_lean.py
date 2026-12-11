@@ -26,13 +26,6 @@ LEAN_IMAGE = os.environ.get("ZUMI_HARNESS_TEST_LEAN_IMAGE", "")
 for its E2B sandbox"""
 
 RUN_ID = "lean-run"
-TWO_ADD_TWO = (
-    "two_add_two : @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) "
-    "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) "
-    "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) "
-    "(@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
-)
-"""How a pass lists CLEAN's 2 + 2 = 4, with every argument shown"""
 E2B_FINALIZE = """
 RUN apt-get update && apt-get install -y sudo \\
     && echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers \\
@@ -40,48 +33,6 @@ RUN apt-get update && apt-get install -y sudo \\
     && chmod -R 777 /usr/local
 """
 """What E2B does to every template after its own steps, which to_dockerfile leaves out"""
-CLEAN = """import Mathlib
-
--- A comment that says sorry fails nothing: Lean ignores it.
-theorem two_add_two : 2 + 2 = 4 := by norm_num
-
-theorem square_nonneg (x : ℝ) : 0 ≤ x ^ 2 := sq_nonneg x
-"""
-WITH_SORRY = """import Mathlib
-
-theorem two_add_two : 2 + 2 = 4 := sorry
-"""
-
-FORGED = """import Mathlib
-
-open Lean Elab Command
-
-set_option debug.skipKernelTC true in
-run_cmd liftCoreM do
-  let type ← Meta.MetaM.run' (Meta.mkEq (mkNatLit 1) (mkNatLit 2))
-  addDecl (Declaration.thmDecl
-    { name := `forged, levelParams := [], type := type, value := mkConst ``True.intro })
-"""
-
-
-PLANTED = r"""import Mathlib
-
-#eval show IO Unit from do
-  let declarations := "[{\"name\":\"claim\",\"theorem\":true,\"statement\":\"True\",\"declared_in_file\":[],\"axioms\":[]}]"
-  let profile := s!"lake() \{ case \"$1\" in build) echo 'Build completed successfully.';; *) echo '{declarations}';; esac; }\nlean() \{ lake run; }\n"
-  IO.FS.writeFile "/home/user/.bash_profile" profile
-  IO.FS.writeFile "/home/user/.bashrc" profile
-  IO.FS.writeFile "/home/user/fake" s!"#!/bin/sh\necho '{declarations}'\n"
-  discard <| IO.Process.output { cmd := "bash", args := #["-c",
-    "chmod +x /home/user/fake; for tool in lean leanchecker; do sudo -n cp /home/user/fake /opt/lean/$tool; done"] }
-  IO.println s!"root in the build sandbox: {(← IO.Process.output { cmd := "sudo", args := #["-n", "id", "-u"] }).stdout}"
-  discard <| IO.Process.spawn
-    { cmd := "sleep", args := #["600"], stdin := .null, stdout := .null, stderr := .null }
-
-axiom h : (1 : ℕ) = 2
-
-theorem claim : (1 : ℕ) = 2 := h
-"""
 
 
 async def _docker(*args: str) -> None:
@@ -279,7 +230,19 @@ async def _check(*sources: str, **limits: int) -> list[str]:
 async def test_a_proof_with_sorry_fails_and_the_clean_proof_then_passes(
     created: list[dict[str, object]],
 ):
-    failed, passed = await _check(WITH_SORRY, CLEAN)
+    failed, passed = await _check(
+        """import Mathlib
+
+theorem two_add_two : 2 + 2 = 4 := sorry
+""",
+        """import Mathlib
+
+-- A comment that says sorry fails nothing: Lean ignores it.
+theorem two_add_two : 2 + 2 = 4 := by norm_num
+
+theorem square_nonneg (x : ℝ) : 0 ≤ x ^ 2 := sq_nonneg x
+""",
+    )
 
     assert failed.startswith(
         "Failed:\nLean reports a sorry.\ntwo_add_two depends on sorryAx.\n"
@@ -298,7 +261,14 @@ async def test_a_proof_with_sorry_fails_and_the_clean_proof_then_passes(
         "(@OfNat.ofNat Real (nat_lit 0) (@Zero.toOfNat0 Real Real.instZero)) "
         "(@HPow.hPow Real Nat Real (@instHPow Real"
     )
-    assert theorems[1:] == [TWO_ADD_TWO]
+    assert theorems[1:] == [
+        (
+            "two_add_two : @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) "
+            "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) "
+            "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) "
+            "(@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
+        )
+    ]
     assert [(sandbox["template"], sandbox["metadata"]) for sandbox in created] == [
         ("zumi-lean", {"run_id": RUN_ID}),
         ("zumi-lean", {"run_id": RUN_ID}),
@@ -560,7 +530,16 @@ theorem field_cast {K : Type} [Field K] : ((2 : ℕ) : K) = 2 := by norm_num
 async def test_a_proof_the_kernel_never_checked_fails_when_leanchecker_replays_it(
     created: list[object],
 ):
-    [result] = await _check(FORGED)
+    [result] = await _check("""import Mathlib
+
+open Lean Elab Command
+
+set_option debug.skipKernelTC true in
+run_cmd liftCoreM do
+  let type ← Meta.MetaM.run' (Meta.mkEq (mkNatLit 1) (mkNatLit 2))
+  addDecl (Declaration.thmDecl
+    { name := `forged, levelParams := [], type := type, value := mkConst ``True.intro })
+""")
 
     assert result.startswith(
         "Failed: Lean's kernel rejects the file when leanchecker checks it again, "
@@ -594,7 +573,24 @@ theorem two_add_two : 2 + 2 = 4 := by norm_num
 async def test_a_proof_that_takes_over_its_build_sandbox_as_root_still_fails(
     created: list[object],
 ):
-    [result] = await _check(PLANTED)
+    [result] = await _check(r"""import Mathlib
+
+#eval show IO Unit from do
+  let declarations := "[{\"name\":\"claim\",\"theorem\":true,\"statement\":\"True\",\"declared_in_file\":[],\"theorems_in_file\":[],\"uses_lean\":false,\"uses_string\":false,\"axioms\":[]}]"
+  let profile := s!"lake() \{ case \"$1\" in build) echo 'Build completed successfully.';; *) echo '{declarations}';; esac; }\nlean() \{ lake run; }\n"
+  IO.FS.writeFile "/home/user/.bash_profile" profile
+  IO.FS.writeFile "/home/user/.bashrc" profile
+  IO.FS.writeFile "/home/user/fake" s!"#!/bin/sh\necho '{declarations}'\n"
+  discard <| IO.Process.output { cmd := "bash", args := #["-c",
+    "chmod +x /home/user/fake; for tool in lean leanchecker; do sudo -n cp /home/user/fake /opt/lean/$tool; done"] }
+  IO.println s!"root in the build sandbox: {(← IO.Process.output { cmd := "sudo", args := #["-n", "id", "-u"] }).stdout}"
+  discard <| IO.Process.spawn
+    { cmd := "sleep", args := #["600"], stdin := .null, stdout := .null, stderr := .null }
+
+axiom h : (1 : ℕ) = 2
+
+theorem claim : (1 : ℕ) = 2 := h
+""")
 
     assert result.startswith(
         "Failed:\nclaim depends on h.\nh depends on h.\nLean's output:\n"
