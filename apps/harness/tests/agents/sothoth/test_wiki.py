@@ -415,13 +415,16 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     model = ScriptedChatModel(
         replies=[
             _call(
-                "write_file", "call-1", file_path="/wiki/a.md", content="# A\nTODO\n"
+                "write_file",
+                "call-1",
+                file_path="/wiki/letters/a.md",
+                content="# A\nTODO\n",
             ),
             AIMessage("A is a letter."),
             _call(
                 "edit_file",
                 "call-2",
-                file_path="/wiki/a.md",
+                file_path="/wiki/letters/a.md",
                 old_string="TODO",
                 new_string="The first letter.",
             ),
@@ -451,9 +454,9 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
-    assert "a.md: it says TODO" in told.text
+    assert "letters/a.md: it says TODO" in told.text
     assert result["messages"][-1].text == "A is the first letter."
-    assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
+    assert (_landed(wiki_repo, tmp_path) / "letters/a.md").read_text() == (
         "# A\nThe first letter.\n"
     )
 
