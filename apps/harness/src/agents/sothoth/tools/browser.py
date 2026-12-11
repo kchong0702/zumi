@@ -13,7 +13,7 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.core.config import BrowserCommand, BrowserServer
 
 BROWSER_TOOLS = frozenset(
