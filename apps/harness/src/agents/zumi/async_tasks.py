@@ -159,6 +159,21 @@ def _seen(task: AsyncTask, run: LatestRun) -> AsyncTask:
     }
 
 
+async def moved_on(
+    engine: AsyncEngine, tasks: Mapping[str, AsyncTask]
+) -> dict[str, LatestRun]:
+    """The latest run of each of tasks that was running or waiting when last seen and
+    whose thread's latest run moved on since, by task id"""
+    moved: dict[str, LatestRun] = {}
+    for task_id, task in tasks.items():
+        if task["status"] not in ("running", "waiting"):
+            continue
+        run = await get_latest_run(engine, UUID(task["thread_id"]))
+        if task_status(run) != task["status"] or run.id != task["run_id"]:
+            moved[task_id] = run
+    return moved
+
+
 def _told(runtime: ToolRuntime, text: str, tasks: Mapping[str, AsyncTask]) -> Command:
     """The tool's answer text, with the tasks it saw or changed recorded"""
     return Command(
@@ -369,21 +384,20 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     async def _pulled(self, state: AsyncSubAgentState) -> dict[str, Any] | None:
         """Records the tasks whose runs moved on, with a notification for each run
         that ended, which replaces the one a run that woke Zumi carries"""
-        seen: dict[str, AsyncTask] = {}
-        told: list[HumanMessage] = []
-        for task_id, task in (state.get("async_tasks") or {}).items():
-            if task["status"] not in ("running", "waiting"):
-                continue
-            run = await get_latest_run(self._engine, UUID(task["thread_id"]))
-            if task_status(run) == task["status"] and run.id == task["run_id"]:
-                continue
-            seen[task_id] = _seen(task, run)
-            message = task_notification(task_id, run)
-            if message is not None:
-                told.append(message)
-        if not seen:
+        tasks = state.get("async_tasks") or {}
+        moved = await moved_on(self._engine, tasks)
+        if not moved:
             return None
-        return {"async_tasks": seen, "messages": told}
+        return {
+            "async_tasks": {
+                task_id: _seen(tasks[task_id], run) for task_id, run in moved.items()
+            },
+            "messages": [
+                message
+                for task_id, run in moved.items()
+                if (message := task_notification(task_id, run)) is not None
+            ],
+        }
 
     @override
     async def abefore_agent(

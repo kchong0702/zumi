@@ -92,5 +92,6 @@ class Container(containers.DeclarativeContainer):
         settings=settings.provided.runs,
         agents=agents,
         zumi_api=zumi_api,
+        checkpointer=checkpointer.provider,
     )
     """What works on the agents' runs in this process and takes over stopped ones"""
