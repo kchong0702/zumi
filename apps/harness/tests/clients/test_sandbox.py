@@ -100,6 +100,7 @@ class FakeE2B:
     commands_wait: bool = False
     kill_wait: bool = False
     kill_fails: bool = False
+    create_fails: bool = False
     sandboxes: list[FakeSandbox] = field(default_factory=list)
     commands_started: threading.Event = field(default_factory=threading.Event)
     killing: threading.Event = field(default_factory=threading.Event)
@@ -112,6 +113,9 @@ class FakeE2B:
         await asyncio.sleep(0.01)
         while self.create_wait:
             await asyncio.sleep(0.01)
+        if self.create_fails:
+            self.create_fails = False
+            raise ConnectionError("E2B is unreachable")
         return sandbox
 
 
@@ -192,6 +196,26 @@ async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: Fake
         await task
 
     assert e2b.sandboxes[0].killed
+
+
+async def test_a_failed_start_that_no_caller_waited_for_is_tried_again(e2b: FakeE2B):
+    e2b.create_wait = True
+    e2b.create_fails = True
+
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+        caller = asyncio.create_task(sandbox.start())
+        while not e2b.sandboxes:
+            await asyncio.sleep(0.01)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        e2b.create_wait = False
+        await asyncio.sleep(0.1)
+
+        started = await sandbox.start()
+
+    assert started is e2b.sandboxes[1]
+    assert e2b.sandboxes[1].killed
 
 
 async def test_a_sandbox_refuses_to_start_once_its_run_has_ended(e2b: FakeE2B):
