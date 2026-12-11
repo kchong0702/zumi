@@ -20,6 +20,7 @@ from src.agents.sothoth.sources_middleware import (
     SourceListMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
+    without_source_list,
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
@@ -304,7 +305,35 @@ async def test_a_source_list_in_fenced_code_stays_in_the_answer(
         "What is a pod?",
     )
 
-    assert state["messages"][-1].text.startswith(f"{answer}\n\nSources, as fetched:\n")
+    closer = "" if closed else "\n```"
+    text = state["messages"][-1].text
+    assert text.startswith(f"{answer}{closer}\n\nSources, as fetched:\n")
+    assert without_source_list(text) == f"{answer}{closer}"
+
+
+async def test_a_source_list_a_crlf_answer_ends_with_is_replaced(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(
+                f"{CONTAINERS}\r\n\r\nSources, as fetched:\r\n- {PODS}: a list I "
+                "wrote\r\n"
+            ),
+        ]
+    )
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(), listed=True),
+        "What is a pod?",
+    )
+
+    assert re.fullmatch(
+        rf"{re.escape(CONTAINERS)}\n\nSources, as fetched:\n- {PODS}: Pods, "
+        r"https://example\.org/pods, fetched \d{4}-\d\d-\d\d \d\d:\d\d UTC",
+        state["messages"][-1].text,
+    )
 
 
 async def test_a_title_cannot_add_a_line_to_the_source_list(
