@@ -2,7 +2,9 @@ import json
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -365,6 +367,50 @@ async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
         "The sandbox failed: RateLimitException",
     )
     assert earlier["run"] == f"run_{first.id}"
+
+
+async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_code(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    first = await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    other = _clone(api, tmp_path, "other")
+
+    async def after_another_edit(*args: Any) -> None:
+        (other / "k8s/pods.md").write_text(PODS + "Ada's line.\n")
+        _git(
+            other,
+            "-c",
+            "user.email=ada@example.org",
+            "-c",
+            "user.name=Ada",
+            "commit",
+            "-qam",
+            "mine",
+        )
+        _git(other, "push", "--quiet", "origin", "HEAD:main")
+        await save_checkout(*args)
+
+    monkeypatch.setattr(
+        import_module("src.app.experiments.router"), "save_checkout", after_another_edit
+    )
+    added = client.post(
+        "/sothoth/experiments/modulo-hits/note",
+        headers=realm.headers(),
+        json={"note": "k8s/pods.md", "run": f"run_{first.id}"},
+    )
+    note = (_clone(api, tmp_path, "landed") / "k8s/pods.md").read_text()
+
+    assert added.status_code == 200
+    assert note.startswith(PODS + "Ada's line.\n\n<!-- experiment modulo-hits -->\n")
+    assert f"| accuracy | 0.9 [run_{first.id}:accuracy] |" in note
+    assert note.count("<!-- experiment modulo-hits -->") == 1
 
 
 async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
