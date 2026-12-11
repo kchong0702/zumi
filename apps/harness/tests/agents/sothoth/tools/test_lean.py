@@ -380,6 +380,21 @@ theorem sum_comm (x y : ℕ) : x + y = y + x := by
     )
 
 
+async def test_a_statement_that_holds_a_proof_lean_makes_a_theorem_of_passes(
+    created: list[object],
+):
+    [result] = await _check(
+        "import Mathlib\n\ntheorem fin_five : ((⟨5, by omega⟩ : Fin 10) : ℕ) = 5 := rfl\n"
+    )
+
+    assert result.startswith("Passed:")
+    assert result.splitlines()[1].startswith(
+        "fin_five : @Eq Nat (@Fin.val (@OfNat.ofNat Nat (nat_lit 10) "
+        "(instOfNatNat (nat_lit 10))) (@Fin.mk"
+    )
+    assert "fin_five._proof_1" in result
+
+
 async def test_a_statement_lean_prints_only_in_part_within_its_steps_fails(
     created: list[object],
 ):

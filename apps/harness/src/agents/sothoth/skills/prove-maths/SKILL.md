@@ -20,7 +20,7 @@ It passes the file only when all of these hold:
 - lake build succeeds,
 - Lean's kernel accepts the file when leanchecker checks it again, so a file that switches off the kernel's check fails,
 - Lean reports no sorry, and admit counts as a sorry,
-- no listed theorem's statement uses something the file itself declares, such as a def or structure of your own. So state the claim, and every helper theorem, with Mathlib's definitions only. A def or structure of your own may still be used inside a proof,
+- no listed theorem's statement uses something the file itself declares, such as a def or structure of your own. So state the claim, and every helper theorem, with Mathlib's definitions only. A def or structure of your own may still be used inside a proof, and a statement may hold a proof, such as by omega in ⟨5, by omega⟩ : Fin 10,
 - nothing the file declares depends on an axiom beyond Lean's standard three, propext, Classical.choice and Quot.sound, as #print axioms lists them. So declare no axiom of your own, and don't use native_decide, which depends on another one,
 - every name and statement in the file has only characters that can be printed, Lean prints every statement in full, with no part left out as ⋯, the theorems it lists are short enough to list in full, and it declares at least one theorem.
 
