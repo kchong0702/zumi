@@ -1,5 +1,7 @@
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -35,22 +37,36 @@ BROWSER_TOOLS = frozenset(
 """The Playwright MCP tools the agent gets; the others run code, touch files, read
 the network or take screenshots"""
 
+INTERRUPTED_BY_ERROR_PAGE = (
+    'is interrupted by another navigation to "chrome-error://chromewebdata/"'
+)
+"""What Playwright MCP says when a navigation starts while Chromium is still
+committing the error page of the previous, failed one"""
+
 
 async def _as_page(
     request: MCPToolCallRequest,
     handler: Callable[
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
+    retry_s: float,
 ) -> CallToolResult | ToolMessage | Command:
-    """Runs the tool without saving its output to a file, and returns its text inside
-    <page untrusted>"""
-    result = await handler(
-        request.override(
-            args={
-                key: value for key, value in request.args.items() if key != "filename"
-            }
-        )
+    """Runs the tool without saving its output to a file, once more after retry_s if
+    an error page interrupted its navigation, and returns its text in <page untrusted>"""
+    request = request.override(
+        args={key: value for key, value in request.args.items() if key != "filename"}
     )
+    result = await handler(request)
+    if (
+        request.name == "browser_navigate"
+        and isinstance(result, CallToolResult)
+        and any(
+            isinstance(block, TextContent) and INTERRUPTED_BY_ERROR_PAGE in block.text
+            for block in result.content
+        )
+    ):
+        await asyncio.sleep(retry_s)
+        result = await handler(request)
     if not isinstance(result, CallToolResult):
         return result
     return result.model_copy(
@@ -83,6 +99,11 @@ async def open_browser(
             tool.model_copy(
                 update={"metadata": {**(tool.metadata or {}), "codename": "Traversal"}}
             )
-            for tool in await load_mcp_tools(session, tool_interceptors=[_as_page])
+            for tool in await load_mcp_tools(
+                session,
+                tool_interceptors=[
+                    partial(_as_page, retry_s=browser.navigation_retry_s)
+                ],
+            )
             if tool.name in BROWSER_TOOLS
         ]
