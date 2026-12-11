@@ -468,8 +468,9 @@ async def _rebase(
 async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
-    """Clones the user's wiki into a folder of the run's own, removed when it closes; a
-    new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
+    """Clones the user's wiki into a folder of the run's own, removed when it closes,
+    where git changes no file's bytes between the repo and the folder but for Git LFS;
+    a new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
@@ -483,6 +484,10 @@ async def open_checkout(
             "--quiet",
             f"--initial-branch={settings.branch}",
             "wiki",
+        )
+        (checkout.path / ".git/info").mkdir(exist_ok=True)
+        (checkout.path / ".git/info/attributes").write_text(
+            "* -text -ident -working-tree-encoding\n"
         )
         await _git(settings, checkout.path, "remote", "add", "origin", granted.repo_url)
         await _git(
