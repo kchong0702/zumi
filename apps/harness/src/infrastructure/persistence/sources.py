@@ -46,6 +46,21 @@ async def get_scope_source(
     return None if found is None else SourceRead.model_validate(found._asdict())
 
 
+async def list_scope_hashes(
+    engine: AsyncEngine, scope_id: str, source_id: str
+) -> set[str]:
+    """The full hashes of the snapshots with source_id that the research call scope_id
+    read"""
+    async with engine.connect() as connection:
+        found = await connection.execute(
+            select(source_reads.c.sha256).where(
+                source_reads.c.scope_id == scope_id,
+                source_reads.c.source_id == source_id,
+            )
+        )
+    return set(found.scalars())
+
+
 async def list_scope_sources(engine: AsyncEngine, scope_id: str) -> list[SourceRead]:
     """The snapshots the research call scope_id read whose text the ledger still
     keeps"""

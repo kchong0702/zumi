@@ -564,6 +564,54 @@ async def test_a_snapshot_file_whose_front_matter_alone_differs_is_kept(
     assert (tmp_path / "sources" / f"{pods_id}.md").read_text() == kept
 
 
+async def test_a_text_whose_id_a_snapshot_of_another_text_has_cannot_be_read(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    held = f"---\nid: {pods_id}\nsha256: {pods_id[4:]}{'0' * 52}\n---\n\n[1] Other.\n"
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / f"{pods_id}.md").write_text(held)
+
+    with pytest.raises(SourceUnreadable, match=f"Another text has the id {pods_id}"):
+        await _reader(engine, run_id, tmp_path, pages).read(
+            "https://example.org/pods", SCOPE, "call-1", False
+        )
+
+    assert (tmp_path / "sources" / f"{pods_id}.md").read_text() == held
+    assert _ledger(database) == []
+
+
+async def test_a_text_whose_id_the_research_call_read_for_another_text_cannot_be_read(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO source_reads (run_id, scope_id, tool_call_id, kind, url, "
+                "canonical_url, source_id, sha256, from_user, text) VALUES (:run, "
+                ":scope, 'call-0', 'page', :url, :url, :id, :sha256, false, 'Other.')"
+            ),
+            {
+                "run": run_id,
+                "scope": SCOPE,
+                "url": "https://example.org/other",
+                "id": pods_id,
+                "sha256": f"{pods_id[4:]}{'0' * 52}",
+            },
+        )
+
+    with pytest.raises(SourceUnreadable, match=f"Another text has the id {pods_id}"):
+        await _reader(engine, run_id, tmp_path, pages).read(
+            "https://example.org/pods", SCOPE, "call-1", False
+        )
+
+    assert len(_ledger(database)) == 1
+    assert not (tmp_path / "sources" / f"{pods_id}.md").exists()
+
+
 async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_it(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):

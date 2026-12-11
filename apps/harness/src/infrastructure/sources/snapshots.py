@@ -24,6 +24,21 @@ def _numbers(path: Path, body: str) -> bool:
     return held.startswith("---\n") and held.partition("\n---\n\n")[2] == body
 
 
+def held_sha256(wiki: Path, snapshot_id: str) -> str | None:
+    """The full hash the front matter of the wiki's snapshot snapshot_id names, none
+    when the wiki has no such file or its front matter names none"""
+    path = snapshot_path(wiki, snapshot_id)
+    if not path.exists():
+        return None
+    held = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        front = yaml.safe_load(held.partition("\n---\n")[0].removeprefix("---\n"))
+    except yaml.YAMLError:
+        return None
+    sha256 = front.get("sha256") if isinstance(front, dict) else None
+    return sha256 if isinstance(sha256, str) else None
+
+
 def holds_snapshot(page: str, snapshot_id: str) -> bool:
     """Whether page is a snapshot file whose lines, numbered from 1, hash to
     snapshot_id"""
@@ -40,7 +55,8 @@ def holds_snapshot(page: str, snapshot_id: str) -> bool:
 
 def write_snapshot(wiki: Path, read: SourceRead) -> bool:
     """Writes read's snapshot into the wiki unless a file numbering its lines is there,
-    writing over one that numbers other lines, and says whether it made a new file"""
+    writing over one that numbers other lines, which the caller checked is not another
+    text's, and says whether it made a new file"""
     if read.source_id is None or read.text is None:
         return False
     path = snapshot_path(wiki, read.source_id)
