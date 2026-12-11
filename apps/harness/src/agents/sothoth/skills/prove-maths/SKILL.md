@@ -1,0 +1,39 @@
+---
+name: prove-maths
+description: Prove a maths claim in Lean. Read this when an answer rests on a mathematical statement, such as an identity, an inequality or a fact about numbers, that a proof would settle.
+metadata:
+  include_tools: check_lean_proof
+---
+
+# Prove maths
+
+Use Lean only for maths claims: statements about numbers, sets, functions and other mathematical objects. Never use it for a claim about the world, such as what a paper found or how a product works.
+
+## Writing the proof
+
+`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares; an example is not a theorem, so state the claim as one.
+
+## What the check passes
+
+It passes the file only when all of these hold:
+
+- lake build succeeds,
+- Lean's kernel accepts the file when leanchecker checks it again, so a file that switches off the kernel's check fails,
+- Lean reports no sorry, and admit counts as a sorry,
+- no theorem's statement uses something the file itself declares, such as a def of your own. So state the claim with Mathlib's definitions only,
+- nothing the file declares depends on an axiom beyond Lean's standard three, propext, Classical.choice and Quot.sound, as #print axioms lists them. So declare no axiom of your own, and don't use native_decide, which depends on another one,
+- every name and statement in the file can be printed, and it declares at least one theorem.
+
+When it fails, it says why and gives Lean's output. Fix the proof from Lean's errors and check again. After a few failed tries, say the claim is unproven. Never say it is false because the proof failed.
+
+## What a pass means
+
+A pass lists each theorem Lean proved, with its statement as Lean prints it with every argument shown, instances included. So 2 + 2 = 4 over the naturals reads @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) (@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4))). Read the instances too: an unusual one can make a statement mean something other than it seems.
+
+A pass does not mean the theorems say what the claim says. Before you call a claim proved, check that a listed statement says exactly the claim: the same objects, the same hypotheses and the same conclusion, with nothing weakened or added. When they differ, say what the theorem proves instead.
+
+When you use a proved claim in your answer, give the theorem's statement in ordinary notation, meaning exactly what the pass lists, and say it was checked in Lean. That is its source, in place of a page.
+
+## Without the tool
+
+`check_lean_proof` is missing when this run has no Lean sandbox. Then say the claim was not checked in Lean.
