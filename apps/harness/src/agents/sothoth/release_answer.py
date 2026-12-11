@@ -7,7 +7,7 @@ from langgraph.runtime import Runtime
 @after_agent
 async def release_answer(state: AgentState, runtime: Runtime) -> None:
     """Sends the client the agent's last message whole, since the client sees none of
-    the model's text as it is written"""
+    the answer's text as the model writes it"""
     message = state["messages"][-1]
     if message.text:
         await adispatch_custom_event(

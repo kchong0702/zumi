@@ -553,6 +553,57 @@ def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
     ]
 
 
+def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    research = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content=[{"type": "reasoning", "reasoning": "Read the skill first."}],
+                tool_calls=[
+                    {
+                        "name": "read_file",
+                        "args": {"file_path": "/find-sources/SKILL.md"},
+                        "id": "c-read",
+                    }
+                ],
+            ),
+            AIMessage("Ada Lovelace, in 1843."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            "/sothoth",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "sothoth"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Who?"}],
+            },
+        )
+        events = [event for _, event in _events(response)]
+
+    assert [
+        (e["type"], e.get("delta") or e.get("toolCallName"))
+        for e in events
+        if not e["type"].startswith(("STEP_", "RUN_"))
+    ] == [
+        ("REASONING_START", None),
+        ("REASONING_MESSAGE_START", None),
+        ("REASONING_MESSAGE_CONTENT", "Read the skill first."),
+        ("REASONING_MESSAGE_END", None),
+        ("REASONING_END", None),
+        ("TOOL_CALL_START", "read_file"),
+        ("TOOL_CALL_ARGS", '{"file_path": "/find-sources/SKILL.md"}'),
+        ("TOOL_CALL_END", None),
+        ("TOOL_CALL_RESULT", None),
+        ("TEXT_MESSAGE_START", None),
+        ("TEXT_MESSAGE_CONTENT", "Ada Lovelace, in 1843."),
+        ("TEXT_MESSAGE_END", None),
+    ]
+
+
 def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

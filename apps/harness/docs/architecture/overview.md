@@ -631,7 +631,7 @@ What sources don't cover yet:
 
 ## The completion gate
 
-Nothing the research agent says reaches the user as fact until it passes the completion gate (#49): code checks first, then a model check. `CompletionGateMiddleware` (`src/agents/sothoth/completion_gate.py`) runs it in its `after_agent` hook each time the agent ends, on the agent's last message, in every mode. Quick and deep answers get the same checks today; #50 adds the grader for deep research (see [Order](#order)).
+Nothing the research agent says reaches the user as fact until it passes the completion gate (#49): code checks first, then a model check. The gate covers the answer; the agent's reasoning and tool calls stream as its work (see [What the client sees](#what-the-client-sees)). `CompletionGateMiddleware` (`src/agents/sothoth/completion_gate.py`) runs it in its `after_agent` hook each time the agent ends, on the agent's last message, in every mode. Quick and deep answers get the same checks today; #50 adds the grader for deep research (see [Order](#order)).
 
 ### Claims
 
@@ -663,18 +663,19 @@ Each round is kept in the graph's state under `completion_gate`, which `before_a
 
 ### What the client sees
 
-A subject chat streams the research agent's run, and Zumi's research modes and `ask_research_agent` stream it as the research agent's, so a draft the gate sends back would reach the user. `open_sothoth` holds the text instead: it sets `ag-ui-langgraph`'s `emit-messages` metadata to false on the graph, which keeps every text chunk its models write off the stream, the `task` subagent's and the merge model's included. `release_answer`, first in the middleware list so its `after_agent` runs last, after the wiki is saved, sends the last message whole with `ag-ui-langgraph`'s `manually_emit_message` custom event, which `ag-ui-langgraph` sends as `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT` and `TEXT_MESSAGE_END`; `_agent_events` drops the `CUSTOM` event that repeats it. The client gets one answer, the one that passed or was marked, and the transcript records it; `tests/agents/zumi/test_zumi.py` checks this on `/sothoth` and in Zumi's research mode. The answer arrives at once when the agent ends, so the run's `timeToFirstTokenMs` measures until then, and a run whose wiki save fails ends with `RUN_ERROR` without its answer. Zumi's own text streams as before.
+A subject chat streams the research agent's run, and Zumi's research modes and `ask_research_agent` stream it as the research agent's, so a draft answer the gate sends back would reach the user. The gate covers the answer, so `open_sothoth` holds only the answer's text: it sets `ag-ui-langgraph`'s `emit-messages` metadata to false on the graph, which keeps the text chunks its models write, sent as `TEXT_MESSAGE_*`, off the stream, the `task` subagent's and the merge model's included. The agent's work still streams as it happens and is never sent as its answer: its reasoning as `REASONING_*` events, which `ag-ui-langgraph` sends before it reads `emit-messages`, and its tool calls and their results as `TOOL_CALL_*` events, such as the `task` subagent's report in a `TOOL_CALL_RESULT` and a wiki page's text in the `TOOL_CALL_ARGS` of `write_file`. Those can state things the gate never checks, so a client shows them as the agent's work, apart from its answer. `release_answer`, first in the middleware list so its `after_agent` runs last, after the wiki is saved, sends the last message whole with `ag-ui-langgraph`'s `manually_emit_message` custom event, which `ag-ui-langgraph` sends as `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT` and `TEXT_MESSAGE_END`; `_agent_events` drops the `CUSTOM` event that repeats it. The client gets one answer, the one that passed or was marked, and the transcript records it; `tests/agents/zumi/test_zumi.py` checks this on `/sothoth` and in Zumi's research mode, and checks on `/sothoth` that the reasoning and a tool call stream before the answer. The answer arrives at once when the agent ends, so the run's `timeToFirstTokenMs` measures until then, and a run whose wiki save fails ends with `RUN_ERROR` without its answer. Zumi's own text streams as before.
 
 ```mermaid
 flowchart LR
-  model[Research agent's model] -- "text, held: emit-messages false" --> state[(graph state)]
+  model[Research agent's model] -- "answer text, held: emit-messages false" --> state[(graph state)]
+  model -- "reasoning, tool calls and results, as they happen" --> client
   state --> gate[CompletionGateMiddleware]
   gate -- "lines of each cited id, by scope_id" --> ledger[(source_reads)]
   gate -- "one claim and its lines" --> checker[Support model, glm via the gateway]
   gate -- "sent back with the failures" --> model
   gate --> wiki[SourcesMiddleware, WikiMiddleware save]
   wiki --> release[release_answer]
-  release -- "manually_emit_message" --> client[Client: TEXT_MESSAGE_*]
+  release -- "manually_emit_message: TEXT_MESSAGE_*" --> client[Client]
 ```
 
 ```mermaid
