@@ -42,7 +42,7 @@ Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
-In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds, and `[deep_research] max_plan_refusals` (3) the plans the research agent may propose that fail their checks before the research ends with no plan. A research run with your wiki writes its report into the plan's note; one without it writes no note:
+In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds, and `[deep_research] max_plan_refusals` (3) the plans the research agent may propose that fail their checks before the research ends with no plan, as an error with code `plan_refused`. A research run with your wiki writes its report into the plan's note; one without it writes no note:
 
 ```sh
 INTERRUPT_ID=$(curl -s http://127.0.0.1:8300/sothoth/runs/$RUN_ID/events -H "Authorization: Bearer $TOKEN" \

@@ -17,8 +17,8 @@ from src.agents.sothoth.deep_research import (
     DeepResearchMiddleware,
     UnsavedPage,
     discarded,
-    unplanned,
 )
+from src.agents.sothoth.errors import PlansRefused
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
@@ -330,26 +330,22 @@ async def test_plans_proposed_together_go_back_to_be_proposed_one_at_a_time(
     ] == [PLAN]
 
 
-async def test_research_whose_plans_keep_failing_ends_with_no_plan(
+async def test_research_whose_plans_keep_failing_fails_with_no_plan(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     bad = _call("write_research_plan", "call-bad", **{**PLAN, "note": "sources/a.md"})
     model = ScriptedChatModel(replies=[bad, bad, WRITE_PLAN])
     graph = _graph(engine, run_id, tmp_path, model, Support(), refusals=1)
 
-    state, progress = await _step(
-        graph, {"messages": [HumanMessage(QUESTION)], "deep_research": True}
-    )
+    with pytest.raises(PlansRefused):
+        await _step(
+            graph, {"messages": [HumanMessage(QUESTION)], "deep_research": True}
+        )
 
+    state = await graph.aget_state(CONFIG)
     assert len(model.requests) == 2
-    assert (await graph.aget_state(CONFIG)).interrupts == ()
-    assert [m.status for m in state["messages"] if isinstance(m, ToolMessage)] == [
-        "error",
-        "error",
-    ]
-    assert state["messages"][-1].text == unplanned()
-    assert state.get("research_plan") is None
-    assert progress == []
+    assert state.interrupts == ()
+    assert state.values.get("research_plan") is None
 
 
 def _ignoring(wiki: Path, pattern: str) -> UnsavedPage:
