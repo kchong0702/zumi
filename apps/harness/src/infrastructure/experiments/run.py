@@ -39,9 +39,11 @@ def _metrics(written: str, max_bytes: int) -> tuple[dict[str, float], str | None
         metrics = _METRICS.validate_json(written)
     except ValidationError:
         return {}, f"{METRICS_FILE} isn't a JSON object of finite numbers by name"
-    named = next((name for name in metrics if not re.match(METRIC_PATTERN, name)), None)
-    if named is not None:
-        return {}, f"{METRICS_FILE} names {named!r}: use letters, digits and _"
+    if not all(re.fullmatch(METRIC_PATTERN, name) for name in metrics):
+        return {}, (
+            f"{METRICS_FILE} names a metric that isn't 1 to 64 letters, digits and _, "
+            "starting with no digit"
+        )
     return metrics, None
 
 

@@ -16,7 +16,7 @@ Call `declare_experiment` before you run anything. Give it:
 - a name of lowercase letters, digits and hyphens, such as attention-scaling. Its code is saved in the user's wiki under experiments/ in a folder with that name.
 - the hypothesis: the claim, in one plain sentence.
 - the prediction: a metric, a comparison and a threshold, such as accuracy >= 0.9.
-- the script, the Python file that runs the experiment, and every file by its path in the folder. When it ends, the script writes metrics.json in its folder: a JSON object of numbers by name, each name made of letters, digits and underscores, such as {"accuracy": 0.93, "trials": 200}. Never give metrics.json yourself.
+- the script, the Python file that runs the experiment, and every file by its path in the folder. When it ends, the script writes metrics.json in its folder: a JSON object of numbers by name, each name made of 1 to 64 letters, digits and underscores and not starting with a digit, such as {"accuracy": 0.93, "trials": 200}. Never give metrics.json yourself.
 
 `declare_experiment` refuses a name whose code the user edited, since their edits are theirs: pick another name.
 
