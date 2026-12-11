@@ -44,10 +44,15 @@ definition, names a block for Obsidian's block links, or is a byte order mark, w
 can hide lines, change how they show or take the user's links"""
 
 
+_LINE_END = re.compile(r"(?<=\r)(?!\n)|\r?\n")
+"""A line end as Python and markdown read it: a line feed, a CRLF, or, matching empty
+after it so that it stays with its line, a carriage return alone"""
+
+
 def _lines(text: str) -> list[str]:
     """text split at each line end as Python and markdown read it, a carriage return
     alone included, which stays at the end of its line"""
-    return re.split(r"(?<=\r)(?!\n)|\r?\n", text)
+    return _LINE_END.split(text)
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -97,9 +102,9 @@ async def _git(
     check: bool = True,
     names: bool = False,
 ) -> tuple[int, str]:
-    """git's exit code and output for args in cwd, decoded as file names when names is
-    set; raises WikiFailed when it times out, killing every process it started, or fails
-    while check is set"""
+    """git's exit code and output for args in cwd, decoded as file names, keeping every
+    byte, when names is set; raises WikiFailed when it times out, killing every process
+    it started, or fails while check is set"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -306,44 +311,92 @@ def _marked(unit: tuple[str, ...]) -> bool:
     )
 
 
-async def _user_lines_failures(
+def _spans(text: str, units: list[tuple[str, ...]]) -> list[str]:
+    """The text of each of units, which split text, with the line end after each of its
+    lines"""
+    lines = iter(
+        map(
+            "".join,
+            zip(_lines(text), [*_LINE_END.findall(text), ""], strict=True),
+        )
+    )
+    return ["".join(next(lines) for _ in unit) for unit in units]
+
+
+async def _check_user_lines(
     settings: WikiSettings, path: Path, base: str, page: str
-) -> list[str]:
+) -> tuple[list[str], str | None]:
     """Why HEAD's page, when the user wrote any line of page at base, isn't page at base,
     or with its carriage returns alone written as line feeds, with only whole top-level
-    blocks added, none of them marked"""
+    blocks added, none of them marked and each at the page's start or end or after a
+    line feed; and, when it is and page at base has a carriage return alone, HEAD's
+    page with each unit of page at base as it is there, with a line feed after the
+    last when a block follows, when that isn't HEAD's page"""
     if not await user_lines(settings, path, page, base):
-        return []
-    _, before = await _git(settings, path, "show", f"{base}:{page}")
-    code, after = await _git(settings, path, "show", f"HEAD:{page}", check=False)
-    old = _units(_lines(before))
-    new = _units(_lines(after) if code == 0 else [])
+        return [], None
+    _, before = await _git(settings, path, "show", f"{base}:{page}", names=True)
+    code, after = await _git(
+        settings, path, "show", f"HEAD:{page}", check=False, names=True
+    )
+    old = _units(_lines(os.fsencode(before).decode(errors="replace")))
+    new = _units(
+        _lines(os.fsencode(after).decode(errors="replace")) if code == 0 else []
+    )
+    fetched = _spans(before, old)
     added: list[tuple[str, ...]] = []
+    split: list[tuple[str, ...]] = []
     kept = 0
-    for unit in new:
+    restored = ""
+    for unit, span in zip(new, _spans(after, new), strict=True):
+        piece = ""
         if kept < len(old) and unit in (
             old[kept],
             tuple(line.removesuffix("\r") for line in old[kept]),
         ):
+            piece = fetched[kept]
             kept += 1
         else:
             added.append(unit)
+            if kept and any(fetched[kept:]) and not fetched[kept - 1].endswith("\n"):
+                split.append(unit)
+        if not piece:
+            piece = span
+            if span and restored and not restored.endswith("\n"):
+                restored += "\n"
+        restored += piece
     if kept < len(old):
         return [
             "the user wrote lines on this page, so you may only add blocks to it; it "
             "changes, deletes, moves or joins this block of the page as it was, which "
             "must stay as it is, in order: "
             + json.dumps("\n".join(old[kept]).replace("\r\n", "\r"), ensure_ascii=False)
-        ]
-    return [
-        "the user wrote lines on this page, so a block you add to it may hold no HTML, "
-        "%%, $$, footnote or link definition, front matter, Dataview block, block ID, "
-        "byte order mark or carriage return without a line feed after it, which could "
-        "hide the user's lines or take their links: "
-        + json.dumps("\n".join(unit).replace("\r\n", "\r"), ensure_ascii=False)
-        for unit in added
-        if _marked(unit)
+        ], None
+    failures = [
+        *(
+            "the user wrote lines on this page, so a block you add to it may hold no "
+            "HTML, %%, $$, footnote or link definition, front matter, Dataview block, "
+            "block ID, byte order mark or carriage return without a line feed after "
+            "it, which could hide the user's lines or take their links: "
+            + json.dumps("\n".join(unit).replace("\r\n", "\r"), ensure_ascii=False)
+            for unit in added
+            if _marked(unit)
+        ),
+        *(
+            "the user wrote lines on this page, so a block you add to it must go at "
+            "its start, at its end or after a line feed, and this one goes after a "
+            "line of theirs that a carriage return alone ends, which git doesn't "
+            "count as a line end; add it at the end of the page instead: "
+            + json.dumps("\n".join(unit), ensure_ascii=False)
+            for unit in split
+        ),
     ][:1]
+    if failures:
+        return failures, None
+    return [], (
+        restored
+        if restored != after and any(line.endswith("\r") for line in _lines(before))
+        else None
+    )
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -450,9 +503,10 @@ async def save_checkout(
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
     pages they change, that they only add blocks to a page the user wrote in and leave
-    the other files the user last committed as they are, else uncommitting them; a push rejected
-    because other edits landed rebases them on those and tries again. A new wiki's
-    .gitattributes alone is no edit"""
+    the other files the user last committed as they are, else uncommitting them, and
+    writing back the user's units as fetched on such a page with a carriage return
+    alone; a push rejected because other edits landed rebases them on those and tries
+    again. A new wiki's .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -497,6 +551,7 @@ async def save_checkout(
                 settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
         failures: dict[str, list[str]] = {}
+        restored: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
             if not page.endswith(".md"):
                 if (
@@ -511,12 +566,13 @@ async def save_checkout(
                         )
                     ]
                 continue
+            failed, text = (
+                ([], None)
+                if base is None or page.split("/")[0] == SOURCES
+                else await _check_user_lines(settings, path, base, page)
+            )
             reasons = [
-                *(
-                    []
-                    if base is None or page.split("/")[0] == SOURCES
-                    else await _user_lines_failures(settings, path, base, page)
-                ),
+                *failed,
                 *(
                     reason
                     for check in (checks if (path / page).is_file() else ())
@@ -525,10 +581,17 @@ async def save_checkout(
             ]
             if reasons:
                 failures[page] = reasons
+            if text is not None:
+                restored[page] = text
         if failures:
             if base is not None:
                 await _git(settings, path, "reset", "--quiet", "--soft", base)
             raise PagesFailedChecks(failures)
+        for page, text in restored.items():
+            (path / page).write_bytes(os.fsencode(text))
+            await _git(settings, path, "add", "--", page)
+        if restored:
+            await _git(settings, path, "commit", "--quiet", "--amend", "--no-edit")
         code, pushed = await _git(
             settings,
             path,
