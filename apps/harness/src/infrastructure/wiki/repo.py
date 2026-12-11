@@ -140,9 +140,9 @@ async def _blame(
 ) -> list[tuple[str | None, str]]:
     """Each line of page at ref, or in the working tree, without the carriage return a
     CRLF line ends with, and where it was written when a commit by anyone but the
-    research agent, by name and mail, wrote it; a line moved within the page or whose
-    whitespace alone changed keeps where it was written, and uncommitted lines are the
-    run's"""
+    research agent, by name and mail as committed, wrote it; a line moved within the
+    page or whose whitespace alone changed keeps where it was written, and uncommitted
+    lines are the run's"""
     code, blamed = await _git(
         settings,
         path,
@@ -157,28 +157,37 @@ async def _blame(
     )
     if code:
         return []
-    found: list[tuple[str | None, str]] = []
-    agent = (settings.author_name, f"<{settings.author_email}>")
-    commit, number, name, mail, file = "", "", "", "", ""
+    lines: list[tuple[str, str, str]] = []
+    commit, number, file = "", "", ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            found.append(
-                (
-                    f"{commit} {number} {file}"
-                    if commit.strip("0") and (name, mail) != agent
-                    else None,
-                    line[1:].removesuffix("\r"),
-                )
-            )
-        elif line.startswith("author "):
-            name = line.removeprefix("author ")
-        elif line.startswith("author-mail "):
-            mail = line.removeprefix("author-mail ")
+            lines.append((commit, f"{commit} {number} {file}", line[1:]))
         elif line.startswith("filename "):
             file = line.removeprefix("filename ")
         elif header := _BLAMED.match(line):
             commit, number = header[1], header[2]
-    return found
+    commits = {commit for commit, _, _ in lines if commit.strip("0")}
+    _, authors = (
+        await _git(
+            settings,
+            path,
+            "log",
+            "--no-walk",
+            "--format=%H%x00%an%x00%ae",
+            *commits,
+        )
+        if commits
+        else (0, "")
+    )
+    users = {
+        commit
+        for commit, author in (line.split("\0", 1) for line in authors.splitlines())
+        if author != f"{settings.author_name}\0{settings.author_email}"
+    }
+    return [
+        (written if commit in users else None, line.removesuffix("\r"))
+        for commit, written, line in lines
+    ]
 
 
 async def user_lines(

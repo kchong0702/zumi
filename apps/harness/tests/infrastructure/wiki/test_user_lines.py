@@ -481,3 +481,27 @@ async def test_a_run_that_moves_its_lines_past_a_short_line_of_the_users_is_refu
     }
     assert _show(remote, "rev-parse", "main") == head
     assert found == [(3, note), (4, "")]
+
+
+@pytest.mark.parametrize("pushed", [True, False], ids=["pushed", "untracked"])
+async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed: bool):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    mailmap = f"Kelvin <kelvin@zumi.invalid> <{settings.author_email}>\n"
+
+    def edit(clone: Path) -> None:
+        _add_note(clone)
+        if pushed:
+            (clone / ".mailmap").write_text(mailmap)
+
+    _push_as_user(remote, tmp_path, edit)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / ".mailmap").write_text(mailmap)
+        found = await user_lines(settings, checkout.path, "k8s/pods.md")
+        fetched = await user_lines(
+            settings, checkout.path, "k8s/pods.md", "refs/remotes/origin/main"
+        )
+
+    assert found == fetched == [(6, NOTE)]
