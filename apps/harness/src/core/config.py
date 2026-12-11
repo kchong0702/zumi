@@ -458,6 +458,10 @@ class WikiSettings(BaseModel):
     )
     """The files a new wiki repo keeps in Git LFS, such as images and videos"""
 
+    git_env: tuple[str, ...] = ()
+    """The harness's environment variables git and git-lfs get besides PATH, HOME and
+    LANG, such as HTTPS_PROXY, NO_PROXY or SSL_CERT_FILE"""
+
     git_timeout_s: float = Field(default=60, gt=0)
     """Longest wait for one git command"""
 

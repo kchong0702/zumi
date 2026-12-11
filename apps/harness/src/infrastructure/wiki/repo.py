@@ -28,10 +28,10 @@ _FAILED = "A git command on the wiki failed"
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
-    """git's environment: only the harness's PATH, HOME and LANG, no user or system
-    config, the research agent as author and committer, Git LFS files left as
-    pointers, links checked out as plain files, and token as the HTTP username if
-    given"""
+    """git's environment: only the harness's PATH, HOME, LANG and the variables
+    settings.git_env names, no user or system config, the research agent as author and
+    committer, Git LFS files left as pointers, links checked out as plain files, and
+    token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -50,7 +50,7 @@ def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     return {
         **{
             name: os.environ[name]
-            for name in ("PATH", "HOME", "LANG")
+            for name in ("PATH", "HOME", "LANG", *settings.git_env)
             if name in os.environ
         },
         "GIT_CONFIG_NOSYSTEM": "1",
