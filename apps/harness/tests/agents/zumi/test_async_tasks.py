@@ -1052,10 +1052,10 @@ def test_a_task_zumi_cancelled_after_a_sweep_listed_its_end_wakes_no_one(
         """Notes the news a sweep listed, and wakes no one yet"""
         listed.append(parent)
 
-    async def cancel_and_wait(self: Runner, run_id: str) -> bool:
+    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
         """Cancels as the runner does, then lets a sweep list the news before
         cancel_async_task reads the task"""
-        ended = await waited(self, run_id)
+        ended = await waited(self, run_id, wait_s)
         await self._wake_owed()
         return ended
 
@@ -1201,7 +1201,7 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
         replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
     )
 
-    async def cancel_and_wait(self: Runner, run_id: str) -> bool:
+    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
         """Lets the task's run finish in place of cancelling it, and waits for its
         end"""
         RESEARCH_MAY_GO_ON.set()

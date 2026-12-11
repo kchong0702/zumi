@@ -210,9 +210,11 @@ class RunSettings(BaseModel):
     """The Retry-After a run refused by a process at max_workers gets"""
 
     wake_cancel_s: float = Field(default=20, gt=0)
-    """Longest a run waits for a run it cancels to end: a user's new run for the wake
-    run on its thread, before it is refused as the thread being busy, and
-    cancel_async_task for its task's run"""
+    """Longest a user's new run waits for the wake run on its thread it cancels to
+    end, before it is refused as the thread being busy"""
+
+    cancel_wait_s: float = Field(default=20, gt=0)
+    """Longest cancel_async_task waits for the task's run it cancels to end"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
@@ -222,13 +224,18 @@ class RunSettings(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _wake_cancel_outlasts_a_heartbeat_and_a_poll(self) -> Self:
-        """Refuses a wake_cancel_s no longer than a heartbeat, which sees every cancel
-        a notification missed, and a poll, which sees every end one missed"""
-        if self.wake_cancel_s <= self.heartbeat_s + self.poll_s:
-            raise ValueError(
-                "runs.wake_cancel_s must be longer than heartbeat_s and poll_s together"
-            )
+    def _cancel_waits_outlast_a_heartbeat_and_a_poll(self) -> Self:
+        """Refuses a wake_cancel_s or cancel_wait_s no longer than a heartbeat, which
+        sees every cancel a notification missed, and a poll, which sees every end one
+        missed"""
+        for field, wait_s in (
+            ("wake_cancel_s", self.wake_cancel_s),
+            ("cancel_wait_s", self.cancel_wait_s),
+        ):
+            if wait_s <= self.heartbeat_s + self.poll_s:
+                raise ValueError(
+                    f"runs.{field} must be longer than heartbeat_s and poll_s together"
+                )
         return self
 
 
