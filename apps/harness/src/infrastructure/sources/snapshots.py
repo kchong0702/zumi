@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from src.infrastructure.persistence import SourceRead
+from src.infrastructure.sources.lines import snapshot_text, source_id, text_sha256
 
 CITATION = re.compile(r"\bsrc_[0-9a-f]{12}\b")
 """A snapshot's id, as a note or an answer cites it, such as [src_7f3a9c2e81b4:12]"""
@@ -22,6 +23,20 @@ def _numbers(path: Path, body: str) -> bool:
     """Whether the snapshot file at path numbers exactly the lines of body"""
     held = path.read_text(encoding="utf-8", errors="replace")
     return held.startswith("---\n") and held.partition("\n---\n\n")[2] == body
+
+
+def holds_snapshot(page: str, snapshot_id: str) -> bool:
+    """Whether page is a snapshot file whose lines, numbered from 1, hash to
+    snapshot_id"""
+    body = page.partition("\n---\n\n")[2]
+    if not page.startswith("---\n") or not body.endswith("\n"):
+        return False
+    lines = []
+    for number, line in enumerate(body.removesuffix("\n").split("\n"), start=1):
+        if not line.startswith(f"[{number}] "):
+            return False
+        lines.append(line.removeprefix(f"[{number}] "))
+    return source_id(text_sha256(snapshot_text(tuple(lines)))) == snapshot_id
 
 
 def write_snapshot(wiki: Path, read: SourceRead, machine_read: Iterable[int]) -> bool:

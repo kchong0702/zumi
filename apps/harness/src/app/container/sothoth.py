@@ -145,7 +145,7 @@ async def open_sothoth(
                                 checkout,
                                 wiki,
                                 run_tokens.wiki_access,
-                                partial(redo_edit, merge_model),
+                                partial(redo_edit, merge_model, checkout.path),
                                 PAGE_CHECKS,
                                 wiki.commit_message,
                             )
