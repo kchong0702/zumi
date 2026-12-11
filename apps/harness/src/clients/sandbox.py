@@ -29,6 +29,7 @@ class RunSandbox:
         self._run_id = run_id
         self._serves_localhost = serves_localhost
         self._starting: asyncio.Task[AsyncSandbox] | None = None
+        self._stopping: asyncio.Task[None] | None = None
         self._started_at = 0.0
         self._closed = False
 
@@ -128,7 +129,8 @@ class RunSandbox:
         self._closed = True
         starting, self._starting = self._starting, None
         if starting is not None:
-            await asyncio.shield(self._stop(starting))
+            self._stopping = asyncio.create_task(self._stop(starting))
+            await asyncio.shield(self._stopping)
 
 
 @asynccontextmanager
