@@ -223,12 +223,13 @@ class Runner:
                 except ThreadBusy as busy:
                     if (
                         client_id in (HARNESS_CLIENT, WAKE_CLIENT)
-                        or busy.client_id != WAKE_CLIENT
-                        or busy.running_run_id is None
                         or loop.time() >= deadline
-                        or not await self.cancel_and_wait(
-                            busy.running_run_id, deadline - loop.time()
-                        )
+                    ):
+                        raise
+                    if busy.running_run_id is None:
+                        continue
+                    if busy.client_id != WAKE_CLIENT or not await self.cancel_and_wait(
+                        busy.running_run_id, deadline - loop.time()
                     ):
                         raise
         finally:
