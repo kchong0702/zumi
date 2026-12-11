@@ -51,9 +51,8 @@ first"""
 _MARKS = re.compile(
     r"%%|\$\$|\[\^[^\]]+\]:|(?:^|\s)\^[A-Za-z0-9-]+[ \t]*$|\ufeff", re.MULTILINE
 )
-"""What opens or closes a comment or maths block of Obsidian's, starts a footnote
-definition, names a block for Obsidian's block links, or is a byte order mark, which
-can hide lines, change how they show or take the user's links"""
+"""An Obsidian comment or maths delimiter, footnote definition or block ID, or a byte
+order mark, which can hide lines, change how they show or take the user's links"""
 
 _LINE_END = re.compile(r"(?<=\r)(?!\n)|\r?\n")
 """A line end as Python and markdown read it: a line feed, a CRLF, or, matching empty
@@ -62,10 +61,9 @@ after it so that it stays with its line, a carriage return alone"""
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: only the harness's PATH, HOME, LANG and the variables
-    settings.git_env names, no user or system config, paths taken as they are, not as
-    patterns, the research agent as author and committer, Git LFS files left as
-    pointers, links checked out as plain files, and token as the HTTP username if
-    given"""
+    settings.git_env names, no user or system config, literal paths, the research agent
+    as author and committer, Git LFS files left as pointers, links checked out as plain
+    files, and token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -170,12 +168,10 @@ async def _stage(
 async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, split and numbered from 1 as
-    Python reads it, a carriage return alone ending a line too, and without the
-    carriage return it ends with, that a commit by anyone but the research agent, by
-    name and mail, wrote, a change of whitespace alone keeping its author; uncommitted
-    lines are the run's. Raises WikiFailed when git can't read a folder on page's path
-    at ref or blame a page that is there"""
+    """Each line of page at ref, or in the working tree, numbered from 1 as Python
+    splits it and without its carriage return, that a commit by anyone but the research
+    agent wrote, ignoring whitespace; raises WikiFailed when git can't find or blame
+    page"""
     missing, _ = await _git(
         settings, path, "rev-parse", "--verify", "--quiet", ref or "HEAD", check=False
     )
@@ -238,10 +234,9 @@ def _markdown() -> MarkdownIt:
 
 
 def _units(lines: list[str]) -> list[tuple[str, ...]]:
-    """lines split into their front matter, from a first line --- to the next, each
-    maybe with spaces or a carriage return after it, each top-level markdown block or
-    link definition of the rest, without the blank lines it ends with and joined with
-    those it shares a line with, and each other line on its own"""
+    """lines split into their front matter, each top-level markdown block or link
+    definition of the rest without its trailing blank lines, merged where they share a
+    line, and each other line on its own"""
     fences = [
         index for index, line in enumerate(lines) if line.rstrip(" \t\r") == "---"
     ]
@@ -322,12 +317,9 @@ def _spans(text: str, units: list[tuple[str, ...]]) -> list[str]:
 async def _check_user_lines(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> tuple[list[str], str | None]:
-    """Why HEAD's page, when the user wrote any line of page at base, isn't page at base,
-    byte for byte, or with its carriage returns alone written as line feeds or its
-    bytes that aren't UTF-8 as U+FFFD, with only whole top-level blocks added, none of
-    them marked and each at the page's start or end or after a line feed; and, when it
-    is, HEAD's page with each unit of page at base as it is there, with a line feed
-    after the last when a block follows, when that isn't HEAD's page"""
+    """Why HEAD's page fails when the user wrote in page at base: a unit of base's page
+    not kept, or an added unit marked or after a carriage return alone; else HEAD's page
+    with base's units written back byte for byte, None when that is HEAD's page"""
     if not await user_lines(settings, path, page, base):
         return [], None
     _, before = await _git(settings, path, "show", f"{base}:{page}", names=True)
@@ -515,12 +507,9 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change, that they only add blocks to a page the user wrote in and leave
-    the other files the user last committed as they are, else uncommitting them, and
-    writing back the user's units as fetched on such a page when the run wrote them
-    otherwise, pushing nothing when that leaves no edit; a push rejected because other
-    edits landed rebases them on those and tries again. A new wiki's .gitattributes
-    alone is no edit, nor is a file whose bytes are as committed"""
+    pages they change and that the user's lines and files stay, else uncommitting them;
+    a push rejected because other edits landed rebases them on those and tries again.
+    Neither a new wiki's .gitattributes alone nor a file as committed is an edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
