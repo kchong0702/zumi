@@ -18,6 +18,7 @@ from src.infrastructure.sources import (
     SourceUnreadable,
 )
 from src.infrastructure.sources.fetch import download
+from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.sandboxed import rendered_page
 from tests.conftest import DATABASE_URL
 from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, started
@@ -493,6 +494,43 @@ async def test_reading_the_same_text_twice_writes_the_same_snapshot_file(
     assert first.source_id == second.source_id
     name = f"sources/{first.source_id}.md"
     assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+
+
+async def test_a_snapshot_file_holding_other_lines_is_written_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / f"{pods_id}.md").write_text(
+        f"---\nid: {pods_id}\n---\n\n[1] Pods never run containers.\n"
+    )
+
+    await _reader(engine, run_id, tmp_path, pages).read(
+        "https://example.org/pods", "call-1", False
+    )
+
+    assert _snapshot(tmp_path, pods_id)[1] == [
+        f"[{number}] {line}" for number, line in enumerate(ARTICLE_LINES, start=1)
+    ]
+
+
+async def test_a_snapshot_file_whose_front_matter_alone_differs_is_kept(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    kept = f"---\nid: {pods_id}\nextractor: older\n---\n\n" + "".join(
+        f"[{number}] {line}\n" for number, line in enumerate(ARTICLE_LINES, start=1)
+    )
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / f"{pods_id}.md").write_text(kept)
+
+    await _reader(engine, run_id, tmp_path, pages).read(
+        "https://example.org/pods", "call-1", False
+    )
+
+    assert (tmp_path / "sources" / f"{pods_id}.md").read_text() == kept
 
 
 async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_it(

@@ -18,13 +18,24 @@ def snapshot_path(wiki: Path, source_id: str) -> Path:
     return wiki / SOURCES / f"{source_id}.md"
 
 
+def _numbers(path: Path, body: str) -> bool:
+    """Whether the snapshot file at path numbers exactly the lines of body"""
+    held = path.read_text(encoding="utf-8", errors="replace")
+    return held.startswith("---\n") and held.partition("\n---\n\n")[2] == body
+
+
 def write_snapshot(wiki: Path, read: SourceRead, machine_read: Iterable[int]) -> bool:
-    """Writes read's snapshot into the wiki unless one of its text is there, and says
-    whether it wrote it"""
+    """Writes read's snapshot into the wiki unless a file numbering its lines is there,
+    writing over one that numbers other lines, and says whether it made a new file"""
     if read.source_id is None or read.text is None:
         return False
     path = snapshot_path(wiki, read.source_id)
-    if path.exists():
+    body = "".join(
+        f"[{number}] {line}\n"
+        for number, line in enumerate(read.text.split("\n"), start=1)
+    )
+    existed = path.exists()
+    if existed and _numbers(path, body):
         return False
     path.parent.mkdir(exist_ok=True)
     front = yaml.safe_dump(
@@ -38,12 +49,8 @@ def write_snapshot(wiki: Path, read: SourceRead, machine_read: Iterable[int]) ->
         sort_keys=False,
         allow_unicode=True,
     )
-    body = "".join(
-        f"[{number}] {line}\n"
-        for number, line in enumerate(read.text.split("\n"), start=1)
-    )
     path.write_text(f"---\n{front}---\n\n{body}", encoding="utf-8")
-    return True
+    return not existed
 
 
 def cited(wiki: Path | None, answer: str) -> set[str]:
