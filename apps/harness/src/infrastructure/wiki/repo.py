@@ -338,8 +338,8 @@ async def _user_lines_failures(
     return [
         "the user wrote lines on this page, so a block you add to it may hold no HTML, "
         "%%, $$, footnote or link definition, front matter, Dataview block, block ID, "
-        "byte order mark or carriage return that doesn't end a line, which could hide "
-        "the user's lines or take their links: "
+        "byte order mark or carriage return without a line feed after it, which could "
+        "hide the user's lines or take their links: "
         + json.dumps("\n".join(unit).replace("\r\n", "\r"), ensure_ascii=False)
         for unit in added
         if _marked(unit)
