@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC
 from typing import Any, NotRequired, override
@@ -10,10 +11,22 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.infrastructure.sources import CITATION, SourceReader, SourceUnreadable, links
+from src.infrastructure.sources import (
+    CITATION,
+    SourceReader,
+    SourceUnreadable,
+    fenced,
+    links,
+)
 
 SOURCE_LIST = "\n\nSources, as fetched:\n"
 """What starts the list of the sources an answer cites, after it"""
+
+_LISTED = re.compile(
+    rf"{re.escape(SOURCE_LIST)}- src_[0-9a-f]{{12}}: [^\n]*"
+    r"(?:\n- src_[0-9a-f]{12}: [^\n]*)*\s*\Z"
+)
+"""A source list at the end of an answer"""
 
 
 class SourcesState(AgentState):
@@ -52,9 +65,20 @@ class _Found(BaseModel):
     """What the search found"""
 
 
+def without_source_list(answer: str) -> str:
+    """answer without the source list at its end, unless fenced code holds it"""
+    listed = _LISTED.search(answer)
+    if listed is None or any(
+        start <= listed.start() < end for start, end in fenced(answer)
+    ):
+        return answer
+    return answer[: listed.start()]
+
+
 def _answer(state: SourcesState) -> str:
     """The text of every message the agent wrote since the message that started this
-    research call, the answers a check sent back included"""
+    research call, the answers a check sent back included, each without the source
+    list at its end"""
     messages = state["messages"]
     start = next(
         (
@@ -65,7 +89,9 @@ def _answer(state: SourcesState) -> str:
         0,
     )
     return "\n".join(
-        message.text for message in messages[start:] if isinstance(message, AIMessage)
+        without_source_list(message.text)
+        for message in messages[start:]
+        if isinstance(message, AIMessage)
     )
 
 
@@ -169,11 +195,6 @@ class UncitedReadsMiddleware(AgentMiddleware[SourcesState]):
         return None
 
 
-def without_source_list(answer: str) -> str:
-    """answer without the source list after it"""
-    return answer.partition(SOURCE_LIST)[0]
-
-
 class SourceListMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
@@ -187,9 +208,9 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Replaces the source list after the answer with one of the snapshots it
-        cites, in the order it first cites them, each with its title, address and
-        fetch time"""
+        """Replaces the source list at the end of the answer with one of the snapshots
+        it cites, in the order it first cites them, each with its title on one line,
+        address and fetch time"""
         answer = state["messages"][-1]
         if not isinstance(answer, AIMessage) or not answer.text:
             return None
@@ -198,7 +219,8 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
             read.source_id: read for read in await self._reader.reads(state["scope_id"])
         }
         listed = "".join(
-            f"- {source_id}: {read.title or 'untitled'}, {read.canonical_url}, fetched "
+            f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
+            f"{read.canonical_url}, fetched "
             f"{read.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
             for source_id in dict.fromkeys(CITATION.findall(text))
             if (read := reads.get(source_id)) is not None

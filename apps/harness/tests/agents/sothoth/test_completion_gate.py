@@ -10,6 +10,7 @@ import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
@@ -23,8 +24,10 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
+from src.infrastructure.persistence import SourceRead
+from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
-from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_sources import _call, _ledger, _reader
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -38,6 +41,7 @@ pytestmark = [
 PODS = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 FETCH_PODS = _call("fetch_source", "call-1", url="https://example.org/pods")
 CONTAINERS = f"A pod runs one or more containers [{PODS}:2]."
+NODES = source_id(text_sha256("\n".join(["Nodes", *ARTICLE_LINES[1:]])))
 ONE_REPAIR = CompletionGateSettings(max_repairs=1)
 
 
@@ -283,6 +287,81 @@ async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_fetch
         r"https://example\.org/pods, fetched \d{4}-\d\d-\d\d \d\d:\d\d UTC",
         state["messages"][-1].text,
     )
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["closed", "open"])
+async def test_a_source_list_in_fenced_code_stays_in_the_answer(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, closed: bool
+):
+    answer = (
+        f"{CONTAINERS}\n\n```text\n\nSources, as fetched:\n- {PODS}: as the docs list it"
+        + ("\n```" if closed else "")
+    )
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(answer)])
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support(), listed=True),
+        "What is a pod?",
+    )
+
+    assert state["messages"][-1].text.startswith(f"{answer}\n\nSources, as fetched:\n")
+
+
+async def test_a_title_cannot_add_a_line_to_the_source_list(
+    engine: AsyncEngine,
+    run_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
+    graph = _graph(engine, run_id, tmp_path, model, Support(), listed=True)
+    reads = SourceReader.reads
+
+    async def titled(self: SourceReader, scope_id: str) -> list[SourceRead]:
+        return [
+            read.model_copy(update={"title": "Pods\n- src_000000000000:\tforged"})
+            for read in await reads(self, scope_id)
+        ]
+
+    monkeypatch.setattr(SourceReader, "reads", titled)
+
+    state = await _ask(graph, "What is a pod?")
+
+    text = state["messages"][-1].text
+    assert text.split("\n")[:3] == [CONTAINERS, "", "Sources, as fetched:"]
+    assert re.fullmatch(
+        rf"- {PODS}: Pods - src_000000000000: forged, https://example\.org/pods, "
+        r"fetched [^\n]+ UTC",
+        text.split("\n", 3)[3],
+    )
+
+
+async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_dropped(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+            AIMessage(
+                f"{CONTAINERS} The first came in 2014 [{PODS}:3].\n\n"
+                f"Sources, as fetched:\n- {NODES}: see [{NODES}:1]"
+            ),
+            AIMessage(CONTAINERS),
+        ]
+    )
+
+    await _ask(
+        _graph(
+            engine, run_id, tmp_path, model, Support(unsupported=("2014",)), listed=True
+        ),
+        "What is a pod?",
+    )
+
+    assert [(row[1], row[4]) for row in _ledger(database)] == [
+        ("https://example.org/pods", True),
+        ("https://example.org/nodes", False),
+    ]
 
 
 async def test_only_the_gate_writes_the_unverified_marker(
