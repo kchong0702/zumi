@@ -46,6 +46,7 @@ class RunSandbox:
                         "address": egress.address,
                         "username": egress.username,
                         "password": egress.password.get_secret_value(),
+                        "tls": egress.tls,
                     },
                 }
             case HttpEgress():

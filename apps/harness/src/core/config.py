@@ -326,6 +326,11 @@ class SocksEgress(BaseModel):
     password: SecretStr
     """The password E2B signs in to the proxy with"""
 
+    tls: bool = True
+    """E2B reaches the proxy over TLS, which hides the password and the traffic on
+    the way; the proxy's certificate must be valid for its host and from a public
+    CA"""
+
 
 class HttpEgress(BaseModel):
     model_config = ConfigDict(
