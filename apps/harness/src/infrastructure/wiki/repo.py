@@ -86,9 +86,11 @@ async def _git(
     *args: str,
     token: str | None = None,
     check: bool = True,
+    names: bool = False,
 ) -> tuple[int, str]:
-    """git's exit code and output for args in cwd; raises WikiFailed when it times out,
-    killing every process it started, or fails while check is set"""
+    """git's exit code and output for args in cwd, decoded as file names when names is
+    set; raises WikiFailed when it times out, killing every process it started, or fails
+    while check is set"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -115,7 +117,9 @@ async def _git(
             "git failed", command=args[0], stderr=stderr.decode(errors="replace")
         )
         raise WikiFailed(_FAILED)
-    return process.returncode or 0, stdout.decode(errors="replace")
+    return process.returncode or 0, (
+        os.fsdecode(stdout) if names else stdout.decode(errors="replace")
+    )
 
 
 async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
@@ -146,8 +150,14 @@ async def user_lines(
     """Each line of page at ref, or in the working tree, by its number from 1 and
     without the carriage return a CRLF line ends with, that a commit by anyone but the
     research agent, by name and mail, wrote, a change of whitespace alone keeping its
-    author; uncommitted lines are the run's"""
-    code, blamed = await _git(
+    author; uncommitted lines are the run's. Raises WikiFailed when git can't blame a
+    page that is there"""
+    code, kind = await _git(
+        settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}", check=False
+    )
+    if code or kind != "blob\n" or (ref is None and not (path / page).is_file()):
+        return []
+    _, blamed = await _git(
         settings,
         path,
         "blame",
@@ -156,10 +166,7 @@ async def user_lines(
         *([] if ref is None else [ref]),
         "--",
         page,
-        check=False,
     )
-    if code:
-        return []
     lines: list[tuple[str, str]] = []
     commit = ""
     for line in blamed.split("\n"):
@@ -327,7 +334,7 @@ async def _rebase(
     await _git(settings, path, "rebase", "--quiet", upstream, check=False)
     while await _rebasing(settings, path):
         _, conflicted = await _git(
-            settings, path, "diff", "--name-only", "-z", "--diff-filter=U"
+            settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
         )
         if not conflicted:
             await _git(settings, path, "rebase", "--abort")
@@ -457,10 +464,11 @@ async def save_checkout(
                 "-z",
                 upstream,
                 "HEAD",
+                names=True,
             )
         else:
             _, pages = await _git(
-                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD"
+                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
         failures: dict[str, list[str]] = {}
         for page in pages.split("\0")[:-1]:
