@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import anyio
+import jsonpatch
 import structlog
 from ag_ui.core import (
     BaseEvent,
@@ -16,6 +17,8 @@ from ag_ui.core import (
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
     RunStartedEvent,
+    StateDeltaEvent,
+    StateSnapshotEvent,
     SubagentFinishedEvent,
     SubagentStartedEvent,
     TextMessageContentEvent,
@@ -89,8 +92,9 @@ async def _agent_events(
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, without snapshots or the custom event
-    that repeats a message sent whole, run_resumed first when resumed, ending in
+    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state as one
+    snapshot then JSON Patch deltas, without other snapshots or the custom event that
+    repeats a message sent whole, run_resumed first when resumed, ending in
     RUN_FINISHED or RUN_ERROR; registers a new run first"""
     finished = False
     if resumed:
@@ -142,8 +146,24 @@ async def _agent_events(
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
+            shared: dict[str, object] | None = None
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
+                    if isinstance(event, StateSnapshotEvent) and served.shared_state:
+                        state = {
+                            key: event.snapshot[key]
+                            for key in served.shared_state
+                            if key in event.snapshot
+                        }
+                        if shared is None and state:
+                            yield StateSnapshotEvent(snapshot=state)
+                            shared = state
+                        elif shared is not None and (
+                            delta := jsonpatch.make_patch(shared, state).patch
+                        ):
+                            yield StateDeltaEvent(delta=delta)
+                            shared = state
+                        continue
                     if event.type in (
                         EventType.RUN_STARTED,
                         EventType.MESSAGES_SNAPSHOT,
