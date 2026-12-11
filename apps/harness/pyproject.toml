@@ -40,6 +40,7 @@ dependencies = [
     "httpcore>=1.0.9",
     "lxml>=6.2.1",
     "markdown-it-py>=4.3.0",
+    "jsonpatch>=1.48",
 ]
 
 [dependency-groups]
