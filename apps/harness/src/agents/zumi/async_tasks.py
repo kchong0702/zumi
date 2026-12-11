@@ -193,6 +193,14 @@ async def moved_on(
     return moved
 
 
+def _with_report(text: str, status: str, run: LatestRun, max_chars: int) -> str:
+    """text, followed on a new line by up to max_chars of the run's report once the
+    task succeeded with one"""
+    if status != "success" or not run.answer:
+        return text
+    return f"{text}\n{_report(run.answer, max_chars)}"
+
+
 def _told(runtime: ToolRuntime, text: str, tasks: Mapping[str, AsyncTask]) -> Command:
     """The tool's answer text, with the tasks it saw or changed recorded"""
     return Command(
@@ -318,12 +326,16 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             return found
         task, run = found
         seen = _seen(task, run)
-        report = (
-            f"\n{_report(run.answer, self._settings.max_report_chars)}"
-            if seen["status"] == "success" and run.answer
-            else ""
+        return _told(
+            runtime,
+            _with_report(
+                f"Status: {seen['status']}",
+                seen["status"],
+                run,
+                self._settings.max_report_chars,
+            ),
+            {task_id: seen},
         )
-        return _told(runtime, f"Status: {seen['status']}{report}", {task_id: seen})
 
     async def _update(
         self, task_id: str, message: str, runtime: ToolRuntime
@@ -367,7 +379,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         )
 
     async def _cancel(self, task_id: str, runtime: ToolRuntime) -> str | Command:
-        """cancel_async_task, which waits a while for the task's run to end"""
+        """cancel_async_task, which waits a while for the task's run to end, with the
+        report of a run that succeeded meanwhile"""
         found = await self._latest(task_id, runtime)
         if isinstance(found, str):
             return found
@@ -382,7 +395,12 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         elif status == "running":
             answer = "Asked the task to cancel. You are told when it ends."
         else:
-            answer = f"The task is {status}, so there is nothing to cancel."
+            answer = _with_report(
+                f"The task is {status}, so there is nothing to cancel.",
+                status,
+                run,
+                self._settings.max_report_chars,
+            )
         return _told(runtime, answer, {task_id: _seen(task, run)})
 
     async def _list(
