@@ -41,7 +41,8 @@ def build_agent(
     wiki: Path | None = None,
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills, edits
-    the wiki checkout at /wiki/ when given one and is offered skill_tools by skill"""
+    the folders of the wiki checkout at /wiki/ when given one and is offered skill_tools
+    by skill"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -100,7 +101,7 @@ def build_agent(
                         paths=["/wiki/**/.*", "/wiki/**/.*/**"],
                         mode="deny",
                     ),
-                    FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
+                    FilesystemPermission(operations=["write"], paths=["/wiki/*/**"]),
                 ]
             ),
             FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
