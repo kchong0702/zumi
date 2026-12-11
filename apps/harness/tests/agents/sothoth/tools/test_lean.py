@@ -354,6 +354,32 @@ async def test_a_proof_that_builds_fails_on_sorry_or_an_axiom_beyond_the_standar
     assert result.startswith(f"Failed:\n{reasons}\nLean's output:\n")
 
 
+async def test_a_structure_of_the_files_own_used_only_in_a_proof_passes(
+    created: list[object],
+):
+    [result] = await _check(
+        """import Mathlib
+
+structure Pair where
+  a : ℕ
+  b : ℕ
+
+def Pair.sum (p : Pair) : ℕ := p.a + p.b
+
+theorem sum_comm (x y : ℕ) : x + y = y + x := by
+  have h : (Pair.mk x y).sum = x + y := rfl
+  rw [← h]
+  simp [Pair.sum, Nat.add_comm]
+"""
+    )
+
+    assert result.endswith(
+        "them:\nsum_comm : ∀ (x y : Nat), @Eq Nat "
+        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x y) "
+        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) y x)"
+    )
+
+
 async def test_a_statement_lean_prints_only_in_part_within_its_steps_fails(
     created: list[object],
 ):

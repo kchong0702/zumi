@@ -20,7 +20,8 @@ def main (args : List String) : IO Unit := do
           let statement ← PrettyPrinter.ppExpr info.type
           let declaredInFile := info.type.getUsedConstants.filter
             (env.getModuleIdxFor? · == some proof)
-          let isTheorem := info matches .thmInfo _ && !name.isInternal && (← isProp info.type)
+          let isTheorem := info matches .thmInfo _ &&
+            !(← isAutoDeclOrPrivate_Internal name) && (← isProp info.type)
           return Json.mkObj
             [("name", toJson name), ("theorem", isTheorem),
              ("statement", toJson (statement.pretty width)),

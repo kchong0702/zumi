@@ -11,7 +11,7 @@ Use Lean only for maths claims: statements about numbers, sets, functions and ot
 
 ## Writing the proof
 
-`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares; an example is not a theorem, so state the claim as one.
+`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares, but not private ones or those Lean makes itself, such as a structure's mk.injEq, or a theorem with a name Lean keeps for those, such as foo.proof_1. An example is not a theorem, so state the claim as a public theorem with a plain name.
 
 ## What the check passes
 
@@ -20,7 +20,7 @@ It passes the file only when all of these hold:
 - lake build succeeds,
 - Lean's kernel accepts the file when leanchecker checks it again, so a file that switches off the kernel's check fails,
 - Lean reports no sorry, and admit counts as a sorry,
-- no theorem's statement uses something the file itself declares, such as a def of your own. So state the claim with Mathlib's definitions only,
+- no listed theorem's statement uses something the file itself declares, such as a def or structure of your own. So state the claim, and every helper theorem, with Mathlib's definitions only. A def or structure of your own may still be used inside a proof,
 - nothing the file declares depends on an axiom beyond Lean's standard three, propext, Classical.choice and Quot.sound, as #print axioms lists them. So declare no axiom of your own, and don't use native_decide, which depends on another one,
 - every name and statement in the file can be printed, and it declares at least one theorem.
 
