@@ -5,10 +5,10 @@ import pytest
 from src.infrastructure.wiki import (
     PAGE_CHECKS,
     PagesFailedChecks,
-    links_work,
     open_checkout,
     save_checkout,
 )
+from src.infrastructure.wiki.checks import links_work
 from tests.infrastructure.wiki.test_repo import (
     _access,
     _no_redo,
