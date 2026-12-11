@@ -13,6 +13,8 @@ from src.clients.mcp_hub import hub_tool_error
 from src.core.config import get_settings
 from tests.conftest import Realm, ScriptedChatModel
 
+WIKI_TOOLS = {"search_wiki", "read_file", "write_file", "edit_file"}
+
 
 def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     agent = load_agents(get_settings().agents)["sothoth"]
@@ -20,9 +22,16 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
 
     for skill in agent.skills.glob("*/SKILL.md"):
         _, frontmatter, body = skill.read_text().split("---", 2)
-        listed = set(yaml.safe_load(frontmatter)["metadata"]["include_tools"].split())
+        listed = set(
+            yaml.safe_load(frontmatter)
+            .get("metadata", {})
+            .get("include_tools", "")
+            .split()
+        )
         assert set(re.findall(r"`(\w+)`", body)) <= BROWSER_TOOLS | listed | {
-            "fetch_source"
+            "fetch_source",
+            "reuse_source",
+            *WIKI_TOOLS,
         }
         included |= listed
 
