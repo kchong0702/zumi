@@ -59,6 +59,16 @@ audience = "zumi-api"
 timeout_s = 30
 renew_before_s = 30
 
+[wiki]
+branch = "main"
+author_name = "Research agent"
+author_email = "research-agent@zumi.invalid"
+git_timeout_s = 60
+max_push_attempts = 5
+search_limit = 10
+merge_family = "openai"
+merge_model = "gpt-6-luna"
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20

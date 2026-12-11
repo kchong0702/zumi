@@ -1,4 +1,5 @@
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self, override
@@ -308,6 +309,62 @@ class McpHubSettings(BaseModel):
     fetched again"""
 
 
+class WikiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    dir: Path = Path(tempfile.gettempdir()) / "zumi-harness-wiki"
+    """Where each run keeps its checkout of its user's wiki and its search index while
+    it lasts"""
+
+    branch: str = "main"
+    """The branch of a user's wiki repo that runs read and push to"""
+
+    author_name: str = "Research agent"
+    """The author and committer name of every commit the research agent makes"""
+
+    author_email: str = "research-agent@zumi.invalid"
+    """The author and committer email of every commit the research agent makes"""
+
+    lfs_patterns: tuple[str, ...] = (
+        "*.png",
+        "*.jpg",
+        "*.jpeg",
+        "*.gif",
+        "*.webp",
+        "*.mp4",
+        "*.mov",
+        "*.webm",
+        "*.pdf",
+    )
+    """The files a new wiki repo keeps in Git LFS, such as images and videos"""
+
+    git_timeout_s: float = Field(default=60, gt=0)
+    """Longest wait for one git command"""
+
+    max_push_attempts: int = Field(default=5, ge=1)
+    """Most times a run pushes its edits, rebasing them on the edits that landed
+    meanwhile after each rejected push"""
+
+    search_limit: int = Field(default=10, gt=0)
+    """Most pages one wiki search returns"""
+
+    merge_family: Family = "openai"
+    """Model family of the model that redoes a run's edit on a page another edit
+    changed on the same lines"""
+
+    merge_model: str = "gpt-6-luna"
+    """The model that redoes a run's edit on a page another edit changed on the same
+    lines; one [models] offers"""
+
+    @field_validator("dir")
+    @classmethod
+    def _from_app_folder(cls, path: Path) -> Path:
+        """Reads a relative path from the app folder"""
+        return path if path.is_absolute() else _ROOT_PATH / path
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -386,6 +443,9 @@ class Settings(BaseSettings):
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
 
+    wiki: WikiSettings = Field(default_factory=WikiSettings)
+    """Where runs keep their checkouts of each user's wiki and how they save it"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -455,12 +515,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent whose model [models] does not offer"""
+        """Refuses an agent, or the wiki's merge model, on a model [models] does not
+        offer"""
         for agent in self.agents:
             if agent.model not in self.models.get(agent.family, ()):
                 raise ValueError(
                     f"{agent.name} runs {agent.family} {agent.model}, which [models] does not offer"
                 )
+        if self.wiki.merge_model not in self.models.get(self.wiki.merge_family, ()):
+            raise ValueError(
+                f"wiki merges run {self.wiki.merge_family} {self.wiki.merge_model}, which [models] does not offer"
+            )
         return self
 
 
