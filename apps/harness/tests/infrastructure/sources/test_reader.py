@@ -522,6 +522,19 @@ async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_
     assert asked == ["https://evil.example.net/", "https://example.org/pods"]
 
 
+async def test_a_page_whose_canonical_link_is_malformed_is_read_without_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    page = ARTICLE.replace(b'href="/pods"', b'href="http://[bad]/x"')
+    reader = _reader(
+        engine, run_id, tmp_path, {"https://example.org/p": (200, "text/html", page)}
+    )
+
+    read = await reader.read("https://example.org/p", "call-1", (), False)
+
+    assert read.canonical_url == "https://example.org/p"
+
+
 @pytest.mark.parametrize(
     "content", [b"", b"   ", b"just text, no tags", b"<html><body></body></html>"]
 )
