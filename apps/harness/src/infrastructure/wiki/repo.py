@@ -166,17 +166,15 @@ async def user_lines(
     Python reads it, a carriage return alone ending a line too, and without the
     carriage return it ends with, that a commit by anyone but the research agent, by
     name and mail, wrote, a change of whitespace alone keeping its author; uncommitted
-    lines are the run's. Raises WikiFailed when git can't blame a page that is there"""
-    found, _ = await _git(
-        settings,
-        path,
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        f"{ref or 'HEAD'}:{page}",
-        check=False,
+    lines are the run's. Raises WikiFailed when git can't read a folder on page's path
+    at ref or blame a page that is there"""
+    missing, _ = await _git(
+        settings, path, "rev-parse", "--verify", "--quiet", ref or "HEAD", check=False
     )
-    if found or (ref is None and not (path / page).is_file()):
+    if missing or (ref is None and not (path / page).is_file()):
+        return []
+    _, entry = await _git(settings, path, "ls-tree", ref or "HEAD", "--", page)
+    if not entry:
         return []
     _, kind = await _git(settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}")
     if kind != "blob\n":
