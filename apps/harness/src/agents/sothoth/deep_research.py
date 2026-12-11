@@ -244,10 +244,16 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
 
     async def _write_plan(
         self, sub_questions: list[str], note: str, runtime: ToolRuntime
-    ) -> str | Command:
-        """write_research_plan, which runs once the user starts the plan"""
+    ) -> ToolMessage | Command:
+        """write_research_plan, which runs once the user starts the plan and fails
+        when the run can't save a report written into its note"""
         if refused := await self._left_out(note):
-            return refused
+            return ToolMessage(
+                refused,
+                tool_call_id=runtime.tool_call_id,
+                name="write_research_plan",
+                status="error",
+            )
         return Command(
             update={
                 "research_plan": ResearchPlan(sub_questions=sub_questions, note=note),
