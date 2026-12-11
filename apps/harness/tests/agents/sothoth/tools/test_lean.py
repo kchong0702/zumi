@@ -529,6 +529,10 @@ theorem two_prime : Nat.Prime 2 := Nat.prime_two
 theorem eps_delta : ∀ ε > (0 : ℝ), ∃ δ > (0 : ℝ), δ ≤ ε := fun ε h => ⟨ε, h, le_rfl⟩
 
 theorem fin_add : (3 : Fin 10) + 8 = 1 := by decide
+
+theorem ring_comm {R : Type} [CommRing R] (x : R) : x + 2 = 2 + x := add_comm _ _
+
+theorem field_cast {K : Type} [Field K] : ((2 : ℕ) : K) = 2 := by norm_num
 """)
 
     header, *theorems = result.splitlines()
@@ -537,9 +541,11 @@ theorem fin_add : (3 : Fin 10) + 8 = 1 := by decide
         "any_two",
         "below_pos",
         "eps_delta",
+        "field_cast",
         "fin_add",
         "n_add_zero",
         "pair_eta",
+        "ring_comm",
         "sqrt_four",
         "sum_zero",
         "two_prime",
