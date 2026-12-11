@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -154,3 +155,33 @@ run_tool_usage = Table(
 )
 """How often each agent of a run called each tool, how often it failed and how
 long it took"""
+
+source_reads = Table(
+    "source_reads",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("tool_call_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("final_url", Text),
+    Column("canonical_url", Text, nullable=False),
+    Column("status", Integer),
+    Column("source_id", Text),
+    Column("sha256", Text),
+    Column("extractor", Text),
+    Column("title", Text),
+    Column("from_user", Boolean, nullable=False),
+    Column("raw_url", Text),
+    Column("text", Text),
+    Column(
+        "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    CheckConstraint(
+        "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
+    ),
+    Index("ix_source_reads_run_id_canonical_url", "run_id", "canonical_url"),
+    Index("ix_source_reads_run_id_source_id", "run_id", "source_id"),
+)
+"""The ledger: every source a run read, with the snapshot its text became, or a search
+snippet it saw, which counts as read but partial and has no snapshot"""

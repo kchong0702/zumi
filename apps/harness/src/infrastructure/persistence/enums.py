@@ -57,3 +57,20 @@ class MessageRole(StrEnum):
 
     assistant = "assistant"
     """The agent's final answer"""
+
+
+class SourceKind(StrEnum):
+    page = "page"
+    """A web page, its text read by trafilatura"""
+
+    pdf = "pdf"
+    """A PDF, read by Docling in the run's sandbox"""
+
+    transcript = "transcript"
+    """A video's captions, one line each with its time"""
+
+    code = "code"
+    """A code or plain text file, one line each"""
+
+    snippet = "snippet"
+    """A search result's text, which counts as read but partial and has no snapshot"""

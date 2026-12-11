@@ -372,6 +372,9 @@ class SandboxSettings(BaseModel):
     browser_template: str = "zumi-browser"
     """The E2B template a run's browser sandbox starts from"""
 
+    extract_template: str = "zumi-extract"
+    """The E2B template a run reads PDFs and renders pages that need JavaScript in"""
+
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never
     does"""
@@ -487,6 +490,42 @@ class WikiSettings(BaseModel):
         return path if path.is_absolute() else _ROOT_PATH / path
 
 
+class SourcesSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    fetch_timeout_s: float = Field(default=30, gt=0)
+    """Longest wait for one source's download, redirects included"""
+
+    max_bytes: int = Field(default=50_000_000, gt=0)
+    """Largest file a source may be; a bigger one is refused"""
+
+    user_agent: str = "Mozilla/5.0 (compatible; zumi-research-agent)"
+    """The User-Agent the research agent fetches sources with"""
+
+    page_chars: int = Field(default=20_000, gt=0)
+    """Most characters of a source's text one fetch_source answer shows"""
+
+    render_timeout_s: int = Field(default=60, gt=0)
+    """Longest the sandbox's browser may take to render a page that needs
+    JavaScript"""
+
+    render_budget_s: int = Field(default=10, gt=0)
+    """How long, in the page's own time, Chromium lets a page's scripts run before it
+    reads the page"""
+
+    pdf_timeout_s: int = Field(default=900, gt=0)
+    """Longest Docling may take to read one PDF in the sandbox"""
+
+    pdf_formulas: bool = True
+    """Whether Docling reads a PDF's formulas into LaTeX, which is slower"""
+
+    transcript_languages: tuple[str, ...] = ("en",)
+    """The caption languages to prefer for a video, best first; another is taken
+    when none of them exists"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -570,6 +609,9 @@ class Settings(BaseSettings):
 
     wiki: WikiSettings = Field(default_factory=WikiSettings)
     """Where runs keep their checkouts of each user's wiki and how they save it"""
+
+    sources: SourcesSettings = Field(default_factory=SourcesSettings)
+    """How the research agent fetches and reads its sources"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
