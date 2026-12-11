@@ -118,7 +118,7 @@ async def run_declaration(
     """Runs the declaration's script in the sandbox start starts, handing on_output
     what it prints as it prints it, and logs the run with the last of its output, its
     metrics and verdict; a run the sandbox fails is logged failed and raises
-    ExperimentUnrunnable"""
+    ExperimentUnrunnable, and a cancelled one is logged failed before it ends"""
     output = ""
 
     def printed(chunk: str) -> None:
@@ -128,46 +128,50 @@ async def run_declaration(
             on_output(chunk)
 
     attempted_at = datetime.now(UTC)
-    unrunnable = None
+    raised: BaseException | None = None
     try:
         started_at, finished_at, exit_code, metrics, error = await _ran(
             await start(), settings, declaration, printed
         )
+    except asyncio.CancelledError as cancelled:
+        raised = cancelled
+        started_at, finished_at = attempted_at, datetime.now(UTC)
+        exit_code, metrics, error = -1, {}, "The run was cancelled"
     except Exception as failed:
         structlog.stdlib.get_logger().error(
             "an experiment's sandbox failed", exc_info=failed
         )
-        unrunnable = ExperimentUnrunnable(
-            f"The sandbox failed: {type(failed).__name__}"
-        )
+        raised = ExperimentUnrunnable(f"The sandbox failed: {type(failed).__name__}")
         started_at, finished_at = attempted_at, datetime.now(UTC)
-        exit_code, metrics, error = -1, {}, str(unrunnable)
+        exit_code, metrics, error = -1, {}, str(raised)
     if error is None and declaration.metric not in metrics:
         error = f"{METRICS_FILE} has no {declaration.metric}"
-    run = await create_experiment_run(
-        engine,
-        NewExperimentRun(
-            declaration_id=declaration.id,
-            run_id=run_id,
-            scope_id=scope_id,
-            started_by=started_by,
-            started_at=started_at,
-            finished_at=finished_at,
-            exit_code=exit_code,
-            output=output,
-            metrics=metrics,
-            verdict=Verdict.failed
-            if error is not None
-            else Verdict.supported
-            if _meets(
-                metrics[declaration.metric],
-                declaration.comparison,
-                declaration.threshold,
-            )
-            else Verdict.refuted,
-            error=error,
-        ),
+    run = await asyncio.shield(
+        create_experiment_run(
+            engine,
+            NewExperimentRun(
+                declaration_id=declaration.id,
+                run_id=run_id,
+                scope_id=scope_id,
+                started_by=started_by,
+                started_at=started_at,
+                finished_at=finished_at,
+                exit_code=exit_code,
+                output=output,
+                metrics=metrics,
+                verdict=Verdict.failed
+                if error is not None
+                else Verdict.supported
+                if _meets(
+                    metrics[declaration.metric],
+                    declaration.comparison,
+                    declaration.threshold,
+                )
+                else Verdict.refuted,
+                error=error,
+            ),
+        )
     )
-    if unrunnable is not None:
-        raise unrunnable
+    if raised is not None:
+        raise raised
     return run

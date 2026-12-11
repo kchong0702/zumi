@@ -27,7 +27,9 @@ from src.infrastructure.persistence import (
     Comparison,
     ExperimentAuthor,
     NewDeclaration,
+    Verdict,
     create_declaration,
+    list_experiment_runs,
 )
 from src.infrastructure.wiki import open_checkout, save_checkout
 from tests.agents.zumi.test_zumi import _claims, _harness, _serve
@@ -529,3 +531,74 @@ async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
     } == {(refused, "5")}
     assert len(api.registered) == registered + 2
     assert len(local_e2b.sandboxes) == 1 + 2
+
+
+async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    clone = _clone(api, tmp_path, "left")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\nprint('first', flush=True)\ntime.sleep(60)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+    printed = asyncio.Event()
+    asked = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await printed.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if b"event: output" in message.get("body", b""):
+            printed.set()
+
+    async with asyncio.timeout(30):
+        await create_app(Container())(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/sothoth/experiments/modulo-hits/runs",
+                "raw_path": b"/sothoth/experiments/modulo-hits/runs",
+                "root_path": "",
+                "query_string": b"",
+                "headers": [
+                    (b"authorization", realm.headers()["Authorization"].encode())
+                ],
+                "server": ("harness", 80),
+                "client": ("127.0.0.1", 50000),
+            },
+            receive,
+            send,
+        )
+
+    latest = (await list_experiment_runs(engine, UUID(USER), "modulo-hits"))[0]
+    assert (latest.started_by, latest.verdict, latest.error, latest.output) == (
+        ExperimentAuthor.user,
+        Verdict.failed,
+        "The run was cancelled",
+        "first\n",
+    )
+    assert local_e2b.sandboxes[-1].killed
