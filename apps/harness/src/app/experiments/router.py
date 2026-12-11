@@ -319,7 +319,7 @@ async def run_experiment(
                 ) as sandbox:
                     return await run_declaration(
                         setup.engine,
-                        await sandbox.start(),
+                        sandbox.start,
                         setup.settings,
                         declaration,
                         ExperimentAuthor.user,

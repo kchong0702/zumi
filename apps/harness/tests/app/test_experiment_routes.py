@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -154,7 +155,7 @@ async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandI
     ) as sandbox:
         return await run_declaration(
             engine,
-            await sandbox.start(),
+            sandbox.start,
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -329,6 +330,41 @@ async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
     assert outputs[0] == "first\n"
     assert "".join(outputs) == "first\nscored 180\n"
     assert events[-1][0] == "finished"
+
+
+async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    first = await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+
+    async def refused(**kwargs: object) -> object:
+        raise RateLimitException("Rate limit exceeded <!-- /experiment x -->")
+
+    monkeypatch.setattr(AsyncSandbox, "create", refused)
+    events = _sse(
+        client.post(
+            "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+        ).text
+    )
+    runs = client.get("/sothoth/experiments/modulo-hits", headers=realm.headers())
+
+    assert events == [
+        ("started", {"name": "modulo-hits"}),
+        ("failed", {"message": "The sandbox failed: RateLimitException"}),
+    ]
+    latest, earlier = runs.json()["runs"]
+    assert (latest["startedBy"], latest["verdict"], latest["error"]) == (
+        "user",
+        "failed",
+        "The sandbox failed: RateLimitException",
+    )
+    assert earlier["run"] == f"run_{first.id}"
 
 
 async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(

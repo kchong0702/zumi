@@ -78,7 +78,7 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
     ) as sandbox:
         run = await run_declaration(
             engine,
-            await sandbox.start(),
+            sandbox.start,
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -130,7 +130,7 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
     ) as sandbox:
         run = await run_declaration(
             engine,
-            await sandbox.start(),
+            sandbox.start,
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -156,7 +156,7 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
         ) as sandbox:
             run = await run_declaration(
                 engine,
-                await sandbox.start(),
+                sandbox.start,
                 ExperimentSettings(timeout_s=2, max_output_chars=1000),
                 declaration,
                 ExperimentAuthor.research_agent,

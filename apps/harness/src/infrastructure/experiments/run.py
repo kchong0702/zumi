@@ -1,12 +1,13 @@
 import asyncio
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from e2b import AsyncSandbox, CommandExitException, SandboxException
+import structlog
+from e2b import AsyncSandbox, CommandExitException
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -57,9 +58,46 @@ def _meets(value: float, comparison: Comparison, threshold: float) -> bool:
             return value <= threshold
 
 
+async def _ran(
+    sandbox: AsyncSandbox,
+    settings: ExperimentSettings,
+    declaration: Declaration,
+    printed: Callable[[str], None],
+) -> tuple[int, dict[str, float], str | None]:
+    """The exit code, metrics and failure of the declaration's script run on its files
+    in a folder of their own in sandbox, handing printed what it prints"""
+    folder = f"/tmp/zumi-experiments/{uuid4().hex}"
+    for path, text in declaration.files.items():
+        await sandbox.files.write(f"{folder}/{path}", text.encode())
+    try:
+        async with asyncio.timeout(settings.timeout_s):
+            await sandbox.commands.run(
+                f"cd {folder} && python {shlex.quote(declaration.script)}",
+                on_stdout=printed,
+                on_stderr=printed,
+                timeout=0,
+                retain_output=False,
+            )
+    except CommandExitException as exited:
+        return (
+            exited.exit_code,
+            {},
+            f"The script exited with code {exited.exit_code}",
+        )
+    except TimeoutError:
+        return -1, {}, f"The script ran longer than {settings.timeout_s} s"
+    try:
+        written = await sandbox.commands.run(
+            f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}"
+        )
+    except CommandExitException:
+        return 0, {}, f"The script wrote no {METRICS_FILE}"
+    return 0, *_metrics(written.stdout, settings.max_metrics_bytes)
+
+
 async def run_declaration(
     engine: AsyncEngine,
-    sandbox: AsyncSandbox,
+    start: Callable[[], Awaitable[AsyncSandbox]],
     settings: ExperimentSettings,
     declaration: Declaration,
     started_by: ExperimentAuthor,
@@ -67,16 +105,10 @@ async def run_declaration(
     scope_id: str | None,
     on_output: Callable[[str], None] | None = None,
 ) -> ExperimentRun:
-    """Runs the declaration's script on its files in a folder of their own in the
-    sandbox, handing on_output what it prints as it prints it, reads the metrics.json
-    it writes and logs the run with the last of its output, its metrics and verdict;
-    raises ExperimentUnrunnable when the sandbox won't take the files"""
-    folder = f"/tmp/zumi-experiments/{uuid4().hex}"
-    try:
-        for path, text in declaration.files.items():
-            await sandbox.files.write(f"{folder}/{path}", text.encode())
-    except SandboxException as error:
-        raise ExperimentUnrunnable("The sandbox could not take the code") from error
+    """Runs the declaration's script in the sandbox start starts, handing on_output
+    what it prints as it prints it, and logs the run with the last of its output, its
+    metrics and verdict; a run the sandbox fails is logged failed and raises
+    ExperimentUnrunnable"""
     output = ""
 
     def printed(chunk: str) -> None:
@@ -85,37 +117,24 @@ async def run_declaration(
         if on_output is not None:
             on_output(chunk)
 
-    metrics: dict[str, float] = {}
-    error = None
     started_at = datetime.now(UTC)
+    unrunnable = None
     try:
-        async with asyncio.timeout(settings.timeout_s):
-            ran = await sandbox.commands.run(
-                f"cd {folder} && python {shlex.quote(declaration.script)}",
-                on_stdout=printed,
-                on_stderr=printed,
-                timeout=0,
-                retain_output=False,
-            )
-        exit_code = ran.exit_code
-    except CommandExitException as exited:
-        exit_code = exited.exit_code
-    except TimeoutError:
-        exit_code, error = -1, f"The script ran longer than {settings.timeout_s} s"
+        exit_code, metrics, error = await _ran(
+            await start(), settings, declaration, printed
+        )
+    except Exception as failed:
+        structlog.stdlib.get_logger().error(
+            "an experiment's sandbox failed", exc_info=failed
+        )
+        unrunnable = ExperimentUnrunnable(
+            f"The sandbox failed: {type(failed).__name__}"
+        )
+        exit_code, metrics, error = -1, {}, str(unrunnable)
     finished_at = datetime.now(UTC)
-    if error is None and exit_code != 0:
-        error = f"The script exited with code {exit_code}"
-    if error is None:
-        try:
-            written = await sandbox.commands.run(
-                f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}"
-            )
-            metrics, error = _metrics(written.stdout, settings.max_metrics_bytes)
-        except CommandExitException:
-            error = f"The script wrote no {METRICS_FILE}"
     if error is None and declaration.metric not in metrics:
         error = f"{METRICS_FILE} has no {declaration.metric}"
-    return await create_experiment_run(
+    run = await create_experiment_run(
         engine,
         NewExperimentRun(
             declaration_id=declaration.id,
@@ -139,3 +158,6 @@ async def run_declaration(
             error=error,
         ),
     )
+    if unrunnable is not None:
+        raise unrunnable
+    return run
