@@ -31,6 +31,7 @@ from src.core.config import (
     get_settings,
 )
 from src.infrastructure.wiki import Checkout, ignored_page
+from src.infrastructure.wiki.errors import WikiFailed
 from tests.agents.sothoth.test_completion_gate import (
     CONTAINERS,
     FETCH_PODS,
@@ -242,6 +243,9 @@ async def test_research_without_the_wiki_shows_and_writes_no_note(
         "k8s/../pods.md",
         "k8s//a.md",
         "./pods.md",
+        "pods\x00.md",
+        "k8s\n/pods.md",
+        "k8s/pods\x7f.md",
     ],
 )
 async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
@@ -389,6 +393,43 @@ async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_aga
     assert all("leaves drafts/pods.md out" in text for text in refusals)
     assert [event["note"] for event in proposed] == [PLAN["note"]]
     assert state.get("research_plan") is None
+
+
+@pytest.mark.parametrize("note", [":(glob)pods.md", ":(top)drafts/pods.md"])
+async def test_a_note_named_like_a_git_pathspec_is_checked_as_written(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, note: str
+):
+    model = ScriptedChatModel(
+        replies=[_call("write_research_plan", "call-plan", **{**PLAN, "note": note})]
+    )
+    ignored = _ignoring(tmp_path, "drafts/")
+    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=ignored)
+
+    proposed = await _planned(graph)
+
+    assert [event["note"] for event in proposed] == [note]
+
+
+async def test_a_note_the_wiki_cant_check_goes_back_to_be_planned_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    async def failing(page: str) -> bool:
+        if page == "kubernetes/broken.md":
+            raise WikiFailed("A git command on the wiki failed")
+        return False
+
+    broken = {**PLAN, "note": "kubernetes/broken.md"}
+    model = ScriptedChatModel(
+        replies=[_call("write_research_plan", "call-broken", **broken), WRITE_PLAN]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=failing)
+
+    proposed = await _planned(graph)
+
+    refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert refused.status == "error"
+    assert "couldn't check kubernetes/broken.md" in refused.text
+    assert [event["note"] for event in proposed] == [PLAN["note"]]
 
 
 async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
