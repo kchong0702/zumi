@@ -90,7 +90,8 @@ class Runner:
         """How often to mark runs alive and sweep, and when to give up on a run"""
 
         self._deep_research = deep_research
-        """When to give up on a deep research run"""
+        """When to give up on a deep research run, and how much of its report Zumi is
+        told"""
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
@@ -271,7 +272,9 @@ class Runner:
             if parent is None or self._stopping:
                 return
             latest = await get_latest_run(self._engine, UUID(thread_id))
-            told = task_notification(thread_id, latest)
+            told = task_notification(
+                thread_id, latest, self._deep_research.max_report_chars
+            )
             if told is None:
                 return
             turn = RunAgentInput(

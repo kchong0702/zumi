@@ -19,7 +19,7 @@ from sqlalchemy import Engine, text
 
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui.runner import Runner
-from src.core.config import BrowserServer
+from src.core.config import BrowserServer, get_settings
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
     Hub,
@@ -130,7 +130,9 @@ class _TaskChatModel(ScriptedChatModel):
         found = [
             match[1]
             for message in messages
-            for match in re.finditer(r"task_id: ([0-9a-f-]{36})", message.text)
+            for match in re.finditer(
+                r"(?:task_id: |<task-id>)([0-9a-f-]{36})", message.text
+            )
         ]
         reply.tool_calls = [
             {
@@ -529,6 +531,39 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     assert [m.text for m in zumi.requests[2] if m.type == "tool"][-1].endswith(
         "status: cancelled"
     )
+
+
+def test_zumi_is_told_a_long_report_only_up_to_max_report_chars(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_REPORT_CHARS", "20")
+    get_settings.cache_clear()
+    zumi = _TaskChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            _call("check_async_task", task_id="TASK"),
+            AIMessage("Your report is done."),
+        ]
+    )
+    research = ScriptedChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+        _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 5)
+
+    told = zumi.requests[1][-1].text
+    checked = [m.text for m in zumi.requests[2] if m.type == "tool"][-1]
+    for shown in (told, checked):
+        assert REPORT[:20] in shown
+        assert REPORT[:21] not in shown
+        assert "longer than 20 characters" in shown
 
 
 def test_a_research_mode_question_is_researched_while_a_notification_waits(
