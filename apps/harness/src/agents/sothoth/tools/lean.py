@@ -79,6 +79,11 @@ def _verdict(build_output: str, declarations: list[Declaration]) -> str:
             else []
         ),
         *(
+            f"{declaration.name}'s statement is too long for Lean to print in full."
+            for declaration in declarations
+            if "⋯" in declaration.statement
+        ),
+        *(
             f"{declaration.name}'s statement uses "
             f"{', '.join(sorted(declaration.declared_in_file))}, which the file declares."
             for declaration in declarations
@@ -127,7 +132,7 @@ async def _run(sandbox: AsyncSandbox, command: str, timeout_s: int) -> CommandRe
 async def _check_lean_proof(
     builder: RunSandbox,
     checker: RunSandbox,
-    timeout_s: int,
+    settings: SandboxSettings,
     lock: asyncio.Lock,
     source: str,
 ) -> str:
@@ -139,8 +144,10 @@ async def _check_lean_proof(
             await building.files.write(f"{LEAN_PROJECT}/Proof.lean", source)
         except Exception as error:
             raise ToolException(f"The proof could not be written: {error}") from error
-        build = await _run(building, f"{LEAN_BIN}/lake build Proof", timeout_s)
-        output = build.stdout + build.stderr
+        build = await _run(
+            building, f"{LEAN_BIN}/lake build Proof", settings.command_timeout_s
+        )
+        output = (build.stdout + build.stderr)[: settings.lean_max_output_chars]
         if build.exit_code != 0:
             return (
                 f"Failed: lake build exited with code {build.exit_code}.\n"
@@ -148,25 +155,37 @@ async def _check_lean_proof(
             )
         checking = await _start(checker)
         try:
-            built = await building.files.read(
-                f"{LEAN_PROJECT}/.lake/build/lib/lean/Proof.olean", format="bytes"
-            )
+            built = bytearray()
+            async with await building.files.read(
+                f"{LEAN_PROJECT}/.lake/build/lib/lean/Proof.olean", format="stream"
+            ) as olean:
+                async for chunk in olean:
+                    built += chunk
+                    if len(built) > settings.lean_max_olean_bytes:
+                        raise ValueError(
+                            f"it is over {settings.lean_max_olean_bytes} bytes"
+                        )
             await checking.files.write(f"{CHECKED}/Proof.olean", bytes(built))
         except Exception as error:
             raise ToolException(
                 f"The built proof could not be handed to the checker: {error}"
             ) from error
         replay = await _run(
-            checking, f"{CHECK_ENV} {LEAN_BIN}/leanchecker Proof", timeout_s
+            checking,
+            f"{CHECK_ENV} {LEAN_BIN}/leanchecker Proof",
+            settings.command_timeout_s,
         )
         if replay.exit_code != 0:
             return (
                 "Failed: Lean's kernel rejects the file when leanchecker checks it "
                 f"again, exiting with code {replay.exit_code}.\n"
-                f"leanchecker's output:\n{replay.stdout}{replay.stderr}"
+                "leanchecker's output:\n"
+                f"{(replay.stdout + replay.stderr)[: settings.lean_max_output_chars]}"
             )
         axioms = await _run(
-            checking, f"{CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean", timeout_s
+            checking,
+            f"{CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean",
+            settings.command_timeout_s,
         )
     if axioms.exit_code != 0:
         raise ToolException(
@@ -199,7 +218,7 @@ async def open_lean_proofs(
                     _check_lean_proof,
                     builder,
                     checker,
-                    settings.command_timeout_s,
+                    settings,
                     asyncio.Lock(),
                 ),
                 _check_lean_proof,

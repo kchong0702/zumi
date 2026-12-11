@@ -378,6 +378,12 @@ class SandboxSettings(BaseModel):
     lean_memory_mb: int = Field(default=4096, gt=0)
     """Memory a Lean sandbox gets, which loading Mathlib needs a few GB of"""
 
+    lean_max_olean_bytes: int = Field(default=64_000_000, gt=0)
+    """The largest built proof the harness takes from the Lean sandbox that built it"""
+
+    lean_max_output_chars: int = Field(default=20_000, gt=0)
+    """How much of Lean's output a failed check gives the model"""
+
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never
     does"""

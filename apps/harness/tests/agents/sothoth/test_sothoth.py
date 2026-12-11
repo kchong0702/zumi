@@ -1,6 +1,8 @@
 import json
 import re
 import sys
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -145,8 +147,12 @@ class LeanSandbox:
         )
         return SimpleNamespace(stdout=stdout, stderr="", exit_code=0)
 
-    async def _read(self, path: str, format: str) -> bytearray:
-        return bytearray(b"olean of " + path.encode())
+    async def _read(self, path: str, format: str) -> aclosing[AsyncIterator[bytes]]:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"olean of "
+            yield path.encode()
+
+        return aclosing(chunks())
 
     async def _write(self, path: str, content: str | bytes) -> None:
         self.written[path] = content

@@ -28,7 +28,7 @@ When it fails, it says why and gives Lean's output. Fix the proof from Lean's er
 
 ## What a pass means
 
-A pass lists each theorem Lean proved, with its statement as Lean prints it with every argument shown, instances included. So 2 + 2 = 4 over the naturals reads @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) (@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4))). Read the instances too: an unusual one can make a statement mean something other than it seems.
+A pass lists each theorem Lean proved, with its statement as Lean prints it in full with every argument shown, instances included. So 2 + 2 = 4 over the naturals reads @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) (@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) (@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4))). Read the instances too: an unusual one can make a statement mean something other than it seems.
 
 A pass does not mean the theorems say what the claim says. Before you call a claim proved, check that a listed statement says exactly the claim: the same objects, the same hypotheses and the same conclusion, with nothing weakened or added. When they differ, say what the theorem proves instead.
 
