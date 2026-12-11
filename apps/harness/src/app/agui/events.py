@@ -69,23 +69,13 @@ async def _resumed(
     ):
         return turn
     if not history[0].next:
-        ran = [
-            state
-            async for state in graph.aget_state_history(
-                config, filter={"run_id": turn.run_id}
-            )
-        ]
-        started = ran[-1].parent_config
-        before = (
-            {
-                message.id
-                for message in (await graph.aget_state(started)).values.get(
-                    "messages", []
-                )
-            }
-            if started
-            else set()
-        )
+        before: set[str | None] = set()
+        state = history[0]
+        while state.parent_config:
+            state = await graph.aget_state(state.parent_config)
+            if (state.metadata or {}).get("run_id") != turn.run_id:
+                before = {message.id for message in state.values.get("messages", [])}
+                break
         return next(
             (
                 message
