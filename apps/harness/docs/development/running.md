@@ -42,6 +42,19 @@ Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
+In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds:
+
+```sh
+INTERRUPT_ID=$(curl -s http://127.0.0.1:8300/sothoth/runs/$RUN_ID/events -H "Authorization: Bearer $TOKEN" \
+  | sed -n 's/^data: //p' | jq -r 'select(.type == "RUN_FINISHED") | .outcome.interrupts[0].id')
+curl -N http://127.0.0.1:8300/sothoth \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen)"'", "messages": [],
+       "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
+```
+
+Zumi hears in its general thread when the plan waits and when the research ends.
+
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
 The run goes on when `curl` stops. To pick it up again, send the same body with the id of the last event you got, or ask for its events:
