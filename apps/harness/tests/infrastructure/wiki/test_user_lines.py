@@ -1071,3 +1071,75 @@ async def test_the_users_lines_of_a_page_whose_text_git_lost_fail(
 
     with pytest.raises(WikiFailed):
         await user_lines(settings, repo, "pods.md", ref)
+
+
+@pytest.mark.parametrize(
+    ("written", "failures"),
+    [
+        ("User \ufffd line\n\nA block.\n".encode(), None),
+        (b"User \xfe line\n\nA block.\n", {"notes.md": [f'{ADDED}"User \\xff line"']}),
+    ],
+    ids=["as shown", "with other bytes"],
+)
+async def test_a_users_line_that_isnt_utf8_keeps_its_bytes(
+    tmp_path: Path, written: bytes, failures: dict[str, list[str]] | None
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_bytes(b"User \xff line\n"),
+    )
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_bytes(written)
+        try:
+            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            refused = None
+        except PagesFailedChecks as failed:
+            refused = failed.failures
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+
+    assert refused == failures
+    assert _git(remote, "show", "main:notes.md") == (
+        b"User \xff line\n" + (b"" if failures else b"\nA block.\n")
+    )
+    assert found == [(1, "User \ufffd line")]
+
+
+@pytest.mark.parametrize(
+    ("fetched", "lines"),
+    [
+        (
+            b"# Notes\n\nUser \xff line\n",
+            [(1, "# Notes"), (2, ""), (3, "User \ufffd line")],
+        ),
+        (b"# Notes\rUser \xff line\n", [(1, "# Notes"), (2, "User \ufffd line")]),
+    ],
+    ids=["line feeds", "a carriage return alone"],
+)
+async def test_a_block_written_with_the_users_page_as_search_wiki_reads_it_keeps_their_bytes(
+    tmp_path: Path, fetched: bytes, lines: list[tuple[int, str]]
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "notes.md").write_bytes(fetched)
+    )
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        shown = (checkout.path / "notes.md").read_text(errors="replace")
+        written = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).write(
+            "/notes.md", f"{shown}\nA block.\n"
+        )
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+
+    assert written.error is None
+    assert _git(remote, "show", "main:notes.md") == fetched + b"\nA block.\n"
+    assert found == lines
