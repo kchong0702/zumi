@@ -162,11 +162,11 @@ class _TaskChatModel(ScriptedChatModel):
 
 
 def _settled(database: Engine, runs: int) -> None:
-    """Waits until runs runs were recorded and none is running"""
+    """Waits until exactly runs runs were recorded and none is running"""
     deadline = time.monotonic() + 15
     while True:
         statuses = _rows(database, "SELECT status FROM runs")
-        if len(statuses) >= runs and {"status": "running"} not in statuses:
+        if len(statuses) == runs and {"status": "running"} not in statuses:
             return
         assert time.monotonic() < deadline, statuses
         time.sleep(0.05)
@@ -842,13 +842,18 @@ def test_zumi_cancels_a_running_task(
         _run(client, realm, QUESTION)
         _run(client, realm, "Cancel it")
         _settled(database, 3)
+        owed = _rows(database, "SELECT run_id FROM task_notifications")
         RESEARCH_MAY_ANSWER.set()
 
+    assert len(zumi.requests) == 4
+    assert owed == []
     assert [m.text for m in zumi.requests[3] if m.type == "tool"][-1] == (
         "Cancelled the task."
     )
     assert _rows(
-        database,
-        "SELECT runs.status FROM runs JOIN threads ON threads.id = runs.thread_id"
-        " WHERE threads.agent = 'sothoth'",
-    ) == [{"status": "cancelled"}]
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "cancelled"},
+        {"client_id": "zumi-channel", "status": "finished"},
+    ]
