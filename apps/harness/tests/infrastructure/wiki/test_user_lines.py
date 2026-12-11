@@ -7,8 +7,10 @@ from uuid import uuid4
 import pytest
 
 from src.infrastructure.wiki import (
+    Checkout,
     Conflict,
     PagesFailedChecks,
+    WikiFailed,
     open_checkout,
     save_checkout,
     user_lines,
@@ -780,3 +782,83 @@ async def test_a_blank_line_between_the_block_and_the_users_line_carrying_it_on_
         )
         with pytest.raises(PagesFailedChecks):
             await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+
+def _git(repo: Path, *args: str | bytes, stdin: bytes | None = None) -> bytes:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, input=stdin
+    ).stdout
+
+
+async def test_a_run_that_deletes_the_users_page_with_a_name_that_isnt_utf8_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    user = tmp_path / "user"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(user))
+    blob = _git(user, "hash-object", "-w", "--stdin", stdin=f"{NOTE}\n".encode())
+    _git(
+        user,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        b"100644," + blob.strip() + b",caf\xe9.md",
+    )
+    _git(
+        user,
+        "-c",
+        "user.name=Kelvin",
+        "-c",
+        "user.email=kelvin@zumi.invalid",
+        "commit",
+        "--quiet",
+        "--message",
+        "my note",
+    )
+    _git(user, "push", "--quiet", str(remote), "HEAD:main")
+    head = _show(remote, "rev-parse", "main")
+    run = tmp_path / "run"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(run))
+    _git(run, "remote", "add", "origin", str(remote))
+    _git(run, "fetch", "--quiet", "origin")
+    _git(run, "update-ref", "refs/heads/main", "refs/remotes/origin/main")
+
+    with pytest.raises(PagesFailedChecks) as failed:
+        await save_checkout(
+            Checkout(path=run, index=tmp_path / "index.sqlite"),
+            settings,
+            _access(remote),
+            _no_redo,
+            (),
+            "delete",
+        )
+
+    assert failed.value.failures == {"caf\udce9.md": [f'{ADDED}"{NOTE}"']}
+    assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_the_users_lines_of_a_page_git_cant_blame_fail(tmp_path: Path):
+    settings = _settings(tmp_path)
+    repo = tmp_path / "wiki"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(repo))
+    for text in (f"{NOTE}\n", f"{NOTE}\nThey share one network namespace.\n"):
+        (repo / "pods.md").write_text(text)
+        _git(repo, "add", "pods.md")
+        _git(
+            repo,
+            "-c",
+            "user.name=Kelvin",
+            "-c",
+            "user.email=kelvin@zumi.invalid",
+            "commit",
+            "--quiet",
+            "--message",
+            "my note",
+        )
+    first = _git(repo, "rev-parse", "HEAD~1:pods.md").decode().strip()
+    (repo / ".git/objects" / first[:2] / first[2:]).unlink()
+
+    with pytest.raises(WikiFailed):
+        await user_lines(settings, repo, "pods.md", "HEAD")
+    assert await user_lines(settings, repo, "nodes.md", "HEAD") == []
