@@ -122,14 +122,17 @@ async def get_or_create_thread(
     kind: ThreadKind,
     subject: str | None,
     parent_thread_id: UUID | None = None,
+    thread_id: UUID | None = None,
 ) -> ThreadView:
-    """The user's general or subject thread with the agent, made on first use; a new
-    one, started from parent_thread_id when given, for any other kind"""
+    """The user's general or subject thread with the agent, made on first use; for any
+    other kind, the one with thread_id, made on first use, or else a new one, started
+    from parent_thread_id when given"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(
                 upsert(threads)
                 .values(
+                    id=thread_id or func.gen_random_uuid(),
                     agent=agent,
                     user_id=user_id,
                     kind=kind,
@@ -146,6 +149,7 @@ async def get_or_create_thread(
                     threads.c.user_id == user_id,
                     threads.c.kind == kind,
                     threads.c.subject.is_not_distinct_from(subject),
+                    true() if thread_id is None else threads.c.id == thread_id,
                 )
             )
         ).one()
