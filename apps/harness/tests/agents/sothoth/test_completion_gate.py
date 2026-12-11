@@ -215,7 +215,7 @@ async def test_a_citation_written_wrong_or_naming_too_many_lines_is_sent_back(
 
     told = _sent_back(model.requests[2])
     assert f"[{PODS}:2-5] names 4 lines, more than 3" in told
-    assert "src_7f3a isn't written as [src_<12 hex digits>:<line>]" in told
+    assert "[src_7f3a:4] isn't written as [src_<12 hex digits>:<line>]" in told
 
 
 async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(

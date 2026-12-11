@@ -62,9 +62,18 @@ def test_a_source_id_outside_a_well_formed_citation_is_a_stray():
         (
             f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.",
             [],
-            ("src_7f3a", SOURCE, SOURCE),
+            ("[src_7f3a:2]", f"[{SOURCE}:1,2]", SOURCE),
         )
     ]
+
+
+def test_words_that_only_start_like_a_source_id_and_code_and_links_are_not_strays():
+    answer = (
+        f"Set `src_dir` and `{SOURCE}`, import src_utils, and read "
+        f"https://e.org/src_files/{SOURCE}.md [{SOURCE}:2]."
+    )
+
+    assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
 
 
 def test_a_claim_ends_where_its_text_ends_in_the_answer():
