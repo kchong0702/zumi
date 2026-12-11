@@ -42,9 +42,14 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
                 continue
             text = (self._wiki / page).read_bytes().decode(errors="replace")
             fits = size + len(text) <= self._max_chars
-            ends = [0, *(claim.end for claim in claims(text)), len(text)]
             kept[page] = (
-                [text[start:end] for start, end in pairwise(ends) if end > start]
+                [
+                    text[start:end]
+                    for start, end in pairwise(
+                        [0, *(claim.end for claim in claims(text)), len(text)]
+                    )
+                    if end > start
+                ]
                 if fits
                 else None
             )
