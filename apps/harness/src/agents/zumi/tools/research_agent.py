@@ -2,7 +2,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from functools import partial, update_wrapper
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
@@ -14,22 +14,22 @@ OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]
 
 async def run_research_agent(
     open_research_agent: OpenResearchAgent, task: str, deep: bool
-) -> str:
-    """The research agent's final answer to task, given task as its only message and
-    told to research deeply when deep"""
+) -> BaseMessage:
+    """The research agent's final message, its answer to task, given task as its only
+    message and told to research deeply when deep"""
     async with open_research_agent() as graph:
         result = await graph.ainvoke(
             {"messages": [HumanMessage(task)], "deep_research": deep},
             {"metadata": {"lc_agent_name": "research-agent"}},
         )
-    return result["messages"][-1].text
+    return result["messages"][-1]
 
 
 async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str) -> str:
     """Hands a question to the research agent, which researches it and answers with
     the sources it cites. It sees only task, nothing else of this conversation"""
     try:
-        return await run_research_agent(open_research_agent, task, deep=False)
+        return (await run_research_agent(open_research_agent, task, deep=False)).text
     except GraphBubbleUp:
         raise
     except Exception as error:
