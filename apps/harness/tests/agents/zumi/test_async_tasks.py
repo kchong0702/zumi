@@ -424,6 +424,54 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     ] == ["finished", "interrupted", "finished", "interrupted", "finished", "finished"]
 
 
+def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    woken = Runner._wake
+    may_wake = threading.Event()
+
+    async def wake(self: Runner, owed: TaskNotification) -> None:
+        """Wakes as the runner does once the test lets it"""
+        if may_wake.is_set():
+            await woken(self, owed)
+
+    monkeypatch.setattr(Runner, "_wake", wake)
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 2)
+        refused = _decide(
+            client,
+            realm,
+            database,
+            {
+                "type": "edit",
+                "edited_action": {
+                    "name": "write_research_plan",
+                    "args": {"sub_questions": [], "note": "history/first-program.md"},
+                },
+            },
+        )
+        _settled(database, 3)
+        may_wake.set()
+        client.portal.call(client.app.state.runner._wake_owed)
+        _settled(database, 4)
+
+    assert refused[-1]["code"] == "invalid_resume"
+    assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
+        "waiting"
+    )
+    assert [
+        row["status"]
+        for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
+    ] == ["finished", "interrupted", "interrupted", "finished"]
+
+
 def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
     database: Engine,
     realm: Realm,

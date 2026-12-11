@@ -100,9 +100,9 @@ def task_notification(
 ) -> HumanMessage | None:
     """What Zumi is told of how the task's latest run ended, with up to
     max_report_chars of its report, under an id the run and status fix; none while it
-    runs or after a resume that changed nothing"""
+    runs"""
     status = task_status(run)
-    if status == "running" or run.error_code == RunErrorCode.invalid_resume:
+    if status == "running":
         return None
     event = {
         "task_id": task_id,
