@@ -51,7 +51,6 @@ def caption_lines(fetched: FetchedTranscript) -> tuple[Extracted, bytes]:
             ),
             extractor=f"youtube-transcript-api {version('youtube-transcript-api')}",
             title=f"YouTube video {fetched.video_id}, captions in {fetched.language}",
-            canonical_url=f"https://www.youtube.com/watch?v={fetched.video_id}",
         ),
         json.dumps(fetched.to_raw_data()).encode(),
     )

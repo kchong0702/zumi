@@ -177,9 +177,7 @@ class SourceReader:
                 extracted = await self._file(url, "application/pdf", downloaded.content)
                 raw = downloaded.content
             return _Fetched(
-                extracted=extracted.model_copy(
-                    update={"canonical_url": f"https://arxiv.org/abs/{paper}"}
-                ),
+                extracted=extracted,
                 raw=raw,
                 media_type=downloaded.media_type,
                 final_url=downloaded.final_url,
@@ -196,9 +194,7 @@ class SourceReader:
             )
             raw = downloaded.content
         if github_raw(url) is not None:
-            extracted = extracted.model_copy(
-                update={"kind": SourceKind.code, "canonical_url": url}
-            )
+            extracted = extracted.model_copy(update={"kind": SourceKind.code})
         return _Fetched(
             extracted=extracted,
             raw=raw,
@@ -215,16 +211,12 @@ class SourceReader:
         from_user: bool,
     ) -> SourceRead:
         """The snapshot of url that tool_call_id read, or the one earlier_calls read of
-        the same page; raises SourceUnreadable when no text could be read"""
+        the same address; raises SourceUnreadable when no text could be read"""
         asked = canonical(url)
         earlier = await get_run_source(self._engine, self._run_id, earlier_calls, asked)
         if earlier is not None:
             return earlier
         fetched = await self._fetch(url)
-        named = canonical(fetched.extracted.canonical_url or fetched.final_url or url)
-        earlier = await get_run_source(self._engine, self._run_id, earlier_calls, named)
-        if earlier is not None:
-            return earlier
         lines = tuple(line.replace("\x00", "") for line in fetched.extracted.lines)
         if not any(line.strip() for line in lines):
             raise SourceUnreadable(f"No text could be read from {url}")
@@ -236,7 +228,7 @@ class SourceReader:
             kind=fetched.extracted.kind,
             url=url,
             final_url=fetched.final_url,
-            canonical_url=named,
+            canonical_url=asked,
             status=fetched.status,
             source_id=source_id(sha256),
             sha256=sha256,

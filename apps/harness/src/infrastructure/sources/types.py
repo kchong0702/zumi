@@ -39,9 +39,6 @@ class Extracted(BaseModel):
     title: str | None = None
     """The source's title, when it has one"""
 
-    canonical_url: str | None = None
-    """The address the source names for itself, such as its rel=canonical link"""
-
     machine_read: tuple[int, ...] = ()
     """The lines, counted from 1, whose maths a model read from the original's
     picture"""
