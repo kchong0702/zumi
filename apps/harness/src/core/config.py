@@ -589,6 +589,19 @@ class ExperimentSettings(BaseModel):
     folder: str = "/tmp/zumi-experiments"
     """The sandbox folder that holds each run's code, in a folder of the run's own"""
 
+    max_running: int = Field(default=8, gt=0)
+    """Most experiments this process runs at once, each in a sandbox of its own"""
+
+    max_running_per_user: int = Field(default=2, gt=0)
+    """Most experiments one user runs from the editor at once"""
+
+    max_running_per_call: int = Field(default=3, gt=0)
+    """Most experiments one research call runs at once"""
+
+    retry_after_s: int = Field(default=5, gt=0)
+    """The Retry-After an editor run refused at max_running or max_running_per_user
+    gets"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(

@@ -9,6 +9,7 @@ from src.app.container.zumi import ZumiContainer
 from src.app.experiments import Experiments
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine, create_pool
 
 
@@ -45,12 +46,18 @@ class Container(containers.DeclarativeContainer):
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
 
+    experiment_slots = providers.Singleton(
+        ExperimentSlots, settings.provided.experiments.max_running
+    )
+    """The experiments this process runs, by who runs them"""
+
     sothoth = providers.Container(
         SothothContainer,
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
         engine=engine,
+        experiment_slots=experiment_slots,
     )
     """sothoth, the research agent"""
 

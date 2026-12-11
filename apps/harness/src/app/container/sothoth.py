@@ -57,6 +57,7 @@ from src.core.config import (
     SourcesSettings,
     WikiSettings,
 )
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import list_scope_results
 from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
@@ -87,6 +88,7 @@ async def open_sothoth(
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
     experiments: ExperimentSettings,
+    slots: ExperimentSlots,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     and the experiment tools offered by skill, a checkout of the user's wiki that is
@@ -122,7 +124,9 @@ async def open_sothoth(
             if e2b_api_key is None
             else [
                 declare_experiment_tool(engine, experiments, wiki, checkout, run_id),
-                run_experiment_tool(engine, experiments, sandbox, e2b_api_key, run_id),
+                run_experiment_tool(
+                    engine, experiments, sandbox, e2b_api_key, slots, run_id
+                ),
             ]
         )
         reader = SourceReader(
@@ -214,6 +218,9 @@ class SothothContainer(containers.DeclarativeContainer):
     engine = providers.Dependency(instance_of=AsyncEngine)
     """The engine on the harness's own tables, which hold the sources ledger"""
 
+    experiment_slots = providers.Dependency(instance_of=ExperimentSlots)
+    """The experiments this process runs, by who runs them"""
+
     model = providers.Factory(
         llm_provider,
         registry.provided["sothoth"].family,
@@ -271,6 +278,7 @@ class SothothContainer(containers.DeclarativeContainer):
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
             experiments=settings.provided.experiments,
+            slots=experiment_slots,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

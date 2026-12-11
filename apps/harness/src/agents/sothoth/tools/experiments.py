@@ -15,6 +15,7 @@ from src.infrastructure.experiments import (
     EXPERIMENTS,
     METRIC_PATTERN,
     NAME_PATTERN,
+    ExperimentSlots,
     ExperimentUnrunnable,
     checked_code,
     code_sha256,
@@ -160,12 +161,14 @@ async def _run_experiment(
     settings: ExperimentSettings,
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr,
+    slots: ExperimentSlots,
     run_id: str,
     declaration: int,
     runtime: ToolRuntime,
 ) -> str:
-    """Runs a declared experiment's code in a sandbox of its own and logs its output,
-    metrics and verdict; the user sees the result as a card"""
+    """Runs a declared experiment's code in a sandbox of its own, while slots has room
+    for it, and logs its output, metrics and verdict; the user sees the result as a
+    card"""
     found = await get_declaration(engine, declaration)
     if found is None or found.scope_id != runtime.state["scope_id"]:
         raise ToolException(
@@ -173,18 +176,21 @@ async def _run_experiment(
             "with declare_experiment first"
         )
     try:
-        async with open_sandbox(
-            sandbox, sandbox.template, e2b_api_key, run_id
-        ) as opened:
-            run = await run_declaration(
-                engine,
-                opened.start,
-                settings,
-                found,
-                ExperimentAuthor.research_agent,
-                run_id,
-                found.scope_id,
-            )
+        with slots.held(
+            f"research call {found.scope_id}", settings.max_running_per_call
+        ):
+            async with open_sandbox(
+                sandbox, sandbox.template, e2b_api_key, run_id
+            ) as opened:
+                run = await run_declaration(
+                    engine,
+                    opened.start,
+                    settings,
+                    found,
+                    ExperimentAuthor.research_agent,
+                    run_id,
+                    found.scope_id,
+                )
     except ExperimentUnrunnable as error:
         raise ToolException(str(error)) from error
     card = experiment_card(run)
@@ -209,13 +215,22 @@ def run_experiment_tool(
     settings: ExperimentSettings,
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr,
+    slots: ExperimentSlots,
     run_id: str,
 ) -> BaseTool:
     """run_experiment, which runs each of the run's declared experiments in a sandbox
-    of its own"""
+    of its own, at most max_running_per_call of a research call at once"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_run_experiment, engine, settings, sandbox, e2b_api_key, run_id),
+            partial(
+                _run_experiment,
+                engine,
+                settings,
+                sandbox,
+                e2b_api_key,
+                slots,
+                run_id,
+            ),
             _run_experiment,
         ),
         name="run_experiment",
