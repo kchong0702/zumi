@@ -16,6 +16,9 @@ class SourcesState(AgentState):
     pasted_links: NotRequired[list[str]]
     """The canonical addresses of the links in the message that started the run"""
 
+    turn_message_id: NotRequired[str | None]
+    """The id of the message that started the research call"""
+
     scope_id: NotRequired[str]
     """The research call: a new id each time the agent starts on a message, which a
     resumed run keeps and the task subagent is given"""
@@ -45,15 +48,20 @@ class _Found(BaseModel):
     """What the search found"""
 
 
-def _answer(state: AgentState) -> str:
-    """The agent's last message's text, empty when it wrote none"""
-    return next(
+def _answer(state: SourcesState) -> str:
+    """The text of every message the agent wrote since the message that started this
+    research call, all of which the user has seen"""
+    messages = state["messages"]
+    start = next(
         (
-            message.text
-            for message in reversed(state["messages"])
-            if isinstance(message, AIMessage)
+            index
+            for index, message in enumerate(messages)
+            if message.id == state.get("turn_message_id")
         ),
-        "",
+        0,
+    )
+    return "\n".join(
+        message.text for message in messages[start:] if isinstance(message, AIMessage)
     )
 
 
@@ -122,6 +130,7 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
         message = state["messages"][-1]
         return {
             "scope_id": uuid4().hex,
+            "turn_message_id": message.id,
             "pasted_links": sorted(links(message.text))
             if isinstance(message, HumanMessage)
             else [],
