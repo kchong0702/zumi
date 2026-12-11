@@ -421,3 +421,63 @@ async def test_a_run_that_changes_a_file_the_user_last_committed_is_refused(
         ]
     }
     assert _show(remote, "rev-parse", "main") == head
+
+
+SECTION = "".join(f"line {number}\n\n" for number in range(1, 6))
+
+
+def _note_above_the_section(note: str) -> Callable[[Path], None]:
+    return lambda clone: (clone / "k8s/pods.md").write_text(
+        SEED.replace("line 1\n", f"{note}\n\nline 1\n")
+    )
+
+
+async def test_a_long_line_of_the_users_the_run_moves_its_lines_past_stays_theirs(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    note = "Pods are cheap to start, the vendor says."
+    _push_as_user(remote, tmp_path, _note_above_the_section(note))
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "k8s/pods.md").write_text(f"# Pods\n\n{SECTION}{note}\n\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "move")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "k8s/pods.md")
+
+    assert _show(remote, "show", "main:k8s/pods.md") == f"# Pods\n\n{SECTION}{note}\n\n"
+    assert found == [(13, note), (14, "")]
+
+
+async def test_a_run_that_moves_its_lines_past_a_short_line_of_the_users_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    note = "Cheap pods."
+    _push_as_user(remote, tmp_path, _note_above_the_section(note))
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "k8s/pods.md").write_text(f"# Pods\n\n{SECTION}{note}\n\n")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "move")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "k8s/pods.md")
+
+    assert failed.value.failures == {
+        "k8s/pods.md": [
+            (
+                "git no longer credits these lines the user wrote to the user, since "
+                "the edit moves them or moves lines past them; keep your lines on the "
+                f'same side of them as before: "{note}\\n"'
+            )
+        ]
+    }
+    assert _show(remote, "rev-parse", "main") == head
+    assert found == [(3, note), (4, "")]
