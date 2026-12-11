@@ -14,6 +14,10 @@ class RunStatus(StrEnum):
     error = "error"
     """The run ended with RUN_ERROR"""
 
+    interrupted = "interrupted"
+    """The run stopped to wait for the user's decision, ending with RUN_FINISHED's
+    interrupt outcome; a run that resumes the thread carries the decision"""
+
 
 class ThreadKind(StrEnum):
     general = "general"

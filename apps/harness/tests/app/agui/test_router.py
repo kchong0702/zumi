@@ -25,6 +25,7 @@ from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
 from openai import OpenAIError
 from sqlalchemy import Engine, text
 
@@ -90,6 +91,12 @@ async def wait_for_registry(person: str) -> str:
     while not REGISTRY_ANSWERS.is_set():
         await asyncio.sleep(0.01)
     return "Ada"
+
+
+@tool
+def ask_before_greeting(person: str) -> str:
+    """Asks the user whether to greet a person"""
+    return f"The user said: {interrupt({'greet': person})}"
 
 
 def _no_title(person: str) -> str:
@@ -195,6 +202,7 @@ def _served(
                     look_up_address,
                     look_up_slowly,
                     wait_for_registry,
+                    ask_before_greeting,
                 ),
                 checkpointer=container.checkpointer(),
             )
@@ -933,6 +941,67 @@ def test_a_failure_closing_a_finished_run_sends_no_second_end(
     assert _text(second) == "Hi!"
 
 
+def _resume(thread: str, run_id: str, interrupt_id: str) -> dict[str, object]:
+    """A RunAgentInput body resuming the thread with the user's yes to interrupt_id"""
+    return {
+        "threadId": thread,
+        "runId": run_id,
+        "messages": [],
+        "resume": [
+            {"interruptId": interrupt_id, "status": "resolved", "payload": "yes"}
+        ],
+    }
+
+
+def test_a_run_that_waits_for_the_user_ends_interrupted_and_a_resume_goes_on(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("ask_before_greeting"), AIMessage("Hello, Ada!")]
+    )
+
+    with TestClient(_app(model)) as client:
+        thread = _thread(client, realm)
+        asked = _run(client, realm, "Greet Lovelace", run_id=RUN_1, thread=thread)
+        waiting = client.get(f"/greeter/runs/{RUN_1}", headers=realm.headers())
+        outcome = asked[-1]["outcome"]
+        resumed = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/greeter",
+                    headers=realm.headers(),
+                    json=_resume(thread, RUN_2, outcome["interrupts"][0]["id"]),
+                )
+            )
+        ]
+        transcript = client.get(
+            f"/greeter/threads/{thread}/messages", headers=realm.headers()
+        )
+
+    assert asked[-1]["type"] == "RUN_FINISHED"
+    assert outcome["type"] == "interrupt"
+    assert outcome["interrupts"][0]["metadata"]["langgraph"]["raw"] == {
+        "greet": "Lovelace"
+    }
+    assert not any(e["type"] == "CUSTOM" for e in asked)
+    assert waiting.json()["status"] == "interrupted"
+    assert resumed[-1]["type"] == "RUN_FINISHED"
+    assert "outcome" not in resumed[-1] or resumed[-1]["outcome"] is None
+    assert _text(resumed) == "Hello, Ada!"
+    assert [m.text for m in model.requests[1] if m.type == "tool"] == [
+        "The user said: yes"
+    ]
+    assert [(m["role"], m["content"], m["runId"]) for m in transcript.json()] == [
+        ("user", "Greet Lovelace", RUN_1),
+        ("assistant", "Hello, Ada!", RUN_2),
+    ]
+    assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
+        {"id": RUN_1, "status": "interrupted"},
+        {"id": RUN_2, "status": "finished"},
+    ]
+
+
 def test_a_run_without_a_user_message_is_refused_before_anything_is_recorded(
     database: Engine, realm: Realm
 ):
@@ -1285,6 +1354,53 @@ def test_a_run_whose_replica_died_is_resumed_from_its_checkpoint_by_another(
     assert _rows(database, "SELECT status FROM runs") == [{"status": "finished"}]
 
 
+def test_a_resume_whose_replica_died_goes_on_without_asking_the_user_again(
+    database: Engine, realm: Realm
+):
+    first = ScriptedChatModel(
+        replies=[_call("ask_before_greeting"), _call("wait_for_registry")]
+    )
+    second = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+    dying = _app(first)
+
+    with TestClient(dying) as client, ThreadPoolExecutor() as pool:
+        thread = _thread(client, realm)
+        asked = _run(client, realm, "Greet Lovelace", run_id=RUN_1, thread=thread)
+        interrupt_id = asked[-1]["outcome"]["interrupts"][0]["id"]
+        pool.submit(
+            client.post,
+            "/greeter",
+            headers=realm.headers(),
+            json=_resume(thread, RUN_2, interrupt_id),
+        )
+        assert REGISTRY_CALLED.wait(5)
+        client.portal.call(dying.state.runner.stop)
+        with database.begin() as connection:
+            connection.execute(
+                text("UPDATE runs SET heartbeat_at = now() - interval '1 hour'")
+            )
+        REGISTRY_ANSWERS.set()
+        with TestClient(_app(second)) as other:
+            replayed = [
+                event
+                for _, event in _events(
+                    other.get(f"/greeter/runs/{RUN_2}/events", headers=realm.headers())
+                )
+            ]
+
+    assert replayed[-1]["type"] == "RUN_FINISHED"
+    assert replayed[-1].get("outcome") is None
+    assert _text(replayed) == "Hello, Ada!"
+    assert [m.text for m in second.requests[0] if m.type == "tool"] == [
+        "The user said: yes",
+        "Ada",
+    ]
+    assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
+        {"id": RUN_1, "status": "interrupted"},
+        {"id": RUN_2, "status": "finished"},
+    ]
+
+
 @pytest.mark.parametrize(
     ("stopped", "code", "message"),
     [
@@ -1481,6 +1597,61 @@ def test_a_run_whose_replica_died_after_its_last_checkpoint_ends_with_that_answe
         ("assistant", "Hello, Ada!"),
     ]
     assert _rows(database, "SELECT status FROM runs") == [{"status": "finished"}]
+
+
+def test_a_resume_whose_replica_died_after_its_last_checkpoint_ends_with_that_answer(
+    database: Engine, realm: Realm
+):
+    first = ScriptedChatModel(
+        replies=[_call("ask_before_greeting"), AIMessage("Hello, Ada!")]
+    )
+    second = ScriptedChatModel(replies=[AIMessage("Something else.")])
+
+    with TestClient(_app(first)) as client:
+        thread = _thread(client, realm)
+        asked = _run(client, realm, "Greet Lovelace", run_id=RUN_1, thread=thread)
+        client.post(
+            "/greeter",
+            headers=realm.headers(),
+            json=_resume(thread, RUN_2, asked[-1]["outcome"]["interrupts"][0]["id"]),
+        )
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "DELETE FROM run_events WHERE run_id = :run AND type <> 'RUN_STARTED'"
+            ),
+            {"run": RUN_2},
+        )
+        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+        connection.execute(
+            text(
+                "UPDATE runs SET status = 'running', finished_at = NULL,"
+                " heartbeat_at = NULL WHERE id = :run"
+            ),
+            {"run": RUN_2},
+        )
+    with TestClient(_app(second)) as other:
+        events = [
+            event
+            for _, event in _events(
+                other.get(f"/greeter/runs/{RUN_2}/events", headers=realm.headers())
+            )
+        ]
+        transcript = other.get(
+            f"/greeter/threads/{thread}/messages", headers=realm.headers()
+        )
+
+    assert _text(events) == "Hello, Ada!"
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert second.requests == []
+    assert [(m["role"], m["content"]) for m in transcript.json()] == [
+        ("user", "Greet Lovelace"),
+        ("assistant", "Hello, Ada!"),
+    ]
+    assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
+        {"id": RUN_1, "status": "interrupted"},
+        {"id": RUN_2, "status": "finished"},
+    ]
 
 
 def test_of_two_replicas_sweeping_one_stopped_run_at_once_one_resumes_it(
