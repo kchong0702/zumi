@@ -1,8 +1,9 @@
 import asyncio
 import math
 import socket
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import aclosing, asynccontextmanager, suppress
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -30,8 +31,16 @@ from src.infrastructure.persistence import (
     list_run_events,
     listen_run_notifications,
     release,
+    update_cancel_requested,
     update_heartbeats,
 )
+
+HARNESS_CLIENT = "harness"
+"""The client of a run the harness starts for a task"""
+
+WAKE_CLIENT = "harness-wake"
+"""The client of a run the harness starts to tell an agent how its task's run ended,
+which a user's new run on the thread cancels"""
 
 
 async def _every(seconds: float, step: Callable[[], Awaitable[None]]) -> None:
@@ -158,6 +167,18 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(lambda done: self._forget(turn, done))
 
+    async def _wake_ended(self, run_id: str) -> bool:
+        """Cancels the wake run and says whether it ended within wake_cancel_s"""
+        await update_cancel_requested(self._engine, run_id)
+        try:
+            async with asyncio.timeout(self._settings.wake_cancel_s):
+                async with aclosing(self.events(run_id, sys.maxsize)) as events:
+                    async for _ in events:
+                        pass
+        except TimeoutError:
+            return False
+        return True
+
     async def start(
         self,
         served: ServedAgent,
@@ -169,11 +190,13 @@ class Runner:
         access_token: str | None,
     ) -> None:
         """Records user_id's new run from client_id and works on it with access_token,
-        none for a run the harness starts; raises RunnerFull at max_workers"""
+        none for a run the harness starts; a user's run first cancels a wake run on the
+        thread. Raises RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
-        self._starting += 1
-        try:
+
+        async def record() -> None:
+            """Records the run as running"""
             await create_run(
                 self._engine,
                 thread,
@@ -184,6 +207,20 @@ class Runner:
                 served.name,
                 run_started(served.name, turn),
             )
+
+        self._starting += 1
+        try:
+            try:
+                await record()
+            except ThreadBusy as busy:
+                if (
+                    client_id in (HARNESS_CLIENT, WAKE_CLIENT)
+                    or busy.client_id != WAKE_CLIENT
+                    or busy.running_run_id is None
+                    or not await self._wake_ended(busy.running_run_id)
+                ):
+                    raise
+                await record()
         finally:
             self._starting -= 1
         self._work(
@@ -207,7 +244,13 @@ class Runner:
         user's text for the transcript; false when this process has no free worker"""
         try:
             await self.start(
-                self._agents[agent], thread, user_id, "harness", turn, user_text, None
+                self._agents[agent],
+                thread,
+                user_id,
+                HARNESS_CLIENT,
+                turn,
+                user_text,
+                None,
             )
         except RunnerFull:
             return False
@@ -233,14 +276,16 @@ class Runner:
                 context=[],
                 forwarded_props={"mode": Mode.normal},
             )
-            if not await self.start_task(
-                parent.agent, parent.id, parent.user_id, turn, None
-            ):
-                structlog.stdlib.get_logger().info(
-                    "the parent thread hears of the run at its next run",
-                    thread_id=thread_id,
-                )
-        except (RunExists, ThreadBusy):
+            await self.start(
+                self._agents[parent.agent],
+                parent.id,
+                parent.user_id,
+                WAKE_CLIENT,
+                turn,
+                None,
+                None,
+            )
+        except (RunnerFull, RunExists, ThreadBusy):
             structlog.stdlib.get_logger().info(
                 "the parent thread hears of the run at its next run",
                 thread_id=thread_id,
