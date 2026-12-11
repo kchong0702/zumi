@@ -435,7 +435,7 @@ async def _rebase(
             settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
         )
         if not conflicted:
-            await _git(settings, path, "rebase", "--abort")
+            await _git(settings, path, *_NO_LFS, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
             current = await _stage(settings, path, 2, page)
@@ -453,7 +453,7 @@ async def _rebase(
             elif current is None:
                 await _git(settings, path, "rm", "--quiet", "--force", "--", page)
             else:
-                await _git(settings, path, "rebase", "--abort")
+                await _git(settings, path, *_NO_LFS, "rebase", "--abort")
                 raise WikiFailed("The merge model emptied a page that isn't empty now")
         unchanged, _ = await _git(
             settings, path, "diff", "--cached", "--quiet", check=False
@@ -461,6 +461,7 @@ async def _rebase(
         await _git(
             settings,
             path,
+            *_NO_LFS,
             "-c",
             "core.editor=true",
             "rebase",
