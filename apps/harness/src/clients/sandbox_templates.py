@@ -41,6 +41,10 @@ BROWSER = (
 )
 """Headless Chromium taking CDP on localhost, which E2B serves at the sandbox's URL"""
 
+LEAN_FILES = Path(__file__).parent / "lean_project"
+"""The Lean template's Lake project files, and Axioms.lean, which lists a checked
+proof's declarations"""
+
 LEAN_PROJECT = "/opt/proof"
 """The Lean sandbox's Lake project, whose Proof.lean holds the proof to check"""
 
@@ -48,7 +52,7 @@ LEAN_BIN = "/opt/lean"
 """The pinned Lean toolchain's binaries in the Lean sandbox"""
 
 LEAN = (
-    Template(file_context_path=Path(__file__).parent / "lean_project")
+    Template(file_context_path=LEAN_FILES)
     .from_ubuntu_image("24.04")
     .apt_install(["curl", "git", "ca-certificates"])
     .run_cmd(
@@ -80,7 +84,6 @@ LEAN = (
         ],
         user="root",
     )
-    .copy("Axioms.lean", f"{LEAN_PROJECT}/", user="root")
 )
 """Lean 4 and Mathlib, pinned and built, in a Lake project whose Proof.lean the
 sandbox's user writes"""

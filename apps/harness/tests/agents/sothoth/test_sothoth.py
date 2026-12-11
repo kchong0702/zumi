@@ -21,6 +21,7 @@ from src.agents.sothoth.tools import BROWSER_TOOLS
 from src.app.app import create_app
 from src.app.container.sothoth import open_sothoth
 from src.clients.mcp_hub import hub_tool_error
+from src.clients.sandbox_templates import LEAN_FILES
 from src.core.config import (
     BrowserCommand,
     McpHubSettings,
@@ -260,11 +261,12 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
     assert builder.written == {"/opt/proof/Proof.lean": PROOF}
     assert builder.ran == ["/opt/lean/lake build Proof"]
     assert checker.written == {
-        "/home/user/checked/Proof.olean": b"olean of /opt/proof/.lake/build/lib/lean/Proof.olean"
+        "/home/user/checked/Proof.olean": b"olean of /opt/proof/.lake/build/lib/lean/Proof.olean",
+        "/home/user/checked/Axioms.lean": (LEAN_FILES / "Axioms.lean").read_text(),
     }
     assert [command.rsplit("/opt/lean/", 1)[-1] for command in checker.ran] == [
         "leanchecker Proof",
-        "lean --run Axioms.lean 50000 20000 2>&1 | head -c 10000001",
+        "lean --run /home/user/checked/Axioms.lean 50000 20000 2>&1 | head -c 10000001",
     ]
 
 

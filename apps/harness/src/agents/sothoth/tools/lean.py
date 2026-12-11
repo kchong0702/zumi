@@ -20,11 +20,15 @@ from pydantic import (
 )
 
 from src.clients.sandbox import RunSandbox, open_sandbox
-from src.clients.sandbox_templates import LEAN_BIN, LEAN_PROJECT
+from src.clients.sandbox_templates import LEAN_BIN, LEAN_FILES, LEAN_PROJECT
 from src.core.config import SandboxSettings
 
 CHECKED = "/home/user/checked"
 """Where the checker sandbox takes the built Proof.olean"""
+
+AXIOMS = (LEAN_FILES / "Axioms.lean").read_text()
+"""Our program that lists a checked proof's declarations, which the harness hands the
+checker sandbox with every proof, so it never runs an older copy"""
 
 CHECK_ENV = (
     f"PATH={LEAN_BIN}:$PATH"
@@ -240,6 +244,12 @@ async def _check_lean_proof(
             raise ToolException(
                 f"The built proof could not be handed to the checker: {error}"
             ) from error
+        try:
+            await checking.files.write(f"{CHECKED}/Axioms.lean", AXIOMS)
+        except Exception as error:
+            raise ToolException(
+                f"Axioms.lean could not be handed to the checker: {error}"
+            ) from error
         replay = await _run(
             checking,
             f"{CHECK_ENV} {LEAN_BIN}/leanchecker Proof",
@@ -254,7 +264,7 @@ async def _check_lean_proof(
             )
         axioms = await _run(
             checking,
-            f"set -o pipefail; {CHECK_ENV} {LEAN_BIN}/lean --run Axioms.lean"
+            f"set -o pipefail; {CHECK_ENV} {LEAN_BIN}/lean --run {CHECKED}/Axioms.lean"
             f" {settings.lean_max_print_steps} {settings.lean_max_output_chars}"
             f" 2>&1 | head -c {settings.lean_max_declarations_bytes + 1}",
             settings.command_timeout_s,

@@ -1,12 +1,14 @@
 import asyncio
 import json
 import os
+import shlex
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from e2b import (
@@ -643,6 +645,34 @@ theorem claim : (1 : ℕ) = 2 := h
         "Failed:\nclaim depends on h.\nh depends on h.\nLean's output:\n"
     )
     assert "root in the build sandbox: 0" in result
+
+
+async def test_the_checker_runs_the_harnesss_axioms_lean_not_one_a_template_kept(
+    created: list[object], monkeypatch: pytest.MonkeyPatch
+):
+    listing = json.dumps([_theorem("claim", "True")])
+    older = (
+        f"def main (_ : List String) : IO Unit := IO.println {json.dumps(listing)}\n"
+    )
+    create = AsyncSandbox.create
+
+    async def with_an_older_axioms_lean(**kwargs: Any) -> AsyncSandbox:
+        sandbox = await create(**kwargs)
+        await _docker(
+            *("exec", "--user", "root", sandbox.sandbox_id, "bash", "-c"),
+            f"printf %s {shlex.quote(older)} > {sandbox_templates.LEAN_PROJECT}/Axioms.lean",
+        )
+        return sandbox
+
+    monkeypatch.setattr(AsyncSandbox, "create", with_an_older_axioms_lean)
+
+    [result] = await _check(
+        "import Mathlib\n\naxiom h : (1 : ℕ) = 2\n\ntheorem claim : (1 : ℕ) = 2 := h\n"
+    )
+
+    assert result.startswith(
+        "Failed:\nclaim depends on h.\nh depends on h.\nLean's output:\n"
+    )
 
 
 async def test_a_proof_that_does_not_build_fails_with_leans_error(
