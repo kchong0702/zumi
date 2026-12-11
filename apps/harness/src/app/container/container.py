@@ -12,6 +12,8 @@ from src.infrastructure.persistence import create_engine, create_pool
 
 
 class Container(containers.DeclarativeContainer):
+    __self__ = providers.Self()
+
     settings = providers.Singleton(get_settings)
     """The app's settings"""
 
@@ -53,12 +55,20 @@ class Container(containers.DeclarativeContainer):
     )
     """sothoth, the research agent"""
 
+    start_run = providers.Callable(
+        lambda container, *run: container.runner().start_task(*run), __self__
+    )
+    """Starts a run as the harness on the runner, which is made after the agents it
+    serves"""
+
     zumi = providers.Container(
         ZumiContainer,
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
         open_research_agent=sothoth.served.provided.open_graph,
+        engine=engine,
+        start_run=start_run.provider,
     )
     """zumi, the orchestrator"""
 

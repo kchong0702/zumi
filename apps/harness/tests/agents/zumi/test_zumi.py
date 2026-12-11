@@ -60,6 +60,13 @@ REFUSAL_STATUSES = {
 UNAVAILABLE = "This run's token could not be fetched"
 HUB_REFUSED = "The hub could not run list_events: The hub refused the call or failed"
 SEARCH_TEXT = "Results for: first program\nProvider: site APIs\n\n1. Ada Lovelace"
+TASK_TOOLS = {
+    "start_async_task",
+    "check_async_task",
+    "update_async_task",
+    "cancel_async_task",
+    "list_async_tasks",
+}
 
 
 class UncallableChatModel(ScriptedChatModel):
@@ -473,22 +480,19 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
     ]
 
 
-@pytest.mark.parametrize(
-    ("mode", "deep"), [("research", False), ("deep_research", True)]
-)
-def test_in_research_modes_the_research_agent_answers_without_zumis_model(
-    database: Engine, realm: Realm, browser: BrowserServer, mode: str, deep: bool
+def test_in_research_mode_the_research_agent_answers_without_zumis_model(
+    database: Engine, realm: Realm, browser: BrowserServer
 ):
     zumi = UncallableChatModel(replies=[])
     research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
 
     with _app(zumi, research, browser) as client:
-        events = _run(client, realm, "Who wrote the first program?", mode=mode)
+        events = _run(client, realm, "Who wrote the first program?", mode="research")
 
     assert events[-1]["type"] == "RUN_FINISHED"
     assert zumi.requests == []
     assert _humans(research, 0) == ["Who wrote the first program?"]
-    assert ("The user asked for deep research" in _system(research, 0)) == deep
+    assert "The user asked for deep research" not in _system(research, 0)
     texts = [
         (e["type"], e["metadata"]["agent"], e.get("delta"))
         for e in events
@@ -684,7 +688,7 @@ def test_an_unknown_mode_or_prop_is_refused_before_anything_is_recorded(
     assert _rows(database, "SELECT id FROM runs") == []
 
 
-@pytest.mark.parametrize("mode", ["normal", "research", "deep_research"])
+@pytest.mark.parametrize("mode", ["normal", "research"])
 def test_nothing_a_client_sees_names_the_research_agents_codename(
     database: Engine, realm: Realm, browser: BrowserServer, mode: str
 ):
@@ -771,7 +775,7 @@ def test_zumi_registers_its_run_calls_the_hub_with_the_run_token_and_ends_the_ru
 
     run_id = str(events[0]["runId"])
     assert api.registered == [(run_id, "zumi", USER)]
-    assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
     assert hub.ran == ["list_events"]
     assert set(hub.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
@@ -808,7 +812,7 @@ def test_a_hub_tool_named_like_one_of_zumis_is_left_out(
     with _app(zumi, research, browser) as client, capture_logs() as logs:
         _run(client, realm, "Who wrote the first program?")
 
-    assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
     assert ran == []
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert {"ask_research_agent"} in [set(log.get("tools", ())) for log in logs]
@@ -985,7 +989,7 @@ def test_zumi_runs_without_hub_tools_when_the_hub_fails_the_listing(
             events = _run(client, realm, "hi")
 
     assert events[-1]["type"] == "RUN_FINISHED"
-    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
     assert _text(events) == "Hi!"
 
 
@@ -1024,7 +1028,7 @@ def test_zumi_runs_without_hub_tools_when_the_hub_is_not_set(
         _run(client, realm, "hi")
 
     assert (realm.exchanged, realm.signed_in) == ([], [])
-    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
 
 
 @pytest.mark.parametrize("mode", ["normal", "research"])
@@ -1065,7 +1069,7 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
     assert (api.registered, hub.seen) == ([], [])
-    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
 
 
 def test_zumi_answers_without_hub_tools_when_the_zumi_api_refuses_the_run(
@@ -1084,7 +1088,7 @@ def test_zumi_answers_without_hub_tools_when_the_zumi_api_refuses_the_run(
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
     assert (api.issued, hub.seen) == ([], [])
-    assert zumi.offered_tools[0] == {"ask_research_agent"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
     assert "the run runs without the hub's tools: registering it failed" in [
         log["event"] for log in logs
     ]
@@ -1303,7 +1307,7 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
 
     assert [e["type"] for e in events][-1] == "RUN_FINISHED"
     assert any(e.get("name") == "run_resumed" for e in events)
-    assert zumi.offered_tools[0] == {"ask_research_agent", "list_events"}
+    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
     assert hub.ran == ["list_events"]
     assert set(hub.run_ids) == {run_id}
     assert api.registered == [(run_id, "zumi", USER)]

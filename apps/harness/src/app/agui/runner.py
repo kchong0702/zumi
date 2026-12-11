@@ -1,25 +1,31 @@
 import asyncio
 import math
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import structlog
-from ag_ui.core import RunAgentInput
+from ag_ui.core import RunAgentInput, UserMessage
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.agents.enums import Mode
+from src.agents.zumi.async_tasks import task_notification
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
 from src.core.config import DatabaseSettings, RunSettings
 from src.infrastructure.persistence import (
     RunChannel,
+    RunExists,
     StaleRun,
+    ThreadBusy,
     claim_stale,
     create_run,
+    get_latest_run,
+    get_parent_thread,
     list_run_events,
     listen_run_notifications,
     release,
@@ -93,16 +99,29 @@ class Runner:
         self._readers: dict[str, set[asyncio.Event]] = {}
         """What wakes each reader of a run when the run records an event"""
 
-    def _forget(self, run_id: str, task: asyncio.Task[None]) -> None:
-        """Drops the run's worker once it stopped, logging what it failed with"""
-        if self._workers.get(run_id) is task:
-            del self._workers[run_id]
+        self._stopping = False
+        """Whether this process stopped taking runs"""
+
+    def _spawn(self, work: Coroutine[None, None, None]) -> None:
+        """Runs work in a task this process waits for before it stops"""
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
+        """Drops the run's worker once it stopped, logging what it failed with, and
+        tells the thread's parent how the run ended unless the process stopped it"""
+        if self._workers.get(turn.run_id) is task:
+            del self._workers[turn.run_id]
         self._tasks.discard(task)
-        self._cancels.discard(run_id)
-        if not task.cancelled() and (error := task.exception()):
+        self._cancels.discard(turn.run_id)
+        if task.cancelled():
+            return
+        if error := task.exception():
             structlog.stdlib.get_logger().error(
-                "run worker failed", run_id=run_id, exc_info=error
+                "run worker failed", run_id=turn.run_id, exc_info=error
             )
+        self._spawn(self._wake(turn.thread_id))
 
     def _work(
         self,
@@ -132,7 +151,7 @@ class Runner:
         )
         self._workers[turn.run_id] = task
         self._tasks.add(task)
-        task.add_done_callback(lambda done: self._forget(turn.run_id, done))
+        task.add_done_callback(lambda done: self._forget(turn, done))
 
     async def start(
         self,
@@ -171,6 +190,61 @@ class Runner:
             resumed=False,
             access_token=access_token,
         )
+
+    async def start_task(
+        self,
+        agent: str,
+        thread: UUID,
+        user_id: UUID,
+        turn: RunAgentInput,
+        user_text: str | None,
+    ) -> bool:
+        """Starts user_id's run of the agent on the thread as the harness, with the
+        user's text for the transcript; false when this process has no free worker"""
+        try:
+            await self.start(
+                self._agents[agent], thread, user_id, "harness", turn, user_text, None
+            )
+        except RunnerFull:
+            return False
+        return True
+
+    async def _wake(self, thread_id: str) -> None:
+        """Tells the agent of the thread's parent thread how the thread's latest run
+        ended, in a run on that thread; a busy parent hears of it at its next run"""
+        try:
+            parent = await get_parent_thread(self._engine, UUID(thread_id))
+            if parent is None or self._stopping:
+                return
+            latest = await get_latest_run(self._engine, UUID(thread_id))
+            told = None if latest is None else task_notification(thread_id, latest)
+            if told is None or told.id is None:
+                return
+            turn = RunAgentInput(
+                thread_id=str(parent.id),
+                run_id=told.id,
+                state={},
+                messages=[UserMessage(id=told.id, content=told.text)],
+                tools=[],
+                context=[],
+                forwarded_props={"mode": Mode.normal},
+            )
+            if not await self.start_task(
+                parent.agent, parent.id, parent.user_id, turn, None
+            ):
+                structlog.stdlib.get_logger().info(
+                    "the parent thread hears of the run at its next run",
+                    thread_id=thread_id,
+                )
+        except (RunExists, ThreadBusy):
+            structlog.stdlib.get_logger().info(
+                "the parent thread hears of the run at its next run",
+                thread_id=thread_id,
+            )
+        except Exception:
+            structlog.stdlib.get_logger().exception(
+                "telling the parent thread failed", thread_id=thread_id
+            )
 
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
@@ -216,9 +290,9 @@ class Runner:
             if ending is not None:
                 ended = await end_run(self._upkeep, self.owner, served, run, ending)
                 if ended and self._zumi_api is not None:
-                    task = asyncio.create_task(self._zumi_api.end_run(run.id))
-                    self._tasks.add(task)
-                    task.add_done_callback(self._tasks.discard)
+                    self._spawn(self._zumi_api.end_run(run.id))
+                if ended and isinstance(run, StaleRun):
+                    self._spawn(self._wake(run.input.thread_id))
             elif isinstance(run, StaleRun):
                 self._work(
                     served,
@@ -253,6 +327,7 @@ class Runner:
     async def stop(self) -> None:
         """Stops this process's workers, leaving their runs running for another process
         to take over, and waits for ended runs to close what they held"""
+        self._stopping = True
         for task in self._workers.values():
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
