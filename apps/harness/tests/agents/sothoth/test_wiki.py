@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -18,6 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 
 from src.agents import build_agent, load_agents
+from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.tools import BROWSER_TOOLS
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.app.container.sothoth import open_sothoth
@@ -363,6 +365,38 @@ async def test_two_runs_saving_at_the_same_moment_both_land(
     landed = _landed(wiki_repo, tmp_path)
     assert (landed / "k8s/nodes.md").read_text() == "# Nodes\n"
     assert (landed / "k8s/services.md").read_text() == "# Services\n"
+
+
+async def test_a_snapshot_two_runs_wrote_differently_keeps_the_one_that_landed(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_repo, wiki)
+    snapshot = "sources/src_000000000000.md"
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    def no_model() -> ScriptedChatModel:
+        raise AssertionError("the merge model was asked")
+
+    async with (
+        open_checkout(wiki, access) as first,
+        open_checkout(wiki, access) as second,
+    ):
+        for checkout, extractor in ((first, "a 1.0"), (second, "a 2.0")):
+            (checkout.path / "sources").mkdir()
+            (checkout.path / snapshot).write_text(
+                f"---\nextractor: {extractor}\n---\n\n[1] Pods run containers.\n"
+            )
+        await save_checkout(first, wiki, access, _no_redo, (), "first")
+        await save_checkout(
+            second, wiki, access, partial(redo_edit, no_model), (), "second"
+        )
+
+    assert (_landed(wiki_repo, tmp_path) / snapshot).read_text() == (
+        "---\nextractor: a 1.0\n---\n\n[1] Pods run containers.\n"
+    )
 
 
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
