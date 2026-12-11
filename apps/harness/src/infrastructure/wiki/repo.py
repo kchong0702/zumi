@@ -611,7 +611,11 @@ async def save_checkout(
                                 "committed, which must stay as it is"
                             )
                         ]
-            if page.endswith(".md") and (path / page).is_file():
+            if (
+                page.endswith(".md")
+                and page.split("/")[0] != SOURCES
+                and (path / page).is_file()
+            ):
                 code, before = (
                     await _git(
                         settings,
