@@ -1,5 +1,5 @@
 ---
-version: "1.0"
+version: "1.1"
 description: "Asks a model to redo a research agent's wiki edit on a page another edit changed on the same lines"
 author: "kchong0702"
 date: "2026-12-11"
@@ -14,16 +14,16 @@ The page before the research agent edited it, empty when the page didn't exist:
 $before
 </before>
 
-The page as the research agent left it:
+The page as the research agent left it, empty when the research agent deleted it:
 
 <edited>
 $edited
 </edited>
 
-The page as it is now, empty when it was deleted:
+The page as it is now, empty when another edit deleted it:
 
 <current>
 $current
 </current>
 
-Reply with the whole page and nothing else, with no code fence around it. An empty reply deletes the page, so give one only when the page was deleted and the research agent's edit makes no sense without it.
+Reply with the whole page and nothing else, with no code fence around it. When the page as it is now is empty, an empty reply leaves it deleted; give one only when the research agent's edit makes no sense without the page. When the page as it is now isn't empty, never reply empty, since that fails the research agent's save; if the research agent deleted the page, reply with the page as it is now.

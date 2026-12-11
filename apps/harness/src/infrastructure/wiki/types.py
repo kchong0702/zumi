@@ -28,7 +28,7 @@ class Conflict(BaseModel):
     """The page before the run edited it, empty when it didn't exist"""
 
     edited: str
-    """The page as the run left it"""
+    """The page as the run left it, empty when the run deleted it"""
 
     current: str
     """The page as it is on the wiki now, empty when it was deleted"""
