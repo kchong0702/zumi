@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from functools import cache
 from pathlib import Path
@@ -29,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
+from src.infrastructure.wiki.errors import WikiFailed
 
 IgnoredPage = Callable[[str], Awaitable[bool]]
 """Whether the wiki's ignore rules leave a page, by its path from the wiki's root, out
@@ -93,12 +95,16 @@ class _PlanArgs(BaseModel):
     @classmethod
     def _a_page_path(cls, note: str) -> str:
         """Refuses a note that isn't the path from the wiki's root of a markdown page
-        the research agent may write"""
-        if not note.endswith(".md") or not wiki_writable(note):
+        the research agent may write, or that holds a control character"""
+        if (
+            not note.endswith(".md")
+            or re.search(r"[\x00-\x1f\x7f-\x9f]", note)
+            or not wiki_writable(note)
+        ):
             raise ValueError(
                 "The note must be a markdown page's path from the wiki's root that you "
-                "may write, outside sources/ and dot folders, such as "
-                "subjects/history/first-program.md"
+                "may write, outside sources/ and dot folders, with no control "
+                "characters, such as subjects/history/first-program.md"
             )
         return note
 
@@ -218,7 +224,13 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
 
     async def _left_out(self, note: str) -> str | None:
         """Why the run can't save a report written into note, none when it can"""
-        if self._ignored is None or not await self._ignored(note):
+        if self._ignored is None:
+            return None
+        try:
+            ignored = await self._ignored(note)
+        except WikiFailed:
+            return f"The wiki couldn't check {note}. Choose another note."
+        if not ignored:
             return None
         return (
             f"The wiki's .gitignore leaves {note} out, so a report written there is "
