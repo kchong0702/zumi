@@ -150,7 +150,7 @@ Sothoth is the research agent, served at `/sothoth` and registered in `config.to
 | `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                     |
 | `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                           |
 | `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                            |
-| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))       |
+| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))         |
 | `fetch_source`             | Tool       |            | Reads a page, PDF, YouTube video's captions or code file into a numbered snapshot it can cite (see [Sources](#sources))              |
 | `reuse_source`             | Tool       |            | Reads a snapshot the user's earlier runs fetched from the ledger, without the web, so it can cite it (see [Wiki first](#wiki-first)) |
 | `SourcesMiddleware`        | Middleware |            | Notes the links the user gave and drops uncited snapshots when the agent ends (see [Sources](#sources))                              |
