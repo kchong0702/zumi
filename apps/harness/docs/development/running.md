@@ -5,11 +5,23 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 ## Locally
 
 1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`. Fill in the model keys you have. It sets `KEYCLOAK_HARNESS_CLIENT_SECRET` to the realm's development value, `ZUMI_HARNESS_MCP_HUB__URL` to the local Zumi API's MCP hub, which serves `web_search`, and `ZUMI_HARNESS_MCP_HUB__API_URL` to the Zumi API itself, which registers runs and issues their run tokens; without the Zumi API running, the agents run without the hub's tools. An `.env` made before the hub came keeps the unused `TAVILY_API_KEY` and `EXA_API_KEY`; add the variables to it to get search back. An `.env` made before run tokens came has the hub's URL without `ZUMI_HARNESS_MCP_HUB__API_URL`, which the settings refuse; add it.
-2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`), and Keycloak on `http://localhost:8180`. Postgres creates the `harness` schema the first time its volume is made, and `[database] url` in `config.toml` points at it.
+2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`), Keycloak on `http://localhost:8180`, and Gitea, which holds each user's wiki, on `http://localhost:3300` (`GITEA_HOST_PORT`). Postgres creates the `harness` schema the first time its volume is made, and `[database] url` in `config.toml` points at it.
 3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
 
-Sothoth's browser needs Node 22 or newer for `npx`.
+Sothoth's browser needs Node 22 or newer for `npx`, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
+
+### The wiki
+
+The research agent reads and edits each user's wiki, a private repo on Gitea (see [the wiki](../architecture/overview.md#wiki)). The harness gets each run's repo and token from the Zumi API's `POST /api/wiki-tokens`, which also creates the repo, so it needs no Gitea settings of its own. That endpoint is #60 and isn't built yet: until it is, every run logs "the run runs without the wiki" and the research agent has no wiki. The Zumi API needs a Gitea admin to create users' repos; make one in the local Gitea with:
+
+```bash
+docker compose exec -u git gitea gitea admin user create --admin \
+  --username zumi-admin --password <password> --email zumi-admin@zumi.invalid \
+  --must-change-password=false
+```
+
+Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`.
 
 To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Ask for your general thread, or a `subject` thread with `"subject"` or a new `deep_research` one, then run on it:
 
@@ -58,7 +70,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 docker compose run --rm --no-deps harness alembic upgrade head
 ```
 
-The image has no Node, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
+The image has `git` and `git-lfs` for the wiki. It has no Node, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
 
 ## Migrations
 
@@ -77,3 +89,9 @@ ZUMI_HARNESS_TEST_DATABASE_URL=postgresql+psycopg://zumi:zumi@127.0.0.1:5433/zum
 ```
 
 Each of those tests works in a schema of its own and drops it. The recovery tests start two or three apps on that schema, one standing in for a replica that dies or shuts down mid-run, with a tool that waits until the test lets it answer. Readers in those tests look again only after 30 seconds, so a test that follows a run within its time limit passes only when `NOTIFY` works.
+
+The wiki tests run against a bare git repo, and against Gitea too when `ZUMI_HARNESS_TEST_GITEA_URL` points at one and `ZUMI_HARNESS_TEST_GITEA_ADMIN` holds an admin's `user:password`; each makes a user and repo of its own there and removes them. With the local Gitea and the admin made above:
+
+```bash
+ZUMI_HARNESS_TEST_GITEA_URL=http://127.0.0.1:3300 ZUMI_HARNESS_TEST_GITEA_ADMIN=zumi-admin:<password> uv run pytest tests/agents/sothoth/test_wiki.py
+```
