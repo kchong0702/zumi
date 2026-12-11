@@ -20,11 +20,11 @@ from src.infrastructure.sources import (
     open_fence,
 )
 
-SOURCE_LIST = "\n\nSources, as fetched:\n"
+_SOURCE_LIST = "\n\nSources, as fetched:\n"
 """What starts the list of the sources an answer cites, after it"""
 
 _LISTED = re.compile(
-    rf"\r?\n\r?\n{re.escape(SOURCE_LIST.strip())}\r?\n- src_[0-9a-f]{{12}}: [^\n]*"
+    rf"\r?\n\r?\n{re.escape(_SOURCE_LIST.strip())}\r?\n- src_[0-9a-f]{{12}}: [^\n]*"
     r"(?:\n- src_[0-9a-f]{12}: [^\n]*)*\s*\Z"
 )
 """A source list at the end of an answer, its lines ending in LF or CRLF"""
@@ -228,7 +228,7 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
         )
         fence = open_fence(text)
         closed = f"{text}\n{fence}" if fence else text
-        content = f"{closed}{SOURCE_LIST}{listed.rstrip()}" if listed else text
+        content = f"{closed}{_SOURCE_LIST}{listed.rstrip()}" if listed else text
         if content == answer.text:
             return None
         return {"messages": [answer.model_copy(update={"content": content})]}
