@@ -1,0 +1,399 @@
+import os
+import re
+import subprocess
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from mcp.server.fastmcp import FastMCP
+
+from src.agents import build_agent, load_agents
+from src.agents.sothoth.tools import BROWSER_TOOLS
+from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.app.container.sothoth import open_sothoth
+from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
+from src.core.config import BrowserServer, WikiSettings, get_settings
+from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
+from tests.agents.zumi.test_zumi import _harness, _serve
+from tests.conftest import USER, Realm, ScriptedChatModel
+
+GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
+GITEA_ADMIN = os.environ.get("ZUMI_HARNESS_TEST_GITEA_ADMIN", "")
+RUN_ID = "5e2a8c4f-1d3b-4f6a-9c8e-0b2d4f6a8c1e"
+PODS = "# Pods\n\nA pod runs containers.\n\nPods are scheduled onto nodes.\n"
+
+
+@dataclass
+class WikiApi:
+    access: WikiAccess
+    asked: list[dict[str, str]] = field(default_factory=list)
+
+
+def _wiki_api(api: WikiApi, realm: Realm) -> FastAPI:
+    """A Zumi API that hands the harness a token for USER's wiki repo, as #60's
+    contract says"""
+    app = FastAPI()
+
+    @app.post("/api/wiki-tokens")
+    async def wiki_token(request: Request) -> Response:
+        if not _harness(realm, request):
+            return Response(status_code=403)
+        asked = await request.json()
+        api.asked.append(asked)
+        if asked["userId"] != USER:
+            return JSONResponse({"code": "not_found", "message": "No run"}, 404)
+        return JSONResponse(api.access.model_dump(by_alias=True))
+
+    return app
+
+
+def _gitea_wiki() -> Iterator[WikiAccess]:
+    """A new Gitea user with an empty private wiki repo and a token that pushes to it,
+    removed when the test ends"""
+    admin = tuple(GITEA_ADMIN.split(":", 1))
+    user = f"wiki-{uuid4().hex[:8]}"
+    password = uuid4().hex
+    with httpx.Client(base_url=f"{GITEA_URL}/api/v1") as gitea:
+        gitea.post(
+            "/admin/users",
+            auth=admin,
+            json={
+                "username": user,
+                "email": f"{user}@zumi.invalid",
+                "password": password,
+                "must_change_password": False,
+            },
+        ).raise_for_status()
+        gitea.post(
+            f"/admin/users/{user}/repos",
+            auth=admin,
+            json={"name": "wiki", "private": True},
+        ).raise_for_status()
+        token = gitea.post(
+            f"/users/{user}/tokens",
+            auth=(user, password),
+            json={"name": "run", "scopes": ["write:repository"]},
+        )
+        token.raise_for_status()
+        yield WikiAccess(
+            repoUrl=f"{GITEA_URL}/{user}/wiki.git",
+            accessToken=token.json()["sha1"],
+            expiresIn=900,
+        )
+        gitea.delete(f"/admin/users/{user}", params={"purge": "true"}, auth=admin)
+
+
+@pytest.fixture(params=["bare repo", "gitea"])
+def wiki_repo(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[WikiAccess]:
+    """The user's empty wiki repo: a bare repo, or one on the Gitea at
+    ZUMI_HARNESS_TEST_GITEA_URL with a token for it"""
+    if request.param == "bare repo":
+        remote = tmp_path / "remote.git"
+        subprocess.run(
+            ["git", "init", "--quiet", "--bare", "--initial-branch=main", str(remote)],
+            check=True,
+        )
+        yield WikiAccess(repoUrl=str(remote), accessToken="unused", expiresIn=900)
+    elif not GITEA_URL:
+        pytest.skip("ZUMI_HARNESS_TEST_GITEA_URL is not set")
+    else:
+        yield from _gitea_wiki()
+
+
+@pytest.fixture
+def wiki_api(
+    wiki_repo: WikiAccess, realm: Realm, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[WikiApi]:
+    """A Zumi API stand-in handing out the token for wiki_repo, which the app's
+    settings point at"""
+    found = WikiApi(wiki_repo)
+    for url in _serve(_wiki_api(found, realm), path=""):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", f"{url}/api/mcp")
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
+        get_settings.cache_clear()
+        yield found
+
+
+@pytest.fixture
+def browser() -> Iterator[BrowserServer]:
+    """A Playwright MCP stand-in with no tools"""
+    for url in _serve(FastMCP("browser").streamable_http_app()):
+        yield BrowserServer(transport="streamable_http", url=url)
+
+
+def _zumi_api() -> ZumiApi:
+    settings = get_settings()
+    api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    assert api is not None
+    return api
+
+
+def _call(name: str, call_id: str, **args) -> AIMessage:
+    return AIMessage(
+        content="", tool_calls=[{"name": name, "args": args, "id": call_id}]
+    )
+
+
+def _git(clone: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(clone), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _landed(access: WikiAccess, tmp_path: Path) -> Path:
+    """A fresh clone of the wiki repo's main branch"""
+    clone = tmp_path / f"landed-{uuid4().hex[:8]}"
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            f"http.extraHeader=Authorization: Bearer {access.access_token}",
+            "clone",
+            "--quiet",
+            access.repo_url,
+            str(clone),
+        ],
+        check=True,
+        env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+    )
+    return clone
+
+
+async def _no_redo(conflict: Conflict) -> str:
+    raise AssertionError(f"{conflict.path} was redone")
+
+
+async def _seed(access: WikiAccess, settings: WikiSettings) -> None:
+    async def granted() -> WikiAccess:
+        return access
+
+    async with open_checkout(settings, granted) as checkout:
+        (checkout.path / "k8s").mkdir()
+        (checkout.path / "k8s/pods.md").write_text(PODS)
+        await save_checkout(checkout, settings, granted, _no_redo, (), "seed")
+
+
+def _open(
+    run_tokens: RunTokenAuth,
+    model: ScriptedChatModel,
+    browser: BrowserServer,
+    wiki: WikiSettings,
+    merge_model: ScriptedChatModel | None = None,
+):
+    settings = get_settings()
+    return open_sothoth(
+        RUN_ID,
+        run_tokens,
+        agent=load_agents(settings.agents)["sothoth"],
+        model=lambda: model,
+        recursion_limit=settings.recursion_limit,
+        checkpointer=InMemorySaver,
+        browser=browser,
+        hub=settings.mcp_hub.model_copy(update={"url": None}),
+        wiki=wiki,
+        merge_model=lambda: merge_model or ScriptedChatModel(replies=[]),
+    )
+
+
+async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
+    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_api.access, wiki)
+    model = ScriptedChatModel(
+        replies=[
+            _call("search_wiki", "call-1", query="containers"),
+            _call(
+                "write_file",
+                "call-2",
+                file_path="/wiki/k8s/nodes.md",
+                content="# Nodes\n\nA node runs [[k8s/pods]].\n",
+            ),
+            AIMessage("Done."),
+        ]
+    )
+
+    async with _open(
+        RunTokenAuth(_zumi_api(), RUN_ID, UUID(USER), registered=True),
+        model,
+        browser,
+        wiki,
+    ) as graph:
+        await graph.ainvoke(
+            {"messages": [HumanMessage("Note what a node does.")]},
+            {"configurable": {"thread_id": "t"}},
+        )
+
+    found = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert found.text == (
+        "/wiki/k8s/pods.md\n# Pods\n\nA pod runs [containers].\n\nPods are"
+        " scheduled onto nodes.\nLinks to: none\nLinked from: none"
+    )
+    assert "The user's wiki is a folder of markdown pages" in model.requests[0][0].text
+    assert wiki_api.asked == [{"runId": RUN_ID, "userId": USER}]
+    landed = _landed(wiki_api.access, tmp_path)
+    assert (landed / "k8s/nodes.md").read_text() == (
+        "# Nodes\n\nA node runs [[k8s/pods]].\n"
+    )
+    assert _git(landed, "log", "-1", "--format=%an <%ae>") == (
+        "Research agent <research-agent@zumi.invalid>\n"
+    )
+    assert list(wiki.dir.iterdir()) == []
+
+
+async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
+    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_api.access, wiki)
+    zumi_api = _zumi_api()
+    first, second = (
+        ScriptedChatModel(
+            replies=[
+                _call(
+                    "edit_file",
+                    f"call-{name}",
+                    file_path="/wiki/k8s/pods.md",
+                    old_string="A pod runs containers.",
+                    new_string=f"A pod runs containers. ({name} run)",
+                ),
+                AIMessage("Done."),
+            ]
+        )
+        for name in ("first", "second")
+    )
+    merged = PODS.replace(
+        "A pod runs containers.", "A pod runs containers. (first run) (second run)"
+    )
+    merger = ScriptedChatModel(replies=[AIMessage(merged)])
+
+    async with (
+        _open(
+            RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
+            first,
+            browser,
+            wiki,
+        ) as first_graph,
+        _open(
+            RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
+            second,
+            browser,
+            wiki,
+            merger,
+        ) as second_graph,
+    ):
+        for graph in (first_graph, second_graph):
+            await graph.ainvoke(
+                {"messages": [HumanMessage("Note your run.")]},
+                {"configurable": {"thread_id": "t"}},
+            )
+
+    asked = merger.requests[0][0].text
+    assert "(first run)" in asked.split("<current>")[1]
+    assert "(second run)" in asked.split("<edited>")[1].split("</edited>")[0]
+    landed = _landed(wiki_api.access, tmp_path)
+    assert (landed / "k8s/pods.md").read_text() == merged
+    assert _git(landed, "log", "--format=%s").splitlines() == [
+        "Research agent edits",
+        "Research agent edits",
+        "seed",
+    ]
+
+
+async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
+    wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[AIMessage("Done.")])
+
+    async with _open(
+        RunTokenAuth(_zumi_api(), RUN_ID, uuid4(), registered=True),
+        model,
+        browser,
+        WikiSettings(dir=tmp_path / "runs"),
+    ) as graph:
+        await graph.ainvoke(
+            {"messages": [HumanMessage("Hi")]}, {"configurable": {"thread_id": "t"}}
+        )
+
+    assert not model.offered_tools[0] & {"search_wiki", "write_file", "edit_file"}
+    assert "The user's wiki" not in model.requests[0][0].text
+
+
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    settings = get_settings()
+    wiki = WikiSettings(dir=tmp_path / "runs")
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    def no_todo(root: Path, page: str) -> Sequence[str]:
+        return ["it says TODO"] if "TODO" in (root / page).read_text() else []
+
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file", "call-1", file_path="/wiki/a.md", content="# A\nTODO\n"
+            ),
+            AIMessage("A is a letter."),
+            _call(
+                "edit_file",
+                "call-2",
+                file_path="/wiki/a.md",
+                old_string="TODO",
+                new_string="The first letter.",
+            ),
+            AIMessage("A is the first letter."),
+        ]
+    )
+
+    async with open_checkout(wiki, access) as checkout:
+        result = await build_agent(
+            load_agents(settings.agents)["sothoth"],
+            model=model,
+            recursion_limit=settings.recursion_limit,
+            middleware=[
+                WikiMiddleware(
+                    lambda: save_checkout(
+                        checkout,
+                        wiki,
+                        access,
+                        _no_redo,
+                        [no_todo],
+                        "edits",
+                    )
+                )
+            ],
+            wiki=checkout.path,
+        ).ainvoke({"messages": [HumanMessage("What is A?")]})
+
+    told = model.requests[2][-1]
+    assert isinstance(told, HumanMessage)
+    assert "a.md: it says TODO" in told.text
+    assert result["messages"][-1].text == "A is the first letter."
+    assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
+        "# A\nThe first letter.\n"
+    )
+
+
+def test_every_tool_the_wiki_prompt_names_is_one_sothoth_has_with_the_wiki():
+    prompt = (
+        Path(__file__).parents[3] / "src/agents/sothoth/wiki_middleware.md"
+    ).read_text()
+
+    assert set(re.findall(r"`(\w+)`", prompt)) <= {
+        "search_wiki",
+        "read_file",
+        "write_file",
+        "edit_file",
+        *BROWSER_TOOLS,
+    }
