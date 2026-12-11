@@ -124,6 +124,20 @@ class ScriptedChatModel(BaseChatModel):
         )
 
 
+def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
+    """A support checker's reply giving verdict, as the completion gate asks for it"""
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "SupportVerdict",
+                "args": {"reason": reason, "verdict": verdict},
+                "id": "verdict",
+            }
+        ],
+    )
+
+
 @dataclass
 class Realm:
     issuer: str

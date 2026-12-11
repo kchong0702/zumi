@@ -531,6 +531,27 @@ class SourcesSettings(BaseModel):
     when none of them exists"""
 
 
+class CompletionGateSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_cited_lines: int = Field(default=3, gt=0)
+    """Most snapshot lines one citation may name"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the claims that fail the gate
+    before they are marked unverified"""
+
+    support_family: Family = "glm"
+    """Model family of the model that checks whether the lines a claim cites support
+    it"""
+
+    support_model: str = "glm-5.3"
+    """The model that checks whether the lines a claim cites support it; one [models]
+    offers"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -617,6 +638,11 @@ class Settings(BaseSettings):
 
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     """How the research agent fetches and reads its sources"""
+
+    completion_gate: CompletionGateSettings = Field(
+        default_factory=CompletionGateSettings
+    )
+    """How the research agent's answers are checked before the user sees them"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
@@ -711,8 +737,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent, or the wiki's merge model, on a model [models] does not
-        offer"""
+        """Refuses an agent, the wiki's merge model or the completion gate's support
+        model on a model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models.get(agent.family, ()):
                 raise ValueError(
@@ -721,6 +747,11 @@ class Settings(BaseSettings):
         if self.wiki.merge_model not in self.models.get(self.wiki.merge_family, ()):
             raise ValueError(
                 f"wiki merges run {self.wiki.merge_family} {self.wiki.merge_model}, which [models] does not offer"
+            )
+        gate = self.completion_gate
+        if gate.support_model not in self.models.get(gate.support_family, ()):
+            raise ValueError(
+                f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
             )
         return self
 
