@@ -62,6 +62,10 @@ class Declaration(BaseModel):
     theorems_in_file: tuple[str, ...]
     """The theorems that the declaration's type uses and the file itself declares"""
 
+    uses_lean: bool
+    """Whether the declaration's type uses a constant in the Lean namespace, Lean's
+    metaprogramming data such as Name, Syntax and Expr"""
+
     axioms: tuple[str, ...]
     """Every axiom the declaration depends on, as #print axioms lists them"""
 
@@ -109,6 +113,13 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
                 )
                 for name in declaration.theorems_in_file
             )
+        ),
+        *(
+            f"{declaration.name}'s statement uses Lean's metaprogramming data, such as "
+            "a Name, Syntax or Expr, which Lean prints as code. State a maths claim "
+            "with no constant from the Lean namespace."
+            for declaration in declarations
+            if declaration.theorem and declaration.uses_lean
         ),
         *(
             f"{declaration.name}'s statement is too long for Lean to print in full."
