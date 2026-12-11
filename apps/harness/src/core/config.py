@@ -581,6 +581,10 @@ class DeepResearchSettings(BaseModel):
     """A taken-over run on a deep research thread started this recently resumes, in
     place of [runs] resume_within_s; an older one ends as a timeout"""
 
+    max_plan_refusals: int = Field(default=3, ge=0)
+    """Most times a research call sends a proposed plan back to the model; the next
+    plan that fails its checks ends the research with no plan"""
+
     max_report_chars: int = Field(default=20000, ge=1)
     """Most characters of a deep research report Zumi is shown when told of it or
     checking it; a longer one is cut there"""

@@ -72,6 +72,9 @@ class DeepResearchState(AgentState):
     research_round: NotRequired[int]
     """The round the research is in, counted from 1 once the plan starts"""
 
+    plan_refusals: NotRequired[int]
+    """How many proposed plans the research call sent back to the model"""
+
 
 class _PlanArgs(BaseModel):
     model_config = ConfigDict(
@@ -123,6 +126,13 @@ def discarded() -> str:
 
 
 @cache
+def unplanned() -> str:
+    """The research agent's answer when the plans it proposes keep failing their
+    checks"""
+    return read_prompt(Path(__file__).with_name("deep_research_unplanned.md"))
+
+
+@cache
 def _deep_research_prompt() -> Template:
     """What the model is told when the user asked for deep research"""
     return Template(read_prompt(Path(__file__).with_suffix(".md")))
@@ -167,20 +177,6 @@ async def _report_progress(
             ],
         },
     )
-
-
-def _sent_back(calls: list[ToolCall], reason: str) -> dict[str, Any]:
-    """Answers each of a proposal's calls with reason as a failed call and sends the
-    model back"""
-    return {
-        "messages": [
-            ToolMessage(
-                reason, tool_call_id=call["id"], name=call["name"], status="error"
-            )
-            for call in calls
-        ],
-        "jump_to": "model",
-    }
 
 
 class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
@@ -328,7 +324,12 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Starts a research call with no plan"""
-        return {"research_plan": None, "plan_marks": Overwrite({}), "research_round": 0}
+        return {
+            "research_plan": None,
+            "plan_marks": Overwrite({}),
+            "research_round": 0,
+            "plan_refusals": 0,
+        }
 
     @override
     @hook_config(can_jump_to=["end"])
@@ -359,29 +360,51 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             )
         return None
 
+    def _sent_back(
+        self, state: DeepResearchState, calls: list[ToolCall], reason: str
+    ) -> dict[str, Any]:
+        """Answers each of a proposal's calls with reason as a failed call and sends the
+        model back, or ends the research with no plan once max_plan_refusals plans were
+        sent back"""
+        refusals = state.get("plan_refusals", 0)
+        answered = [
+            ToolMessage(
+                reason, tool_call_id=call["id"], name=call["name"], status="error"
+            )
+            for call in calls
+        ]
+        if refusals >= self._settings.max_plan_refusals:
+            return {"messages": [*answered, AIMessage(unplanned())], "jump_to": "end"}
+        return {"messages": answered, "plan_refusals": refusals + 1, "jump_to": "model"}
+
     @override
-    @hook_config(can_jump_to=["model"])
+    @hook_config(can_jump_to=["model", "end"])
     async def aafter_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Sends a proposed plan that write_research_plan would refuse, or plans
         proposed together, back to the model before the user sees them, answering each
-        call, and reports a valid one as round 0 while it waits for the user"""
+        call, up to max_plan_refusals times, and reports a valid one as round 0 while
+        it waits for the user"""
         calls = getattr(state["messages"][-1], "tool_calls", [])
         if state.get("research_plan") is not None or not any(
             call["name"] == "write_research_plan" for call in calls
         ):
             return None
         if len(calls) > 1:
-            return _sent_back(calls, "Propose one plan: call write_research_plan once.")
+            return self._sent_back(
+                state, calls, "Propose one plan: call write_research_plan once."
+            )
         try:
             proposed = _PlanArgs.model_validate(calls[0]["args"])
         except ValidationError as error:
-            return _sent_back(
-                calls, "\n".join(str(detail["msg"]) for detail in error.errors())
+            return self._sent_back(
+                state,
+                calls,
+                "\n".join(str(detail["msg"]) for detail in error.errors()),
             )
         if refused := await self._left_out(proposed.note):
-            return _sent_back(calls, refused)
+            return self._sent_back(state, calls, refused)
         await _report_progress(
             ResearchPlan(sub_questions=proposed.sub_questions, note=proposed.note),
             proposed.note,
