@@ -158,7 +158,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """The support check"""
 
         self._settings = settings
-        """How many lines a citation names and how often the agent is sent back"""
+        """How many lines a citation names, how often the agent is sent back and how
+        many support checks run at once"""
 
     @override
     async def awrap_model_call(
@@ -189,22 +190,27 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         return {"completion_gate": []}
 
     async def _checked(
-        self, claim: Claim, snapshots: Mapping[str, Sequence[str]]
+        self,
+        claim: Claim,
+        snapshots: Mapping[str, Sequence[str]],
+        slots: asyncio.Semaphore,
     ) -> CheckedClaim:
-        """claim with the code checks' failures, or else the support check's"""
+        """claim with the code checks' failures, or else the support check's, run once
+        slots has room"""
         failures = _code_failures(claim, snapshots, self._settings.max_cited_lines)
         if failures:
             return {"claim": claim.text, "failures": failures}
         try:
-            verdict = await self._check_support(
-                claim.text,
-                [
-                    f"[{citation.source_id}:{line}] "
-                    f"{snapshots[citation.source_id][line - 1]}"
-                    for citation in claim.citations
-                    for line in range(citation.first, citation.last + 1)
-                ],
-            )
+            async with slots:
+                verdict = await self._check_support(
+                    claim.text,
+                    [
+                        f"[{citation.source_id}:{line}] "
+                        f"{snapshots[citation.source_id][line - 1]}"
+                        for citation in claim.citations
+                        for line in range(citation.first, citation.last + 1)
+                    ],
+                )
         except (ValueError, OpenAIError, AnthropicError, httpx.HTTPError):
             structlog.stdlib.get_logger().exception("the support check failed")
             return {
@@ -233,8 +239,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         answer = state["messages"][-1]
         found = claims(answer.text)
         snapshots = await self._reader.snapshots(state["scope_id"])
+        slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
         checked = await asyncio.gather(
-            *(self._checked(claim, snapshots) for claim in found)
+            *(self._checked(claim, snapshots, slots) for claim in found)
         )
         rounds = state.get("completion_gate", [])
         fixable = [

@@ -543,6 +543,9 @@ class CompletionGateSettings(BaseModel):
     """Most times a research call is sent back to fix the claims that fail the gate
     before they are marked unverified"""
 
+    max_concurrent_checks: int = Field(default=4, gt=0)
+    """Most support checks one answer runs at once"""
+
     support_family: Family = "glm"
     """Model family of the model that checks whether the lines a claim cites support
     it"""

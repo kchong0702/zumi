@@ -94,6 +94,7 @@ transcript_languages = ["en"]
 [completion_gate]
 max_cited_lines = 3
 max_repairs = 2
+max_concurrent_checks = 4
 support_family = "glm"
 support_model = "glm-5.3"
 

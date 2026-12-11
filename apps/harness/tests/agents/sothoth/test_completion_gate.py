@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,7 @@ pytestmark = [
 PODS = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 FETCH_PODS = _call("fetch_source", "call-1", url="https://example.org/pods")
 CONTAINERS = f"A pod runs one or more containers [{PODS}:2]."
+ONE_REPAIR = CompletionGateSettings(max_repairs=1)
 
 
 @dataclass
@@ -43,11 +45,17 @@ class Support:
     reason: str = "The lines don't say that."
     down: bool = False
     asked: list[tuple[str, list[str]]] = field(default_factory=list)
+    running: int = 0
+    most_running: int = 0
 
     async def __call__(self, claim: str, lines: Sequence[str]) -> SupportVerdict:
         """Stands in for the support check: unsupported for a claim holding any of
         unsupported, else supported, failing to run when down"""
         self.asked.append((claim, list(lines)))
+        self.running += 1
+        self.most_running = max(self.most_running, self.running)
+        await asyncio.sleep(0.01)
+        self.running -= 1
         if self.down:
             raise httpx.ConnectError("The gateway is down")
         if any(words in claim for words in self.unsupported):
@@ -61,7 +69,7 @@ def _graph(
     wiki: Path,
     model: ScriptedChatModel,
     support: Support,
-    max_repairs: int = 1,
+    gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
@@ -75,9 +83,7 @@ def _graph(
             UncitedReadsMiddleware(reader),
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
-            CompletionGateMiddleware(
-                reader, support, CompletionGateSettings(max_repairs=max_repairs)
-            ),
+            CompletionGateMiddleware(reader, support, gate),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -226,7 +232,14 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
     support = Support(unsupported=("2014",))
 
     state = await _ask(
-        _graph(engine, run_id, tmp_path, model, support, max_repairs=0),
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            support,
+            gate=CompletionGateSettings(max_repairs=0),
+        ),
         "When did Kubernetes come out?",
     )
 
@@ -271,3 +284,27 @@ async def test_the_wiki_is_saved_only_once_the_answer_passes(
     )
 
     assert saved_after == [3]
+
+
+async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage("Pods run containers. Pods share a network. Pods die.")]
+    )
+    support = Support()
+
+    await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            support,
+            gate=CompletionGateSettings(max_concurrent_checks=2),
+        ),
+        "What is a pod?",
+    )
+
+    assert len(support.asked) == 3
+    assert support.most_running == 2
