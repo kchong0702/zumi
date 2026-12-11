@@ -16,7 +16,7 @@ from deepagents.middleware.async_subagents import (
     StartAsyncTaskSchema,
     UpdateAsyncTaskSchema,
 )
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain.tools import ToolRuntime
 from langchain_core.messages import (
     HumanMessage,
@@ -450,11 +450,17 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         }
 
     @override
+    @hook_config(can_jump_to=["end"])
     async def abefore_agent(
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Tells Zumi of the tasks whose runs ended since it last looked"""
-        return await self._pulled(state)
+        """Tells Zumi of the tasks whose runs ended since it last looked, and ends
+        before the model a run that adds no message, such as a wake whose news Zumi
+        already heard"""
+        pulled = await self._pulled(state)
+        if pulled is None and not isinstance(state["messages"][-1], HumanMessage):
+            return {"jump_to": "end"}
+        return pulled
 
     @override
     async def abefore_model(

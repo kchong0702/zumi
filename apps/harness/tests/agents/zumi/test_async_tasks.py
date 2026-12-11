@@ -519,6 +519,41 @@ def test_the_sweep_never_reloads_zumis_state_for_news_its_run_already_heard(
     ]
 
 
+def test_a_wake_whose_news_zumis_run_already_heard_ends_without_zumis_model(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    woken = Runner._wake
+    listed: list[TaskNotification] = []
+
+    async def listing(self: Runner, owed: TaskNotification) -> None:
+        """Notes the news a sweep listed, and wakes no one yet"""
+        listed.append(owed)
+
+    monkeypatch.setattr(Runner, "_wake", listing)
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 2)
+        _run(client, realm, "Hello")
+        client.portal.call(woken, client.app.state.runner, listed[0])
+        _settled(database, 4)
+
+    assert len(zumi.requests) == 1
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
 def test_a_wake_lost_to_a_full_harness_is_started_by_the_sweep(
     database: Engine,
     realm: Realm,
