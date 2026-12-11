@@ -26,13 +26,17 @@ _WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 
 def _pages(root: Path) -> dict[str, str]:
     """The text of every markdown page under root outside hidden folders, by its path
-    from root"""
+    from root, leaving out links and anything else that isn't a regular file"""
     pages = {}
     for folder, folders, files in os.walk(root):
         folders[:] = [name for name in folders if not name.startswith(".")]
         for name in files:
-            if name.endswith(".md") and not name.startswith("."):
-                page = Path(folder) / name
+            page = Path(folder) / name
+            if (
+                name.endswith(".md")
+                and not name.startswith(".")
+                and page.is_file(follow_symlinks=False)
+            ):
                 pages[page.relative_to(root).as_posix()] = page.read_text(
                     encoding="utf-8", errors="replace"
                 )

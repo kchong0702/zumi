@@ -28,12 +28,14 @@ _FAILED = "A git command on the wiki failed"
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: no user or system config, the research agent as author and
-    committer, Git LFS files left as pointers, and token as the HTTP username if given"""
+    committer, Git LFS files left as pointers, links checked out as plain files, and
+    token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
         "filter.lfs.process": "git-lfs filter-process --skip",
         "filter.lfs.required": "true",
+        "core.symlinks": "false",
         **(
             {
                 "http.extraHeader": "Authorization: Basic "

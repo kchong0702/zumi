@@ -70,3 +70,13 @@ def test_search_takes_any_text_as_words(tmp_path: Path):
 
     assert search(tmp_path / "index.sqlite", root, 'pod" OR "node', 10) == []
     assert search(tmp_path / "index.sqlite", root, "  ", 10) == []
+
+
+def test_search_never_follows_a_link_out_of_the_wiki(tmp_path: Path):
+    root = _wiki(tmp_path)
+    (tmp_path / "secret.txt").write_text("a pod secret\n")
+    (root / "k8s/secret.md").symlink_to(tmp_path / "secret.txt")
+
+    hits = search(tmp_path / "index.sqlite", root, "secret", 10)
+
+    assert hits == []
