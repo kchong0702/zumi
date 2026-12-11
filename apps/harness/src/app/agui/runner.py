@@ -9,10 +9,11 @@ from uuid import UUID, uuid4
 import structlog
 from ag_ui.core import RunAgentInput, UserMessage
 from fastapi.sse import ServerSentEvent
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import notification_id, task_notification
+from src.agents.zumi.async_tasks import moved_on, notification_id, task_notification
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
@@ -59,6 +60,7 @@ class Runner:
         settings: RunSettings,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
+        checkpointer: Callable[[], BaseCheckpointSaver],
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
@@ -82,6 +84,9 @@ class Runner:
 
         self._zumi_api = zumi_api
         """Where runs are registered and ended, none without an MCP hub"""
+
+        self._checkpointer = checkpointer
+        """Where the agents keep their threads' state, the tasks they track included"""
 
         self._workers: dict[str, asyncio.Task[None]] = {}
         """The task recording each run this process works on, until the run ends"""
@@ -110,7 +115,7 @@ class Runner:
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, logging what it failed with, and
-        tells the thread's parent how the run ended unless the process stopped it"""
+        hears of the run's end unless the process stopped it"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
@@ -121,7 +126,7 @@ class Runner:
             structlog.stdlib.get_logger().error(
                 "run worker failed", run_id=turn.run_id, exc_info=error
             )
-        self._spawn(self._wake(turn.thread_id))
+        self._spawn(self._ended(turn.thread_id))
 
     def _work(
         self,
@@ -245,6 +250,26 @@ class Runner:
                 "telling the parent thread failed", thread_id=thread_id
             )
 
+    async def _ended(self, thread_id: str) -> None:
+        """Tells the thread's parent how the thread's latest run ended, and the
+        thread's agent of each of its tasks whose run ended while the thread was busy"""
+        await self._wake(thread_id)
+        try:
+            saved = await self._checkpointer().aget_tuple(
+                {"configurable": {"thread_id": thread_id}}
+            )
+            tasks = (
+                {}
+                if saved is None
+                else saved.checkpoint["channel_values"].get("async_tasks", {})
+            )
+            for task_id in await moved_on(self._engine, tasks):
+                await self._wake(task_id)
+        except Exception:
+            structlog.stdlib.get_logger().exception(
+                "looking for tasks the thread missed failed", thread_id=thread_id
+            )
+
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
         if run_id in self._workers and run_id not in self._cancels:
@@ -291,7 +316,7 @@ class Runner:
                 if ended and self._zumi_api is not None:
                     self._spawn(self._zumi_api.end_run(run.id))
                 if ended and isinstance(run, StaleRun):
-                    self._spawn(self._wake(run.input.thread_id))
+                    self._spawn(self._ended(run.input.thread_id))
             elif isinstance(run, StaleRun):
                 self._work(
                     served,
