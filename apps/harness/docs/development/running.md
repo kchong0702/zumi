@@ -52,7 +52,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 
 ## In Docker Compose
 
-`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API and its hub at `zumi-api:8000` and sends traces to `otel-collector:4318` when tracing is on. Build the image with `pnpm exec nx run harness:build`, then apply its migrations with:
+`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, but not for Hindsight, which is optional: until Hindsight answers at `hindsight:8888`, each turn logs that recall and retain failed and goes on without memories. It points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API and its hub at `zumi-api:8000` and sends traces to `otel-collector:4318` when tracing is on. Build the image with `pnpm exec nx run harness:build`, then apply its migrations with:
 
 ```bash
 docker compose run --rm --no-deps harness alembic upgrade head
