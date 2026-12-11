@@ -1,0 +1,140 @@
+from uuid import UUID
+
+import pytest
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.clients.sandbox import open_sandbox
+from src.core.config import ExperimentSettings, SandboxSettings
+from src.infrastructure.experiments import (
+    code_sha256,
+    experiment_card,
+    run_declaration,
+)
+from src.infrastructure.persistence import (
+    Comparison,
+    Declaration,
+    ExperimentAuthor,
+    NewDeclaration,
+    Verdict,
+    create_declaration,
+    list_scope_results,
+)
+from tests.clients.local_e2b import LocalE2B
+from tests.conftest import DATABASE_URL, USER
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+SCORE = (
+    "import json\n"
+    "hits = sum(1 for n in range(200) if n % 10)\n"
+    "print('trials', 200)\n"
+    "json.dump({'accuracy': hits / 200, 'trials': 200}, open('metrics.json', 'w'))\n"
+)
+
+
+async def _declare(
+    engine: AsyncEngine, run_id: str, files: dict[str, str], threshold: float = 0.8
+) -> Declaration:
+    return await create_declaration(
+        engine,
+        NewDeclaration(
+            user_id=UUID(USER),
+            name="modulo-hits",
+            hypothesis="Nine in ten numbers aren't multiples of ten.",
+            metric="accuracy",
+            comparison=Comparison.at_least,
+            threshold=threshold,
+            script="score.py",
+            files=files,
+            code_sha256=code_sha256("score.py", files),
+            declared_by=ExperimentAuthor.research_agent,
+            run_id=run_id,
+            scope_id="scope-1",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("threshold", "verdict"), [(0.8, Verdict.supported), (0.95, Verdict.refuted)]
+)
+async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
+    engine: AsyncEngine,
+    run_id: str,
+    local_e2b: LocalE2B,
+    threshold: float,
+    verdict: Verdict,
+):
+    declaration = await _declare(engine, run_id, {"score.py": SCORE}, threshold)
+
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        run = await run_declaration(
+            engine,
+            await sandbox.backend(),
+            ExperimentSettings(),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+    assert (run.verdict, run.metrics, run.exit_code) == (
+        verdict,
+        {"accuracy": 0.9, "trials": 200},
+        0,
+    )
+    assert run.output == "trials 200\n"
+    assert await list_scope_results(engine, "scope-1") == {
+        run.id: {"accuracy": 0.9, "trials": 200}
+    }
+    assert local_e2b.sandboxes[0].created_with["template"] == "zumi-code"
+    assert local_e2b.sandboxes[0].killed
+    card = experiment_card(run)
+    assert (card.prediction, card.result, card.run) == (
+        f"accuracy >= {threshold:g}",
+        {"accuracy": "0.9", "trials": "200"},
+        f"run_{run.id}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("script", "error"),
+    [
+        ("raise SystemExit(3)\n", "The script exited with code 3"),
+        ("print('no metrics')\n", "The script wrote no metrics.json"),
+        (
+            "open('metrics.json', 'w').write('{\"accuracy\": true}')\n",
+            "metrics.json isn't a JSON object of finite numbers by name",
+        ),
+        (
+            "open('metrics.json', 'w').write('{\"loss\": 0.1}')\n",
+            "metrics.json has no accuracy",
+        ),
+    ],
+)
+async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, script: str, error: str
+):
+    declaration = await _declare(engine, run_id, {"score.py": script})
+
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        run = await run_declaration(
+            engine,
+            await sandbox.backend(),
+            ExperimentSettings(),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+    assert (run.verdict, run.error) == (Verdict.failed, error)
