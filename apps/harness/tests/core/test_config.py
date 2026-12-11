@@ -33,6 +33,16 @@ def test_an_mcp_hub_without_the_zumi_api_is_refused(monkeypatch: pytest.MonkeyPa
         Settings()
 
 
+def test_a_browser_on_e2b_without_the_e2b_key_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("E2B_API_KEY", raising=False)
+    monkeypatch.setenv("ZUMI_HARNESS_BROWSER__TRANSPORT", "e2b")
+
+    with pytest.raises(ValidationError, match="E2B_API_KEY"):
+        Settings()
+
+
 def test_an_http_egress_proxy_named_by_a_hostname_is_refused():
     with pytest.raises(ValidationError, match="does not appear to be an IPv4 or IPv6"):
         HttpEgress(kind="http", url="http://egress.internal:3128")

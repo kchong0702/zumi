@@ -21,6 +21,7 @@ from pydantic import SecretStr
 from sqlalchemy import Engine
 
 from src.agents import Agent, build_agent
+from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.app.agui import ServedAgent
 from src.app.app import create_app
 from src.app.container import Container
@@ -28,6 +29,7 @@ from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     AgentSettings,
+    BrowserSandbox,
     HttpEgress,
     SandboxSettings,
     SocksEgress,
@@ -236,6 +238,37 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
         "api_key": "e2b-team-key",
         "domain": "e2b.homelab.example",
     }
+
+
+async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_with_it():
+    e2b = FakeE2B()
+    settings = SandboxSettings(egress=SOCKS)
+
+    async with open_browser(
+        BrowserSandbox(transport="e2b"), settings, E2B_KEY, e2b.create
+    ) as tools:
+        names = {tool.name for tool in tools}
+        navigate = next(tool for tool in tools if tool.name == "browser_navigate")
+        opened = str(await navigate.ainvoke({"url": "https://example.com"}))
+        assert not e2b.sandboxes[0].killed
+
+    assert names == BROWSER_TOOLS
+    assert "ws://127.0.0.1:9/devtools/browser/fake-browser" in opened
+    [sandbox] = e2b.sandboxes
+    assert sandbox.created_with["template"] == "zumi-browser"
+    assert sandbox.created_with["envs"] == {}
+    assert sandbox.created_with["network"] == {
+        "allow_out": ["*"],
+        "deny_out": [ALL_TRAFFIC],
+        "egress_proxy": {
+            "address": "egress.example.com:1080",
+            "username": "sandbox",
+            "password": PROXY_PASSWORD,
+        },
+        "mask_request_host": "localhost:${PORT}",
+        "allow_public_traffic": False,
+    }
+    assert sandbox.killed
 
 
 class FailingAfterTheTool(ScriptedChatModel):

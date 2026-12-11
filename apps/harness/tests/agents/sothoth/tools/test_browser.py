@@ -37,7 +37,7 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
         ]
     )
 
-    async with open_browser(BrowserCommand()) as tools:
+    async with open_browser(BrowserCommand(), get_settings().sandbox, None) as tools:
         result = await build_agent(
             agent, model=model, recursion_limit=25, tools=tools
         ).ainvoke({"messages": [HumanMessage("What are the field notes called?")]})
@@ -73,7 +73,9 @@ async def test_the_browser_never_opens_google_or_bing():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     redirect = f"http://127.0.0.1:{server.server_port}"
     try:
-        async with open_browser(get_settings().browser) as tools:
+        async with open_browser(
+            get_settings().browser, get_settings().sandbox, None
+        ) as tools:
             navigate = next(tool for tool in tools if tool.name == "browser_navigate")
             local = str(await navigate.ainvoke({"url": f"{redirect}/local"}))
             assert "Page Title: Local page" in local, local

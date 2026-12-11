@@ -1,39 +1,30 @@
 from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from functools import partial
 
-import structlog
 from dependency_injector import containers, providers
 from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
 
 from src.agents import Agent, build_agent
-from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
-from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser, search_wiki_tool
+from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.agents.sothoth.untrusted import untrusted_results
-from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.app.agui import ServedAgent
-from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     BrowserCommand,
+    BrowserSandbox,
     BrowserServer,
     McpHubSettings,
+    SandboxSettings,
     Settings,
-    WikiSettings,
-)
-from src.infrastructure.wiki import (
-    PAGE_CHECKS,
-    Checkout,
-    WikiFailed,
-    open_checkout,
-    save_checkout,
 )
 
 
@@ -44,40 +35,22 @@ async def open_sothoth(
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    browser: BrowserCommand | BrowserServer,
+    browser: BrowserCommand | BrowserServer | BrowserSandbox,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr | None,
     hub: McpHubSettings,
-    wiki: WikiSettings,
-    merge_model: Callable[[], BaseChatModel],
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, the hub's read-only tools offered by skill,
-    and a checkout of the user's wiki that is saved when the agent ends"""
+    """Builds sothoth for one run: a browser that closes with it and needs browse, and
+    the hub's read-only tools with the run's tokens, offered by skill and untrusted"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
     )
-    async with AsyncExitStack() as stack:
-        checkout: Checkout | None = None
-        if run_tokens is not None:
-            try:
-                checkout = await stack.enter_async_context(
-                    open_checkout(wiki, run_tokens.wiki_access)
-                )
-            except (WikiAccessUnavailable, WikiFailed):
-                structlog.stdlib.get_logger().warning(
-                    "the run runs without the wiki: cloning it failed", exc_info=True
-                )
-        browser_tools = await stack.enter_async_context(open_browser(browser))
+    async with open_browser(browser, sandbox, e2b_api_key) as browser_tools:
         yield build_agent(
             agent,
             model=model(),
             recursion_limit=recursion_limit,
-            tools=[
-                *browser_tools,
-                *(
-                    []
-                    if checkout is None
-                    else [search_wiki_tool(checkout, wiki.search_limit)]
-                ),
-            ],
+            tools=browser_tools,
             skill_tools=hub_tools,
             middleware=[
                 require_deep_research,
@@ -87,26 +60,8 @@ async def open_sothoth(
                     if run_tokens is None
                     else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
                 ),
-                *(
-                    []
-                    if run_tokens is None or checkout is None
-                    else [
-                        WikiMiddleware(
-                            partial(
-                                save_checkout,
-                                checkout,
-                                wiki,
-                                run_tokens.wiki_access,
-                                partial(redo_edit, merge_model),
-                                PAGE_CHECKS,
-                                "Research agent edits",
-                            )
-                        )
-                    ]
-                ),
             ],
             checkpointer=checkpointer(),
-            wiki=None if checkout is None else checkout.path,
         )
 
 
@@ -130,17 +85,6 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model for sothoth's family and model"""
 
-    merge_model = providers.Factory(
-        llm_provider,
-        settings.provided.wiki.merge_family,
-        settings.provided.wiki.merge_model,
-        reasoning_effort=settings.provided.reasoning_effort,
-        gateway_url=settings.provided.gateway_url,
-        gateway_key=settings.provided.gateway_key,
-    )
-    """A new chat model that redoes a run's wiki edit on a page another edit changed on
-    the same lines"""
-
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -153,9 +97,9 @@ class SothothContainer(containers.DeclarativeContainer):
             recursion_limit=settings.provided.recursion_limit,
             checkpointer=checkpointer.provider,
             browser=settings.provided.browser,
+            sandbox=settings.provided.sandbox,
+            e2b_api_key=settings.provided.e2b_api_key,
             hub=settings.provided.mcp_hub,
-            wiki=settings.provided.wiki,
-            merge_model=merge_model.provider,
         ),
     )
     """sothoth served over AG-UI, built for each run"""
