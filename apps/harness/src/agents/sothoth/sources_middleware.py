@@ -1,0 +1,117 @@
+from collections.abc import Awaitable, Callable
+from typing import Any, NotRequired, override
+
+import structlog
+from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from src.infrastructure.sources import SourceReader, SourceUnreadable, links
+
+
+class SourcesState(AgentState):
+    pasted_links: NotRequired[list[str]]
+    """The canonical addresses of the links in the message that started the run"""
+
+
+class _Hit(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    title: str
+    """The result's title"""
+
+    url: str
+    """The result's address"""
+
+    text: str
+    """The result's snippet or page text"""
+
+
+class _Found(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    results: list[_Hit] = Field(default_factory=list)
+    """What the search found"""
+
+
+class SourcesMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Notes the user's links, records search results as partial reads and drops
+        the snapshots the agent read but left uncited when it ends"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def abefore_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Notes the links in the message that started the run, which the user gave"""
+        message = state["messages"][-1]
+        if not isinstance(message, HumanMessage):
+            return {"pasted_links": []}
+        return {"pasted_links": sorted(links(message.text))}
+
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Calls the tool, recording each web_search result in the ledger"""
+        result = await handler(request)
+        if (
+            request.tool_call["name"] != "web_search"
+            or not isinstance(result, ToolMessage)
+            or result.status != "success"
+            or not isinstance(result.artifact, dict)
+        ):
+            return result
+        try:
+            found = _Found.model_validate(
+                result.artifact.get("structured_content") or {}
+            )
+        except ValidationError:
+            return result
+        for hit in found.results:
+            try:
+                await self._reader.record_snippet(
+                    result.tool_call_id, hit.url, hit.title, hit.text
+                )
+            except SourceUnreadable:
+                structlog.stdlib.get_logger().info(
+                    "a search result's address can't be read", url=hit.url
+                )
+        return result
+
+    @override
+    async def aafter_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Deletes the snapshots the run's fetch_source calls made that its answer and
+        the wiki's pages leave uncited"""
+        messages = state["messages"]
+        await self._reader.drop_uncited(
+            {
+                message.tool_call_id
+                for message in messages
+                if isinstance(message, ToolMessage) and message.name == "fetch_source"
+            },
+            next(
+                (
+                    message.text
+                    for message in reversed(messages)
+                    if isinstance(message, AIMessage)
+                ),
+                "",
+            ),
+        )
+        return None

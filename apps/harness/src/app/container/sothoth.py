@@ -8,27 +8,40 @@ from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, build_agent
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.require_deep_research import require_deep_research
+from src.agents.sothoth.sources_middleware import SourcesMiddleware
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
-from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser, search_wiki_tool
+from src.agents.sothoth.tools import (
+    BROWSER_TOOLS,
+    fetch_source_error,
+    fetch_source_tool,
+    open_browser,
+    search_wiki_tool,
+)
 from src.agents.sothoth.untrusted import untrusted_results
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.app.agui import ServedAgent
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
+from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     BrowserCommand,
     BrowserServer,
     E2BBrowser,
     McpHubSettings,
+    SandboxSettings,
     Settings,
+    SourcesSettings,
     WikiSettings,
 )
+from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
     PAGE_CHECKS,
     Checkout,
@@ -50,11 +63,15 @@ async def open_sothoth(
     hub: McpHubSettings,
     wiki: WikiSettings,
     merge_model: Callable[[], BaseChatModel],
+    engine: AsyncEngine,
+    sources: SourcesSettings,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, the hub's read-only tools offered by skill,
-    and a checkout of the user's wiki that is saved when the agent ends"""
+    """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
+    offered by skill, and a checkout of the user's wiki that is saved when it ends"""
     hub_tools = await load_hub_tools(
-        hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
+        hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
@@ -68,12 +85,30 @@ async def open_sothoth(
                     "the run runs without the wiki: cloning it failed", exc_info=True
                 )
         browser_tools = await stack.enter_async_context(open_browser(browser, run_id))
+        extraction = (
+            None
+            if e2b_api_key is None
+            else await stack.enter_async_context(
+                open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
+            )
+        )
+        reader = SourceReader(
+            engine,
+            run_id,
+            sources,
+            PublicTransport(),
+            youtube_transcript,
+            None if extraction is None else extraction.backend,
+            None if run_tokens is None else run_tokens.store_source,
+            None if checkout is None else checkout.path,
+        )
         yield build_agent(
             agent,
             model=model(),
             recursion_limit=recursion_limit,
             tools=[
                 *browser_tools,
+                fetch_source_tool(reader, sources.page_chars),
                 *(
                     []
                     if checkout is None
@@ -83,7 +118,14 @@ async def open_sothoth(
             skill_tools=hub_tools,
             middleware=[
                 require_deep_research,
-                ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+                ToolErrorMiddleware(
+                    lambda error, request: (
+                        fetch_source_error
+                        if request.tool_call["name"] == "fetch_source"
+                        else hub_tool_error
+                    )(error, request),
+                    tools=[*hub_tools, "fetch_source"],
+                ),
                 *(
                     []
                     if run_tokens is None
@@ -106,6 +148,7 @@ async def open_sothoth(
                         )
                     ]
                 ),
+                SourcesMiddleware(reader),
             ],
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
@@ -121,6 +164,9 @@ class SothothContainer(containers.DeclarativeContainer):
 
     checkpointer = providers.Dependency()
     """Where the agent keeps its conversations"""
+
+    engine = providers.Dependency(instance_of=AsyncEngine)
+    """The engine on the harness's own tables, which hold the sources ledger"""
 
     model = providers.Factory(
         llm_provider,
@@ -158,6 +204,10 @@ class SothothContainer(containers.DeclarativeContainer):
             hub=settings.provided.mcp_hub,
             wiki=settings.provided.wiki,
             merge_model=merge_model.provider,
+            engine=engine,
+            sources=settings.provided.sources,
+            sandbox=settings.provided.sandbox,
+            e2b_api_key=settings.provided.e2b_api_key,
         ),
     )
     """sothoth served over AG-UI, built for each run"""
