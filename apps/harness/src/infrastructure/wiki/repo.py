@@ -35,6 +35,10 @@ _BLAMED = re.compile(r"([0-9a-f]{40,64}) ([0-9]+) [0-9]+")
 """The line git blame --line-porcelain starts each line's details with: its commit and
 its number in the file that commit wrote it in"""
 
+_MARKS = re.compile(r"%%|\$\$|^ {0,3}\[\^[^\]]+\]:")
+"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote
+definition, which the lines after it can carry on"""
+
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: only the harness's PATH, HOME, LANG and the variables
@@ -226,10 +230,15 @@ def _markdown() -> MarkdownIt:
 
 
 def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
-    """For each of lines, the kinds of the markdown blocks it is in, from the
-    outermost, and the index of the line its innermost block starts on"""
+    """For each of lines, the kinds of the markdown blocks it is in, front matter from
+    a first line --- to the next line --- included, from the outermost, and the index of
+    the line its innermost block starts on"""
     kinds: list[list[str]] = [[] for _ in lines]
     starts = list(range(len(lines)))
+    fences = [index for index, line in enumerate(lines) if line == "---"]
+    if fences[:1] == [0] and len(fences) > 1:
+        for index in range(fences[1] + 1):
+            kinds[index].append("front_matter")
     for token in _markdown().parse("\n".join(lines).replace("\r", " ")):
         if token.map is not None:
             start, end = token.map
@@ -239,13 +248,35 @@ def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
     return [(tuple(kind), start) for kind, start in zip(kinds, starts, strict=True)]
 
 
+def _marks(lines: list[str]) -> list[tuple[int, str]]:
+    """Each HTML block or tag, %%, $$ and footnote label in lines, in order, with the
+    index of the line it, or a tag's paragraph, starts on"""
+    return sorted(
+        [
+            *(
+                (index, mark[0])
+                for index, line in enumerate(lines)
+                for mark in _MARKS.finditer(line)
+            ),
+            *(
+                (token.map[0], html.content)
+                for token in _markdown().parse("\n".join(lines).replace("\r", " "))
+                if token.map is not None
+                for html in [token, *(token.children or ())]
+                if html.type in ("html_block", "html_inline")
+            ),
+        ]
+    )
+
+
 async def _user_lines_failures(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
     """Why HEAD's page fails to keep the lines the user wrote in page at base: each
     run of consecutive ones, but runs of blank lines, must stand in it together, as
     written and in order, each line in the same kinds of blocks, and starting its block
-    or after the same lines of it, with git still crediting its lines to the user"""
+    or after the same lines of it, with git still crediting its lines to the user, and
+    the same HTML, %%, $$ and footnote labels above each of its lines"""
     blamed = await _blame(settings, path, page, base)
     runs: list[list[int]] = []
     for index, (written, _) in enumerate(blamed):
@@ -264,6 +295,7 @@ async def _user_lines_failures(
     credited = {written for written, _ in await _blame(settings, path, page, "HEAD")}
     old_blocks, new_blocks = _blocks(old), _blocks(new)
     failures: list[str] = []
+    kept: list[tuple[int, int]] = []
     at = 0
     for run in runs:
         if not any(old[index].strip() for index in run):
@@ -291,12 +323,34 @@ async def _user_lines_failures(
             )
             continue
         at = found + len(run)
+        kept.extend(
+            (index, found + offset)
+            for offset, index in enumerate(run)
+            if old[index].strip()
+        )
         if any(blamed[index][0] not in credited for index in run if old[index].strip()):
             failures.append(
                 "git no longer credits these lines the user wrote to the user, since "
                 "the edit moves them or moves lines past them; keep your lines on the "
                 f"same side of them as before: {quoted}"
             )
+    old_marks, new_marks = _marks(old), _marks(new)
+    hidden = next(
+        (
+            old[index]
+            for index, moved in kept
+            if [mark for start, mark in old_marks if start < index]
+            != [mark for start, mark in new_marks if start < moved]
+        ),
+        None,
+    )
+    if hidden is not None:
+        failures.append(
+            "it adds, removes, moves or changes HTML, a %% or $$, or a footnote "
+            "definition above this line the user wrote, which could hide it or change "
+            "how it shows; keep those above the user's lines as they were: "
+            f"{json.dumps(hidden, ensure_ascii=False)}"
+        )
     return failures
 
 
