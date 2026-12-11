@@ -49,10 +49,10 @@ class ResearchPlan(TypedDict):
 
 
 def _merged(
-    marks: dict[str, SubQuestionMark] | None, update: dict[str, SubQuestionMark]
+    marks: dict[str, SubQuestionMark], update: dict[str, SubQuestionMark]
 ) -> dict[str, SubQuestionMark]:
     """marks with update's marks in place of theirs"""
-    return {**(marks or {}), **update}
+    return {**marks, **update}
 
 
 class DeepResearchState(AgentState):
@@ -266,7 +266,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             and last.name == "write_research_plan"
             and decided is not None
             and decided["source"] == "hitl_interrupt_decision"
-            and decided.get("data", {}).get("decision") == "reject"
+            and decided["data"]["decision"] == "reject"
         ):
             return {"messages": [AIMessage(DISCARDED)], "jump_to": "end"}
         plan = state.get("research_plan")
