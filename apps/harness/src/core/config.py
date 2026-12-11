@@ -588,12 +588,10 @@ class Settings(BaseSettings):
         """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
         settings and key that start it"""
         if isinstance(self.browser, BrowserSandbox):
-            return E2BBrowser.model_validate(
-                {
-                    "browser": self.browser,
-                    "sandbox": self.sandbox,
-                    "api_key": self.e2b_api_key,
-                }
+            if self.e2b_api_key is None:
+                raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+            return E2BBrowser(
+                browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
             )
         return self.browser
 
