@@ -102,7 +102,7 @@ def build_agent(
                     ),
                     FilesystemPermission(
                         operations=["write"],
-                        paths=["/wiki/**/.gitattributes"],
+                        paths=["/wiki/**/.*", "/wiki/**/.*/**"],
                         mode="deny",
                     ),
                     FilesystemPermission(operations=["write"], paths=["/wiki/**"]),

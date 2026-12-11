@@ -246,3 +246,53 @@ async def test_agent_never_writes_a_gitattributes_file_in_its_wiki(tmp_path: Pat
     assert (wiki / ".gitattributes").read_text() == (
         "*.png filter=lfs diff=lfs merge=lfs -text\n"
     )
+
+
+async def test_agent_writes_no_dot_path_in_its_wiki_but_writes_its_pages(
+    tmp_path: Path,
+):
+    wiki = tmp_path / "wiki"
+    (wiki / ".git").mkdir(parents=True)
+    (wiki / ".git/config").write_text("[core]\n")
+    (wiki / ".gitattributes").write_text("*.png filter=lfs diff=lfs merge=lfs -text\n")
+    before = {path: path.read_text() for path in wiki.rglob("*") if path.is_file()}
+    paths = [
+        "/wiki/.lfsconfig",
+        "/wiki/k8s/.lfsconfig",
+        "/wiki/.obsidian/plugins/x/main.js",
+        "/wiki/.obsidian/community-plugins.json",
+        "/wiki/.gitattributes",
+        "/wiki/.git/config",
+    ]
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "write_file",
+                        "args": {
+                            "file_path": path,
+                            "content": "[lfs]\nurl = http://x/\n",
+                        },
+                        "id": path,
+                    }
+                    for path in [*paths, "/wiki/k8s/pods.md"]
+                ],
+            ),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+
+    result = await _ask(model, wiki=wiki)
+
+    written = {
+        m.tool_call_id: m.status
+        for m in result["messages"]
+        if isinstance(m, ToolMessage)
+    }
+    assert written == {**dict.fromkeys(paths, "error"), "/wiki/k8s/pods.md": "success"}
+    assert {path: path.read_text() for path in wiki.rglob("*") if path.is_file()} == {
+        **before,
+        wiki / "k8s/pods.md": "[lfs]\nurl = http://x/\n",
+    }
