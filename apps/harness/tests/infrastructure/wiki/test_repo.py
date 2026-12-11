@@ -1,3 +1,7 @@
+import asyncio
+import os
+import shutil
+import socket
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,6 +13,7 @@ from src.core.config import WikiSettings
 from src.infrastructure.wiki import (
     Conflict,
     PagesFailedChecks,
+    WikiFailed,
     open_checkout,
     save_checkout,
 )
@@ -199,3 +204,160 @@ async def test_a_page_failing_a_check_never_lands(tmp_path: Path):
 
     assert failed.value.failures == {"k8s/nodes.md": ["k8s/nodes.md is new"]}
     assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_a_run_out_of_push_attempts_gives_up_without_redoing_its_edit(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path).model_copy(update={"max_push_attempts": 1})
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 3", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        with pytest.raises(WikiFailed):
+            await save_checkout(second, settings, access, _no_redo, (), "second")
+
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
+        "line 3", "first run"
+    )
+
+
+async def test_an_empty_redo_of_a_page_that_exists_now_fails_the_save(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async def empty(conflict: Conflict) -> str:
+        return ""
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 3", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        landed = _show(remote, "rev-parse", "main")
+        with pytest.raises(WikiFailed):
+            await save_checkout(second, settings, access, empty, (), "second")
+
+    assert _show(remote, "rev-parse", "main") == landed
+
+
+async def test_an_empty_redo_of_a_page_deleted_meanwhile_leaves_it_deleted(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async def empty(conflict: Conflict) -> str:
+        return ""
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").unlink()
+        (first.path / "k8s/nodes.md").write_text("# Nodes\n")
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, empty, (), "second")
+
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "k8s/nodes.md",
+    ]
+
+
+def _push_link(remote: Path, tmp_path: Path) -> None:
+    """Pushes a commit holding k8s/secret.md, a link to a file outside the repo, to
+    remote"""
+    clone = tmp_path / "user"
+    subprocess.run(["git", "clone", "--quiet", str(remote), str(clone)], check=True)
+    (clone / "secret.txt").write_text("a secret\n")
+    (clone / "k8s/secret.md").symlink_to(clone / "secret.txt")
+    for args in (
+        ["add", "k8s/secret.md"],
+        [
+            "-c",
+            "user.name=User",
+            "-c",
+            "user.email=u@zumi.invalid",
+            "commit",
+            "-qm",
+            "l",
+        ],
+        ["push", "--quiet", "origin", "HEAD:main"],
+    ):
+        subprocess.run(["git", "-C", str(clone), *args], check=True)
+
+
+async def test_a_link_in_the_wiki_is_checked_out_as_a_plain_file(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_link(remote, tmp_path)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        page = checkout.path / "k8s/secret.md"
+        linked, text = page.is_symlink(), page.read_text()
+
+    assert not linked
+    assert text == str(tmp_path / "user/secret.txt")
+
+
+async def test_git_never_sees_the_harness_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    remote = _remote(tmp_path)
+    seen = tmp_path / "env"
+    wrapper = tmp_path / "bin"
+    wrapper.mkdir()
+    (wrapper / "git").write_text(
+        f'#!/bin/sh\nenv >> "{seen}"\nexec {shutil.which("git")} "$@"\n'
+    )
+    (wrapper / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-not-for-git")
+
+    await _seed(remote, _settings(tmp_path))
+
+    assert "PATH=" in seen.read_text()
+    assert "sk-not-for-git" not in seen.read_text()
+
+
+def _running(pattern: str) -> bool:
+    return (
+        subprocess.run(
+            ["pgrep", "-f", pattern], check=False, capture_output=True
+        ).returncode
+        == 0
+    )
+
+
+async def test_a_git_command_that_times_out_leaves_no_process_behind(tmp_path: Path):
+    silent = socket.create_server(("127.0.0.1", 0))
+    url = f"http://127.0.0.1:{silent.getsockname()[1]}/user/wiki.git"
+    settings = _settings(tmp_path).model_copy(update={"git_timeout_s": 1})
+
+    async def access() -> WikiAccess:
+        return WikiAccess(repoUrl=url, accessToken="unused", expiresIn=3600)
+
+    with silent, pytest.raises(WikiFailed):
+        async with asyncio.timeout(10), open_checkout(settings, access):
+            pass
+    async with asyncio.timeout(5):
+        while _running(url):
+            await asyncio.sleep(0.1)

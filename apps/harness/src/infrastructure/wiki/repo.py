@@ -2,6 +2,7 @@ import asyncio
 import base64
 import os
 import shutil
+import signal
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -19,21 +20,24 @@ Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
 
 Redo = Callable[[Conflict], Awaitable[str]]
-"""The page with the run's edit redone on its current text, empty to leave it
-deleted"""
+"""The page with the run's edit redone on its current text, empty to leave a page
+that is empty now deleted"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
-    """git's environment: no user or system config, the research agent as author and
-    committer, Git LFS files left as pointers, and token as the HTTP username if given"""
+    """git's environment: only the harness's PATH, HOME and LANG, no user or system
+    config, the research agent as author and committer, Git LFS files left as
+    pointers, links checked out as plain files, and token as the HTTP username if
+    given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
         "filter.lfs.process": "git-lfs filter-process --skip",
         "filter.lfs.required": "true",
+        "core.symlinks": "false",
         **(
             {
                 "http.extraHeader": "Authorization: Basic "
@@ -45,9 +49,9 @@ def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     }
     return {
         **{
-            name: value
-            for name, value in os.environ.items()
-            if not name.startswith("GIT_")
+            name: os.environ[name]
+            for name in ("PATH", "HOME", "LANG")
+            if name in os.environ
         },
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
@@ -70,7 +74,7 @@ async def _git(
     check: bool = True,
 ) -> tuple[int, str]:
     """git's exit code and output for args in cwd; raises WikiFailed when it times out,
-    or fails while check is set"""
+    killing every process it started, or fails while check is set"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -78,6 +82,7 @@ async def _git(
         env=_env(settings, token),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
     )
     try:
         stdout, stderr = await asyncio.wait_for(
@@ -88,7 +93,7 @@ async def _git(
         raise WikiFailed(_FAILED) from None
     finally:
         if process.returncode is None:
-            process.kill()
+            os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
     if check and process.returncode:
         structlog.stdlib.get_logger().warning(
@@ -138,19 +143,21 @@ async def _rebase(
             await _git(settings, path, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
-            text = await redo(
-                Conflict(
-                    path=page,
-                    before=await _stage(settings, path, 1, page),
-                    edited=await _stage(settings, path, 3, page),
-                    current=await _stage(settings, path, 2, page),
-                )
+            conflict = Conflict(
+                path=page,
+                before=await _stage(settings, path, 1, page),
+                edited=await _stage(settings, path, 3, page),
+                current=await _stage(settings, path, 2, page),
             )
+            text = await redo(conflict)
             if text:
                 (path / page).write_text(text, encoding="utf-8")
                 await _git(settings, path, "add", "--", page)
-            else:
+            elif not conflict.current:
                 await _git(settings, path, "rm", "--quiet", "--force", "--", page)
+            else:
+                await _git(settings, path, "rebase", "--abort")
+                raise WikiFailed("The merge model emptied a page that isn't empty now")
         unchanged, _ = await _git(
             settings, path, "diff", "--cached", "--quiet", check=False
         )
@@ -226,7 +233,17 @@ async def save_checkout(
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
         return
-    for _ in range(settings.max_push_attempts):
+    for attempt in range(settings.max_push_attempts):
+        if attempt:
+            await _git(
+                settings,
+                path,
+                "fetch",
+                "--quiet",
+                "origin",
+                token=(await access()).access_token,
+            )
+            await _rebase(settings, path, upstream, redo)
         if await _exists(settings, path, upstream):
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
@@ -257,7 +274,6 @@ async def save_checkout(
         }
         if failures:
             raise PagesFailedChecks(failures)
-        token = (await access()).access_token
         code, pushed = await _git(
             settings,
             path,
@@ -265,14 +281,12 @@ async def save_checkout(
             "--porcelain",
             "origin",
             f"HEAD:refs/heads/{settings.branch}",
-            token=token,
+            token=(await access()).access_token,
             check=False,
         )
         if code == 0:
             return
-        if "[rejected]" not in pushed:
+        if not any(line.startswith("!\t") for line in pushed.splitlines()):
             structlog.stdlib.get_logger().warning("git push failed", output=pushed)
             raise WikiFailed(_FAILED)
-        await _git(settings, path, "fetch", "--quiet", "origin", token=token)
-        await _rebase(settings, path, upstream, redo)
     raise WikiFailed("Other edits to the wiki kept landing first")
