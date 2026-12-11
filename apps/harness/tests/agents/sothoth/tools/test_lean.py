@@ -502,7 +502,7 @@ async def test_a_statement_lean_wraps_onto_several_lines_passes_listed_on_one(
     assert result.endswith(f"them:\nfour : @Eq Nat {four} {four}")
 
 
-@pytest.mark.parametrize("character", ["\x1b", " ", "\t"])
+@pytest.mark.parametrize("character", ["\x1b", "\u2028", "\t"])
 async def test_a_statement_with_a_character_that_cannot_be_printed_fails(
     monkeypatch: pytest.MonkeyPatch, character: str
 ):
