@@ -34,6 +34,19 @@ def test_a_citation_opening_a_sentence_belongs_to_the_sentence_before_it():
     ]
 
 
+def test_a_line_that_is_only_citations_belongs_to_the_claim_before_it():
+    answer = f"- Pods run containers.\n  [{SOURCE}:2] [{SOURCE}:3]\n\nThey share one."
+
+    assert _found(answer) == [
+        (
+            f"- Pods run containers.\n  [{SOURCE}:2] [{SOURCE}:3]",
+            [f"[{SOURCE}:2]", f"[{SOURCE}:3]"],
+            (),
+        ),
+        ("They share one.", [], ()),
+    ]
+
+
 def test_a_fenced_code_block_is_one_claim():
     answer = f"A pod:\n```yaml\nkind: Pod [{SOURCE}:8]\nname: web\n```\nDone."
 
