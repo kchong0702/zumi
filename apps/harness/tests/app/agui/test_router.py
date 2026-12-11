@@ -11,7 +11,7 @@ from contextlib import (
     nullcontext,
 )
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from uuid import uuid4
 
 import httpx
@@ -31,10 +31,11 @@ from openai import OpenAIError
 from sqlalchemy import Engine, text
 
 from src.agents import Agent, build_agent
-from src.app.agui import ServedAgent
+from src.app.agui import ServedAgent, runner
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, get_settings
+from src.infrastructure.persistence import ThreadBusy
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
@@ -1263,6 +1264,31 @@ def test_of_two_runs_started_at_once_on_a_thread_one_streams_and_one_is_refused(
     assert _rows(database, "SELECT id, status FROM runs") == [
         {"id": events[0]["runId"], "status": "finished"}
     ]
+
+
+def test_a_run_whose_thread_frees_up_as_it_starts_still_starts(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    created = runner.create_run
+    raced = threading.Event()
+
+    async def create_run(*args: Any, **kwargs: Any) -> None:
+        """Records the run as the runner does, but the first time finds the thread
+        busy with a run that ended before it looked which one, as a race with that
+        run's end does"""
+        if not raced.is_set():
+            raced.set()
+            raise ThreadBusy(None, None)
+        await created(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "create_run", create_run)
+
+    with TestClient(_app(ScriptedChatModel(replies=[AIMessage("Hi!")]))) as client:
+        events = _run(client, realm, "Greet Lovelace")
+
+    assert raced.is_set()
+    assert _text(events) == "Hi!"
+    assert _rows(database, "SELECT status FROM runs") == [{"status": "finished"}]
 
 
 def test_a_run_cancelled_through_another_replica_ends_with_a_cancelled_outcome(
