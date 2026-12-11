@@ -32,6 +32,7 @@ from src.agents.sothoth.tools import (
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
+from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
 from src.agents.sothoth.wiki_middleware import (
     UntrustedWikiMiddleware,
     WikiMiddleware,
@@ -60,6 +61,7 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    user_lines,
 )
 
 
@@ -134,7 +136,14 @@ async def open_sothoth(
                 if run_tokens is None
                 else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
             ),
-            *([] if checkout is None else [UntrustedWikiMiddleware()]),
+            *(
+                []
+                if checkout is None
+                else [
+                    WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
+                    UntrustedWikiMiddleware(),
+                ]
+            ),
             SnippetsMiddleware(reader),
         ]
         yield build_agent(
