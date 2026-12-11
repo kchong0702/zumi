@@ -1,0 +1,63 @@
+from src.infrastructure.sources import claims
+
+SOURCE = "src_7f3a9c2e81b4"
+
+
+def _found(answer: str) -> list[tuple[str, list[str], tuple[str, ...]]]:
+    return [
+        (
+            claim.text,
+            [citation.written for citation in claim.citations],
+            claim.stray_ids,
+        )
+        for claim in claims(answer)
+    ]
+
+
+def test_each_sentence_is_a_claim_with_the_citations_written_in_it():
+    answer = (
+        f"Pods run containers [{SOURCE}:2]. Dr. Smith wrote one in 2015 "
+        f"[{SOURCE}:3-4]!\n\n- They share a network.\n"
+    )
+
+    assert _found(answer) == [
+        (f"Pods run containers [{SOURCE}:2].", [f"[{SOURCE}:2]"], ()),
+        (f"Dr. Smith wrote one in 2015 [{SOURCE}:3-4]!", [f"[{SOURCE}:3-4]"], ()),
+        ("- They share a network.", [], ()),
+    ]
+
+
+def test_a_citation_opening_a_sentence_belongs_to_the_sentence_before_it():
+    assert _found(f"Pods run containers. [{SOURCE}:2] They share a network.") == [
+        (f"Pods run containers. [{SOURCE}:2]", [f"[{SOURCE}:2]"], ()),
+        ("They share a network.", [], ()),
+    ]
+
+
+def test_a_fenced_code_block_is_one_claim():
+    answer = f"A pod:\n```yaml\nkind: Pod [{SOURCE}:8]\nname: web\n```\nDone."
+
+    assert _found(answer) == [
+        ("A pod:", [], ()),
+        (f"```yaml\nkind: Pod [{SOURCE}:8]\nname: web\n```", [f"[{SOURCE}:8]"], ()),
+        ("Done.", [], ()),
+    ]
+
+
+def test_a_source_id_outside_a_well_formed_citation_is_a_stray():
+    assert _found(f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.") == [
+        (
+            f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.",
+            [],
+            ("src_7f3a", SOURCE, SOURCE),
+        )
+    ]
+
+
+def test_a_claim_ends_where_its_text_ends_in_the_answer():
+    answer = f"Pods run containers [{SOURCE}:2].   \nThey share a network."
+
+    assert [answer[: claim.end] for claim in claims(answer)] == [
+        f"Pods run containers [{SOURCE}:2].",
+        answer,
+    ]

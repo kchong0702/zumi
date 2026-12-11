@@ -1,0 +1,94 @@
+import re
+from functools import cache
+
+import pysbd
+
+from src.infrastructure.sources.types import Citation, Claim
+
+_CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
+"""A citation of one line, [src_7f3a9c2e81b4:12], or of several, [src_7f3a9c2e81b4:12-14]"""
+
+_MENTION = re.compile(r"\bsrc_\w+")
+"""Anything written as a source id"""
+
+_LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
+"""Citations at the start of a sentence, which belong to the sentence before it"""
+
+_FENCE = re.compile(r" {0,3}(?:```|~~~)")
+"""A line that opens or closes a fenced code block"""
+
+
+@cache
+def _segmenter() -> pysbd.Segmenter:
+    """pySBD's English sentence splitter, giving where each sentence starts and
+    ends"""
+    return pysbd.Segmenter(language="en", clean=False, char_span=True)
+
+
+def _sentences(line: str, start: int) -> list[tuple[int, int]]:
+    """Where each sentence of a line that starts at start in the answer starts and
+    ends, the citations that open a sentence moved to the one before it"""
+    spans: list[tuple[int, int]] = []
+    for part in _segmenter().segment(line):
+        begin = part.start
+        leading = _LEADING.match(line, begin)
+        if spans and leading:
+            spans[-1] = (spans[-1][0], leading.end())
+            begin = leading.end()
+        if line[begin : part.end].strip():
+            spans.append((begin, part.end))
+    return [(start + begin, start + end) for begin, end in spans]
+
+
+def _spans(answer: str) -> list[tuple[int, int]]:
+    """Where each sentence and each fenced code block of answer starts and ends"""
+    spans: list[tuple[int, int]] = []
+    fence: int | None = None
+    start = 0
+    for line in answer.split("\n"):
+        end = start + len(line)
+        if _FENCE.match(line):
+            if fence is None:
+                fence = start
+            else:
+                spans.append((fence, end))
+                fence = None
+        elif fence is None and line.strip():
+            spans.extend(_sentences(line, start))
+        start = end + 1
+    if fence is not None:
+        spans.append((fence, len(answer)))
+    return spans
+
+
+def claims(answer: str) -> list[Claim]:
+    """Each sentence of answer, split by pySBD line by line, and each fenced code
+    block, with the citations written in it"""
+    found = []
+    for begin, end in _spans(answer):
+        text = answer[begin:end].strip()
+        cited = list(_CITED.finditer(text))
+        found.append(
+            Claim(
+                text=text,
+                end=begin + len(answer[begin:end].rstrip()),
+                citations=tuple(
+                    Citation(
+                        source_id=match[1],
+                        first=int(match[2]),
+                        last=int(match[3] or match[2]),
+                        written=match[0],
+                    )
+                    for match in cited
+                ),
+                stray_ids=tuple(
+                    mention[0]
+                    for mention in _MENTION.finditer(text)
+                    if not any(
+                        match.start() <= mention.start() < match.end()
+                        for match in cited
+                    )
+                ),
+            )
+        )
+    return found
