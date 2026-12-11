@@ -38,6 +38,12 @@ MARKED = (
     "order mark or carriage return without a line feed after it, which could hide the "
     "user's lines or take their links: "
 )
+SPLIT = (
+    "the user wrote lines on this page, so a block you add to it must go at its start, "
+    "at its end or after a line feed, and this one goes after a line of theirs that a "
+    "carriage return alone ends, which git doesn't count as a line end; add it at the "
+    "end of the page instead: "
+)
 
 
 def _push_as_user(
@@ -879,12 +885,28 @@ async def test_the_users_lines_of_a_page_git_cant_blame_fail(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "fetched",
-    [b"# Notes\n\nfirst\rsecond\n\nthird\n", b"# Notes\rfirst\r\rthird\r"],
+    ("fetched", "lines"),
+    [
+        (
+            b"# Notes\n\nfirst\rsecond\n\nthird\n",
+            [
+                (1, "# Notes"),
+                (2, ""),
+                (3, "first"),
+                (4, "second"),
+                (5, ""),
+                (6, "third"),
+            ],
+        ),
+        (
+            b"# Notes\rfirst\r\rthird\r",
+            [(1, "# Notes"), (2, "first"), (3, ""), (4, "third")],
+        ),
+    ],
     ids=["inside a line", "ending every line"],
 )
-async def test_a_block_added_with_deepagents_to_a_users_page_with_carriage_returns_lands(
-    tmp_path: Path, fetched: bytes
+async def test_a_block_added_with_deepagents_to_a_users_page_with_carriage_returns_keeps_their_lines(
+    tmp_path: Path, fetched: bytes, lines: list[tuple[int, str]]
 ):
     remote = _remote(tmp_path)
     settings = _settings(tmp_path)
@@ -899,16 +921,80 @@ async def test_a_block_added_with_deepagents_to_a_users_page_with_carriage_retur
             "/notes.md", "third", f"third\n\n{block}"
         )
         await save_checkout(checkout, settings, access, _no_redo, (), "add")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+        rewritten = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
+            "/notes.md", "third", "3rd"
+        )
+        with pytest.raises(PagesFailedChecks):
+            await save_checkout(checkout, settings, access, _no_redo, (), "rewrite")
 
     assert edited.error is None
-    assert (
-        _git(remote, "show", "main:notes.md")
-        == (
-            f"# Notes\n\nfirst\nsecond\n\nthird\n\n{block}\n"
-            if b"\n" in fetched
-            else f"# Notes\nfirst\n\nthird\n\n{block}\n"
-        ).encode()
+    assert rewritten.error is None
+    assert _git(remote, "show", "main:notes.md") == (
+        fetched + (b"" if fetched.endswith(b"\n") else b"\n") + f"\n{block}\n".encode()
     )
+    assert found == lines
+
+
+async def test_a_block_added_between_the_users_lines_a_carriage_return_alone_ends_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_bytes(b"# Notes\rfirst\r\rthird\r"),
+    )
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
+            "/notes.md", "first", "first\n\nA block."
+        )
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert failed.value.failures == {"notes.md": [f'{SPLIT}"A block."']}
+    assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_a_block_the_merge_model_redoes_on_a_users_page_with_carriage_returns_keeps_their_lines(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_bytes(b"# Notes\rfirst\r\rthird\r"),
+    )
+    access = _access(remote)
+
+    async def redo(conflict: Conflict) -> str:
+        return conflict.current.replace("\r", "\n") + "\nA block.\n"
+
+    async with open_checkout(settings, access) as checkout:
+        FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
+            "/notes.md", "third", "third\n\nA block."
+        )
+        _push_as_user(
+            remote,
+            tmp_path,
+            lambda clone: (clone / "notes.md").write_bytes(
+                b"# Notes\rfirst, mine\r\rthird\r"
+            ),
+        )
+        await save_checkout(checkout, settings, access, redo, (), "add")
+    async with open_checkout(settings, access) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+
+    assert _git(remote, "show", "main:notes.md") == (
+        b"# Notes\rfirst, mine\r\rthird\r\n\nA block.\n"
+    )
+    assert found == [(1, "# Notes"), (2, "first, mine"), (3, ""), (4, "third")]
 
 
 async def test_a_run_that_joins_the_users_lines_with_a_carriage_return_is_refused(
