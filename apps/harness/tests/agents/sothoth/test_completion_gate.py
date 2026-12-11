@@ -288,6 +288,26 @@ async def test_only_the_gate_writes_the_unverified_marker(
     )
 
 
+async def test_removing_the_unverified_marker_keeps_the_line_breaks_and_fenced_code(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    code = "```\nprint('[unverified]')\n```"
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"{CONTAINERS}\n[unverified]\nThat is all.\n{code}\n[{PODS}:2]"),
+        ]
+    )
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support()), "What is a pod?"
+    )
+
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS}\n\nThat is all.\n{code}\n[{PODS}:2]"
+    )
+
+
 async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):

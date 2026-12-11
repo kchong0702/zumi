@@ -24,13 +24,13 @@ from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
-from src.infrastructure.sources import Claim, SourceReader, claims
+from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
 UNVERIFIED = "[unverified]"
 """What follows each claim of the answer the user sees that failed the gate"""
 
-_MARKER = re.compile(rf"\s*{re.escape(UNVERIFIED)}")
-"""UNVERIFIED in an answer, with the spaces before it"""
+_MARKER = re.compile(rf"[ \t]*{re.escape(UNVERIFIED)}")
+"""UNVERIFIED in an answer, with the spaces and tabs before it"""
 
 GateCheck = Literal[
     "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"
@@ -131,6 +131,16 @@ def _code_failures(
                 }
             )
     return failures
+
+
+def _unmarked(answer: str) -> str:
+    """answer with every UNVERIFIED removed but those in fenced code"""
+    kept = ""
+    end = 0
+    for first, last in fenced(answer):
+        kept += _MARKER.sub("", answer[end:first]) + answer[first:last]
+        end = last
+    return kept + _MARKER.sub("", answer[end:])
 
 
 def _marked(answer: str, failing: Sequence[Claim]) -> str:
@@ -241,11 +251,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with every UNVERIFIED in it removed, sending the
+        """Checks the answer's claims, with every UNVERIFIED outside fenced code removed, sending the
         model back to fix the ones that fail while it has repairs left, else marking
         them unverified"""
         answer = state["messages"][-1]
-        text = _MARKER.sub("", answer.text)
+        text = _unmarked(answer.text)
         found = claims(text)
         snapshots = await self._reader.snapshots(state["scope_id"])
         rounds = state.get("completion_gate", [])
