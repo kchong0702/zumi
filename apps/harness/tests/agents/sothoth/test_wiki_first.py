@@ -157,7 +157,7 @@ async def test_read_file_lists_the_users_lines_and_marks_the_uncited_ones_from_y
         m.tool_call_id: m.text for m in model.requests[1] if isinstance(m, ToolMessage)
     }
     assert read["/wiki/k8s/pods.md"].endswith(
-        "</read_file>\n\nLines the user wrote, to keep as written: 4-5.\n"
+        "</read_file>\n\nLines the user wrote: 4-5. Only add new blocks to this page.\n"
         "From you, the user's own notes, citing no source: 4."
     )
     assert read["/wiki/k8s/nodes.md"].endswith("</read_file>")
@@ -305,7 +305,7 @@ async def test_a_contradiction_is_flagged_beside_the_users_line_which_stays_as_w
 
     read = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
     assert read.text.endswith(
-        "Lines the user wrote, to keep as written: 4.\n"
+        "Lines the user wrote: 4. Only add new blocks to this page.\n"
         "From you, the user's own notes, citing no source: 4."
     )
     told = model.requests[4][-1]

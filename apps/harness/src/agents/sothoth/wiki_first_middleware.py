@@ -40,9 +40,9 @@ class WikiFirstMiddleware(AgentMiddleware):
     def __init__(
         self, user_lines: Callable[[str], Awaitable[list[tuple[int, str]]]]
     ) -> None:
-        """Tells the model to read the wiki first and keep the user's lines, and lists
-        the lines user_lines finds the user wrote after each wiki page read_file
-        shows"""
+        """Tells the model to read the wiki first and only add blocks to a page the user
+        wrote in, and lists the lines user_lines finds the user wrote after each wiki
+        page read_file shows"""
         super().__init__()
         self._user_lines = user_lines
         """The numbers and text of the lines the user wrote in a page, given by its path
@@ -94,8 +94,9 @@ class WikiFirstMiddleware(AgentMiddleware):
         uncited = [number for number, line in wrote if not CITATION.search(line)]
         return result.model_copy(
             update={
-                "content": f"{result.content}\n\nLines the user wrote, to keep as "
-                f"written: {_ranges([number for number, _ in wrote])}."
+                "content": f"{result.content}\n\nLines the user wrote: "
+                f"{_ranges([number for number, _ in wrote])}. Only add new blocks to "
+                "this page."
                 + (
                     f"\nFrom you, the user's own notes, citing no source: "
                     f"{_ranges(uncited)}."
