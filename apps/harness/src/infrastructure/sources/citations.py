@@ -23,6 +23,9 @@ _NUMBER = re.compile(
 )
 """A number as prose writes it, such as 0.93, -2, 1,200 or 3e-4"""
 
+_BETWEEN = re.compile(r"[ \t]*%?[ \t]*")
+"""What may stand between a number and the result citation it is typed right before"""
+
 _LIST_ITEM = re.compile(r"\s*\d+[.)]\s")
 """An ordered list item's number"""
 
@@ -106,7 +109,8 @@ def with_results(
     text: str, values: Mapping[int, Mapping[str, str]], shown: bool
 ) -> str:
     """text with the value values gives each result citation outside code and web
-    addresses written before it when shown, or taken from before it when not"""
+    addresses written before it when shown, or taken from before it, with the spaces
+    and tabs after it, when not"""
     free = _free(text)
     kept = ""
     end = 0
@@ -115,7 +119,7 @@ def with_results(
         if value is None or any(first <= match.start() < last for first, last in free):
             continue
         before = re.sub(
-            rf"(?<![\w.,-]){re.escape(value)} $", "", text[end : match.start()]
+            rf"(?<![\w.,-]){re.escape(value)}[ \t]+$", "", text[end : match.start()]
         )
         kept += before + (f"{value} " if shown else "") + match[0]
         end = match.end()
@@ -198,6 +202,24 @@ def claims(answer: str) -> list[Claim]:
             if not any(first <= match.start() < last for first, last in free)
         ]
         listed = _LIST_ITEM.match(text)
+        numbers = [
+            number
+            for number in _NUMBER.finditer(text)
+            if not any(
+                first <= number.start() < last
+                for first, last in [
+                    *free,
+                    *(match.span() for match in [*cited, *results]),
+                    *([listed.span()] if listed else []),
+                ]
+            )
+        ]
+        typed = {
+            result.start(): number[0]
+            for result in results
+            for number in numbers
+            if _BETWEEN.fullmatch(text, number.end(), result.start())
+        }
         found.append(
             Claim(
                 text=text,
@@ -212,19 +234,20 @@ def claims(answer: str) -> list[Claim]:
                     for match in cited
                 ),
                 results=tuple(
-                    ResultCitation(run=int(match[1]), metric=match[2], written=match[0])
+                    ResultCitation(
+                        run=int(match[1]),
+                        metric=match[2],
+                        written=match[0],
+                        typed=typed.get(match.start()),
+                    )
                     for match in results
                 ),
                 numbers=tuple(
                     number[0]
-                    for number in _NUMBER.finditer(text)
+                    for number in numbers
                     if not any(
-                        first <= number.start() < last
-                        for first, last in [
-                            *free,
-                            *(match.span() for match in [*cited, *results]),
-                            *([listed.span()] if listed else []),
-                        ]
+                        _BETWEEN.fullmatch(text, number.end(), result.start())
+                        for result in results
                     )
                 ),
                 stray_ids=tuple(

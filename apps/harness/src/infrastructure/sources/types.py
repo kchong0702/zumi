@@ -76,6 +76,10 @@ class ResultCitation(BaseModel):
     written: str
     """The citation as the answer writes it, such as [run_12:accuracy]"""
 
+    typed: str | None
+    """The number typed right before it, with only spaces, tabs or a % sign between,
+    none when there is none"""
+
 
 class Claim(BaseModel):
     model_config = ConfigDict(
