@@ -21,7 +21,11 @@ from openai import OpenAIError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.deep_research import DeepResearchState
+from src.agents.sothoth.deep_research import (
+    DeepResearchState,
+    ResearchPlan,
+    SubQuestionMark,
+)
 from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.untrusted import untrusted
@@ -52,11 +56,16 @@ GateCheck = Literal[
     "quote_exists",
     "supported",
     "support_unchecked",
+    "plan_covered",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
 no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
-more claims or characters than the gate checks, and support_unchecked is the support
-check failing to run"""
+more claims or characters than the gate checks, support_unchecked is the support
+check failing to run, and plan_covered checks each sub-question of a deep research
+plan is marked"""
+
+UNCOVERED = "The research plan's sub-questions this report leaves uncovered:"
+"""What heads the list of planned sub-questions still unmarked after the repairs"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
@@ -166,6 +175,51 @@ def _code_failures(
     return failures
 
 
+def _plan_failures(
+    plan: ResearchPlan,
+    marks: Mapping[str, SubQuestionMark],
+    snapshots: Mapping[str, Sequence[str]],
+    max_lines: int,
+) -> list[CheckedClaim]:
+    """Each sub-question of the plan with no mark, or marked answered with a citation
+    that fails the code checks or names no line, with why"""
+    checked: list[CheckedClaim] = []
+    for number, question in enumerate(plan["sub_questions"], 1):
+        mark = marks.get(str(number))
+        if mark is not None and mark["citation"] is None:
+            continue
+        if mark is None:
+            failures: list[ClaimFailure] = [
+                {
+                    "check": "plan_covered",
+                    "reason": f"Sub-question {number} isn't marked answered or "
+                    "not_found with mark_sub_question",
+                }
+            ]
+        else:
+            cited = claims(mark["citation"])
+            failures = [
+                failure
+                for claim in cited
+                for failure in _code_failures(claim, snapshots, max_lines)
+            ] or (
+                []
+                if any(claim.citations for claim in cited)
+                else [
+                    {
+                        "check": "plan_covered",
+                        "reason": f"Sub-question {number} is marked answered with "
+                        "no citation of a line, written as [src_<12 hex digits>:<line>]",
+                    }
+                ]
+            )
+        if failures:
+            checked.append(
+                {"claim": f"Sub-question {number}: {question}", "failures": failures}
+            )
+    return checked
+
+
 def _notice(failing: Sequence[str], max_chars: int) -> str:
     """A first paragraph starting with NOTICE that lists each claim of failing as
     inline code on one line, TOO_LONG when one has more than max_chars characters,
@@ -194,15 +248,22 @@ def _unmarked(answer: str, notice: str) -> str:
     return kept + _MARKER.sub("", answer[end:])
 
 
-def _marked(answer: str, failing: Sequence[Claim], max_chars: int) -> str:
-    """answer with UNVERIFIED after each failing claim but a fenced code block, and
-    when any fails, a first paragraph listing each one as inline code on one line, or
+def _marked(
+    answer: str, failing: Sequence[Claim], uncovered: Sequence[str], max_chars: int
+) -> str:
+    """answer with UNVERIFIED after each failing claim but a fenced code block, each
+    of uncovered listed under UNCOVERED after it with UNVERIFIED, and when any fails or
+    is uncovered, a first paragraph listing each one as inline code on one line, or
     TOO_LONG when one has more than max_chars characters"""
     blocks = fenced(answer)
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         if not any(first < claim.end <= last for first, last in blocks):
             answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
-    return _notice([claim.text for claim in failing], max_chars) + answer
+    if uncovered:
+        answer += f"\n\n{UNCOVERED}\n" + "\n".join(
+            f"- {claim} {UNVERIFIED}" for claim in uncovered
+        )
+    return _notice([*(claim.text for claim in failing), *uncovered], max_chars) + answer
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
@@ -306,9 +367,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with the list of failing claims the gate last
-        put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail, or to write again an answer that is empty
+        """Checks the answer's claims and plan, with the list of failing claims the
+        gate last put first in it and every UNVERIFIED outside fenced code removed,
+        sending the model back to fix the ones that fail, or to write again an answer that is empty
         or cut off or shorten one over the limits without checking it, while it has
         repairs left, else marking them unverified and listing them first, or
         raising AnswerUnfinished for an answer still empty or cut off; deep research
@@ -354,6 +415,18 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 "messages": [HumanMessage(_unfinished_prompt())],
                 "jump_to": "model",
             }
+        snapshots = await self._reader.snapshots(state["scope_id"])
+        plan = state.get("research_plan")
+        uncovered = (
+            []
+            if plan is None
+            else _plan_failures(
+                plan,
+                state.get("plan_marks", {}),
+                snapshots,
+                self._settings.max_cited_lines,
+            )
+        )
         found = (
             [
                 Claim(
@@ -388,7 +461,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 return {
                     "completion_gate": [
                         *rounds,
-                        {"outcome": "sent_back", "claims": checked},
+                        {"outcome": "sent_back", "claims": [*checked, *uncovered]},
                     ],
                     "messages": [
                         HumanMessage(
@@ -401,7 +474,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     "jump_to": "model",
                 }
         else:
-            snapshots = await self._reader.snapshots(state["scope_id"])
             judged = {
                 claim["claim"]: claim["failures"]
                 for round_ in rounds
@@ -414,7 +486,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             )
             fixable = [
                 claim
-                for claim in checked
+                for claim in [*checked, *uncovered]
                 if any(
                     failure["check"] != "support_unchecked"
                     for failure in claim["failures"]
@@ -424,7 +496,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 return {
                     "completion_gate": [
                         *rounds,
-                        {"outcome": "sent_back", "claims": list(checked)},
+                        {"outcome": "sent_back", "claims": [*checked, *uncovered]},
                     ],
                     "messages": [
                         HumanMessage(
@@ -451,14 +523,18 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             if result["failures"]
         ]
         marked = await asyncio.to_thread(
-            _marked, text, failing, self._settings.max_answer_chars
+            _marked,
+            text,
+            failing,
+            [claim["claim"] for claim in uncovered],
+            self._settings.max_answer_chars,
         )
         return {
             "completion_gate": [
                 *rounds,
                 {
-                    "outcome": "unverified" if failing else "passed",
-                    "claims": list(checked),
+                    "outcome": "unverified" if failing or uncovered else "passed",
+                    "claims": [*checked, *uncovered],
                 },
             ],
             **(
