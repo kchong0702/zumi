@@ -539,7 +539,7 @@ Each snapshot is kept in the wiki at `sources/<id>.md`: YAML front matter with t
 
 ### The ledger
 
-The ledger is the `source_reads` table in the harness's Postgres, one row per read, deleted with its run. It lives there, not in the wiki, because "read in this run" is a fact about the run that #49 must check exactly, and a run without a wiki, which is every run until #60 is built, still cites sources. Each row holds the run, the research call's scope id, the tool call, the kind, the address asked, the final address, the canonical address, the HTTP status, the snapshot id and hash, the extractor, the title, whether the user gave it, the raw file's link, the text and when it was fetched. A row has both an id and a hash or neither.
+The ledger is the `source_reads` table in the harness's Postgres, one row per read, deleted with its run. It lives there, not in the wiki, because "read in this run" is a fact about the run that #49 must check exactly, and a run without a wiki, which is every run until #60 is built, still cites sources. Each row holds the run, the research call's scope id, the tool call, the kind, the address asked, the final address, the canonical address, the HTTP status, the snapshot id and hash, the extractor, the title, whether the user gave it, the raw file's link, the text and when it was fetched. A row has both an id and a hash or neither. Postgres can't keep a NUL character in text, so a row's values lose theirs when it is written, and a snapshot's lines lose theirs before the text is hashed.
 
 Search results count as read but partial. `SourcesMiddleware` records each result `web_search` returns as a `snippet` row with its text and no id, so a search result can never satisfy a check that a cited source was read.
 

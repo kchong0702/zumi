@@ -469,6 +469,19 @@ async def test_a_search_result_counts_as_read_but_partial_with_no_snapshot(
     ]
 
 
+async def test_a_search_result_with_nul_characters_is_kept_without_them(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    await _reader(engine, run_id, tmp_path, {}).record_snippet(
+        "call-1", "https://example.org/pods", "Po\x00ds", "A pod\x00 runs…"
+    )
+
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT title, text FROM source_reads")
+        ).one() == ("Pods", "A pod runs…")
+
+
 @pytest.mark.parametrize(
     "url", ["http://127.0.0.1:9/", "http://localhost:9/", "http://169.254.169.254/"]
 )

@@ -11,9 +11,17 @@ _SOURCE_READ = [column for column in source_reads.c if column.name != "id"]
 
 
 async def create_source_read(engine: AsyncEngine, read: SourceRead) -> None:
-    """Records that a run read a source"""
+    """Records that a run read a source, without the NUL characters Postgres can't
+    keep in text"""
     async with engine.begin() as connection:
-        await connection.execute(insert(source_reads).values(read.model_dump()))
+        await connection.execute(
+            insert(source_reads).values(
+                {
+                    name: value.replace("\x00", "") if isinstance(value, str) else value
+                    for name, value in read.model_dump().items()
+                }
+            )
+        )
 
 
 async def get_scope_source(
