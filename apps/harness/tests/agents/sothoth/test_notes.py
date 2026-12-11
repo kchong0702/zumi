@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,22 +36,28 @@ KAMAL = (
 )
 
 
+@dataclass
+class WikiApiStandIn(ZumiApiStandIn):
+    wiki: WikiAccess | None = None
+    """The token the stand-in hands out for the user's wiki, None when it has none"""
+
+
 @pytest.fixture
 def api(
     wiki_repo: WikiAccess, realm: Realm, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[ZumiApiStandIn]:
+) -> Iterator[WikiApiStandIn]:
     """A Zumi API stand-in that registers runs and hands out the token for wiki_repo,
     which the app's settings point at"""
-    found = ZumiApiStandIn(realm)
+    found = WikiApiStandIn(realm, wiki=wiki_repo)
     app = _zumi_api(found)
 
     @app.post("/api/wiki-tokens")
     async def wiki_token(request: Request) -> Response:
         if not _harness(realm, request):
             return Response(status_code=403)
-        if (await request.json())["userId"] != USER:
+        if (await request.json())["userId"] != USER or found.wiki is None:
             return JSONResponse({"code": "not_found", "message": "No run"}, 404)
-        return JSONResponse(wiki_repo.model_dump(by_alias=True))
+        return JSONResponse(found.wiki.model_dump(by_alias=True))
 
     for url in _serve(app, path=""):
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", f"{url}/api/mcp")
@@ -68,7 +75,7 @@ def api(
 )
 def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
     database: Engine,
-    api: ZumiApiStandIn,
+    api: WikiApiStandIn,
     browser: BrowserServer,
     wiki_repo: WikiAccess,
     tmp_path: Path,
@@ -142,6 +149,67 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
     )
     assert [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"] == [
         "Kamal deploys containers to Docker hosts."
+    ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    wiki_repo: WikiAccess,
+):
+    research = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/kamal.md",
+                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
+            ),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        thread = _thread(client, api.realm, "zumi")
+        shown: list[object] = []
+        for wiki in (wiki_repo, None):
+            api.wiki = wiki
+            response = client.post(
+                "/zumi",
+                headers=api.realm.headers(),
+                json={
+                    "threadId": thread,
+                    "runId": str(uuid4()),
+                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                    "forwardedProps": {"mode": "research"},
+                },
+            )
+            state: dict[str, object] = {}
+            for _, event in _events(response):
+                if event["type"] == "STATE_SNAPSHOT":
+                    state = event["snapshot"]
+                elif event["type"] == "STATE_DELTA":
+                    state = jsonpatch.apply_patch(state, event["delta"])
+            shown.append(state)
+
+    assert shown == [
+        {
+            "notes": {
+                "kamal.md": [
+                    "# Kamal",
+                    "\n\nKamal deploys containers to plain Docker hosts.",
+                    " It is to Docker hosts what ArgoCD is to Kubernetes.",
+                    "\n",
+                ]
+            }
+        },
+        {"notes": {}},
     ]
 
 
