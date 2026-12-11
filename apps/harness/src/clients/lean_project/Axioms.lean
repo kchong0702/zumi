@@ -18,14 +18,22 @@ def main (args : List String) : IO Unit := do
     if env.getModuleIdxFor? name == some proof then
       let (declaration, _) ← (MetaM.run' do
           let statement ← PrettyPrinter.ppExpr info.type
-          let declaredInFile := info.type.getUsedConstants.filter
-            fun used => env.getModuleIdxFor? used == some proof && !(env.find? used matches some (.thmInfo _))
+          let (theorems, declaredInFile) := info.type.getUsedConstants
+            |>.filter (env.getModuleIdxFor? · == some proof)
+            |>.partition (env.find? · matches some (.thmInfo _))
+          let bound ← IO.mkRef ({} : NameSet)
+          info.type.forEach fun
+            | .forallE name .. | .lam name .. | .letE name .. =>
+              bound.modify (·.insert name.eraseMacroScopes)
+            | _ => pure ()
           let isTheorem := info matches .thmInfo _ &&
             !(← isAutoDeclOrPrivate_Internal name) && (← isProp info.type)
           return Json.mkObj
             [("name", toJson name), ("theorem", isTheorem),
              ("statement", toJson (statement.pretty width)),
              ("declared_in_file", toJson declaredInFile),
+             ("names", toJson (info.levelParams ++ theorems.toList ++
+                (← bound.get).toList.filter (!·.isAnonymous))),
              ("axioms", toJson (← collectAxioms name))]
           : CoreM Json).toIO { fileName := "Proof.lean", fileMap := default, options } { env }
       declarations := declarations.push declaration
