@@ -647,7 +647,7 @@ theorem claim : (1 : ℕ) = 2 := h
     assert "root in the build sandbox: 0" in result
 
 
-async def test_the_checker_runs_the_harnesss_axioms_lean_not_one_a_template_kept(
+async def test_the_checker_runs_the_harness_axioms_lean_not_one_a_template_kept(
     created: list[object], monkeypatch: pytest.MonkeyPatch
 ):
     listing = json.dumps([_theorem("claim", "True")])

@@ -240,15 +240,10 @@ async def _check_lean_proof(
                             f"it is over {settings.lean_max_olean_bytes} bytes"
                         )
             await checking.files.write(f"{CHECKED}/Proof.olean", bytes(built))
-        except Exception as error:
-            raise ToolException(
-                f"The built proof could not be handed to the checker: {error}"
-            ) from error
-        try:
             await checking.files.write(f"{CHECKED}/Axioms.lean", AXIOMS)
         except Exception as error:
             raise ToolException(
-                f"Axioms.lean could not be handed to the checker: {error}"
+                f"The built proof could not be handed to the checker: {error}"
             ) from error
         replay = await _run(
             checking,
