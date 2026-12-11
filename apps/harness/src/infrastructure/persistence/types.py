@@ -304,6 +304,9 @@ class UnreadableRun(BaseModel):
     agent: str
     """The agent the run's thread is with"""
 
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
+
     created_at: datetime
     """When the run started"""
 

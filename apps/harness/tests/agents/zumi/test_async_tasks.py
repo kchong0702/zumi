@@ -619,6 +619,39 @@ def test_runs_the_harness_starts_neither_ask_the_zumi_api_for_a_run_token_nor_en
     assert api.ended == {asked}
 
 
+def test_a_harness_run_taken_over_unreadable_ends_but_not_at_the_zumi_api(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    dying = _app(ScriptedChatModel(replies=[]), _HeldChatModel(replies=[]), browser)
+    zumi = ScriptedChatModel(replies=[AIMessage("The research failed.")])
+
+    with dying as client:
+        asked = str(_run(client, realm, QUESTION, mode="deep_research")[0]["runId"])
+        client.portal.call(dying.app.state.runner.stop)
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE runs SET heartbeat_at = NULL, input = '{}'"
+                    " WHERE client_id = 'harness'"
+                )
+            )
+        with _app(zumi, ScriptedChatModel(replies=[]), browser):
+            _settled(database, 3)
+
+    assert _rows(
+        database, "SELECT client_id, status, error_code FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished", "error_code": None},
+        {"client_id": "harness", "status": "error", "error_code": "storage_error"},
+        {"client_id": "harness-wake", "status": "finished", "error_code": None},
+    ]
+    assert api.ended == {asked}
+
+
 def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

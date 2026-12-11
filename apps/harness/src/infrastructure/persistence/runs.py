@@ -615,7 +615,11 @@ def _claimed(row: Row) -> StaleRun | UnreadableRun:
         return StaleRun.model_validate(row._asdict())
     except ValidationError as error:
         return UnreadableRun(
-            id=row.id, agent=row.agent, created_at=row.created_at, error=str(error)
+            id=row.id,
+            agent=row.agent,
+            client_id=row.client_id,
+            created_at=row.created_at,
+            error=str(error),
         )
 
 
