@@ -237,7 +237,15 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
 @pytest.mark.parametrize(
     ("egress", "network", "envs"),
     [
-        (None, {"deny_out": [ALL_TRAFFIC], "allow_public_traffic": False}, {}),
+        (
+            None,
+            {
+                "deny_out": [ALL_TRAFFIC],
+                "allow_public_traffic": False,
+                "expose_localhost_ports": False,
+            },
+            {},
+        ),
         (
             SOCKS,
             {
@@ -249,6 +257,7 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
                     "password": PROXY_PASSWORD,
                 },
                 "allow_public_traffic": False,
+                "expose_localhost_ports": False,
             },
             {},
         ),
@@ -258,6 +267,7 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
                 "allow_out": ["10.0.0.5"],
                 "deny_out": [ALL_TRAFFIC],
                 "allow_public_traffic": False,
+                "expose_localhost_ports": False,
             },
             {
                 "HTTP_PROXY": "http://10.0.0.5:3128/",
@@ -272,6 +282,7 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
                 "allow_out": ["fd00::5"],
                 "deny_out": [ALL_TRAFFIC],
                 "allow_public_traffic": False,
+                "expose_localhost_ports": False,
             },
             {
                 "HTTP_PROXY": "http://[fd00::5]:3128/",
@@ -300,6 +311,7 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
         "timeout": 120,
         "envs": envs,
         "network": network,
+        "lifecycle": {"on_timeout": "kill"},
         "api_key": "e2b-team-key",
         "domain": "e2b.homelab.example",
     }
@@ -334,6 +346,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
             "password": PROXY_PASSWORD,
         },
         "mask_request_host": "localhost:${PORT}",
+        "expose_localhost_ports": True,
         "allow_public_traffic": False,
     }
     assert sandbox.killed
