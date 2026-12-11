@@ -22,7 +22,7 @@ It passes the file only when all of these hold:
 - Lean reports no sorry, and admit counts as a sorry,
 - no listed theorem's statement uses something the file itself declares, such as a def or structure of your own. So state the claim, and every helper theorem, with Mathlib's definitions only. A def or structure of your own may still be used inside a proof,
 - nothing the file declares depends on an axiom beyond Lean's standard three, propext, Classical.choice and Quot.sound, as #print axioms lists them. So declare no axiom of your own, and don't use native_decide, which depends on another one,
-- every name and statement in the file can be printed, and it declares at least one theorem.
+- every name and statement in the file has only characters that can be printed, Lean prints every statement in full, with no part left out as ⋯, the theorems it lists are short enough to list in full, and it declares at least one theorem.
 
 When it fails, it says why and gives Lean's output. Fix the proof from Lean's errors and check again. After a few failed tries, say the claim is unproven. Never say it is false because the proof failed.
 
