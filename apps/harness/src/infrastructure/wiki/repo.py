@@ -44,6 +44,12 @@ definition, names a block for Obsidian's block links, or is a byte order mark, w
 can hide lines, change how they show or take the user's links"""
 
 
+def _lines(text: str) -> list[str]:
+    """text split at each line end as Python and markdown read it, a carriage return
+    alone included, which stays at the end of its line"""
+    return re.split(r"(?<=\r)(?!\n)|\r?\n", text)
+
+
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: only the harness's PATH, HOME, LANG and the variables
     settings.git_env names, no user or system config, the research agent as author and
@@ -150,11 +156,11 @@ async def _stage(
 async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, by its number from 1 and
-    without the carriage return a CRLF line ends with, that a commit by anyone but the
-    research agent, by name and mail, wrote, a change of whitespace alone keeping its
-    author; uncommitted lines are the run's. Raises WikiFailed when git can't blame a
-    page that is there"""
+    """Each line of page at ref, or in the working tree, split and numbered from 1 as
+    Python reads it, a carriage return alone ending a line too, and without the
+    carriage return it ends with, that a commit by anyone but the research agent, by
+    name and mail, wrote, a change of whitespace alone keeping its author; uncommitted
+    lines are the run's. Raises WikiFailed when git can't blame a page that is there"""
     code, kind = await _git(
         settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}", check=False
     )
@@ -174,7 +180,7 @@ async def user_lines(
     commit = ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            lines.append((commit, line[1:]))
+            lines.extend((commit, part) for part in _lines(f"{line[1:]}\n")[:-1])
         elif header := _BLAMED.match(line):
             commit = header[1]
     commits = {commit for commit, _ in lines if commit.strip("0")}
@@ -223,15 +229,14 @@ def _markdown() -> MarkdownIt:
 
 def _units(lines: list[str]) -> list[tuple[str, ...]]:
     """lines split into their front matter, from a first line --- to the next, each
-    maybe with spaces after it, each top-level markdown block or link definition of the
-    rest, without the blank lines it ends with and joined with those it shares a line
-    with, and each other line on its own"""
-    fences = [index for index, line in enumerate(lines) if line.rstrip(" \t") == "---"]
+    maybe with spaces or a carriage return after it, each top-level markdown block or
+    link definition of the rest, without the blank lines it ends with and joined with
+    those it shares a line with, and each other line on its own"""
+    fences = [
+        index for index, line in enumerate(lines) if line.rstrip(" \t\r") == "---"
+    ]
     matter = fences[1] + 1 if fences[:1] == [0] and len(fences) > 1 else 0
     body = [""] * matter + lines[matter:]
-    rows = [
-        index for index, line in enumerate(body) for _ in re.split(r"\r(?!$)", line)
-    ]
     env: dict[str, Any] = {}
     tokens = _markdown().parse("\n".join(body), env)
     spans = [(0, matter)] if matter else []
@@ -251,8 +256,8 @@ def _units(lines: list[str]) -> list[tuple[str, ...]]:
             ),
         ]
     ):
-        start, end = rows[first], rows[last - 1] + 1
-        while end > start + 1 and not lines[end - 1].strip(" \t"):
+        start, end = first, last
+        while end > start + 1 and not lines[end - 1].strip(" \t\r"):
             end -= 1
         if spans and start < spans[-1][1]:
             spans[-1] = (spans[-1][0], max(spans[-1][1], end))
@@ -295,20 +300,22 @@ def _marked(unit: tuple[str, ...]) -> bool:
 async def _user_lines_failures(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
-    """Why HEAD's page, when the user wrote any line of page at base, isn't page at base
-    with only whole top-level blocks added, none of them marked"""
+    """Why HEAD's page, when the user wrote any line of page at base, isn't page at base,
+    or with its carriage returns alone written as line feeds, with only whole top-level
+    blocks added, none of them marked"""
     if not await user_lines(settings, path, page, base):
         return []
     _, before = await _git(settings, path, "show", f"{base}:{page}")
     code, after = await _git(settings, path, "show", f"HEAD:{page}", check=False)
-    old = _units([line.removesuffix("\r") for line in before.split("\n")])
-    new = _units(
-        [line.removesuffix("\r") for line in after.split("\n")] if code == 0 else []
-    )
+    old = _units(_lines(before))
+    new = _units(_lines(after) if code == 0 else [])
     added: list[tuple[str, ...]] = []
     kept = 0
     for unit in new:
-        if kept < len(old) and unit == old[kept]:
+        if kept < len(old) and unit in (
+            old[kept],
+            tuple(line.removesuffix("\r") for line in old[kept]),
+        ):
             kept += 1
         else:
             added.append(unit)
@@ -317,14 +324,14 @@ async def _user_lines_failures(
             "the user wrote lines on this page, so you may only add blocks to it; it "
             "changes, deletes, moves or joins this block of the page as it was, which "
             "must stay as it is, in order: "
-            + json.dumps("\n".join(old[kept]), ensure_ascii=False)
+            + json.dumps("\n".join(old[kept]).replace("\r\n", "\r"), ensure_ascii=False)
         ]
     return [
         "the user wrote lines on this page, so a block you add to it may hold no HTML, "
         "%%, $$, footnote or link definition, front matter, Dataview block, block ID, "
         "byte order mark or carriage return that doesn't end a line, which could hide "
         "the user's lines or take their links: "
-        + json.dumps("\n".join(unit), ensure_ascii=False)
+        + json.dumps("\n".join(unit).replace("\r\n", "\r"), ensure_ascii=False)
         for unit in added
         if _marked(unit)
     ][:1]

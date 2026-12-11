@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from deepagents.backends import FilesystemBackend
 
 from src.infrastructure.wiki import (
     Checkout,
@@ -651,7 +652,7 @@ async def test_a_line_carrying_on_the_users_paragraph_after_a_carriage_return_is
         with pytest.raises(PagesFailedChecks) as failed:
             await save_checkout(checkout, settings, access, _no_redo, (), "add")
 
-    assert failed.value.failures == {"notes.md": [f'{ADDED}"# Notes\\r{NOTE}"']}
+    assert failed.value.failures == {"notes.md": [f'{ADDED}"{NOTE}"']}
 
 
 async def test_front_matter_added_to_a_page_the_user_wrote_in_is_refused(
@@ -875,3 +876,85 @@ async def test_the_users_lines_of_a_page_git_cant_blame_fail(tmp_path: Path):
     with pytest.raises(WikiFailed):
         await user_lines(settings, repo, "pods.md", "HEAD")
     assert await user_lines(settings, repo, "nodes.md", "HEAD") == []
+
+
+@pytest.mark.parametrize(
+    "fetched",
+    [b"# Notes\n\nfirst\rsecond\n\nthird\n", b"# Notes\rfirst\r\rthird\r"],
+    ids=["inside a line", "ending every line"],
+)
+async def test_a_block_added_with_deepagents_to_a_users_page_with_carriage_returns_lands(
+    tmp_path: Path, fetched: bytes
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "notes.md").write_bytes(fetched)
+    )
+    access = _access(remote)
+    block = "A block of the run's [src_7f3a9c2e81b4:1]."
+
+    async with open_checkout(settings, access) as checkout:
+        edited = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
+            "/notes.md", "third", f"third\n\n{block}"
+        )
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert edited.error is None
+    assert (
+        _git(remote, "show", "main:notes.md")
+        == (
+            f"# Notes\n\nfirst\nsecond\n\nthird\n\n{block}\n"
+            if b"\n" in fetched
+            else f"# Notes\nfirst\n\nthird\n\n{block}\n"
+        ).encode()
+    )
+
+
+async def test_a_run_that_joins_the_users_lines_with_a_carriage_return_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_text("first\nsecond\n"),
+    )
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_bytes(b"first\rsecond\n\nA block.\n")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert failed.value.failures == {"notes.md": [f'{ADDED}"first\\nsecond"']}
+
+
+async def test_the_users_lines_are_numbered_as_deepagents_reads_them(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "notes.md").write_bytes(
+            b"# Notes\r\n\r\nfirst\rsecond\r\rthird\n"
+        ),
+    )
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        found = await user_lines(settings, checkout.path, "notes.md")
+        read = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).read(
+            "/notes.md"
+        )
+
+    assert read.file_data is not None
+    assert found == [
+        (1, "# Notes"),
+        (2, ""),
+        (3, "first"),
+        (4, "second"),
+        (5, ""),
+        (6, "third"),
+    ]
+    assert found == list(enumerate(read.file_data["content"].split("\n"), 1))[:-1]
