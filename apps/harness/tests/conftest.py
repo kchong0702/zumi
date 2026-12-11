@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -22,6 +23,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 
+from evals.memory.stores import hindsight_extraction
 from src.core.config import Settings, get_settings
 from src.infrastructure.persistence import metadata
 
@@ -31,6 +33,16 @@ HARNESS_ACCOUNT = "9c1d7e3a-5b2f-4a6c-8d0e-1f3a5c7e9b2d"
 CLIENT_SECRET = "test-harness-secret"
 DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
 HINDSIGHT_URL = os.environ.get("ZUMI_HARNESS_TEST_HINDSIGHT_URL", "")
+
+
+def pytest_report_header() -> str:
+    """Names the Hindsight the tests call and how it extracts what they retain"""
+    if not HINDSIGHT_URL:
+        return "hindsight: none, so the tests that need it are skipped"
+    return (
+        f"hindsight: {HINDSIGHT_URL}, retain extraction mode "
+        f"{asyncio.run(hindsight_extraction(HINDSIGHT_URL))}"
+    )
 
 
 @pytest.fixture(autouse=True)

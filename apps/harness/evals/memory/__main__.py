@@ -15,7 +15,12 @@ from evals.memory.runner import (
     run_scenario,
 )
 from evals.memory.scenarios import load_scenarios
-from evals.memory.stores import EvalStore, HindsightEvalStore, MemosEvalStore
+from evals.memory.stores import (
+    EvalStore,
+    HindsightEvalStore,
+    MemosEvalStore,
+    hindsight_extraction,
+)
 from src.agents.memory import retain_mission
 from src.clients.hindsight import HindsightMemory
 from src.clients.llm_providers import llm_provider
@@ -81,11 +86,25 @@ def _report(
     judged: bool,
     meter: TokenMeter | None,
     longmemeval: LongMemEvalScore | None,
+    extraction: str | None,
 ) -> str:
     """The eval's results as Markdown"""
     lines = [
         f"# Memory eval: {arguments.store}",
         "",
+        *(
+            []
+            if extraction is None
+            else [
+                f"Hindsight's retain extraction mode: {extraction}"
+                + (
+                    ", so it ran with no model and kept each message as written."
+                    if extraction == "chunks"
+                    else ", so its model extracted what each retain keeps."
+                ),
+                "",
+            ]
+        ),
         "| Scenario | Kind | Checks | Missing | Leaked | Judged correct | Recalled |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
@@ -141,6 +160,11 @@ async def _main() -> int:
     arguments = _arguments()
     settings = get_settings()
     store = _store(arguments)
+    extraction = (
+        await hindsight_extraction(arguments.url)
+        if arguments.store == "hindsight"
+        else None
+    )
     judge = (
         None
         if settings.gateway_url is None or settings.gateway_key is None
@@ -177,7 +201,9 @@ async def _main() -> int:
     if server is not None and serving is not None:
         server.should_exit = True
         await serving
-    print(_report(arguments, outcomes, judge is not None, meter, longmemeval))
+    print(
+        _report(arguments, outcomes, judge is not None, meter, longmemeval, extraction)
+    )
     return 0 if all(outcome.passed for outcome in outcomes) else 1
 
 

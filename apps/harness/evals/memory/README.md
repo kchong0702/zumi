@@ -32,7 +32,7 @@ The report also gives:
 - **Accuracy.** A gateway model answers each scenario's question from what was recalled, and the same model judges the answer against the scenario's `answer` (`answer.md`, `judge.md`). It needs `AIGW_BASE_URL` and `AIGW_API_KEY`; without them the report says accuracy was skipped.
 - **LongMemEval.** With `--longmemeval <file>`, it retains the user turns of each question's sessions, asks the question and has the judge score the answer, by question type. Download the dataset yourself; the oracle file, which holds only the sessions with the evidence, is the cheap one. It also needs the gateway keys, and is skipped without them. The harness retains no timestamps, so temporal questions score lower than they would with dates.
 - **Latency.** The median and slowest `retain` and `recall`. Hindsight retains synchronously here, so retain includes its extraction.
-- **Cost.** With `--meter-port <port>`, the eval serves a proxy on that port that forwards to `AIGW_BASE_URL` and adds up the tokens each answer reports. Point the store's model at it, such as `HINDSIGHT_API_LLM_BASE_URL=http://host.docker.internal:<port>`, so its extraction tokens are counted. MemOS reports no tokens of its own, so this is how its cost is measured.
+- **Cost.** With `--meter-port <port>`, the eval serves a proxy on that port that forwards to `AIGW_BASE_URL` and adds up the tokens each answer reports. Point the store's model at it, for compose's Hindsight `AIGW_BASE_URL=http://host.docker.internal:<port>` in the root `.env`, so its extraction tokens are counted. MemOS reports no tokens of its own, so this is how its cost is measured.
 
 ## Stores
 
@@ -41,4 +41,4 @@ The report also gives:
 - **Hindsight** uses the harness's own `HindsightMemory`, with the retain mission, and Hindsight's API to invalidate and delete.
 - **MemOS** calls its server API: `/product/add` with the user's cube, `/product/search` and `/product/delete_memory`. It has no document id, so a retained message that is retained again is added twice. It has not been run against a MemOS server yet.
 
-Without a model (`HINDSIGHT_LLM_PROVIDER=none`), Hindsight keeps each message as written, so the checks pass and the low-value count is not zero.
+The report opens with Hindsight's retain extraction mode, read from a bank it makes and deletes. `chunks` means Hindsight runs with no model, as compose starts it without `AIGW_API_KEY`: it keeps each message as written, so the checks pass and the low-value count is not zero.
