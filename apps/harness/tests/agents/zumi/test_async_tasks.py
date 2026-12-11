@@ -1,3 +1,4 @@
+import asyncio
 import re
 import sys
 import threading
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain.tools import ToolRuntime
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
@@ -21,7 +23,9 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy import Engine, text
 
 from src.agents.sothoth.deep_research import discarded
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import deep_research_started
+from src.app.agui import events
 from src.app.agui.runner import WAKE_CLIENT, Runner, RunnerFull
 from src.core.config import BrowserServer, get_settings
 from src.infrastructure.persistence import ParentThread
@@ -1122,6 +1126,195 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
     assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
         "waiting"
     )
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def _take_over_wakes(database: Engine) -> None:
+    """Marks the running wake runs as their process's last sign of life an hour ago"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
+                " WHERE client_id = 'harness-wake' AND status = 'running'"
+            )
+        )
+
+
+def _zumis_answers(database: Engine) -> list[str]:
+    """What Zumi's thread's transcript holds of Zumi's answers, oldest first"""
+    return [
+        row["content"]
+        for row in _rows(
+            database,
+            "SELECT messages.content FROM messages JOIN threads"
+            " ON threads.id = messages.thread_id WHERE threads.agent = 'zumi'"
+            " AND messages.role = 'assistant' ORDER BY messages.created_at",
+        )
+    ]
+
+
+def test_a_wake_whose_process_died_after_zumi_answered_ends_with_that_answer(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    taking_over = ScriptedChatModel(replies=[])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    worked = Runner._work
+    ended = events._end
+    wakes: set[str] = set()
+    died = threading.Event()
+
+    def work(self: Runner, served: Any, turn: Any, *args: Any, **kwargs: Any) -> None:
+        """Works as the runner does, noting each wake run"""
+        if kwargs["client_id"] == WAKE_CLIENT:
+            wakes.add(turn.run_id)
+        worked(self, served, turn, *args, **kwargs)
+
+    async def end(
+        connection: Any, owner: str, run_id: str, tally: Any, event: Any
+    ) -> bool:
+        """Ends as the runner does, but hangs at the first wake's end, as a process
+        that died once Zumi answered"""
+        if run_id in wakes and not died.is_set():
+            died.set()
+            await asyncio.Event().wait()
+        return await ended(connection, owner, run_id, tally, event)
+
+    monkeypatch.setattr(Runner, "_work", work)
+    monkeypatch.setattr(events, "_end", end)
+
+    dying = _app(zumi, research, browser)
+    with dying as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        assert died.wait(10)
+        client.portal.call(dying.app.state.runner.stop)
+        _take_over_wakes(database)
+        with _app(taking_over, research, browser):
+            _settled(database, 3)
+
+    assert taking_over.requests == []
+    assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    worked = Runner._work
+    ended = events._end
+    wakes: set[str] = set()
+    armed = threading.Event()
+    died = threading.Event()
+
+    def work(self: Runner, served: Any, turn: Any, *args: Any, **kwargs: Any) -> None:
+        """Works as the runner does, noting each wake run"""
+        if kwargs["client_id"] == WAKE_CLIENT:
+            wakes.add(turn.run_id)
+        worked(self, served, turn, *args, **kwargs)
+
+    async def end(
+        connection: Any, owner: str, run_id: str, tally: Any, event: Any
+    ) -> bool:
+        """Ends as the runner does, but hangs at the end of the first wake once armed,
+        as a process that died there"""
+        if armed.is_set() and run_id in wakes and not died.is_set():
+            died.set()
+            await asyncio.Event().wait()
+        return await ended(connection, owner, run_id, tally, event)
+
+    monkeypatch.setattr(Runner, "_work", work)
+    monkeypatch.setattr(events, "_end", end)
+
+    dying = _app(zumi, research, browser)
+    with dying as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+        armed.set()
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO task_notifications (run_id)"
+                    " SELECT id FROM runs WHERE status = 'interrupted'"
+                )
+            )
+        client.portal.call(dying.app.state.runner._wake_owed)
+        assert died.wait(10)
+        client.portal.call(dying.app.state.runner.stop)
+        _take_over_wakes(database)
+        with _app(zumi, research, browser):
+            _settled(database, 4)
+
+    assert len(zumi.requests) == 1
+    assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
+def test_a_wake_whose_process_died_in_a_tool_call_goes_on_from_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = ScriptedChatModel(
+        replies=[_call("list_async_tasks"), AIMessage("Your plan is ready.")]
+    )
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    listed = AsyncTasksMiddleware._list
+    died = threading.Event()
+
+    async def list_tasks(
+        self: AsyncTasksMiddleware, runtime: ToolRuntime, status_filter: Any = None
+    ) -> Any:
+        """Lists as Zumi's tool does, but hangs the first time, as a process that died
+        in the tool call"""
+        if not died.is_set():
+            died.set()
+            await asyncio.Event().wait()
+        return await listed(self, runtime, status_filter)
+
+    monkeypatch.setattr(AsyncTasksMiddleware, "_list", list_tasks)
+
+    dying = _app(zumi, research, browser)
+    with dying as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        assert died.wait(10)
+        client.portal.call(dying.app.state.runner.stop)
+        _take_over_wakes(database)
+        with _app(zumi, research, browser):
+            _settled(database, 3)
+
+    assert len(zumi.requests) == 2
+    assert [m.text for m in zumi.requests[1] if m.type == "tool"][-1].endswith(
+        "status: waiting"
+    )
+    assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
     assert _rows(
         database, "SELECT client_id, status FROM runs ORDER BY created_at"
     ) == [
