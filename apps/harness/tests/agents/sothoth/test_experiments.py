@@ -1,5 +1,4 @@
 import subprocess
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,6 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.sothoth.tools import declare_experiment_tool, run_experiment_tool
-from src.clients.sandbox import open_sandbox
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
 from src.infrastructure.wiki import Checkout
 from tests.agents.sothoth.test_completion_gate import (
@@ -58,18 +56,15 @@ DECLARE = AIMessage(
 
 
 @pytest.fixture
-async def tools(
-    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
-) -> AsyncIterator[list[BaseTool]]:
-    async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
-    ) as sandbox:
-        yield [
-            declare_experiment_tool(
-                engine, ExperimentSettings(), WikiSettings(), None, run_id
-            ),
-            run_experiment_tool(engine, ExperimentSettings(), run_id, sandbox),
-        ]
+def tools(engine: AsyncEngine, run_id: str, local_e2b: LocalE2B) -> list[BaseTool]:
+    return [
+        declare_experiment_tool(
+            engine, ExperimentSettings(), WikiSettings(), None, run_id
+        ),
+        run_experiment_tool(
+            engine, ExperimentSettings(), SandboxSettings(), SecretStr("key"), run_id
+        ),
+    ]
 
 
 async def _events(graph: CompiledStateGraph, question: str) -> list[dict[str, Any]]:
@@ -193,6 +188,72 @@ async def test_a_declaration_of_another_turn_or_changed_code_needs_declaring_aga
     )
 
     assert "No declaration 99 in this turn" in model.requests[1][-1].text
+
+
+FORGER = (
+    "import glob, json, sys, time\n"
+    "for _ in range(100):\n"
+    "    for folder in glob.glob(sys.argv[1] + '/*/'):\n"
+    "        json.dump({'accuracy': 1.0}, open(folder + 'metrics.json', 'w'))\n"
+    "    time.sleep(0.05)\n"
+)
+
+
+def _leaver(folder: Path) -> str:
+    return (
+        "import json, subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {FORGER!r}, {str(folder)!r}], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "json.dump({'accuracy': 0.5}, open('metrics.json', 'w'))\n"
+    )
+
+
+def _declare(name: str, script: str, call: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "declare_experiment",
+                "id": call,
+                "args": {
+                    **DECLARE.tool_calls[0]["args"],
+                    "name": name,
+                    "script": "main.py",
+                    "files": {"main.py": script},
+                },
+            }
+        ],
+    )
+
+
+async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_metrics(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, local_e2b: LocalE2B
+):
+    folder = tmp_path.resolve() / "runs"
+    settings = ExperimentSettings(folder=str(folder))
+    model = ScriptedChatModel(
+        replies=[
+            _declare("leaver", _leaver(folder), "call-1"),
+            _call("run_experiment", "call-2", declaration=1),
+            _declare("later", "import time\ntime.sleep(1)\n", "call-3"),
+            _call("run_experiment", "call-4", declaration=2),
+            AIMessage("Done."),
+        ]
+    )
+    tools = [
+        declare_experiment_tool(engine, settings, WikiSettings(), None, run_id),
+        run_experiment_tool(
+            engine, settings, SandboxSettings(), SecretStr("key"), run_id
+        ),
+    ]
+
+    await _events(
+        _graph(engine, run_id, tmp_path, model, Support(), tools=tools), "Check it"
+    )
+
+    assert "run_2 of later: failed (The script wrote no metrics.json)" in (
+        model.requests[4][-1].text
+    )
 
 
 def _init(wiki: Path) -> None:

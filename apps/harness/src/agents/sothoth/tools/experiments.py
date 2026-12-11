@@ -5,12 +5,12 @@ from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
-from pydantic import ConfigDict, Field, create_model
+from pydantic import ConfigDict, Field, SecretStr, create_model
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.sothoth.untrusted import untrusted
-from src.clients.sandbox import RunSandbox
-from src.core.config import ExperimentSettings, WikiSettings
+from src.clients.sandbox import open_sandbox
+from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     METRIC_PATTERN,
@@ -158,13 +158,14 @@ def declare_experiment_tool(
 async def _run_experiment(
     engine: AsyncEngine,
     settings: ExperimentSettings,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr,
     run_id: str,
-    sandbox: RunSandbox,
     declaration: int,
     runtime: ToolRuntime,
 ) -> str:
-    """Runs a declared experiment's code in the sandbox and logs its output, metrics
-    and verdict; the user sees the result as a card"""
+    """Runs a declared experiment's code in a sandbox of its own and logs its output,
+    metrics and verdict; the user sees the result as a card"""
     found = await get_declaration(engine, declaration)
     if found is None or found.scope_id != runtime.state["scope_id"]:
         raise ToolException(
@@ -172,15 +173,18 @@ async def _run_experiment(
             "with declare_experiment first"
         )
     try:
-        run = await run_declaration(
-            engine,
-            sandbox.start,
-            settings,
-            found,
-            ExperimentAuthor.research_agent,
-            run_id,
-            found.scope_id,
-        )
+        async with open_sandbox(
+            sandbox, sandbox.template, e2b_api_key, run_id
+        ) as opened:
+            run = await run_declaration(
+                engine,
+                opened.start,
+                settings,
+                found,
+                ExperimentAuthor.research_agent,
+                run_id,
+                found.scope_id,
+            )
     except ExperimentUnrunnable as error:
         raise ToolException(str(error)) from error
     card = experiment_card(run)
@@ -201,12 +205,17 @@ async def _run_experiment(
 
 
 def run_experiment_tool(
-    engine: AsyncEngine, settings: ExperimentSettings, run_id: str, sandbox: RunSandbox
+    engine: AsyncEngine,
+    settings: ExperimentSettings,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr,
+    run_id: str,
 ) -> BaseTool:
-    """run_experiment, which runs the run's declared experiments in sandbox"""
+    """run_experiment, which runs each of the run's declared experiments in a sandbox
+    of its own"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_run_experiment, engine, settings, run_id, sandbox),
+            partial(_run_experiment, engine, settings, sandbox, e2b_api_key, run_id),
             _run_experiment,
         ),
         name="run_experiment",
