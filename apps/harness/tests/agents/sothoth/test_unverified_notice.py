@@ -71,7 +71,7 @@ async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str
     """The gate's update to the state of a research call that read nothing, had the
     gate's rounds and ended with answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
+        _NothingRead(), _down, CompletionGateSettings(max_repairs=0), None
     ).aafter_agent(
         {
             "messages": [

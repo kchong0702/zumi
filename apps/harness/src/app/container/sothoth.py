@@ -60,6 +60,7 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    written_pages,
 )
 
 
@@ -181,9 +182,14 @@ async def open_sothoth(
                 ),
                 SourcesMiddleware(reader),
                 CompletionGateMiddleware(
-                    reader, partial(check_support, support_model), gate
+                    reader,
+                    partial(check_support, support_model),
+                    gate,
+                    None
+                    if checkout is None
+                    else partial(written_pages, checkout, wiki),
                 ),
-                DeepResearchMiddleware(deep_research),
+                DeepResearchMiddleware(deep_research, wiki=checkout is not None),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),

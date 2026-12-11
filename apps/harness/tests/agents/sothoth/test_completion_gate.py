@@ -83,7 +83,7 @@ def _graph(
             UncitedReadsMiddleware(reader),
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
-            CompletionGateMiddleware(reader, support, gate),
+            CompletionGateMiddleware(reader, support, gate, None),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),

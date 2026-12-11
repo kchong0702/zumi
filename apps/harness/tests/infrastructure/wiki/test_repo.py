@@ -17,6 +17,7 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    written_pages,
 )
 
 SEED = "# Pods\n\nline 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5\n"
@@ -102,6 +103,29 @@ async def test_a_run_that_edits_nothing_in_a_new_wiki_pushes_nothing(tmp_path: P
         await save_checkout(checkout, settings, _access(remote), _no_redo, (), "none")
 
     assert _show(remote, "branch", "--list") == ""
+
+
+@pytest.mark.parametrize("seeded", [True, False])
+async def test_the_pages_a_run_wrote_count_saved_or_not_and_not_deleted_ones(
+    tmp_path: Path, seeded: bool
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    if seeded:
+        await _seed(remote, settings)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        before = await written_pages(checkout, settings)
+        (checkout.path / "k8s").mkdir(exist_ok=True)
+        (checkout.path / "k8s/pods.md").write_text("# Pods\n")
+        (checkout.path / "k8s/nodes.md").write_text("# Nodes\n")
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "a")
+        (checkout.path / "k8s/nodes.md").unlink()
+        (checkout.path / "k8s/jobs.md").write_text("# Jobs\n")
+        after = await written_pages(checkout, settings)
+
+    assert before == (frozenset() if seeded else frozenset({".gitattributes"}))
+    assert after - {".gitattributes"} == {"k8s/pods.md", "k8s/jobs.md"}
 
 
 async def test_two_runs_editing_different_lines_of_one_page_both_land(tmp_path: Path):

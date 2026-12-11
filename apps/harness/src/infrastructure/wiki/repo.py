@@ -185,7 +185,7 @@ async def open_checkout(
     new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
-    checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
+    checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite", base=None)
     upstream = f"refs/remotes/origin/{settings.branch}"
     try:
         granted = await access()
@@ -208,6 +208,8 @@ async def open_checkout(
         )
         if await _exists(settings, checkout.path, upstream):
             await _git(settings, checkout.path, "reset", "--quiet", "--hard", upstream)
+            _, base = await _git(settings, checkout.path, "rev-parse", "HEAD")
+            checkout = checkout.model_copy(update={"base": base.strip()})
         else:
             (checkout.path / ".gitattributes").write_text(
                 "".join(
@@ -218,6 +220,35 @@ async def open_checkout(
         yield checkout
     finally:
         await asyncio.to_thread(shutil.rmtree, folder, True)
+
+
+async def written_pages(checkout: Checkout, settings: WikiSettings) -> frozenset[str]:
+    """The files the run wrote since the checkout started, saved or not, by their paths
+    from the wiki's root; those it deleted are left out"""
+    _, new = await _git(
+        settings,
+        checkout.path,
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        *(() if checkout.base else ("--cached",)),
+    )
+    changed = ""
+    if checkout.base is not None:
+        _, changed = await _git(
+            settings,
+            checkout.path,
+            "diff",
+            "--name-only",
+            "-z",
+            checkout.base,
+        )
+    return frozenset(
+        page
+        for page in (new + changed).split("\0")
+        if page and (checkout.path / page).exists()
+    )
 
 
 async def save_checkout(
