@@ -678,6 +678,41 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     )
 
 
+def test_research_whose_plans_keep_failing_reaches_zumi_as_an_error(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_PLAN_REFUSALS", "0")
+    get_settings.cache_clear()
+    zumi = ScriptedChatModel(replies=[AIMessage("The research found no plan.")])
+    research = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_research_plan",
+                sub_questions=["Who wrote the first program?"],
+                note="sources/first-program.md",
+            )
+        ]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+
+    assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
+        "error"
+    )
+    assert _rows(
+        database, "SELECT client_id, status, error_code FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished", "error_code": None},
+        {"client_id": "harness", "status": "error", "error_code": "plan_refused"},
+        {"client_id": "harness-wake", "status": "finished", "error_code": None},
+    ]
+
+
 def test_a_report_that_reads_like_a_discarded_plan_reaches_zumi_as_a_success(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.errors import PlansRefused
 from src.core.config import DeepResearchSettings
 from src.infrastructure.wiki import Unsaved, WikiFailed
 
@@ -129,13 +130,6 @@ class _MarkArgs(BaseModel):
 def discarded() -> str:
     """The research agent's answer when the user discards its plan"""
     return read_prompt(Path(__file__).with_name("deep_research_discarded.md"))
-
-
-@cache
-def unplanned() -> str:
-    """The research agent's answer when the plans it proposes keep failing their
-    checks"""
-    return read_prompt(Path(__file__).with_name("deep_research_unplanned.md"))
 
 
 @cache
@@ -387,18 +381,20 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         self, state: DeepResearchState, calls: list[ToolCall], reason: str
     ) -> dict[str, Any]:
         """Answers each of a proposal's calls with reason as a failed call and sends the
-        model back, or ends the research with no plan once max_plan_refusals plans were
-        sent back"""
+        model back; raises PlansRefused once max_plan_refusals plans were sent back"""
         refusals = state.get("plan_refusals", 0)
-        answered = [
-            ToolMessage(
-                reason, tool_call_id=call["id"], name=call["name"], status="error"
-            )
-            for call in calls
-        ]
         if refusals >= self._settings.max_plan_refusals:
-            return {"messages": [*answered, AIMessage(unplanned())], "jump_to": "end"}
-        return {"messages": answered, "plan_refusals": refusals + 1, "jump_to": "model"}
+            raise PlansRefused(refusals)
+        return {
+            "messages": [
+                ToolMessage(
+                    reason, tool_call_id=call["id"], name=call["name"], status="error"
+                )
+                for call in calls
+            ],
+            "plan_refusals": refusals + 1,
+            "jump_to": "model",
+        }
 
     @override
     @hook_config(can_jump_to=["model", "end"])
