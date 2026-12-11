@@ -31,13 +31,13 @@ is empty or deleted now as it is"""
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
 
-_BLAMED = re.compile(r"([0-9a-f]{40,64}) ([0-9]+) [0-9]+")
-"""The line git blame --line-porcelain starts each line's details with: its commit and
-its number in the file that commit wrote it in"""
+_BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ [0-9]+")
+"""The line git blame --line-porcelain starts each line's details with, its commit
+first"""
 
-_MARKS = re.compile(r"%%|\$\$|^ {0,3}\[\^[^\]]+\]:")
-"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote
-definition, which the lines after it can carry on"""
+_MARKS = re.compile(r"%%|\$\$|^ {0,3}\[[^\]]+\]:")
+"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote or
+link definition, which can hide lines or change how they show"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -139,11 +139,13 @@ async def _stage(
     return text if code == 0 else None
 
 
-async def _blame(
+async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
-) -> list[tuple[str | None, str]]:
-    """Each line of page at ref, or in the working tree, without a CRLF's carriage
-    return, and where a commit not the research agent's wrote it, following moves"""
+) -> list[tuple[int, str]]:
+    """Each line of page at ref, or in the working tree, by its number from 1 and
+    without the carriage return a CRLF line ends with, that a commit by anyone but the
+    research agent, by name and mail, wrote, a line moved within the page or a change
+    of whitespace alone keeping its author; uncommitted lines are the run's"""
     code, blamed = await _git(
         settings,
         path,
@@ -158,16 +160,14 @@ async def _blame(
     )
     if code:
         return []
-    lines: list[tuple[str, str, str]] = []
-    commit, number, file = "", "", ""
+    lines: list[tuple[str, str]] = []
+    commit = ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            lines.append((commit, f"{commit} {number} {file}", line[1:]))
-        elif line.startswith("filename "):
-            file = line.removeprefix("filename ")
+            lines.append((commit, line[1:]))
         elif header := _BLAMED.match(line):
-            commit, number = header[1], header[2]
-    commits = {commit for commit, _, _ in lines if commit.strip("0")}
+            commit = header[1]
+    commits = {commit for commit, _ in lines if commit.strip("0")}
     _, authors = (
         await _git(
             settings,
@@ -186,24 +186,9 @@ async def _blame(
         if author != f"{settings.author_name}\0{settings.author_email}"
     }
     return [
-        (written if commit in users else None, line.removesuffix("\r"))
-        for commit, written, line in lines
-    ]
-
-
-async def user_lines(
-    settings: WikiSettings, path: Path, page: str, ref: str | None = None
-) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, by its number from 1 and
-    without the carriage return a CRLF line ends with, that a commit by anyone but the
-    research agent, by name and mail, wrote, a line moved within the page or a change
-    of whitespace alone keeping its author; uncommitted lines are the run's"""
-    return [
-        (number, line)
-        for number, (written, line) in enumerate(
-            await _blame(settings, path, page, ref), 1
-        )
-        if written is not None
+        (number, line.removesuffix("\r"))
+        for number, (commit, line) in enumerate(lines, 1)
+        if commit in users
     ]
 
 
@@ -226,125 +211,77 @@ def _markdown() -> MarkdownIt:
     return MarkdownIt("commonmark").enable("table")
 
 
-def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
-    """For each of lines, the kinds of the markdown blocks, front matter included, it
-    is in, from the outermost, and the index of the line its innermost one starts on"""
-    kinds: list[list[str]] = [[] for _ in lines]
-    starts = list(range(len(lines)))
+def _units(lines: list[str]) -> list[tuple[str, ...]]:
+    """lines split into their front matter, from a first line --- to the next line ---,
+    each top-level markdown block of the rest, without the blank lines it ends with, and
+    each other line on its own"""
     fences = [index for index, line in enumerate(lines) if line == "---"]
-    if fences[:1] == [0] and len(fences) > 1:
-        for index in range(fences[1] + 1):
-            kinds[index].append("front_matter")
-    for token in _markdown().parse("\n".join(lines).replace("\r", " ")):
-        if token.map is not None:
+    matter = fences[1] + 1 if fences[:1] == [0] and len(fences) > 1 else 0
+    ends = {0: matter} if matter else {}
+    body = "\n".join([""] * matter + lines[matter:]).replace("\r", " ")
+    for token in _markdown().parse(body):
+        if token.level == 0 and token.map is not None:
             start, end = token.map
-            for index in range(start, end):
-                kinds[index].append(f"{token.type} {token.tag}")
-                starts[index] = start
-    return [(tuple(kind), start) for kind, start in zip(kinds, starts, strict=True)]
+            while end > start + 1 and not lines[end - 1].strip(" \t"):
+                end -= 1
+            ends[start] = end
+    units: list[tuple[str, ...]] = []
+    index = 0
+    while index < len(lines):
+        end = ends.get(index, index + 1)
+        units.append(tuple(lines[index:end]))
+        index = end
+    return units
 
 
-def _marks(lines: list[str]) -> list[tuple[int, str]]:
-    """Each HTML block or tag, %%, $$ and footnote label in lines, in order, with the
-    index of the line it, or a tag's paragraph, starts on"""
-    return sorted(
-        [
-            *(
-                (index, mark[0])
-                for index, line in enumerate(lines)
-                for mark in _MARKS.finditer(line)
-            ),
-            *(
-                (token.map[0], html.content)
-                for token in _markdown().parse("\n".join(lines).replace("\r", " "))
-                if token.map is not None
-                for html in [token, *(token.children or ())]
-                if html.type in ("html_block", "html_inline")
-            ),
-        ]
+def _marked(unit: tuple[str, ...]) -> bool:
+    """Whether unit is front matter or holds HTML, %%, $$, or a footnote or link
+    definition"""
+    return (
+        (unit[0] == "---" and len(unit) > 1)
+        or any(_MARKS.search(line) for line in unit)
+        or any(
+            html.type in ("html_block", "html_inline")
+            for token in _markdown().parse("\n".join(unit).replace("\r", " "))
+            for html in [token, *(token.children or ())]
+        )
     )
 
 
 async def _user_lines_failures(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
-    """Why HEAD's page fails to keep each run of lines the user wrote in page at base as
-    it was, still credited to the user and with the same marks above it"""
-    blamed = await _blame(settings, path, page, base)
-    runs: list[list[int]] = []
-    for index, (written, _) in enumerate(blamed):
-        if written is None:
-            continue
-        if runs and runs[-1][-1] == index - 1:
-            runs[-1].append(index)
-        else:
-            runs.append([index])
-    if not runs:
+    """Why HEAD's page, when the user wrote any line of page at base, isn't page at base
+    with only whole top-level blocks added, none of them marked"""
+    if not await user_lines(settings, path, page, base):
         return []
     _, before = await _git(settings, path, "show", f"{base}:{page}")
     code, after = await _git(settings, path, "show", f"HEAD:{page}", check=False)
-    old = [line.removesuffix("\r") for line in before.split("\n")]
-    new = [line.removesuffix("\r") for line in after.split("\n")] if code == 0 else []
-    credited = {written for written, _ in await _blame(settings, path, page, "HEAD")}
-    old_blocks, new_blocks = _blocks(old), _blocks(new)
-    failures: list[str] = []
-    kept: list[tuple[int, int]] = []
-    at = 0
-    for run in runs:
-        if not any(old[index].strip() for index in run):
-            continue
-        opened = old[old_blocks[run[0]][1] : run[0]]
-        found = next(
-            (
-                start
-                for start in range(at, len(new) - len(run) + 1)
-                if new[new_blocks[start][1] : start] in ([], opened)
-                and all(
-                    new[start + offset] == old[index]
-                    and new_blocks[start + offset][0] == old_blocks[index][0]
-                    for offset, index in enumerate(run)
-                )
-            ),
-            None,
-        )
-        quoted = json.dumps("\n".join(old[index] for index in run), ensure_ascii=False)
-        if found is None:
-            failures.append(
-                "it changes, splits, moves into another kind of block or drops these "
-                "lines the user wrote, which must stay as written, together and in "
-                f"order: {quoted}"
-            )
-            continue
-        at = found + len(run)
-        kept.extend(
-            (index, found + offset)
-            for offset, index in enumerate(run)
-            if old[index].strip()
-        )
-        if any(blamed[index][0] not in credited for index in run if old[index].strip()):
-            failures.append(
-                "git no longer credits these lines the user wrote to the user, since "
-                "the edit moves them or moves lines past them; keep your lines on the "
-                f"same side of them as before: {quoted}"
-            )
-    old_marks, new_marks = _marks(old), _marks(new)
-    hidden = next(
-        (
-            old[index]
-            for index, moved in kept
-            if [mark for start, mark in old_marks if start < index]
-            != [mark for start, mark in new_marks if start < moved]
-        ),
-        None,
+    old = _units([line.removesuffix("\r") for line in before.split("\n")])
+    new = _units(
+        [line.removesuffix("\r") for line in after.split("\n")] if code == 0 else []
     )
-    if hidden is not None:
-        failures.append(
-            "it adds, removes, moves or changes HTML, a %% or $$, or a footnote "
-            "definition above this line the user wrote, which could hide it or change "
-            "how it shows; keep those above the user's lines as they were: "
-            f"{json.dumps(hidden, ensure_ascii=False)}"
-        )
-    return failures
+    added: list[tuple[str, ...]] = []
+    kept = 0
+    for unit in new:
+        if kept < len(old) and unit == old[kept]:
+            kept += 1
+        else:
+            added.append(unit)
+    if kept < len(old):
+        return [
+            "the user wrote lines on this page, so you may only add blocks to it; it "
+            "changes, deletes, moves or joins this block of the page as it was, which "
+            "must stay as it is, in order: "
+            + json.dumps("\n".join(old[kept]), ensure_ascii=False)
+        ]
+    return [
+        "the user wrote lines on this page, so a block you add to it may hold no HTML, "
+        "%%, $$, footnote or link definition or front matter, which could hide the "
+        "user's lines: " + json.dumps("\n".join(unit), ensure_ascii=False)
+        for unit in added
+        if _marked(unit)
+    ][:1]
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -450,8 +387,8 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change, that they keep the lines the user wrote and leave the other
-    files the user last committed as they are, else uncommitting them; a push rejected
+    pages they change, that they only add blocks to a page the user wrote in and leave
+    the other files the user last committed as they are, else uncommitting them; a push rejected
     because other edits landed rebases them on those and tries again. A new wiki's
     .gitattributes alone is no edit"""
     path = checkout.path
