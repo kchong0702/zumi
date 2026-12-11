@@ -15,6 +15,7 @@ from src.infrastructure.persistence import (
     SourceRead,
     create_source_read,
     get_scope_source,
+    list_scope_hashes,
     list_scope_sources,
     update_uncited_sources,
 )
@@ -28,7 +29,12 @@ from src.infrastructure.sources.lines import (
 )
 from src.infrastructure.sources.pages import page_lines
 from src.infrastructure.sources.sandboxed import Sandbox, pdf_lines, rendered_page
-from src.infrastructure.sources.snapshots import cited, snapshot_path, write_snapshot
+from src.infrastructure.sources.snapshots import (
+    cited,
+    held_sha256,
+    snapshot_path,
+    write_snapshot,
+)
 from src.infrastructure.sources.transcripts import caption_lines
 from src.infrastructure.sources.types import Extracted
 from src.infrastructure.sources.urls import (
@@ -231,6 +237,14 @@ class SourceReader:
             raise SourceUnreadable(f"No text could be read from {url}")
         text = snapshot_text(lines)
         sha256 = text_sha256(text)
+        held = await list_scope_hashes(self._engine, scope_id, source_id(sha256))
+        if self._wiki is not None:
+            held.add(held_sha256(self._wiki, source_id(sha256)) or sha256)
+        if held - {sha256}:
+            raise SourceUnreadable(
+                f"Another text has the id {source_id(sha256)} that {url}'s text gets, "
+                "so it can't be cited"
+            )
         read = SourceRead(
             run_id=self._run_id,
             scope_id=scope_id,
