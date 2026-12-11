@@ -450,3 +450,38 @@ async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_wr
     assert "2015" not in told
     assert state["messages"][-1].text == written
     assert _outcomes(state) == ["sent_back", "passed"]
+
+
+async def test_a_number_typed_right_before_a_result_citation_fails_unless_it_is_its_value(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "Accuracy was 0.95 [run_1:accuracy]. Rounded, it was 91% "
+                "[run_1:accuracy]."
+            ),
+            AIMessage("Accuracy was 0.912346  [run_1:accuracy]."),
+        ]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    told = _sent_back(model.requests[1])
+    assert (
+        "0.95 is typed right before [run_1:accuracy]: write only the citation, and "
+        "its value from the run's log is written before it" in told
+    )
+    assert "91 is typed right before [run_1:accuracy]" in told
+    assert state["messages"][-1].text == "Accuracy was 0.912346 [run_1:accuracy]."
+    assert _outcomes(state) == ["sent_back", "passed"]

@@ -192,13 +192,13 @@ def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
     assert [
         (
             [result.written for result in claim.results],
-            [(result.run, result.metric) for result in claim.results],
+            [(result.run, result.metric, result.typed) for result in claim.results],
             claim.numbers,
             claim.stray_ids,
         )
         for claim in found
     ] == [
-        (["[run_12:accuracy]"], [(12, "accuracy")], ("0.9", "1,200"), ()),
+        (["[run_12:accuracy]"], [(12, "accuracy", "0.9")], ("1,200",), ()),
         ([], [], (), ()),
         ([], [], ("-3e-4",), ("[run_x]",)),
     ]

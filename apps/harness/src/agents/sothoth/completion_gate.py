@@ -131,10 +131,18 @@ def _shorten_prompt() -> Template:
 def _honesty_failures(
     claim: Claim, cited: Sequence[str], logged: Mapping[int, Mapping[str, float]]
 ) -> list[ClaimFailure]:
-    """Why claim fails experiment honesty: each result it cites is a metric a run in
-    logged logged, and it types no number a run logged that the lines it cites, cited,
-    don't write"""
-    failures: list[ClaimFailure] = []
+    """Why claim fails experiment honesty: it types no number right before a result
+    it cites, each result it cites is a metric a run in logged logged, and it types no
+    number a run logged that the lines it cites, cited, don't write"""
+    failures: list[ClaimFailure] = [
+        {
+            "check": "experiment_honesty",
+            "reason": f"{result.typed} is typed right before {result.written}: write "
+            "only the citation, and its value from the run's log is written before it",
+        }
+        for result in claim.results
+        if result.typed is not None
+    ]
     for result in claim.results:
         metrics = logged.get(result.run)
         if metrics is None:
