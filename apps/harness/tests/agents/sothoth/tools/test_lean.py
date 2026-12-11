@@ -514,9 +514,9 @@ run_cmd Elab.Command.liftTermElabM do
         "Failed:\n"
         "private_theorem's statement uses a theorem of the file that is private or "
         "has a name that is not plain. Use no private theorem in a statement.\n"
-        "name_literal's statement uses Lean's metaprogramming data, such as a Name, "
-        "Syntax or Expr, which Lean prints as code. State a maths claim with no "
-        "constant from the Lean namespace.\n"
+        "name_literal's statement uses a constant from the Lean namespace, Lean's "
+        "own metaprogramming types such as Name or Expr, which no maths claim needs. "
+        "State a maths claim with no constant from the Lean namespace.\n"
         "name_literal's statement holds a string, whose text could read as part of "
         "the statement. State a maths claim with no string in it.\n"
         "rh's statement holds a string, whose text could read as part of the "
@@ -766,10 +766,10 @@ async def test_a_statement_that_uses_leans_metaprogramming_data_fails(
     [result] = await _check("")
 
     assert result == (
-        "Failed:\nt's statement uses Lean's metaprogramming data, such as a Name, "
-        "Syntax or Expr, which Lean prints as code. State a maths claim with no "
-        "constant from the Lean namespace.\nLean's output:\nBuild completed "
-        "successfully."
+        "Failed:\nt's statement uses a constant from the Lean namespace, Lean's own "
+        "metaprogramming types such as Name or Expr, which no maths claim needs. "
+        "State a maths claim with no constant from the Lean namespace.\nLean's "
+        "output:\nBuild completed successfully."
     )
 
 
