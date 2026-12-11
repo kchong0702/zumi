@@ -123,6 +123,7 @@ def test_a_link_to_a_file_that_doesnt_exist_fails(
         ("[[*nope*]]", "[[*nope*]]"),
         ("[[no\\_such]]", "[[no\\_such]]"),
         ("[[a&amp;b]]", "[[a&amp;b]]"),
+        ("[[pods&#124;Pods]]", "[[pods&#124;Pods]]"),
         ("[[k8s/`pods`]]", "[[k8s/`pods`]]"),
         ("[[<b>pods</b>]]", "[[<b>pods</b>]]"),
         ("[[**Pods**#Scheduling|Pods]]", "[[**Pods**]]"),
