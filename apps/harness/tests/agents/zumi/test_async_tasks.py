@@ -172,8 +172,13 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
         events = _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(database, 3)
+        waiting_list = client.get("/sothoth/deep-research", headers=realm.headers())
+        strangers_list = client.get(
+            "/sothoth/deep-research", headers=realm.headers(sub=str(uuid4()))
+        )
         researched = _decide(client, realm, database, {"type": "approve"})
         _settled(database, 5)
+        ended_list = client.get("/sothoth/deep-research", headers=realm.headers())
         thread = _thread(client, realm, "zumi")
         transcript = client.get(
             f"/zumi/threads/{thread}/messages", headers=realm.headers()
@@ -208,6 +213,24 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
         )
     ] == [(1, ["open", "open"]), (1, ["not_found", "open"]), (1, ["not_found"] * 2)]
     assert _text(researched) == REPORT
+    [listed] = waiting_list.json()
+    assert listed["elapsedS"] > 0
+    assert {**listed, "elapsedS": 0} == {
+        "threadId": task_id,
+        "runId": _rows(database, "SELECT id FROM runs WHERE status = 'interrupted'")[0][
+            "id"
+        ],
+        "status": "awaiting_approval",
+        "question": QUESTION,
+        "elapsedS": 0,
+        "steps": 2,
+        "stepsDone": 0,
+        "round": 0,
+        "maxRounds": 3,
+        "note": "history/first-program.md",
+    }
+    assert strangers_list.json() == []
+    assert ended_list.json() == []
     assert [(m["role"], m["content"]) for m in transcript] == [
         ("user", QUESTION),
         ("assistant", DEEP_RESEARCH_STARTED),
@@ -234,6 +257,20 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     ]
 
 
+def _listed_in_round(
+    client: TestClient, realm: Realm, round_: int
+) -> list[dict[str, Any]]:
+    """The caller's deep research listing once its first entry reached round_, which
+    the run's events may record after the model is called"""
+    deadline = time.monotonic() + 10
+    while True:
+        listed = client.get("/sothoth/deep-research", headers=realm.headers()).json()
+        if listed and listed[0]["round"] == round_:
+            return listed
+        assert time.monotonic() < deadline, listed
+        time.sleep(0.05)
+
+
 def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
@@ -251,6 +288,7 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         _settled(database, 3)
         pool.submit(_decide, client, realm, database, {"type": "approve"})
         assert RESEARCH_STALLED.wait(10)
+        running = _listed_in_round(client, realm, 1)
         client.portal.call(dying.app.state.runner.stop)
         with database.begin() as connection:
             connection.execute(
@@ -264,6 +302,9 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         RESEARCH_MAY_GO_ON.set()
 
     done = zumi.requests[0][-1]
+    assert [(e["status"], e["round"], e["steps"], e["stepsDone"]) for e in running] == [
+        ("running", 1, 2, 0)
+    ]
     assert get_notification_metadata(done)["data"]["status"] == "success"
     assert REPORT in done.text
     assert _rows(

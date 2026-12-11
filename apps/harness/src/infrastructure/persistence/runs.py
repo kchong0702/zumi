@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from ag_ui.core import (
     BaseEvent,
+    EventType,
     RunAgentInput,
     RunStartedEvent,
 )
@@ -28,6 +29,7 @@ from src.infrastructure.persistence.tables import (
     threads,
 )
 from src.infrastructure.persistence.types import (
+    DeepResearchRun,
     LatestRun,
     ParentThread,
     RunEnd,
@@ -191,6 +193,83 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun | No
             )
         ).first()
     return None if row is None else LatestRun.model_validate(row._asdict())
+
+
+async def list_deep_research_runs(
+    engine: AsyncEngine, agent: str, user_id: UUID
+) -> list[DeepResearchRun]:
+    """The user's deep research threads with the agent whose latest run waits for them
+    or is running, newest first, each with the progress its runs last sent"""
+    latest = (
+        select(runs.c.thread_id, runs.c.id, runs.c.status)
+        .distinct(runs.c.thread_id)
+        .order_by(runs.c.thread_id, runs.c.created_at.desc())
+        .subquery()
+    )
+    question = (
+        select(messages.c.content)
+        .where(
+            messages.c.thread_id == threads.c.id,
+            messages.c.role == MessageRole.user,
+        )
+        .order_by(messages.c.created_at)
+        .limit(1)
+        .scalar_subquery()
+    )
+    progress = (
+        select(run_events.c.event["value"])
+        .join(runs, runs.c.id == run_events.c.run_id)
+        .where(
+            runs.c.thread_id == threads.c.id,
+            run_events.c.type == EventType.CUSTOM,
+            run_events.c.event["name"].astext == "deep_research_progress",
+        )
+        .order_by(run_events.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    async with engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(
+                    threads.c.id,
+                    latest.c.id.label("run_id"),
+                    latest.c.status,
+                    question.label("question"),
+                    func.extract("epoch", func.now() - threads.c.created_at).label(
+                        "elapsed_s"
+                    ),
+                    progress.label("progress"),
+                )
+                .join(latest, latest.c.thread_id == threads.c.id)
+                .where(
+                    threads.c.agent == agent,
+                    threads.c.user_id == user_id,
+                    threads.c.kind == ThreadKind.deep_research,
+                    latest.c.status.in_([RunStatus.running, RunStatus.interrupted]),
+                )
+                .order_by(threads.c.created_at.desc())
+            )
+        ).all()
+    return [
+        DeepResearchRun(
+            thread_id=row.id,
+            run_id=row.run_id,
+            status="awaiting_approval"
+            if row.status == RunStatus.interrupted
+            else "running",
+            question=row.question,
+            elapsed_s=float(row.elapsed_s),
+            steps=None if row.progress is None else len(row.progress["steps"]),
+            steps_done=None
+            if row.progress is None
+            else sum(step["status"] != "open" for step in row.progress["steps"]),
+            round=None if row.progress is None else row.progress["round"],
+            max_rounds=None if row.progress is None else row.progress["maxRounds"],
+            note=None if row.progress is None else row.progress["note"],
+        )
+        for row in rows
+    ]
 
 
 async def list_threads(
