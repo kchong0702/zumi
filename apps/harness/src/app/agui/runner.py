@@ -212,7 +212,7 @@ class Runner:
                 self.owner,
                 served.name,
                 run_started(served.name, turn),
-                client_id == WAKE_CLIENT,
+                self._settings.max_wake_attempts if client_id == WAKE_CLIENT else None,
             )
 
         self._starting += 1
@@ -306,7 +306,9 @@ class Runner:
 
     async def _wake_owed(self) -> None:
         """Wakes the parent threads owed news, one at a time"""
-        for parent in await list_owed_parents(self._upkeep, list(self._agents)):
+        for parent in await list_owed_parents(
+            self._upkeep, list(self._agents), self._settings.max_wake_attempts
+        ):
             await self._wake(parent)
 
     def _cancel(self, run_id: str) -> None:
