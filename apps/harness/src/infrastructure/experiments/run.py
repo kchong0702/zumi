@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import uuid4
 
 import structlog
-from e2b import AsyncSandbox, CommandExitException
+from e2b import AsyncSandbox, CommandExitException, TimeoutException
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -93,10 +93,19 @@ async def _ran(
         return started_at, finished_at, exit_code, {}, error
     try:
         written = await sandbox.commands.run(
-            f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}"
+            f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}",
+            timeout=settings.metrics_timeout_s,
         )
     except CommandExitException:
         return started_at, finished_at, 0, {}, f"The script wrote no {METRICS_FILE}"
+    except TimeoutException:
+        return (
+            started_at,
+            finished_at,
+            0,
+            {},
+            f"{METRICS_FILE} wasn't read within {settings.metrics_timeout_s} s",
+        )
     return (
         started_at,
         finished_at,

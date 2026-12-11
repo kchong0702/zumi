@@ -586,6 +586,9 @@ class ExperimentSettings(BaseModel):
     max_metrics_bytes: int = Field(default=10_000, gt=0)
     """Most bytes of metrics.json a run reads"""
 
+    metrics_timeout_s: int = Field(default=30, gt=0)
+    """Most seconds reading a run's metrics.json may take"""
+
     folder: str = "/tmp/zumi-experiments"
     """The sandbox folder that holds each run's code, in a folder of the run's own"""
 

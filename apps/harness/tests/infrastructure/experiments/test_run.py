@@ -259,3 +259,32 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
         )
 
     assert run.finished_at - run.started_at < timedelta(seconds=0.5)
+
+
+async def test_a_metrics_json_not_read_in_time_fails_the_run(
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
+):
+    declaration = await _declare(
+        engine, run_id, {"score.py": "import os\nos.mkfifo('metrics.json')\n"}
+    )
+
+    async with (
+        open_sandbox(
+            SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        ) as sandbox,
+        asyncio.timeout(10),
+    ):
+        run = await run_declaration(
+            engine,
+            sandbox.start,
+            ExperimentSettings(metrics_timeout_s=1),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+    assert (run.verdict, run.error) == (
+        Verdict.failed,
+        "metrics.json wasn't read within 1 s",
+    )
