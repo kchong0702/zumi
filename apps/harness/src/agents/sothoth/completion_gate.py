@@ -364,13 +364,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims and plan, with the list of failing claims the
-        gate last put first in it and every UNVERIFIED outside fenced code removed,
-        sending the model back to fix the ones that fail, or to write again an answer that is empty
-        or cut off or shorten one over the limits without checking it, while it has
-        repairs left, else marking them unverified and listing them first, or
-        raising AnswerUnfinished for an answer still empty or cut off; deep research
-        whose plan the user discarded has none"""
+        """Checks the answer's claims and plan, sending the model back to fix failures,
+        or an answer unfinished or too long, while repairs are left, else marking them
+        unverified or raising AnswerUnfinished"""
         if state.get("deep_research") and state.get("research_plan") is None:
             return None
         answer = state["messages"][-1]

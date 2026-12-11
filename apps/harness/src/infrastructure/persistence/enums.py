@@ -46,6 +46,10 @@ class RunErrorCode(StrEnum):
     storage_error = "storage_error"
     """Recording one of the run's events in Postgres failed"""
 
+    invalid_resume = "invalid_resume"
+    """The decision the run resumed with doesn't fit what the agent waits for, which
+    still waits"""
+
 
 class RunChannel(StrEnum):
     events = "run_events"
