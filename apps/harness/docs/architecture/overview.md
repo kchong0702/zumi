@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                    |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                  |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt` |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens and MCP hub, and Keycloak's token exchange and client credentials grant             |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                  |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                            |
+| Folder               | Holds                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                           |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                         |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                        |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, and the Postgres engine, pool, tables and queries in `persistence/`                                         |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                   |
 
 ## Agents
 
@@ -462,6 +462,43 @@ The image `docker-compose.yaml` builds has no Node, so the harness can't start P
 
 The main agent and the general-purpose subagent it starts with `task` share the run's one browser, and Playwright MCP acts on one current tab. Subagents browsing at the same time would act on the same tab.
 
+## Sandboxes
+
+Code a run executes runs in [E2B](https://e2b.dev) sandboxes, never in the harness's process. The harness talks to E2B with its own SDK and drives a sandbox through deepagents' sandbox backend, E2B's [`langchain-e2b`](https://github.com/e2b-dev/langchain-e2b) `AsyncE2BSandbox`, which runs commands and moves files the deepagents way. `langchain-e2b` leaves starting and stopping a sandbox to its caller, so `src/clients/sandbox.py` does that:
+
+- **One per run, started on first use.** `open_sandbox` yields a `RunSandbox` for one run. It starts no sandbox until a tool asks for it with `start()`, or `backend()` for the deepagents backend, and starts one even when several tools ask at once. A run that never asks starts none.
+- **Stopped when the run ends.** `open_sandbox` stops the sandbox when it exits, which an agent's `open_graph` does when the run finishes, fails or is cancelled, or its process hands it over. It logs `sandbox stopped` with the sandbox's id, template and the seconds it ran, which is where sandbox usage (#15) can be recorded. When E2B can't be reached to stop it, it logs the error and the run ends as it would have.
+- **A short timeout as backup.** Each sandbox is started with `[sandbox] timeout_s` (30 minutes), after which E2B stops it itself, so a sandbox whose process dies is never left running. A run longer than that loses its sandbox, and later commands in it fail.
+- **No secrets inside.** A sandbox gets no environment but the HTTP egress proxy's address (below). The E2B key goes to E2B's API only, and the SOCKS5 proxy's password goes to E2B with the network rules, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
+- **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`.
+
+No agent uses the code sandbox yet: a tool that needs one, such as `run_experiment` (#57), gets the run's `RunSandbox` from its agent's `open_graph`.
+
+### Templates
+
+`src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template` and `browser_template`:
+
+| Template       | Holds                                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                          |
+| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost |
+
+### Egress
+
+A sandbox reaches the internet only through an egress proxy we run, `[sandbox.egress]`, and not at all without one. E2B enforces this with its sandbox firewall, `network.allow_out` and `deny_out`, where an allowed entry wins over a denied one:
+
+| `kind`   | E2B gets                                                                                                     | For                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| none     | `deny_out: ["0.0.0.0/0"]`                                                                                    | No internet                                                                            |
+| `socks5` | `allow_out: ["*"]`, `deny_out: ["0.0.0.0/0"]` and `egress_proxy` with the proxy's address, user and password | E2B Cloud: its hosts tunnel the sandbox's allowed TCP through the proxy                |
+| `http`   | `allow_out: [<proxy IP>]` and `deny_out: ["0.0.0.0/0"]`, with `HTTP_PROXY` and `HTTPS_PROXY` in the sandbox  | A self-hosted E2B runtime, which refuses `egress_proxy`, with the proxy on its network |
+
+With `socks5`, E2B's "bring your own proxy" tunnels on its own hosts, after the firewall, so code in the sandbox can't see the proxy or go around it, and connections fail when the proxy is down. `"*"` admits only names E2B reads from HTTP's `Host` and TLS's SNI on ports 80 and 443, so other ports and bare IP addresses are refused, and E2B hands the name to the proxy, which resolves it. What it leaves open: a domain in `allow_out` makes E2B allow DNS to 8.8.8.8, which UDP reaches directly, not through the proxy, so a sandbox can still leak data in DNS queries. E2B reaches the proxy over the internet, and E2B requires a public address, so its SOCKS5 password and the tunnelled traffic cross it unencrypted unless TLS is put in front of the proxy.
+
+With `http`, E2B matches names only on ports 80 and 443, so the proxy's URL must name it by IP address, and the settings refuse a hostname. Allowing no domain keeps E2B from opening DNS, and a program that ignores `HTTP_PROXY` reaches nothing.
+
+The proxy is [3proxy](https://github.com/3proxy/3proxy), run from `egress/docker-compose.yaml` with `egress/3proxy.cfg`: SOCKS5 with a password on port 1080 for E2B Cloud, and HTTP on port 3128 for private addresses only, for a self-hosted runtime. It refuses any destination in a private, loopback, link-local, carrier-grade NAT or multicast range, checked after it resolves the name and on the address it connects to, so a sandbox can't reach the harness's network, a cloud's metadata service or a name that resolves to either. We picked it over GOST, which checks names but never the addresses they resolve to, Smokescreen, which speaks only HTTP `CONNECT`, and Squid and Dante, which each speak only one of HTTP and SOCKS5.
+
 ## Settings
 
-`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. Secrets live only in `.env`, which git ignores. `.env.example` lists them.
+`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.

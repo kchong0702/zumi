@@ -1,5 +1,6 @@
 import os
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self, override
 
@@ -283,6 +284,72 @@ class BrowserServer(BaseModel):
     """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
 
 
+class SocksEgress(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: Literal["socks5"]
+    """E2B tunnels each sandbox's TCP through the proxy from its own hosts, which E2B
+    Cloud supports; the sandbox never sees the proxy or its password"""
+
+    address: str
+    """The proxy's host:port, which E2B must reach, such as egress.example.com:1080"""
+
+    username: str = "sandbox"
+    """The user E2B signs in to the proxy as"""
+
+    password: SecretStr
+    """The password E2B signs in to the proxy with"""
+
+
+class HttpEgress(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: Literal["http"]
+    """The sandbox may reach only the proxy, which HTTP_PROXY and HTTPS_PROXY name
+    inside it; a self-hosted E2B runtime supports this"""
+
+    url: HttpUrl
+    """The proxy's URL, such as http://10.0.0.5:3128; E2B matches names only on ports
+    80 and 443, so its host must be an IP address"""
+
+    @field_validator("url")
+    @classmethod
+    def _host_is_an_ip(cls, url: HttpUrl) -> HttpUrl:
+        """Refuses a proxy named by a hostname"""
+        ip_address(url.host or "")
+        return url
+
+
+class SandboxSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    domain: str = "e2b.app"
+    """The E2B domain, whose API is api.<domain>; a self-hosted E2B sets its own"""
+
+    template: str = "zumi-code"
+    """The E2B template a run's code sandbox starts from"""
+
+    browser_template: str = "zumi-browser"
+    """The E2B template a run's browser sandbox starts from"""
+
+    timeout_s: int = Field(default=1800, gt=0)
+    """E2B stops a sandbox this long after it starts, in case the harness never
+    does"""
+
+    command_timeout_s: int = Field(default=300, gt=0)
+    """Longest one command in a sandbox may run"""
+
+    egress: SocksEgress | HttpEgress | None = Field(default=None, discriminator="kind")
+    """The egress proxy that is a sandbox's only way to the internet; a sandbox has
+    no internet without one"""
+
+
 class McpHubSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -379,6 +446,9 @@ class Settings(BaseSettings):
     )
     """How the agents reach Playwright MCP, which drives their browser"""
 
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    """The E2B sandboxes runs execute code and browse in"""
+
     mcp_hub: McpHubSettings = Field(default_factory=McpHubSettings)
     """The Zumi API's MCP hub, which holds the tools that need credentials, such as web
     search, and the user's own tools"""
@@ -408,6 +478,11 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    e2b_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
+    )
+    """The E2B team's key, which starts and stops sandboxes"""
 
     client_secret: SecretStr | None = Field(
         default=None,

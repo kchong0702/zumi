@@ -42,6 +42,31 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+## Sandboxes
+
+Runs execute code in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
+
+1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code` and `zumi-browser` templates on E2B.
+3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a host with a public address E2B can reach, with a long random password:
+
+   ```bash
+   ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD=<password> SANDBOX_EGRESS_SOCKS_BIND=0.0.0.0 \
+     docker compose -f apps/harness/egress/docker-compose.yaml up -d
+   ```
+
+   Then point the harness at it, with the same password in its `.env` as `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`:
+
+   ```toml
+   [sandbox.egress]
+   kind = "socks5"
+   address = "<proxy host>:1080"
+   ```
+
+A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
+
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.
