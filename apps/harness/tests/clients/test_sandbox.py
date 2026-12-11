@@ -335,7 +335,7 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
             HttpEgress(kind="http", url="http://[fd00::5]:3128"),
             {
                 "allow_out": ["fd00::5"],
-                "deny_out": [ALL_TRAFFIC],
+                "deny_out": [ALL_TRAFFIC, "::/0"],
                 "allow_public_traffic": False,
                 "expose_localhost_ports": False,
             },
