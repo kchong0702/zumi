@@ -1,5 +1,6 @@
 from uuid import UUID
 
+import pytest
 from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
@@ -155,3 +156,63 @@ async def test_a_summary_that_took_the_users_message_and_page_text_is_never_reta
 
     assert any(PAGE in m.text for m in model.requests[-1])
     assert store.retained == [("m-1", "Read example.org for me")]
+
+
+def _crashing_zumi(model: ScriptedChatModel, store: RememberingStore):
+    """A small agent named zumi, with a tool that fails the first time it is called,
+    that retains the user's memories"""
+    calls = []
+
+    @tool
+    def flaky_lookup() -> str:
+        """Looks something up, and fails the first time it is called"""
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionError("lookup is down")
+        return "found"
+
+    return create_agent(
+        model,
+        [flaky_lookup],
+        system_prompt="You are Zumi.",
+        middleware=[MemoryRetainMiddleware(store, UUID(USER))],
+        checkpointer=InMemorySaver(),
+        name="zumi",
+    )
+
+
+def _calls_the_tool() -> AIMessage:
+    return AIMessage(
+        "", tool_calls=[{"name": "flaky_lookup", "args": {}, "id": "c-lookup"}]
+    )
+
+
+async def test_a_run_resumed_after_it_crashed_retains_the_message_it_started_with():
+    store = RememberingStore()
+    model = ScriptedChatModel(replies=[_calls_the_tool(), AIMessage("Done.")])
+    graph = _crashing_zumi(model, store)
+    config = {"configurable": {"thread_id": "general"}}
+
+    with pytest.raises(ConnectionError):
+        await graph.ainvoke(
+            {"messages": [HumanMessage("I prefer short answers.", id="m-1")]}, config
+        )
+    assert store.retained == []
+    await graph.ainvoke(None, config)
+
+    assert store.retained == [("m-1", "I prefer short answers.")]
+
+
+async def test_a_run_taken_over_with_a_reply_last_still_retains_the_message_it_started_with():
+    store = RememberingStore()
+    model = ScriptedChatModel(replies=[_calls_the_tool(), AIMessage("Done.")])
+    graph = _crashing_zumi(model, store)
+    config = {"configurable": {"thread_id": "general"}}
+
+    with pytest.raises(ConnectionError):
+        await graph.ainvoke(
+            {"messages": [HumanMessage("I prefer short answers.", id="m-1")]}, config
+        )
+    await graph.ainvoke({"messages": [AIMessage("Taken over.")]}, config)
+
+    assert store.retained == [("m-1", "I prefer short answers.")]
