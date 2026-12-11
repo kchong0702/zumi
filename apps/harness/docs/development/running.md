@@ -78,7 +78,7 @@ ZUMI_HARNESS_TEST_DATABASE_URL=postgresql+psycopg://zumi:zumi@127.0.0.1:5433/zum
 
 Each of those tests works in a schema of its own and drops it. The recovery tests start two or three apps on that schema, one standing in for a replica that dies or shuts down mid-run, with a tool that waits until the test lets it answer. Readers in those tests look again only after 30 seconds, so a test that follows a run within its time limit passes only when `NOTIFY` works.
 
-Tests that call a real Hindsight run only when `ZUMI_HARNESS_TEST_HINDSIGHT_URL` points at one, such as `http://127.0.0.1:8890`. Each works in a bank of its own and deletes it, but one uses the test user's fixed id, so don't point it at a Hindsight that holds that user's memories. pytest's header names the Hindsight and its retain extraction mode: `chunks` means it runs with no model, so those tests prove recall, isolation, edits, invalidation and poisoning, but not what a model extracts or skips.
+Tests that call a real Hindsight run only when `ZUMI_HARNESS_TEST_HINDSIGHT_URL` points at one, such as `http://127.0.0.1:8890`. Each works in a bank of its own and deletes it, but one uses the test user's fixed id, so don't point it at a Hindsight that holds that user's memories. pytest's header names the Hindsight and its retain extraction mode, read from a bank it makes and deletes, or says `unreachable` when Hindsight doesn't answer. The mode does not say whether a model was called. Against a Hindsight compose started with no model, the tests prove recall, isolation, edits, invalidation and poisoning, but not what a model extracts or skips.
 
 ## Memory eval
 

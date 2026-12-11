@@ -39,10 +39,11 @@ def pytest_report_header() -> str:
     """Names the Hindsight the tests call and how it extracts what they retain"""
     if not HINDSIGHT_URL:
         return "hindsight: none, so the tests that need it are skipped"
-    return (
-        f"hindsight: {HINDSIGHT_URL}, retain extraction mode "
-        f"{asyncio.run(hindsight_extraction(HINDSIGHT_URL))}"
-    )
+    try:
+        mode = asyncio.run(hindsight_extraction(HINDSIGHT_URL))
+    except OSError:
+        return f"hindsight: {HINDSIGHT_URL}, unreachable"
+    return f"hindsight: {HINDSIGHT_URL}, retain extraction mode {mode}"
 
 
 @pytest.fixture(autouse=True)
