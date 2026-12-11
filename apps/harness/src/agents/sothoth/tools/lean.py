@@ -55,9 +55,8 @@ class Declaration(BaseModel):
     statement: Annotated[
         str, AfterValidator(lambda printed: re.sub(r" *\n *", " ", printed))
     ]
-    """The declaration's type as Lean prints it, with its variables named x_1, x_2, …
-    and its universes u_1, u_2, …, on one line, which for a theorem is what it
-    proves"""
+    """The declaration's type as Lean prints it on one line, with its variables named
+    x_1, x_2, … and its universes u_1, u_2, …"""
 
     declared_in_file: tuple[str, ...]
     """The constants other than theorems that the declaration's type uses and the
