@@ -301,6 +301,40 @@ async def test_a_pass_shows_the_universe_levels_that_make_a_statement_read_as_an
     assert result.endswith("them:\ntype_small : Small.{1, 1} Type")
 
 
+async def test_a_pass_names_every_constructor_and_the_type_of_every_binder(
+    created: list[object],
+):
+    [result] = await _check("""import Mathlib
+
+theorem empty_funs : (fun (_ : Empty) => (0 : ℕ)) = (fun _ => 1) := funext fun x => x.elim
+
+theorem let_two : (let x : ℕ := 2; x + x) = 4 := rfl
+
+theorem real_mk : Real.ofCauchy 0 = 0 := Real.ofCauchy_zero
+""")
+
+    header, *theorems = result.splitlines()
+    assert header.startswith("Passed: ")
+    assert theorems[:2] == [
+        (
+            "empty_funs : @Eq.{1} ((x_1 : Empty) → Nat) (fun (x_2 : Empty) => "
+            "@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))) "
+            "fun (x_3 : Empty) => @OfNat.ofNat.{0} Nat (nat_lit 1) "
+            "(instOfNatNat (nat_lit 1))"
+        ),
+        (
+            "let_two : @Eq.{1} Nat (have x_1 : Nat := @OfNat.ofNat.{0} Nat (nat_lit 2) "
+            "(instOfNatNat (nat_lit 2)); @HAdd.hAdd.{0, 0, 0} Nat Nat Nat "
+            "(@instHAdd.{0} Nat instAddNat) x_1 x_1) "
+            "(@OfNat.ofNat.{0} Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
+        ),
+    ]
+    assert theorems[2].startswith(
+        "real_mk : @Eq.{1} Real (Real.ofCauchy (@OfNat.ofNat.{0} "
+        "(@CauSeq.Completion.Cauchy.{0, 0} Rat "
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "reasons"),
     [
