@@ -294,6 +294,7 @@ async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user
 
     refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
     assert refused.status == "error"
+    assert refused.text.startswith("note: ")
     assert "The note must be a markdown page's path" in refused.text
     assert [event["note"] for event in proposed] == [PLAN["note"]]
     assert [
