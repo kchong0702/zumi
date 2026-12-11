@@ -11,7 +11,15 @@ Use Lean only for maths claims: statements about numbers, sets, functions and ot
 
 ## Writing the proof
 
-`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares, but not private ones, those Lean makes itself, such as a structure's mk.injEq, or any with a name Lean keeps for those: a name with a part, its own or a namespace's, that starts with _, proof_, match_, unsafe_ or grind_, or a name right under something the file or Mathlib declares that Lean reserves, such as foo.eq_1 or foo.eq_def for a def foo, or Nat.casesOn. An example is not a theorem either. So state the claim as a theorem that is not private, at the top level or in a namespace of your own that names nothing the file or Mathlib declares, with no part of its name starting with _, proof_, match_, unsafe_ or grind_. Give it a plain name of ASCII letters, digits, _ and ' only, with the name and each namespace starting with a letter, and none of them x_ or u_ followed by digits only, such as x_1 or u_2, the names the check gives variables and universes. two_add_two or MyClaims.two_add_two are plain names. Never use a name in « », even though Lean takes one. Use no private theorem in a statement. Name its variables and universes as you like, such as ε or α.
+`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it.
+
+Name the theorem so the check lists it:
+
+- Give it a plain name of ASCII letters, digits, _ and ' only, with the name and each namespace starting with a letter, such as two_add_two or MyClaims.two_add_two. No part may be x_ or u_ followed by digits only, such as x_1 or u_2, the names the check gives variables and universes. Never use a name in « », even though Lean takes one.
+- Make it a theorem that is not private. An example is not a theorem.
+- Put it at the top level or in a namespace of your own that names nothing the file or Mathlib declares, with no part of its name starting with _, proof_, match_, unsafe_ or grind_. The check leaves out the theorems Lean makes itself, such as a structure's mk.injEq, and any with a name Lean keeps for those, such as foo.eq_1 or foo.eq_def for a def foo, or Nat.casesOn.
+
+Use no private theorem in a statement. Name its variables and universes as you like, such as ε or α.
 
 ## What the check passes
 
@@ -24,7 +32,9 @@ It passes the file only when all of these hold:
 - no listed theorem's statement holds a string, such as "x", since a string's text could read as part of the statement,
 - no listed theorem's statement uses Lean's metaprogramming data, anything in the Lean namespace such as Lean.Name or Lean.Expr, which Lean prints as code. Ordinary maths, such as Real.sqrt, Finset.sum, Nat.Prime or Fin 10, uses none,
 - nothing the file declares depends on an axiom beyond Lean's standard three, propext, Classical.choice and Quot.sound, as #print axioms lists them. So declare no axiom of your own, and don't use native_decide, which depends on another one,
-- every name and statement in the file has only characters that can be printed, every listed theorem has a plain name, its statement uses no theorem of the file that is private or not plainly named, though one Lean makes for a proof inside it, such as fin_five._proof_1, is fine, Lean prints every statement in full, with no part left out as ⋯, the theorems it lists are short enough to list in full, and it declares at least one theorem.
+- every name and statement in the file has only characters that can be printed, and Lean prints every statement in full, with no part left out as ⋯,
+- every listed theorem has a plain name, and its statement uses no theorem of the file that is private or not plainly named, though one Lean makes for a proof inside it, such as fin_five._proof_1, is fine,
+- the file declares at least one theorem, and the theorems it lists are short enough to list in full.
 
 When it fails, it says why and gives Lean's output. Fix the proof from Lean's errors and check again. After a few failed tries, say the claim is unproven. Never say it is false because the proof failed.
 
