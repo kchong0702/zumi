@@ -52,7 +52,6 @@ from src.infrastructure.persistence.types import (
     RunEnd,
     RunView,
     StaleRun,
-    TaskNotification,
     ThreadMessage,
     ThreadView,
     UnreadableRun,
@@ -71,6 +70,13 @@ class RunLost(Exception):
         """Names the run this process no longer owns, or that already ended"""
         super().__init__(f"run {run_id} is no longer this process's to run")
         self.run_id = run_id
+
+
+class NothingOwed(Exception):
+    def __init__(self, thread_id: UUID) -> None:
+        """Names the thread no news is owed to, which another wake already claimed"""
+        super().__init__(f"no news is owed to thread {thread_id}")
+        self.thread_id = thread_id
 
 
 class ThreadBusy(Exception):
@@ -212,55 +218,26 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     return LatestRun.model_validate(row._asdict())
 
 
-async def list_task_notifications(
+async def list_owed_parents(
     engine: AsyncEngine, agents: Collection[str]
-) -> list[TaskNotification]:
-    """The ended runs whose news the agent of their thread's parent thread, one of
-    agents, hasn't heard yet, each its thread's latest run, oldest first"""
-    parent = threads.alias()
-    later = runs.alias()
+) -> list[ParentThread]:
+    """The threads with one of agents owed news of how a run of a thread they started
+    ended, the one owed longest first"""
+    task = threads.alias()
     async with engine.connect() as connection:
         rows = (
             await connection.execute(
-                select(
-                    *_LATEST_RUN,
-                    runs.c.thread_id,
-                    parent.c.id.label("parent_id"),
-                    parent.c.agent,
-                    parent.c.user_id,
-                )
+                select(threads.c.id, threads.c.agent, threads.c.user_id)
                 .select_from(task_notifications)
                 .join(runs, runs.c.id == task_notifications.c.run_id)
-                .outerjoin(messages, _ANSWERED)
-                .join(threads, threads.c.id == runs.c.thread_id)
-                .join(parent, parent.c.id == threads.c.parent_thread_id)
-                .where(
-                    parent.c.agent.in_(agents),
-                    ~exists().where(
-                        later.c.thread_id == runs.c.thread_id,
-                        later.c.created_at > runs.c.created_at,
-                        later.c.error_code.is_distinct_from(
-                            RunErrorCode.invalid_resume
-                        ),
-                    ),
-                )
-                .order_by(runs.c.created_at)
+                .join(task, task.c.id == runs.c.thread_id)
+                .join(threads, threads.c.id == task.c.parent_thread_id)
+                .where(threads.c.agent.in_(agents))
+                .group_by(threads.c.id)
+                .order_by(func.min(runs.c.created_at))
             )
         ).all()
-    return [
-        TaskNotification(
-            task_id=row.thread_id,
-            run=LatestRun(
-                id=row.id,
-                status=row.status,
-                error_code=row.error_code,
-                answer=row.answer,
-                discarded=row.discarded,
-            ),
-            parent=ParentThread(id=row.parent_id, agent=row.agent, user_id=row.user_id),
-        )
-        for row in rows
-    ]
+    return [ParentThread.model_validate(row._asdict()) for row in rows]
 
 
 async def delete_task_notifications(
@@ -418,11 +395,27 @@ async def create_run(
     owner: str,
     agent: str,
     started: RunStartedEvent,
+    claim_owed: bool = False,
 ) -> None:
     """Records client_id's turn as owner's running run with its first event and user
-    text, if any; raises RunExists for a known run id, ThreadBusy for a busy thread"""
+    text, if any, claiming the news owed to the thread when claim_owed; raises
+    RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed for a
+    claim that finds no news"""
     try:
         async with engine.begin() as connection:
+            if claim_owed:
+                task = threads.alias()
+                claimed = await connection.scalar(
+                    delete(task_notifications)
+                    .where(
+                        task_notifications.c.run_id == runs.c.id,
+                        runs.c.thread_id == task.c.id,
+                        task.c.parent_thread_id == thread,
+                    )
+                    .returning(task_notifications.c.run_id)
+                )
+                if claimed is None:
+                    raise NothingOwed(thread)
             await connection.execute(
                 insert(runs).values(
                     id=turn.run_id,

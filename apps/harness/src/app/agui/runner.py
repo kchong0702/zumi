@@ -8,27 +8,25 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import structlog
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import RunAgentInput
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import notification_id, task_notification
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
 from src.core.config import DatabaseSettings, DeepResearchSettings, RunSettings
 from src.infrastructure.persistence import (
+    NothingOwed,
+    ParentThread,
     RunChannel,
-    RunExists,
     StaleRun,
-    TaskNotification,
     ThreadBusy,
     claim_stale,
     create_run,
-    delete_task_notifications,
+    list_owed_parents,
     list_run_events,
-    list_task_notifications,
     listen_run_notifications,
     release,
     update_cancel_requested,
@@ -39,8 +37,8 @@ HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
 
 WAKE_CLIENT = "harness-wake"
-"""The client of a run the harness starts to tell an agent how its task's run ended,
-which a user's new run on the thread cancels"""
+"""The client of a run the harness starts on a thread owed news of its tasks, which
+claims the news and which a user's new run on the thread cancels"""
 
 
 async def _every(seconds: float, step: Callable[[], Awaitable[None]]) -> None:
@@ -80,8 +78,8 @@ class Runner:
         """The engine on the harness's tables that requests and workers use"""
 
         self._upkeep = upkeep
-        """The engine that marks runs alive, sweeps, reads and forgets the news parent
-        threads are owed and hands runs over"""
+        """The engine that marks runs alive, sweeps, reads which parent threads are
+        owed news and hands runs over"""
 
         self._database = database
         """Where to listen for run notifications"""
@@ -90,8 +88,7 @@ class Runner:
         """How often to mark runs alive and sweep, and when to give up on a run"""
 
         self._deep_research = deep_research
-        """When to give up on a deep research run, and how much of its report Zumi is
-        told"""
+        """When to give up on a deep research run"""
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
@@ -126,8 +123,8 @@ class Runner:
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, logging what it failed with, and,
-        unless the process stopped it, tells the parent threads the news they are
-        owed, the run's end included"""
+        unless the process stopped it, wakes the parent threads owed news, of the
+        run's end included"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
@@ -195,8 +192,9 @@ class Runner:
         access_token: str | None,
     ) -> None:
         """Records user_id's new run from client_id and works on it with access_token,
-        none for a run the harness starts; a user's run first cancels a wake run on the
-        thread. Raises RunnerFull at max_workers"""
+        none for a run the harness starts; a wake run claims the news owed to the
+        thread, and a user's run first cancels a wake run on the thread. Raises
+        RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
 
@@ -211,6 +209,7 @@ class Runner:
                 self.owner,
                 served.name,
                 run_started(served.name, turn),
+                client_id == WAKE_CLIENT,
             )
 
         self._starting += 1
@@ -262,54 +261,48 @@ class Runner:
             return False
         return True
 
-    async def _wake(self, owed: TaskNotification) -> None:
-        """Tells the agent of the parent thread how the task's run ended, in a run on
-        that thread, and forgets the news once a run carries it; a busy parent hears of
-        it at its next run, and a full or stopping process leaves it to the sweep"""
+    async def _wake(self, parent: ParentThread) -> None:
+        """Starts a run on the parent thread that claims the news it is owed, which
+        its agent's AsyncTasksMiddleware reads; one another wake claimed starts none,
+        and a busy parent hears it at its next run, and a full or stopping process
+        leaves it to the sweep"""
         try:
             if self._stopping:
                 return
-            told = task_notification(
-                str(owed.task_id), owed.run, self._deep_research.max_report_chars
+            turn = RunAgentInput(
+                thread_id=str(parent.id),
+                run_id=str(uuid4()),
+                state={},
+                messages=[],
+                tools=[],
+                context=[],
+                forwarded_props={"mode": Mode.normal},
             )
-            if told is not None:
-                turn = RunAgentInput(
-                    thread_id=str(owed.parent.id),
-                    run_id=notification_id(owed.run),
-                    state={},
-                    messages=[
-                        UserMessage(id=notification_id(owed.run), content=told.text)
-                    ],
-                    tools=[],
-                    context=[],
-                    forwarded_props={"mode": Mode.normal},
-                )
-                with suppress(RunExists):
-                    await self.start(
-                        self._agents[owed.parent.agent],
-                        owed.parent.id,
-                        owed.parent.user_id,
-                        WAKE_CLIENT,
-                        turn,
-                        None,
-                        None,
-                    )
-            await delete_task_notifications(self._upkeep, [owed.run.id])
+            await self.start(
+                self._agents[parent.agent],
+                parent.id,
+                parent.user_id,
+                WAKE_CLIENT,
+                turn,
+                None,
+                None,
+            )
+        except NothingOwed:
+            return
         except (RunnerFull, ThreadBusy):
             structlog.stdlib.get_logger().info(
-                "the parent thread hears of the run at its next run or sweep",
-                run_id=owed.run.id,
+                "the parent thread hears its news at its next run or sweep",
+                thread_id=str(parent.id),
             )
         except Exception:
             structlog.stdlib.get_logger().exception(
-                "telling the parent thread failed", run_id=owed.run.id
+                "waking the parent thread failed", thread_id=str(parent.id)
             )
 
     async def _wake_owed(self) -> None:
-        """Tells the agents of parent threads how each run whose news they haven't
-        heard ended, one at a time"""
-        for owed in await list_task_notifications(self._upkeep, list(self._agents)):
-            await self._wake(owed)
+        """Wakes the parent threads owed news, one at a time"""
+        for parent in await list_owed_parents(self._upkeep, list(self._agents)):
+            await self._wake(parent)
 
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
@@ -333,8 +326,8 @@ class Runner:
 
     async def sweep(self) -> None:
         """Takes over the runs no process marked alive lately, as many as this process
-        has free workers for: resumes them, or ends those that can't resume; then tells
-        the parent threads the news they are owed"""
+        has free workers for: resumes them, or ends those that can't resume; then wakes
+        the parent threads owed news"""
         free = self._settings.max_workers - len(self._workers) - self._starting
         if free <= 0:
             return
