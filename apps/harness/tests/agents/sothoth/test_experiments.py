@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.sothoth.tools import declare_experiment_tool, run_experiment_tool
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.wiki import Checkout
 from tests.agents.sothoth.test_completion_gate import (
     ONE_REPAIR,
@@ -62,7 +63,12 @@ def tools(engine: AsyncEngine, run_id: str, local_e2b: LocalE2B) -> list[BaseToo
             engine, ExperimentSettings(), WikiSettings(), None, run_id
         ),
         run_experiment_tool(
-            engine, ExperimentSettings(), SandboxSettings(), SecretStr("key"), run_id
+            engine,
+            ExperimentSettings(),
+            SandboxSettings(),
+            SecretStr("key"),
+            ExperimentSlots(ExperimentSettings().max_running),
+            run_id,
         ),
     ]
 
@@ -243,7 +249,12 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
     tools = [
         declare_experiment_tool(engine, settings, WikiSettings(), None, run_id),
         run_experiment_tool(
-            engine, settings, SandboxSettings(), SecretStr("key"), run_id
+            engine,
+            settings,
+            SandboxSettings(),
+            SecretStr("key"),
+            ExperimentSlots(settings.max_running),
+            run_id,
         ),
     ]
 
@@ -254,6 +265,83 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
     assert "run_2 of later: failed (The script wrote no metrics.json)" in (
         model.requests[4][-1].text
     )
+
+
+@pytest.mark.parametrize(
+    ("settings", "refused"),
+    [
+        (
+            ExperimentSettings(max_running=8, max_running_per_call=2),
+            (
+                "As many of your experiments as may run at once are running: run this "
+                "one once one of them ends"
+            ),
+        ),
+        (
+            ExperimentSettings(max_running=2, max_running_per_call=3),
+            (
+                "As many experiments as the harness runs at once are running: try "
+                "again later"
+            ),
+        ),
+    ],
+)
+async def test_parallel_runs_past_a_cap_fail_with_why_and_start_no_sandbox(
+    engine: AsyncEngine,
+    run_id: str,
+    tmp_path: Path,
+    local_e2b: LocalE2B,
+    settings: ExperimentSettings,
+    refused: str,
+):
+    slow = (
+        "import json, time\ntime.sleep(1)\n"
+        "json.dump({'accuracy': 1.0}, open('metrics.json', 'w'))\n"
+    )
+    model = ScriptedChatModel(
+        replies=[
+            _declare("slow", slow, "call-1"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "run_experiment",
+                        "id": f"call-run-{n}",
+                        "args": {"declaration": 1},
+                    }
+                    for n in range(3)
+                ],
+            ),
+            AIMessage("Done."),
+        ]
+    )
+    tools = [
+        declare_experiment_tool(engine, settings, WikiSettings(), None, run_id),
+        run_experiment_tool(
+            engine,
+            settings,
+            SandboxSettings(),
+            SecretStr("key"),
+            ExperimentSlots(settings.max_running),
+            run_id,
+        ),
+    ]
+
+    await _events(
+        _graph(engine, run_id, tmp_path, model, Support(), tools=tools), "Check it"
+    )
+
+    answers = sorted(
+        message.text.split(".")[0]
+        for message in model.requests[2]
+        if message.type == "tool" and message.name == "run_experiment"
+    )
+    assert answers == [
+        refused,
+        "run_1 of slow: supported",
+        "run_2 of slow: supported",
+    ]
+    assert len(local_e2b.sandboxes) == 2
 
 
 def _init(wiki: Path) -> None:

@@ -16,6 +16,7 @@ from src.infrastructure.experiments.results import (
     with_note_block,
 )
 from src.infrastructure.experiments.run import run_declaration
+from src.infrastructure.experiments.slots import ExperimentSlots
 from src.infrastructure.experiments.types import ExperimentCard
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "METRIC_PATTERN",
     "NAME_PATTERN",
     "ExperimentCard",
+    "ExperimentSlots",
     "ExperimentUnrunnable",
     "checked_code",
     "code_sha256",
