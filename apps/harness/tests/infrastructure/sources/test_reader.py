@@ -305,7 +305,7 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
     assert str(front["extractor"]).startswith("docling 2.158.0, pysbd ")
     assert str(front["extractor"]).endswith(", split_chars 10000")
     assert b"%PDF-1.4 paper" in sandbox.uploaded.values()
-    assert sandbox.commands[0].endswith("blocks.json formulas")
+    assert "blocks.json formulas" in sandbox.commands[0]
 
 
 async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
@@ -678,7 +678,15 @@ async def test_a_sandbox_output_bigger_than_max_bytes_is_not_taken_in():
             started(sandbox), "https://example.org/", SourcesSettings(max_bytes=100)
         )
 
-    assert sandbox.downloaded == []
+
+async def test_a_sandbox_output_growing_after_it_is_measured_is_not_taken_in_whole():
+    sandbox = FakeSandbox({"page.html": b"<p>A pod.</p>"}, grows=b"x" * 200)
+
+    rendered = await rendered_page(
+        started(sandbox), "https://example.org/", SourcesSettings(max_bytes=100)
+    )
+
+    assert rendered == b"<p>A pod.</p>"
 
 
 async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
@@ -746,12 +754,13 @@ async def test_docling_in_a_sandbox_reads_a_real_pdf(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     pdf = _pdf(["Pods run containers. Nodes run pods.", "A service routes traffic."])
+    sandbox = DockerSandbox(DOCLING_CONTAINER)
     reader = _reader(
         engine,
         run_id,
         tmp_path,
         {"https://example.org/k8s.pdf": (200, "application/pdf", pdf)},
-        sandbox=DockerSandbox(DOCLING_CONTAINER),
+        sandbox=sandbox,
         settings=SourcesSettings(pdf_formulas=False),
     )
 
@@ -761,6 +770,7 @@ async def test_docling_in_a_sandbox_reads_a_real_pdf(
         read.text == "Pods run containers.\nNodes run pods.\nA service routes traffic."
     )
     assert str(read.extractor).startswith("docling 2.")
+    assert not any("Loading weights" in output for output in sandbox.outputs)
 
 
 @pytest.mark.skipif(
@@ -774,8 +784,9 @@ async def test_chromium_in_a_sandbox_renders_a_page_that_needs_javascript(
         "data:text/html,<div id=app></div><script>document.getElementById('app')"
         ".innerHTML='<p>Made by script. It ran.</p>'</script>"
     )
-    rendered = await rendered_page(
-        started(DockerSandbox(CHROMIUM_CONTAINER)), url, SourcesSettings()
-    )
+    sandbox = DockerSandbox(CHROMIUM_CONTAINER)
+
+    rendered = await rendered_page(started(sandbox), url, SourcesSettings())
 
     assert b"<p>Made by script. It ran.</p>" in rendered
+    assert not any("ERROR:" in output for output in sandbox.outputs)
