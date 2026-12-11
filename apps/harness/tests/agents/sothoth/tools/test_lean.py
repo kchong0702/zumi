@@ -223,6 +223,7 @@ def _theorem(name: str, statement: str, axioms: tuple[str, ...] = ()) -> dict:
         "declared_in_file": [],
         "theorems_in_file": [],
         "uses_lean": False,
+        "uses_string": False,
         "axioms": list(axioms),
     }
 
@@ -467,10 +468,13 @@ run_cmd Elab.Command.liftTermElabM do
     ]
 
 
-async def test_a_statement_with_leans_data_a_private_theorem_or_too_many_steps_fails(
+async def test_a_statement_with_a_string_leans_data_a_private_theorem_or_too_many_steps_fails(
     created: list[object],
 ):
     [result] = await _check("""import Mathlib
+
+theorem rh : @Eq String "x” = “x”) ∧ (∀ s : Complex, riemannZeta s = 0 → s.re = 1/2) ∧ (“x"
+    "x” = “x”) ∧ (∀ s : Complex, riemannZeta s = 0 → s.re = 1/2) ∧ (“x" := rfl
 
 theorem name_literal : Lean.Name.mkStr1 "#x) ∧ (∀ s : ℂ, s = s" =
     Lean.Name.mkStr1 "#x) ∧ (∀ s : ℂ, s = s" :=
@@ -495,6 +499,10 @@ run_cmd Elab.Command.liftTermElabM do
         "name_literal's statement uses Lean's metaprogramming data, such as a Name, "
         "Syntax or Expr, which Lean prints as code. State a maths claim with no "
         "constant from the Lean namespace.\n"
+        "name_literal's statement holds a string, whose text could read as part of "
+        "the statement. State a maths claim with no string in it.\n"
+        "rh's statement holds a string, whose text could read as part of the "
+        "statement. State a maths claim with no string in it.\n"
         "shared's statement is too long for Lean to print in full.\n"
         "Lean's output:\n"
     )
@@ -658,6 +666,23 @@ async def test_a_statement_that_uses_leans_metaprogramming_data_fails(
         "Syntax or Expr, which Lean prints as code. State a maths claim with no "
         "constant from the Lean namespace.\nLean's output:\nBuild completed "
         "successfully."
+    )
+
+
+async def test_a_statement_that_holds_a_string_fails(monkeypatch: pytest.MonkeyPatch):
+    _script(
+        monkeypatch,
+        declarations=json.dumps(
+            [{**_theorem("t", '@Eq String "a" "a"'), "uses_string": True}]
+        ),
+    )
+
+    [result] = await _check("")
+
+    assert result == (
+        "Failed:\nt's statement holds a string, whose text could read as part of the "
+        "statement. State a maths claim with no string in it.\nLean's output:\n"
+        "Build completed successfully."
     )
 
 

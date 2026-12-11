@@ -140,6 +140,7 @@ class LeanSandbox:
                         "declared_in_file": [],
                         "theorems_in_file": [],
                         "uses_lean": False,
+                        "uses_string": False,
                         "axioms": ["propext"],
                     }
                 ]

@@ -66,6 +66,9 @@ class Declaration(BaseModel):
     """Whether the declaration's type uses a constant in the Lean namespace, Lean's
     metaprogramming data such as Name, Syntax and Expr"""
 
+    uses_string: bool
+    """Whether the declaration's type holds a string literal"""
+
     axioms: tuple[str, ...]
     """Every axiom the declaration depends on, as #print axioms lists them"""
 
@@ -120,6 +123,12 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             "with no constant from the Lean namespace."
             for declaration in declarations
             if declaration.theorem and declaration.uses_lean
+        ),
+        *(
+            f"{declaration.name}'s statement holds a string, whose text could read as "
+            "part of the statement. State a maths claim with no string in it."
+            for declaration in declarations
+            if declaration.theorem and declaration.uses_string
         ),
         *(
             f"{declaration.name}'s statement is too long for Lean to print in full."
