@@ -320,8 +320,8 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def abefore_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Ends the research call when the user discarded the plan, and reports the
-        progress of a started one"""
+        """Ends the research call when the user discarded the plan, telling the client
+        deep_research_discarded, and reports the progress of a started one"""
         last = state["messages"][-1]
         decided = get_notification_metadata(last)
         if (
@@ -331,6 +331,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             and decided["source"] == "hitl_interrupt_decision"
             and decided["data"]["decision"] == "reject"
         ):
+            await adispatch_custom_event("deep_research_discarded", {})
             return {"messages": [AIMessage(discarded())], "jump_to": "end"}
         plan = state.get("research_plan")
         if state.get("deep_research") and plan is not None:

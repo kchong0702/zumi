@@ -198,6 +198,9 @@ class LatestRun(BaseModel):
     answer: str | None
     """The agent's final answer, when it finished with one"""
 
+    discarded: bool
+    """Whether the user discarded the run's deep research plan"""
+
 
 class DeepResearchRun(BaseModel):
     model_config = ConfigDict(
