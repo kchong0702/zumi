@@ -31,11 +31,9 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
     """Hands a question to the research agent, which researches it and answers with
     the sources it cites. It sees only task, nothing else of this conversation"""
     try:
-        states = [
-            state
-            async for state in run_research_agent(open_research_agent, task, deep=False)
-        ]
-        return states[-1]["messages"][-1].text
+        async for state in run_research_agent(open_research_agent, task, deep=False):
+            answer = state["messages"][-1]
+        return answer.text
     except GraphBubbleUp:
         raise
     except Exception as error:
