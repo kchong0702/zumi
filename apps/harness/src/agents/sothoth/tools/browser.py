@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -40,10 +41,7 @@ INTERRUPTED_BY_ERROR_PAGE = (
     'is interrupted by another navigation to "chrome-error://chromewebdata/"'
 )
 """What Playwright MCP says when a navigation starts while Chromium is still
-committing the error page of the previous, failed one. The navigation itself carries
-on and loads the page, so the retry waits for RETRY_DELAY_S first."""
-
-RETRY_DELAY_S = 1.0
+committing the error page of the previous, failed one"""
 
 
 async def _as_page(
@@ -51,10 +49,10 @@ async def _as_page(
     handler: Callable[
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
+    retry_s: float,
 ) -> CallToolResult | ToolMessage | Command:
-    """Runs the tool without saving its output to a file, and returns its text inside
-    <page untrusted>. A navigation that the previous failed one's error page
-    interrupted runs once more."""
+    """Runs the tool without saving its output to a file, once more after retry_s if
+    an error page interrupted its navigation, and returns its text in <page untrusted>"""
     request = request.override(
         args={key: value for key, value in request.args.items() if key != "filename"}
     )
@@ -67,7 +65,7 @@ async def _as_page(
             for block in result.content
         )
     ):
-        await asyncio.sleep(RETRY_DELAY_S)
+        await asyncio.sleep(retry_s)
         result = await handler(request)
     if not isinstance(result, CallToolResult):
         return result
@@ -101,6 +99,11 @@ async def open_browser(
             tool.model_copy(
                 update={"metadata": {**(tool.metadata or {}), "codename": "Traversal"}}
             )
-            for tool in await load_mcp_tools(session, tool_interceptors=[_as_page])
+            for tool in await load_mcp_tools(
+                session,
+                tool_interceptors=[
+                    partial(_as_page, retry_s=browser.navigation_retry_s)
+                ],
+            )
             if tool.name in BROWSER_TOOLS
         ]
