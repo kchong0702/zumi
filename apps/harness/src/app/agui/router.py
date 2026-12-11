@@ -28,6 +28,7 @@ from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.infrastructure.persistence import (
+    DeepResearchRun,
     RunExists,
     RunView,
     ThreadBusy,
@@ -37,6 +38,7 @@ from src.infrastructure.persistence import (
     get_or_create_thread,
     get_run,
     get_thread,
+    list_deep_research_runs,
     list_thread_messages,
     list_threads,
     update_cancel_requested,
@@ -352,6 +354,17 @@ async def thread_list(
     return await list_threads(
         engine, served.name, claims.user_id, kind, subject, limit, offset
     )
+
+
+@router.get("/{agent}/deep-research")
+async def deep_research_list(
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> list[DeepResearchRun]:
+    """The caller's deep research with the agent that waits for them or is running,
+    newest first"""
+    return await list_deep_research_runs(engine, served.name, claims.user_id)
 
 
 @router.get("/{agent}/threads/{thread_id}/messages")
