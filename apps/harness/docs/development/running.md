@@ -53,7 +53,7 @@ curl -N http://127.0.0.1:8300/sothoth \
        "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
 ```
 
-Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (15) seconds, and runs in its place. A wake the harness couldn't start, because it was full or stopping, is started by the next sweep, every `[runs] sweep_s` (15) seconds. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
+Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (20) seconds, and runs in its place. A wake the harness couldn't start, because it was full or stopping, is started by the next sweep, every `[runs] sweep_s` (15) seconds. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
 
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
