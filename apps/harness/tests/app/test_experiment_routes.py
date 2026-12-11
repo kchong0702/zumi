@@ -154,7 +154,7 @@ async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandI
     ) as sandbox:
         return await run_declaration(
             engine,
-            await sandbox.backend(),
+            await sandbox.start(),
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -291,6 +291,44 @@ async def test_another_users_experiment_is_not_found(
         client.post("/sothoth/experiments/modulo-hits/runs", headers=other).status_code
         == 404
     )
+
+
+async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    clone = _clone(api, tmp_path, "slow")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\nprint('first', flush=True)\ntime.sleep(1)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+
+    events = _sse(
+        client.post(
+            "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+        ).text
+    )
+
+    outputs = [data["output"] for event, data in events if event == "output"]
+    assert outputs[0] == "first\n"
+    assert "".join(outputs) == "first\nscored 180\n"
+    assert events[-1][0] == "finished"
 
 
 async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
