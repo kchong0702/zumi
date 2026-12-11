@@ -211,7 +211,19 @@ async def test_research_without_the_wiki_shows_and_writes_no_note(
 
 
 @pytest.mark.parametrize(
-    "note", ["/wiki/pods.md", "pods", "sources/pods.md", "k8s/../pods.md", "k8s//a.md"]
+    "note",
+    [
+        "/wiki/pods.md",
+        "pods",
+        "sources/pods.md",
+        "Sources/pods.md",
+        "SOURCES/a.md",
+        ".obsidian/pods.md",
+        "k8s/.pods.md",
+        "k8s/../pods.md",
+        "k8s//a.md",
+        "./pods.md",
+    ],
 )
 async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
     engine: AsyncEngine, run_id: str, tmp_path: Path, note: str
