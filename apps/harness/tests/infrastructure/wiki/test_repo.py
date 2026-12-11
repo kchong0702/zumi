@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
@@ -289,6 +290,29 @@ async def test_an_empty_redo_of_a_page_deleted_meanwhile_leaves_it_deleted(
         ".gitattributes",
         "k8s/nodes.md",
     ]
+
+
+async def test_a_push_the_server_refuses_is_not_retried_and_says_why(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    pushes = tmp_path / "pushes"
+    hook = remote / "hooks/pre-receive"
+    hook.write_text(f'#!/bin/sh\necho push >> "{pushes}"\nexit 1\n')
+    hook.chmod(0o755)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "k8s/nodes.md").write_text("# Nodes\n")
+        with capture_logs() as logs, pytest.raises(WikiFailed) as failed:
+            await save_checkout(
+                checkout, settings, _access(remote), _no_redo, (), "nodes"
+            )
+
+    assert str(failed.value) == "The wiki's server refused the run's edits"
+    assert pushes.read_text() == "push\n"
+    assert any("pre-receive hook declined" in log.get("output", "") for log in logs)
+    assert _show(remote, "rev-parse", "main") == head
 
 
 def _push_link(remote: Path, tmp_path: Path) -> None:
