@@ -26,6 +26,7 @@ from ag_ui.core import (
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
@@ -56,26 +57,40 @@ def _innermost(error: BaseException) -> BaseException:
 async def _resumed(
     graph: CompiledStateGraph, turn: RunAgentInput
 ) -> RunAgentInput | AIMessage:
-    """The checkpoint's last AI message when it finished the turn, else the turn, after
-    the latest step's node when the checkpoint already took the turn's input"""
-    history = [
-        state
-        async for state in graph.aget_state_history(
-            {"configurable": {"thread_id": turn.thread_id}}, limit=2
-        )
-    ]
-    messages = history[0].values.get("messages", []) if history else []
-    if turn.resume:
-        if not history or history[0].interrupts:
-            return turn
-    elif turn.run_id not in {message.id for message in messages}:
+    """The last AI message the turn's run added when its checkpoint finished the turn,
+    else the turn, after the latest step's node when the checkpoint already took the
+    turn's input"""
+    config: RunnableConfig = {"configurable": {"thread_id": turn.thread_id}}
+    history = [state async for state in graph.aget_state_history(config, limit=2)]
+    if (
+        not history
+        or (turn.resume and history[0].interrupts)
+        or (history[0].metadata or {}).get("run_id") != turn.run_id
+    ):
         return turn
     if not history[0].next:
+        ran = [
+            state
+            async for state in graph.aget_state_history(
+                config, filter={"run_id": turn.run_id}
+            )
+        ]
+        started = ran[-1].parent_config
+        before = (
+            {
+                message.id
+                for message in (await graph.aget_state(started)).values.get(
+                    "messages", []
+                )
+            }
+            if started
+            else set()
+        )
         return next(
             (
                 message
-                for message in reversed(messages)
-                if isinstance(message, AIMessage)
+                for message in reversed(history[0].values.get("messages", []))
+                if isinstance(message, AIMessage) and message.id not in before
             ),
             AIMessage(""),
         )
@@ -143,7 +158,14 @@ async def _agent_events(
             agent = LangGraphAgent(
                 name=served.name,
                 graph=graph,
-                config={**graph.config, "callbacks": [usage]},
+                config={
+                    **graph.config,
+                    "callbacks": [usage],
+                    "metadata": {
+                        **graph.config.get("metadata", {}),
+                        "run_id": turn.run_id,
+                    },
+                },
                 enable_legacy_on_interrupt_event=False,
                 emit_interrupt_outcome=True,
                 emit_raw_events=False,
