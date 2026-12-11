@@ -21,6 +21,7 @@ from langchain_core.messages import (
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.sothoth.deep_research import discarded
 from src.agents.zumi import async_tasks, research_mode_middleware
@@ -29,7 +30,12 @@ from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui import events
 from src.app.agui.runner import WAKE_CLIENT, Runner, RunnerFull
 from src.core.config import BrowserServer, get_settings
-from src.infrastructure.persistence import ParentThread
+from src.infrastructure.persistence import (
+    ParentThread,
+    RunExists,
+    ThreadKind,
+    get_or_create_thread,
+)
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
     Hub,
@@ -1786,3 +1792,21 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness-wake", "status": "finished"},
     ]
+
+
+async def test_a_task_another_process_started_at_the_same_moment_counts_as_started(
+    engine: AsyncEngine,
+) -> None:
+    parent = await get_or_create_thread(
+        engine, "zumi", uuid4(), ThreadKind.general, None
+    )
+
+    async def start_run(*args: Any) -> bool:
+        raise RunExists(args[1])
+
+    task = await async_tasks.start_research_task(
+        engine, start_run, parent.id, "Who wrote the first program?", "run/call"
+    )
+
+    assert task is not None
+    assert task["status"] == "running"

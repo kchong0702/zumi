@@ -34,6 +34,7 @@ from src.core.config import DeepResearchSettings
 from src.infrastructure.persistence import (
     LatestRun,
     RunErrorCode,
+    RunExists,
     RunStatus,
     ThreadKind,
     delete_task_notifications,
@@ -160,10 +161,13 @@ async def start_research_task(
         uuid5(parent_thread_id, key),
     )
     turn = _turn(thread.id, description, str(thread.id))
-    if await get_run(
-        engine, "sothoth", user_id, turn.run_id
-    ) is None and not await start_run("sothoth", thread.id, user_id, turn, description):
-        return None
+    if await get_run(engine, "sothoth", user_id, turn.run_id) is None:
+        try:
+            if not await start_run("sothoth", thread.id, user_id, turn, description):
+                return None
+        except RunExists as error:
+            if error.thread_id != thread.id:
+                raise
     now = _now()
     return AsyncTask(
         task_id=str(thread.id),
