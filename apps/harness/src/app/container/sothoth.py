@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from uuid import UUID
 
 import structlog
 from dependency_injector import containers, providers
@@ -12,6 +13,11 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, build_agent
+from src.agents.memory import (
+    MemoryRecallMiddleware,
+    MemoryRetainMiddleware,
+    MemoryStore,
+)
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
@@ -71,6 +77,7 @@ from src.infrastructure.wiki import (
 async def open_sothoth(
     run_id: str,
     run_tokens: RunTokenAuth | None,
+    user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
@@ -85,10 +92,13 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    memory: MemoryStore | None,
+    retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends"""
+    completion gate, whose answer the client gets whole once it ends, and the user's
+    memories that match the question, kept from the turn only when it retains"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -193,6 +203,12 @@ async def open_sothoth(
                 CompletionGateMiddleware(
                     reader, partial(check_support, support_model), gate
                 ),
+                *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
+                *(
+                    [MemoryRetainMiddleware(memory, user_id)]
+                    if memory is not None and retains
+                    else []
+                ),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
@@ -212,6 +228,8 @@ class SothothContainer(containers.DeclarativeContainer):
 
     engine = providers.Dependency(instance_of=AsyncEngine)
     """The engine on the harness's own tables, which hold the sources ledger"""
+    memory = providers.Dependency()
+    """Where the agent recalls and keeps what the user says about themselves"""
 
     model = providers.Factory(
         llm_provider,
@@ -270,6 +288,7 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            memory=memory,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

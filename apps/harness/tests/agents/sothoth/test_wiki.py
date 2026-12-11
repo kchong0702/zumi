@@ -244,6 +244,7 @@ def _open(
     return open_sothoth(
         run_id,
         run_tokens,
+        UUID(USER),
         agent=load_agents(settings.agents)["sothoth"],
         model=lambda: model,
         recursion_limit=settings.recursion_limit,
@@ -258,6 +259,7 @@ def _open(
         e2b_api_key=None,
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
+        memory=None,
     )
 
 

@@ -123,6 +123,7 @@ async def _agent_events(
             None
             if zumi_api is None
             else RunTokenAuth(zumi_api, turn.run_id, user_id, registered),
+            user_id,
         ) as graph:
             thread = (
                 await graph.aget_state({"configurable": {"thread_id": turn.thread_id}})

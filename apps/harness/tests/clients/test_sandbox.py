@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, override
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from dependency_injector import providers
@@ -424,7 +424,7 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Served
 
     @asynccontextmanager
     async def open_graph(
-        run_id: str, _: RunTokenAuth | None
+        run_id: str, _: RunTokenAuth | None, __: UUID
     ) -> AsyncIterator[CompiledStateGraph]:
         async with open_sandbox(
             SandboxSettings(), "zumi-code", E2B_KEY, run_id
