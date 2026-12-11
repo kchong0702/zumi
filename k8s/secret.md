@@ -1,0 +1,1 @@
+/private/var/folders/d8/6_8whjgs5psg9hx7stxs1hxw0000gn/T/pytest-of-kelvinchong/pytest-253/test_a_link_in_the_wiki_is_che0/user/secret.txt
