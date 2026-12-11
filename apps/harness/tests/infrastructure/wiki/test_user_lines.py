@@ -517,6 +517,7 @@ async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed
         lambda text: text.replace("line 2\n", "line 2 %%\n"),
         lambda text: text.replace(PARAGRAPH, f"$$\n\n{PARAGRAPH}\n$$\n"),
         lambda text: "---\n" + text.replace(PARAGRAPH, f"{PARAGRAPH}\n---\n"),
+        lambda text: "--- \n" + text.replace(PARAGRAPH, f"{PARAGRAPH}\n---\n"),
         lambda text: text.replace(PARAGRAPH, f"[^1]: Footnote.\n{PARAGRAPH}"),
         lambda text: text.replace("line 1\n", f"line 1\n\n{PARAGRAPH}").replace(
             f"line 2\n\n{PARAGRAPH}", f"line 2\n\n%%\n{PARAGRAPH}%%\n"
@@ -539,6 +540,7 @@ async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed
         "after an inline comment of Obsidian's",
         "inside a maths block",
         "inside front matter",
+        "inside front matter opened with a trailing space",
         "carrying on a footnote",
         "a copy above it, inside a comment of Obsidian's",
         "a copy above it, inside details",
