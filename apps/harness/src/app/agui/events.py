@@ -170,7 +170,11 @@ async def _agent_events(
                         EventType.STATE_SNAPSHOT,
                     ) or (
                         isinstance(event, CustomEvent)
-                        and event.name == CustomEventNames.ManuallyEmitMessage
+                        and event.name
+                        in (
+                            CustomEventNames.ManuallyEmitMessage,
+                            CustomEventNames.ManuallyEmitState,
+                        )
                     ):
                         continue
                     finished = finished or event.type in (

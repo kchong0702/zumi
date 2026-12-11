@@ -62,12 +62,17 @@ def api(
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
+@pytest.mark.parametrize(
+    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+)
 def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
     database: Engine,
     api: ZumiApiStandIn,
     browser: BrowserServer,
     wiki_repo: WikiAccess,
     tmp_path: Path,
+    agent: str,
+    thread: tuple[str, ...],
 ):
     research = ScriptedChatModel(
         replies=[
@@ -86,12 +91,13 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
 
     with _app(UncallableChatModel(replies=[]), research, browser) as client:
         response = client.post(
-            "/sothoth",
+            f"/{agent}",
             headers=api.realm.headers(),
             json={
-                "threadId": _thread(client, api.realm, "sothoth", "subject", "deploy"),
+                "threadId": _thread(client, api.realm, agent, *thread),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Note Kamal."}],
+                "forwardedProps": {"mode": "research"},
             },
         )
     events = [event for _, event in _events(response)]

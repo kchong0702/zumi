@@ -1,6 +1,8 @@
 from typing import Any, NotRequired, override
 
+from ag_ui_langgraph import CustomEventNames
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
@@ -11,6 +13,10 @@ from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
 class ModeState(AgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
+
+    notes: NotRequired[dict[str, list[str]]]
+    """The wiki pages the last research mode turn's research call wrote, sentence by
+    sentence"""
 
 
 class ResearchModeMiddleware(AgentMiddleware[ModeState]):
@@ -29,7 +35,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     ) -> dict[str, Any] | None:
         """Outside normal mode, adds the research agent's answer to the turn's message
         to the thread, under the id it was sent with, and ends the turn before Zumi's
-        model sees it"""
+        model sees it; sends and keeps the research call's notes as they change"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None
@@ -38,10 +44,18 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
-        answer = await run_research_agent(
+        notes = None
+        async for research in run_research_agent(
             self._open_research_agent, message.text, deep=mode == Mode.deep_research
-        )
+        ):
+            if research.get("notes", notes) != notes:
+                notes = research["notes"]
+                await adispatch_custom_event(
+                    CustomEventNames.ManuallyEmitState, {"notes": notes}
+                )
+        answer = research["messages"][-1]
         return {
             "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
+            **({} if notes is None else {"notes": notes}),
             "jump_to": "end",
         }
