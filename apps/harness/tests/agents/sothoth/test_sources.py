@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -9,11 +10,16 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
-from src.agents.sothoth.sources_middleware import SourcesMiddleware
+from src.agents.sothoth.sources_middleware import (
+    SourcesMiddleware,
+    UncitedReadsMiddleware,
+)
 from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
+from src.infrastructure.wiki import PagesFailedChecks
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
 
@@ -82,7 +88,12 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
 
 
 async def _run(
-    engine: AsyncEngine, run_id: str, wiki: Path, prompt: str, replies: list[AIMessage]
+    engine: AsyncEngine,
+    run_id: str,
+    wiki: Path,
+    prompt: str,
+    replies: list[AIMessage],
+    save: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -97,7 +108,11 @@ async def _run(
                 web_search, response_format="content_and_artifact"
             ),
         ],
-        middleware=[SourcesMiddleware(reader)],
+        middleware=[
+            UncitedReadsMiddleware(reader),
+            *([] if save is None else [WikiMiddleware(save)]),
+            SourcesMiddleware(reader),
+        ],
         wiki=wiki,
     ).ainvoke({"messages": [HumanMessage(prompt)]})
     return state, model
@@ -341,3 +356,31 @@ async def test_research_calls_in_one_run_neither_reuse_nor_drop_each_others_read
         (False, False),
         (True, False),
     ]
+
+
+async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    snapshot_at_save: list[bool] = []
+
+    async def save() -> None:
+        snapshot_at_save.append((tmp_path / "sources" / f"{pods_id}.md").exists())
+        if len(snapshot_at_save) == 1:
+            raise PagesFailedChecks({"k8s/pods.md": ["it fails a check"]})
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read pods.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Pods run containers."),
+            AIMessage(f"Pods run containers [{pods_id}:2]."),
+        ],
+        save,
+    )
+
+    assert snapshot_at_save == [False, True]
+    assert [row[4] for row in _ledger(database)] == [True]

@@ -118,8 +118,9 @@ class SourceReader:
         self._recorded: set[str] = set()
         """The ids of the snapshots this research call recorded in the ledger"""
 
-        self._written: set[str] = set()
-        """The ids of the snapshots this reader wrote into the wiki"""
+        self._written: dict[str, tuple[SourceRead, tuple[int, ...]]] = {}
+        """The snapshots this reader wrote into the wiki, by id, with the lines whose
+        maths a model read"""
 
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
@@ -254,7 +255,7 @@ class SourceReader:
         if self._wiki is not None and write_snapshot(
             self._wiki, read, fetched.extracted.machine_read
         ):
-            self._written.add(read.source_id)
+            self._written[read.source_id] = (read, fetched.extracted.machine_read)
         return read
 
     async def record_snippet(
@@ -283,14 +284,22 @@ class SourceReader:
             ),
         )
 
+    def keep_cited_snapshots(self, answer: str) -> None:
+        """Leaves in the wiki only the snapshots this reader wrote that answer or a wiki
+        page cites, writing back any it removed earlier that one now cites"""
+        if self._wiki is None:
+            return
+        kept = cited(self._wiki, answer)
+        for written_id, (read, machine_read) in self._written.items():
+            if written_id in kept:
+                write_snapshot(self._wiki, read, machine_read)
+            else:
+                snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
+
     async def drop_uncited(self, answer: str) -> None:
         """Drops the text of this research call's reads that neither answer nor any wiki
-        page cites, deleting the snapshots this reader wrote for them"""
-        if not self._recorded:
-            return
-        dropped = await update_uncited_sources(
-            self._engine, self._scope_id, cited(self._wiki, answer)
-        )
-        if self._wiki is not None:
-            for dropped_id in dropped & self._written:
-                snapshot_path(self._wiki, dropped_id).unlink(missing_ok=True)
+        page cites"""
+        if self._recorded:
+            await update_uncited_sources(
+                self._engine, self._scope_id, cited(self._wiki, answer)
+            )
