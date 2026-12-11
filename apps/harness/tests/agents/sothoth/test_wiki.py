@@ -33,7 +33,13 @@ from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_cli
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
+from src.infrastructure.wiki import (
+    Conflict,
+    PagesFailedChecks,
+    WikiFailed,
+    open_checkout,
+    save_checkout,
+)
 from tests.agents.sothoth.test_sources import PAGES
 from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
 from tests.conftest import (
@@ -781,6 +787,39 @@ async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repair
             ).ainvoke({"messages": [HumanMessage("What is A?")]})
 
     assert len(model.requests) == 3
+
+
+async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
+    tmp_path: Path,
+):
+    settings = get_settings()
+    saves: list[str] = []
+
+    async def save() -> None:
+        saves.append("save")
+        if len(saves) == 1:
+            raise PagesFailedChecks({"caf\udce9.md": ["it says TODO"]})
+
+    model = ScriptedChatModel(
+        replies=[AIMessage("A is a letter."), AIMessage("A is the first letter.")]
+    )
+
+    result = await build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        middleware=[WikiMiddleware(save, 1)],
+        wiki=tmp_path,
+        checkpointer=InMemorySaver(),
+    ).ainvoke(
+        {"messages": [HumanMessage("What is A?")]},
+        {"configurable": {"thread_id": "t"}},
+    )
+
+    told = model.requests[1][-1]
+    assert isinstance(told, HumanMessage)
+    assert "<failures untrusted>\ncaf\\xe9.md: it says TODO\n</failures>" in told.text
+    assert result["messages"][-1].text == "A is the first letter."
 
 
 async def test_a_wiki_page_sothoth_reads_reaches_it_marked_untrusted(tmp_path: Path):
