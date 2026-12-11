@@ -50,7 +50,8 @@ class Declaration(BaseModel):
     proves"""
 
     declared_in_file: tuple[str, ...]
-    """The constants the declaration's type uses that the file itself declares"""
+    """The constants other than theorems that the declaration's type uses and the
+    file itself declares"""
 
     axioms: tuple[str, ...]
     """Every axiom the declaration depends on, as #print axioms lists them"""

@@ -19,7 +19,7 @@ def main (args : List String) : IO Unit := do
       let (declaration, _) ← (MetaM.run' do
           let statement ← PrettyPrinter.ppExpr info.type
           let declaredInFile := info.type.getUsedConstants.filter
-            (env.getModuleIdxFor? · == some proof)
+            fun used => env.getModuleIdxFor? used == some proof && !(env.find? used matches some (.thmInfo _))
           let isTheorem := info matches .thmInfo _ &&
             !(← isAutoDeclOrPrivate_Internal name) && (← isProp info.type)
           return Json.mkObj
