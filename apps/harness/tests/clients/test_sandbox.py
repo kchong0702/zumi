@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 from dependency_injector import providers
-from e2b import ALL_TRAFFIC
+from e2b import ALL_TRAFFIC, AsyncSandbox
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatResult
@@ -61,9 +61,6 @@ class FakeSandbox:
     ran: list[str] = field(default_factory=list)
     killed: bool = False
     traffic_access_token: str = "traffic-token"
-    connection_config: SimpleNamespace = field(
-        default_factory=lambda: SimpleNamespace(debug=True)
-    )
 
     def __post_init__(self) -> None:
         self.commands = SimpleNamespace(run=self._run)
@@ -114,12 +111,16 @@ async def _unreachable() -> None:
     raise ConnectionError("E2B is unreachable")
 
 
-async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit():
-    e2b = FakeE2B()
+@pytest.fixture
+def e2b(monkeypatch: pytest.MonkeyPatch) -> FakeE2B:
+    """A fake E2B that AsyncSandbox.create starts sandboxes on"""
+    fake = FakeE2B()
+    monkeypatch.setattr(AsyncSandbox, "create", fake.create)
+    return fake
 
-    async with open_sandbox(
-        SandboxSettings(), "zumi-code", E2B_KEY, create=e2b.create
-    ) as sandbox:
+
+async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit(e2b: FakeE2B):
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
 
         async def run(command: str) -> str:
             return (await (await sandbox.backend()).aexecute(command)).output
@@ -133,49 +134,41 @@ async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit():
     assert e2b.sandboxes[0].killed
 
 
-async def test_a_sandbox_never_used_never_starts():
-    e2b = FakeE2B()
-
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, create=e2b.create):
+async def test_a_sandbox_never_used_never_starts(e2b: FakeE2B):
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY):
         pass
 
     assert e2b.sandboxes == []
 
 
-async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled():
-    failing = FakeE2B()
+async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled(e2b: FakeE2B):
     with pytest.raises(RuntimeError, match="model overloaded"):
-        async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, create=failing.create
-        ) as sandbox:
+        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
             await sandbox.start()
             raise RuntimeError("model overloaded")
 
-    cancelled = FakeE2B(commands_wait=True)
+    e2b.commands_wait = True
 
     async def run() -> None:
-        async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, create=cancelled.create
-        ) as sandbox:
+        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
             await (await sandbox.backend()).aexecute("sleep forever")
 
     task = asyncio.create_task(run())
-    while not cancelled.commands_started.is_set():
+    while not e2b.commands_started.is_set():
         await asyncio.sleep(0.01)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert failing.sandboxes[0].killed
-    assert cancelled.sandboxes[0].killed
+    failed, cancelled = e2b.sandboxes
+    assert failed.killed
+    assert cancelled.killed
 
 
-async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly():
-    e2b = FakeE2B(kill_fails=True)
+async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
+    e2b.kill_fails = True
 
-    async with open_sandbox(
-        SandboxSettings(), "zumi-code", E2B_KEY, create=e2b.create
-    ) as sandbox:
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
         await sandbox.start()
 
     assert len(e2b.sandboxes) == 1
@@ -233,15 +226,13 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
     egress: SocksEgress | HttpEgress | None,
     network: dict[str, object],
     envs: dict[str, str],
+    e2b: FakeE2B,
 ):
-    e2b = FakeE2B()
     settings = SandboxSettings(
         domain="e2b.homelab.example", timeout_s=120, egress=egress
     )
 
-    async with open_sandbox(
-        settings, "zumi-code", E2B_KEY, create=e2b.create
-    ) as sandbox:
+    async with open_sandbox(settings, "zumi-code", E2B_KEY) as sandbox:
         await sandbox.start()
 
     assert e2b.sandboxes[0].created_with == {
@@ -254,12 +245,13 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
     }
 
 
-async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_with_it():
-    e2b = FakeE2B()
+async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_with_it(
+    e2b: FakeE2B,
+):
     settings = SandboxSettings(egress=SOCKS)
 
     async with open_browser(
-        BrowserSandbox(transport="e2b"), settings, E2B_KEY, e2b.create
+        BrowserSandbox(transport="e2b"), settings, E2B_KEY
     ) as tools:
         names = {tool.name for tool in tools}
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
@@ -267,7 +259,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
         assert not e2b.sandboxes[0].killed
 
     assert names == BROWSER_TOOLS
-    assert "ws://127.0.0.1:9/devtools/browser/fake-browser" in opened
+    assert "wss://127.0.0.1:9/devtools/browser/fake-browser" in opened
     [sandbox] = e2b.sandboxes
     assert sandbox.created_with["template"] == "zumi-browser"
     assert sandbox.created_with["envs"] == {}
@@ -293,16 +285,12 @@ class FailingAfterTheTool(ScriptedChatModel):
         return super()._generate(*args, **kwargs)
 
 
-def _sandboxed_greeter(
-    container: Container, model: ScriptedChatModel, e2b: FakeE2B
-) -> ServedAgent:
+def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> ServedAgent:
     """The greeter with a tool that runs a command in the run's sandbox"""
 
     @asynccontextmanager
     async def open_graph(_: RunTokenAuth | None) -> AsyncIterator[CompiledStateGraph]:
-        async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, create=e2b.create
-        ) as sandbox:
+        async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY) as sandbox:
 
             async def run_in_sandbox(command: str) -> str:
                 """Runs a shell command in the run's sandbox"""
@@ -319,10 +307,10 @@ def _sandboxed_greeter(
     return ServedAgent(name="greeter", model_provider="openai", open_graph=open_graph)
 
 
-def _client(model: ScriptedChatModel, e2b: FakeE2B) -> TestClient:
+def _client(model: ScriptedChatModel) -> TestClient:
     container = Container()
     container.agents.override(
-        providers.List(providers.Object(_sandboxed_greeter(container, model, e2b)))
+        providers.List(providers.Object(_sandboxed_greeter(container, model)))
     )
     return TestClient(create_app(container))
 
@@ -363,13 +351,12 @@ def _sandbox_call(command: str) -> AIMessage:
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 def test_a_run_starts_a_sandbox_only_when_a_tool_uses_it_and_stops_it_when_it_ends(
-    database: Engine, realm: Realm, uses_sandbox: bool
+    database: Engine, realm: Realm, uses_sandbox: bool, e2b: FakeE2B
 ):
-    e2b = FakeE2B()
     replies = [_sandbox_call("python -V")] if uses_sandbox else []
     model = ScriptedChatModel(replies=[*replies, AIMessage("Done.")])
 
-    with _client(model, e2b) as client:
+    with _client(model) as client:
         events = _post_run(client, realm, str(uuid4()))
 
     assert '"RUN_FINISHED"' in events[-1]
@@ -387,11 +374,9 @@ def test_a_run_starts_a_sandbox_only_when_a_tool_uses_it_and_stops_it_when_it_en
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 def test_a_run_that_fails_after_using_its_sandbox_stops_it(
-    database: Engine, realm: Realm
+    database: Engine, realm: Realm, e2b: FakeE2B
 ):
-    e2b = FakeE2B()
-
-    with _client(FailingAfterTheTool(replies=[_sandbox_call("ls")]), e2b) as client:
+    with _client(FailingAfterTheTool(replies=[_sandbox_call("ls")])) as client:
         events = _post_run(client, realm, str(uuid4()))
 
     assert '"RUN_ERROR"' in events[-1]
@@ -403,13 +388,13 @@ def test_a_run_that_fails_after_using_its_sandbox_stops_it(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 def test_a_run_cancelled_while_its_sandbox_runs_a_command_stops_it(
-    database: Engine, realm: Realm
+    database: Engine, realm: Realm, e2b: FakeE2B
 ):
-    e2b = FakeE2B(commands_wait=True)
+    e2b.commands_wait = True
     run_id = str(uuid4())
     model = ScriptedChatModel(replies=[_sandbox_call("sleep 600"), AIMessage("Done.")])
 
-    with _client(model, e2b) as client, ThreadPoolExecutor(1) as pool:
+    with _client(model) as client, ThreadPoolExecutor(1) as pool:
         streamed = pool.submit(_post_run, client, realm, run_id)
         assert e2b.commands_started.wait(10)
         cancelled = client.post(

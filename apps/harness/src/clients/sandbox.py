@@ -1,6 +1,6 @@
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import structlog
@@ -10,9 +10,6 @@ from pydantic import SecretStr
 
 from src.core.config import HttpEgress, SandboxSettings, SocksEgress
 
-CreateSandbox = Callable[..., Awaitable[AsyncSandbox]]
-"""Starts an E2B sandbox, as AsyncSandbox.create does"""
-
 
 class RunSandbox:
     def __init__(
@@ -21,14 +18,12 @@ class RunSandbox:
         template: str,
         api_key: SecretStr,
         mask_request_host: str | None,
-        create: CreateSandbox,
     ) -> None:
         """Holds one run's sandbox from template, which starts on first use"""
         self._settings = settings
         self._template = template
         self._api_key = api_key
         self._mask_request_host = mask_request_host
-        self._create = create
         self._lock = asyncio.Lock()
         self._sandbox: AsyncSandbox | None = None
         self._started_at = 0.0
@@ -59,7 +54,7 @@ class RunSandbox:
                         rules = {"deny_out": [ALL_TRAFFIC]}
                 if self._mask_request_host is not None:
                     rules["mask_request_host"] = self._mask_request_host
-                self._sandbox = await self._create(
+                self._sandbox = await AsyncSandbox.create(
                     template=self._template,
                     timeout=self._settings.timeout_s,
                     envs={
@@ -113,11 +108,10 @@ async def open_sandbox(
     template: str,
     api_key: SecretStr,
     mask_request_host: str | None = None,
-    create: CreateSandbox = AsyncSandbox.create,
 ) -> AsyncIterator[RunSandbox]:
     """Yields a run's sandbox from template, which starts on first use and stops on
     exit"""
-    sandbox = RunSandbox(settings, template, api_key, mask_request_host, create)
+    sandbox = RunSandbox(settings, template, api_key, mask_request_host)
     try:
         yield sandbox
     finally:

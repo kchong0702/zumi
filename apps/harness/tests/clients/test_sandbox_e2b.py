@@ -33,17 +33,21 @@ async def test_a_real_sandbox_runs_a_command_without_internet_or_secrets_and_is_
         await AsyncSandbox.get_info(sandbox_id, api_key=key.get_secret_value())
 
 
-async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped():
+async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+):
     key = SecretStr(os.environ["E2B_API_KEY"])
     created: list[AsyncSandbox] = []
+    start = AsyncSandbox.create
 
     async def create(**kwargs: object) -> AsyncSandbox:
-        sandbox = await AsyncSandbox.create(**kwargs)
+        sandbox = await start(**kwargs)
         created.append(sandbox)
         return sandbox
 
+    monkeypatch.setattr(AsyncSandbox, "create", create)
     async with open_browser(
-        BrowserSandbox(transport="e2b"), SandboxSettings(timeout_s=120), key, create
+        BrowserSandbox(transport="e2b"), SandboxSettings(timeout_s=120), key
     ) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
         opened = str(
