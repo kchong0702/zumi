@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import json
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -12,6 +14,7 @@ import structlog
 
 from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
+from src.infrastructure.sources import SOURCES
 from src.infrastructure.wiki.checks import PageCheck
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
 from src.infrastructure.wiki.types import Checkout, Conflict
@@ -25,6 +28,10 @@ is empty or deleted now as it is"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
+
+_BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ ([0-9]+)")
+"""The line git blame --line-porcelain starts each line's details with: its commit and
+its number in the file blamed"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -124,6 +131,55 @@ async def _stage(
     """The text of page at stage of a conflicted merge, None when it has none"""
     code, text = await _git(settings, path, "show", f":{stage}:{page}", check=False)
     return text if code == 0 else None
+
+
+async def user_lines(
+    settings: WikiSettings, path: Path, page: str, ref: str | None = None
+) -> list[tuple[int, str]]:
+    """Each line of page at ref, or in the working tree, by its number from 1, that a
+    commit by anyone but the research agent wrote; uncommitted lines are the run's"""
+    code, blamed = await _git(
+        settings,
+        path,
+        "blame",
+        "--line-porcelain",
+        *([] if ref is None else [ref]),
+        "--",
+        page,
+        check=False,
+    )
+    if code:
+        return []
+    found: list[tuple[int, str]] = []
+    commit, number, mail = "", 0, ""
+    for line in blamed.split("\n"):
+        if line.startswith("\t"):
+            if commit.strip("0") and mail != f"<{settings.author_email}>":
+                found.append((number, line[1:]))
+        elif line.startswith("author-mail "):
+            mail = line.removeprefix("author-mail ")
+        elif header := _BLAMED.match(line):
+            commit, number = header[1], int(header[2])
+    return found
+
+
+async def _dropped_user_lines(
+    settings: WikiSettings, path: Path, base: str, page: str
+) -> list[str]:
+    """The lines but blank ones that the user wrote in page at base which HEAD's page
+    no longer holds as written and in the same order"""
+    code, text = await _git(settings, path, "show", f"HEAD:{page}", check=False)
+    kept = text.split("\n") if code == 0 else []
+    dropped: list[str] = []
+    at = 0
+    for _, line in await user_lines(settings, path, page, base):
+        if not line.strip():
+            continue
+        if line in kept[at:]:
+            at = kept.index(line, at) + 1
+        else:
+            dropped.append(line)
+    return dropped
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -229,8 +285,9 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change; a push rejected because other edits landed rebases them on those
-    and tries again. A new wiki's .gitattributes alone is no edit"""
+    pages they change and that they keep the lines the user wrote; a push rejected
+    because other edits landed rebases them on those and tries again. A new wiki's
+    .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -252,7 +309,8 @@ async def save_checkout(
     for attempt in range(settings.max_push_attempts):
         if attempt:
             await _rebase(settings, path, upstream, redo)
-        if await _exists(settings, path, upstream):
+        base = upstream if await _exists(settings, path, upstream) else None
+        if base is not None:
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
             )
@@ -263,8 +321,8 @@ async def save_checkout(
                 path,
                 "diff",
                 "--name-only",
+                "--no-renames",
                 "-z",
-                "--diff-filter=d",
                 upstream,
                 "HEAD",
             )
@@ -272,14 +330,28 @@ async def save_checkout(
             _, pages = await _git(
                 settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD"
             )
-        failures = {
-            page: reasons
-            for page in pages.split("\0")[:-1]
-            if page.endswith(".md")
-            and (
-                reasons := [reason for check in checks for reason in check(path, page)]
-            )
-        }
+        failures: dict[str, list[str]] = {}
+        for page in pages.split("\0")[:-1]:
+            if not page.endswith(".md"):
+                continue
+            reasons = [
+                *(
+                    "it changes or drops a line the user wrote, which must stay as "
+                    f"written: {json.dumps(line, ensure_ascii=False)}"
+                    for line in (
+                        []
+                        if base is None or page.split("/")[0] == SOURCES
+                        else await _dropped_user_lines(settings, path, base, page)
+                    )
+                ),
+                *(
+                    reason
+                    for check in (checks if (path / page).is_file() else ())
+                    for reason in check(path, page)
+                ),
+            ]
+            if reasons:
+                failures[page] = reasons
         if failures:
             raise PagesFailedChecks(failures)
         code, pushed = await _git(
