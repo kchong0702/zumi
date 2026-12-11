@@ -196,40 +196,41 @@ class Runner:
     ) -> None:
         """Records user_id's new run from client_id and works on it with access_token,
         none for a run the harness starts; a wake run claims the news owed to the
-        thread, and a user's run first cancels a wake run on the thread. Raises
-        RunnerFull at max_workers"""
+        thread, and a user's run first cancels each wake run it finds on the thread
+        within wake_cancel_s. Raises RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
-
-        async def record() -> None:
-            """Records the run as running"""
-            await create_run(
-                self._engine,
-                thread,
-                client_id,
-                turn,
-                user_text,
-                self.owner,
-                served.name,
-                run_started(served.name, turn),
-                self._settings.max_wake_attempts if client_id == WAKE_CLIENT else None,
-            )
-
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._settings.wake_cancel_s
         self._starting += 1
         try:
-            try:
-                await record()
-            except ThreadBusy as busy:
-                if (
-                    client_id in (HARNESS_CLIENT, WAKE_CLIENT)
-                    or busy.client_id != WAKE_CLIENT
-                    or busy.running_run_id is None
-                    or not await self.cancel_and_wait(
-                        busy.running_run_id, self._settings.wake_cancel_s
+            while True:
+                try:
+                    await create_run(
+                        self._engine,
+                        thread,
+                        client_id,
+                        turn,
+                        user_text,
+                        self.owner,
+                        served.name,
+                        run_started(served.name, turn),
+                        self._settings.max_wake_attempts
+                        if client_id == WAKE_CLIENT
+                        else None,
                     )
-                ):
-                    raise
-                await record()
+                    break
+                except ThreadBusy as busy:
+                    if (
+                        client_id in (HARNESS_CLIENT, WAKE_CLIENT)
+                        or busy.client_id != WAKE_CLIENT
+                        or busy.running_run_id is None
+                        or loop.time() >= deadline
+                        or not await self.cancel_and_wait(
+                            busy.running_run_id, deadline - loop.time()
+                        )
+                    ):
+                        raise
         finally:
             self._starting -= 1
         self._work(
