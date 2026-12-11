@@ -161,6 +161,7 @@ source_reads = Table(
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("scope_id", Text, nullable=False),
     Column("tool_call_id", Text, nullable=False),
     Column("kind", Text, nullable=False),
     Column("url", Text, nullable=False),
@@ -180,8 +181,9 @@ source_reads = Table(
     CheckConstraint(
         "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
     ),
-    Index("ix_source_reads_run_id_canonical_url", "run_id", "canonical_url"),
-    Index("ix_source_reads_run_id_source_id", "run_id", "source_id"),
+    Index("ix_source_reads_run_id", "run_id"),
+    Index("ix_source_reads_scope_id_canonical_url", "scope_id", "canonical_url"),
+    Index("ix_source_reads_scope_id_source_id", "scope_id", "source_id"),
 )
 """The ledger: every source a run read, with the snapshot its text became, or a search
 snippet it saw, which counts as read but partial and has no snapshot"""

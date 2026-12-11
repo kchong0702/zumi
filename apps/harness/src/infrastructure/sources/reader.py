@@ -1,8 +1,9 @@
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -14,7 +15,7 @@ from src.infrastructure.persistence import (
     SourceKind,
     SourceRead,
     create_source_read,
-    get_run_source,
+    get_scope_source,
     update_uncited_sources,
 )
 from src.infrastructure.sources.errors import SourceUnreadable
@@ -85,13 +86,16 @@ class SourceReader:
         store_raw: StoreRaw | None,
         wiki: Path | None,
     ) -> None:
-        """Reads run_id's sources into snapshots in wiki, recording each read in the
-        ledger and keeping raw files with store_raw"""
+        """Reads the sources of one of run_id's research calls into snapshots in wiki,
+        recording each read in the ledger and keeping raw files with store_raw"""
         self._engine = engine
         """The harness's database, which holds the ledger"""
 
         self._run_id = run_id
         """The run reading the sources"""
+
+        self._scope_id = uuid4().hex
+        """The research call reading them, which scopes reusing and dropping reads"""
 
         self._settings = settings
         """Limits on fetching and reading a source"""
@@ -110,6 +114,9 @@ class SourceReader:
 
         self._wiki = wiki
         """The run's checkout of the user's wiki, none without one"""
+
+        self._recorded: set[str] = set()
+        """The ids of the snapshots this research call recorded in the ledger"""
 
         self._written: set[str] = set()
         """The ids of the snapshots this reader wrote into the wiki"""
@@ -203,17 +210,12 @@ class SourceReader:
             status=downloaded.status,
         )
 
-    async def read(
-        self,
-        url: str,
-        tool_call_id: str,
-        earlier_calls: Collection[str],
-        from_user: bool,
-    ) -> SourceRead:
-        """The snapshot of url that tool_call_id read, or the one earlier_calls read of
-        the same address; raises SourceUnreadable when no text could be read"""
+    async def read(self, url: str, tool_call_id: str, from_user: bool) -> SourceRead:
+        """The snapshot of url that tool_call_id read, or the one this research call
+        read of the same address earlier; raises SourceUnreadable when no text could be
+        read"""
         asked = canonical(url)
-        earlier = await get_run_source(self._engine, self._run_id, earlier_calls, asked)
+        earlier = await get_scope_source(self._engine, self._scope_id, asked)
         if earlier is not None:
             return earlier
         fetched = await self._fetch(url)
@@ -224,6 +226,7 @@ class SourceReader:
         sha256 = text_sha256(text)
         read = SourceRead(
             run_id=self._run_id,
+            scope_id=self._scope_id,
             tool_call_id=tool_call_id,
             kind=fetched.extracted.kind,
             url=url,
@@ -247,6 +250,7 @@ class SourceReader:
             fetched_at=datetime.now(UTC),
         )
         await create_source_read(self._engine, read)
+        self._recorded.add(read.source_id)
         if self._wiki is not None and write_snapshot(
             self._wiki, read, fetched.extracted.machine_read
         ):
@@ -261,6 +265,7 @@ class SourceReader:
             self._engine,
             SourceRead(
                 run_id=self._run_id,
+                scope_id=self._scope_id,
                 tool_call_id=tool_call_id,
                 kind=SourceKind.snippet,
                 url=url,
@@ -278,13 +283,13 @@ class SourceReader:
             ),
         )
 
-    async def drop_uncited(self, tool_calls: Collection[str], answer: str) -> None:
-        """Drops the text of the reads tool_calls made that neither answer nor any wiki
+    async def drop_uncited(self, answer: str) -> None:
+        """Drops the text of this research call's reads that neither answer nor any wiki
         page cites, deleting the snapshots this reader wrote for them"""
-        if not tool_calls:
+        if not self._recorded:
             return
         dropped = await update_uncited_sources(
-            self._engine, self._run_id, tool_calls, cited(self._wiki, answer)
+            self._engine, self._scope_id, cited(self._wiki, answer)
         )
         if self._wiki is not None:
             for dropped_id in dropped & self._written:

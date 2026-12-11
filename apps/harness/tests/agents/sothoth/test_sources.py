@@ -280,3 +280,64 @@ async def test_a_source_the_task_subagent_cannot_read_reaches_it_as_an_error(
 
     assert "shows no text without JavaScript" in model.requests[2][-1].text
     assert state["messages"][-1].text == "The page could not be read."
+
+
+async def test_snapshots_the_task_subagent_read_but_nothing_cites_are_dropped(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Delegate it.",
+        [
+            _call(
+                "task",
+                "call-1",
+                description="Read https://example.org/nodes",
+                subagent_type="general-purpose",
+            ),
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+            AIMessage("Nodes run pods."),
+            AIMessage("Nodes run pods."),
+        ],
+    )
+
+    assert not list((tmp_path / "sources").iterdir())
+    assert [(row[0], row[4]) for row in _ledger(database)] == [("page", False)]
+
+
+async def test_research_calls_in_one_run_neither_reuse_nor_drop_each_others_reads(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path / "a",
+        "Read pods.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage(f"A pod runs containers [{pods_id}:2]."),
+        ],
+    )
+    await _run(
+        engine,
+        run_id,
+        tmp_path / "b",
+        "Read pods and nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/nodes"),
+            _call("fetch_source", "call-2", url="https://example.org/pods"),
+            AIMessage("Nothing to cite."),
+        ],
+    )
+
+    assert [(row[2] == pods_id, row[4]) for row in _ledger(database)] == [
+        (True, True),
+        (False, False),
+        (True, False),
+    ]

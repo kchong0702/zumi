@@ -246,6 +246,10 @@ class SourceRead(BaseModel):
     run_id: str
     """The run that read the source"""
 
+    scope_id: str
+    """The research call that read it: the SourceReader of one opening of the research
+    agent, which its task subagent shares"""
+
     tool_call_id: str
     """The tool call that read it"""
 
