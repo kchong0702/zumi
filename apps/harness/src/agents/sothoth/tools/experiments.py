@@ -174,7 +174,7 @@ async def _run_experiment(
     try:
         run = await run_declaration(
             engine,
-            await sandbox.start(),
+            sandbox.start,
             settings,
             found,
             ExperimentAuthor.research_agent,
