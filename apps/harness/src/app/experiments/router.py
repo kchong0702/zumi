@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -270,7 +271,8 @@ async def run_experiment(
 ) -> AsyncIterator[ServerSentEvent]:
     """Runs the code of the caller's experiment in their wiki in the sandbox, declared
     again as theirs when they changed it, and updates the note it is in, streaming
-    started, output, then finished with its card or failed with why"""
+    started, output as the code prints it, then finished with its card or failed with
+    why"""
     run_id = str(uuid4())
     yield ServerSentEvent(event="started", data={"name": name})
     try:
@@ -303,19 +305,44 @@ async def run_experiment(
                         scope_id=None,
                     ),
                 )
-            async with open_sandbox(
-                setup.sandbox, setup.sandbox.template, key, run_id
-            ) as sandbox:
-                run = await run_declaration(
-                    setup.engine,
-                    await sandbox.backend(),
-                    setup.settings,
-                    declaration,
-                    ExperimentAuthor.user,
-                    None,
-                    None,
-                )
-            yield ServerSentEvent(event="output", data={"output": run.output})
+            output = ""
+            arrived = asyncio.Event()
+
+            def printed(chunk: str) -> None:
+                nonlocal output
+                output = (output + chunk)[-setup.settings.max_output_chars :]
+                arrived.set()
+
+            async def run_in_sandbox() -> ExperimentRun:
+                async with open_sandbox(
+                    setup.sandbox, setup.sandbox.template, key, run_id
+                ) as sandbox:
+                    return await run_declaration(
+                        setup.engine,
+                        await sandbox.start(),
+                        setup.settings,
+                        declaration,
+                        ExperimentAuthor.user,
+                        None,
+                        None,
+                        printed,
+                    )
+
+            running = asyncio.create_task(run_in_sandbox())
+            try:
+                while not running.done():
+                    waiting = asyncio.create_task(arrived.wait())
+                    await asyncio.wait(
+                        [running, waiting], return_when=asyncio.FIRST_COMPLETED
+                    )
+                    waiting.cancel()
+                    arrived.clear()
+                    sent, output = output, ""
+                    if sent:
+                        yield ServerSentEvent(event="output", data={"output": sent})
+            finally:
+                running.cancel()
+            run = running.result()
             note = await get_experiment_note(setup.engine, claims.user_id, name)
             if note is not None and (checkout.path / note.note).is_file():
                 await _file(setup, checkout, access, claims.user_id, run, note.note)

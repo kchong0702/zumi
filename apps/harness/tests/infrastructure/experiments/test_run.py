@@ -1,3 +1,4 @@
+import tracemalloc
 from uuid import UUID
 
 import pytest
@@ -77,7 +78,7 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
     ) as sandbox:
         run = await run_declaration(
             engine,
-            await sandbox.backend(),
+            await sandbox.start(),
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -129,7 +130,7 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
     ) as sandbox:
         run = await run_declaration(
             engine,
-            await sandbox.backend(),
+            await sandbox.start(),
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
@@ -138,3 +139,40 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
         )
 
     assert (run.verdict, run.error) == (Verdict.failed, error)
+
+
+async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_last(
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
+):
+    declaration = await _declare(
+        engine, run_id, {"score.py": "while True:\n    print('x' * 10**6)\n"}
+    )
+    streamed: list[int] = []
+
+    tracemalloc.start()
+    try:
+        async with open_sandbox(
+            SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        ) as sandbox:
+            run = await run_declaration(
+                engine,
+                await sandbox.start(),
+                ExperimentSettings(timeout_s=2, max_output_chars=1000),
+                declaration,
+                ExperimentAuthor.research_agent,
+                run_id,
+                "scope-1",
+                lambda chunk: streamed.append(len(chunk)),
+            )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert sum(streamed) > 20 * 10**6
+    assert peak < 5 * 10**6
+    assert len(run.output) == 1000
+    assert set(run.output) <= {"x", "\n"}
+    assert (run.verdict, run.error) == (
+        Verdict.failed,
+        "The script ran longer than 2 s",
+    )

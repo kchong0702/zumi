@@ -580,7 +580,8 @@ class ExperimentSettings(BaseModel):
     """Most bytes of code one experiment may hold, its files together"""
 
     max_output_chars: int = Field(default=20_000, gt=0)
-    """Most characters of what a run printed that its log keeps, its last ones"""
+    """Most characters of what a run printed that its log keeps, its last ones, and
+    that the editor's stream of it holds unsent"""
 
     max_metrics_bytes: int = Field(default=10_000, gt=0)
     """Most bytes of metrics.json a run reads"""
