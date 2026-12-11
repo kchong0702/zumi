@@ -1385,3 +1385,33 @@ async def test_a_users_file_out_of_lfs_stays_as_it_is_while_the_run_is_rebased(
         "second",
         "first",
     ]
+
+
+async def test_a_run_rebased_on_a_page_past_a_users_file_pushed_out_of_lfs_meanwhile_lands(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_a_picture_kept_out_of_lfs(remote, tmp_path)
+    access = _access(remote)
+
+    def push_the_picture_out_of_lfs(clone: Path) -> None:
+        (clone / ".git/info/attributes").write_text("*.png !filter\n")
+        (clone / "pic.png").write_bytes(b"PNG2\n")
+
+    async def redo(conflict: Conflict) -> str:
+        return "# First\n# Second\n"
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "a.md").write_text("# First\n")
+        (second.path / "a.md").write_text("# Second\n")
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        _push_as_user(remote, tmp_path, push_the_picture_out_of_lfs)
+        await save_checkout(second, settings, access, redo, (), "second")
+
+    assert _git(remote, "show", "main:pic.png") == b"PNG2\n"
+    assert _git(remote, "show", "main:a.md") == b"# First\n# Second\n"
+    assert _show(remote, "log", "-1", "--format=%s", "main").strip() == "second"
