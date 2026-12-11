@@ -218,7 +218,7 @@ class SourceReader:
     def _write(self, read: SourceRead) -> None:
         """Writes read's snapshot into the wiki, noting it when it made a new file"""
         if self._wiki is not None and write_snapshot(self._wiki, read):
-            self._written.add(str(read.source_id))
+            self._written.add(read.source_id)
 
     async def read(
         self, url: str, scope_id: str, tool_call_id: str, from_user: bool
