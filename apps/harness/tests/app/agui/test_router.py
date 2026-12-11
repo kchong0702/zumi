@@ -1438,6 +1438,45 @@ def test_a_stopped_run_that_cannot_resume_ends_at_once_with_the_reason(
     assert second.requests == []
 
 
+@pytest.mark.parametrize(
+    ("kind", "status"), [("general", "error"), ("deep_research", "finished")]
+)
+def test_a_deep_research_run_stopped_past_the_runs_window_still_resumes(
+    database: Engine, realm: Realm, kind: str, status: str
+):
+    second = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+    dying = _app(ScriptedChatModel(replies=[_call("wait_for_registry")]))
+
+    with TestClient(dying) as client, ThreadPoolExecutor() as pool:
+        streamed = pool.submit(
+            client.post,
+            "/greeter",
+            headers=realm.headers(),
+            json=_body(_thread(client, realm, kind=kind), RUN_1),
+        )
+        assert REGISTRY_CALLED.wait(5)
+        client.portal.call(dying.state.runner.stop)
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE runs SET heartbeat_at = NULL,"
+                    " created_at = now() - interval '11 minutes'"
+                )
+            )
+        REGISTRY_ANSWERS.set()
+        with TestClient(_app(second)) as other:
+            events = [
+                event
+                for _, event in _events(
+                    other.get(f"/greeter/runs/{RUN_1}/events", headers=realm.headers())
+                )
+            ]
+        streamed.result(10)
+
+    assert _rows(database, "SELECT status FROM runs") == [{"status": status}]
+    assert (_text(events) == "Hello, Ada!") == (kind == "deep_research")
+
+
 def test_a_replica_that_lost_its_run_records_nothing_more_of_it(
     database: Engine, realm: Realm
 ):
