@@ -1271,3 +1271,33 @@ async def test_a_file_the_user_last_committed_stays_as_it_is_when_their_gitattri
 
     assert _git(remote, "show", "main:board.canvas") == b'{"nodes": []}\r\n'
     assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
+
+
+async def test_a_run_that_changes_a_file_the_user_last_committed_named_like_a_pathspec_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "a*.canvas").write_text("{}\n")
+    )
+    access = _access(remote)
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "ab.canvas").write_text("{}\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "a*.canvas").write_text('{"nodes": []}\n')
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+    assert failed.value.failures == {
+        "a*.canvas": [
+            (
+                "it changes, moves or deletes a file the user last committed, which "
+                "must stay as it is"
+            )
+        ]
+    }
+    assert _show(remote, "rev-parse", "main") == head
