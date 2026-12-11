@@ -57,6 +57,16 @@ def test_a_fenced_code_block_is_one_claim():
     ]
 
 
+def test_a_fenced_code_block_indented_in_a_list_item_is_one_claim():
+    answer = f"1. A pod:\n\n    ~~~\n    x = 1. y = 2. [{SOURCE}:8]\n    ~~~\n2. Done."
+
+    assert _found(answer) == [
+        ("1. A pod:", [], ()),
+        (f"~~~\n    x = 1. y = 2. [{SOURCE}:8]\n    ~~~", [f"[{SOURCE}:8]"], ()),
+        ("2. Done.", [], ()),
+    ]
+
+
 def test_a_source_id_outside_a_well_formed_citation_is_a_stray():
     assert _found(f"See [src_7f3a:2], [{SOURCE}:1,2] and {SOURCE}.") == [
         (
