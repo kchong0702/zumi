@@ -406,6 +406,28 @@ async def test_a_proof_the_kernel_never_checked_fails_when_leanchecker_replays_i
     assert "while replaying declaration 'forged'" in result
 
 
+async def test_a_theorem_whose_type_is_no_proposition_fails_when_leanchecker_replays_it(
+    created: list[object],
+):
+    [result] = await _check("""import Mathlib
+
+open Lean Elab Command
+
+set_option debug.skipKernelTC true in
+run_cmd liftCoreM do
+  addDecl (Declaration.thmDecl
+    { name := `notProp, levelParams := [], type := mkConst ``Nat, value := mkNatLit 5 })
+
+theorem two_add_two : 2 + 2 = 4 := by norm_num
+""")
+
+    assert result.startswith(
+        "Failed: Lean's kernel rejects the file when leanchecker checks it again, "
+        "exiting with code 1.\nleanchecker's output:\n"
+    )
+    assert "type of theorem 'notProp' is not a proposition" in result
+
+
 async def test_a_proof_that_takes_over_its_build_sandbox_as_root_still_fails(
     created: list[object],
 ):
