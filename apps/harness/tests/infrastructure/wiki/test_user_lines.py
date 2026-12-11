@@ -958,3 +958,30 @@ async def test_the_users_lines_are_numbered_as_deepagents_reads_them(tmp_path: P
         (6, "third"),
     ]
     assert found == list(enumerate(read.file_data["content"].split("\n"), 1))[:-1]
+
+
+@pytest.mark.parametrize("ref", ["HEAD", None], ids=["at a ref", "in the working tree"])
+async def test_the_users_lines_of_a_page_whose_text_git_lost_fail(
+    tmp_path: Path, ref: str | None
+):
+    settings = _settings(tmp_path)
+    repo = tmp_path / "wiki"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(repo))
+    (repo / "pods.md").write_text(f"{NOTE}\n")
+    _git(repo, "add", "pods.md")
+    _git(
+        repo,
+        "-c",
+        "user.name=Kelvin",
+        "-c",
+        "user.email=kelvin@zumi.invalid",
+        "commit",
+        "--quiet",
+        "--message",
+        "my note",
+    )
+    blob = _git(repo, "rev-parse", "HEAD:pods.md").decode().strip()
+    (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+
+    with pytest.raises(WikiFailed):
+        await user_lines(settings, repo, "pods.md", ref)
