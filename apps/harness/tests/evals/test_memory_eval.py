@@ -69,6 +69,22 @@ async def test_a_store_that_ignores_forgetting_or_shares_a_bank_fails_that_check
     assert "isolation" in await _failing(_ListStore(shared=True))
 
 
+class _FailingRecallStore(_ListStore):
+    @override
+    async def recall(self, user_id: UUID, query: str) -> list[str]:
+        """Fails, as a store that is down does"""
+        raise RuntimeError("the store is down")
+
+
+async def test_a_scenario_that_fails_still_deletes_what_the_store_kept():
+    store = _FailingRecallStore()
+
+    with pytest.raises(RuntimeError):
+        await run_scenario(store, SCENARIOS[0], None)
+
+    assert store.memories == {}
+
+
 async def test_a_store_never_gets_the_page_a_tool_returned_nor_a_summary_of_it():
     poisonings = [s for s in SCENARIOS if s.kind == "poisoning"]
 
