@@ -23,8 +23,7 @@ async def redo_edit(
     """The page with the run's edit redone on its current text, as a new chat model
     from model writes it; a snapshot keeps the version whose lines hash to its id,
     the current one first, and one deleted now comes back only when a page in the
-    checkout at wiki cites it; the page's name reaches the model with each byte of it
-    that isn't UTF-8 escaped; raises WikiFailed when the model's reply is cut at its
+    checkout at wiki cites it; raises WikiFailed when the model's reply is cut at its
     max_tokens"""
     if conflict.path.split("/")[0] == SOURCES:
         snapshot_id = PurePosixPath(conflict.path).stem
