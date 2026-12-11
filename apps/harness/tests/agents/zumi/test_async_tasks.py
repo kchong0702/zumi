@@ -1118,3 +1118,56 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness-wake", "status": "finished"},
     ]
+
+
+def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_running(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
+    )
+    research = _StallingChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        researched = pool.submit(_decide, client, realm, database, {"type": "approve"})
+        assert RESEARCH_STALLED.wait(10)
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO task_notifications (run_id)"
+                    " SELECT id FROM runs WHERE status = 'interrupted'"
+                )
+            )
+        client.portal.call(client.app.state.runner._wake_owed)
+        deadline = time.monotonic() + 10
+        while _rows(
+            database,
+            "SELECT id FROM runs WHERE client_id = 'harness-wake'"
+            " AND status = 'running'",
+        ):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        woken = len(zumi.requests)
+        RESEARCH_MAY_GO_ON.set()
+        researched.result(10)
+        _settled(database, 6)
+
+    assert woken == 1
+    assert get_notification_metadata(zumi.requests[1][-1])["data"]["status"] == (
+        "success"
+    )
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]

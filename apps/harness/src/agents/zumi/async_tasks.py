@@ -448,12 +448,12 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Tells Zumi of the tasks whose runs ended since it last looked, and ends
-        before the model a run that adds no message, such as a wake whose news Zumi
-        already heard"""
-        pulled = await self._pulled(state)
-        if pulled is None and not isinstance(state["messages"][-1], HumanMessage):
-            return {"jump_to": "end"}
-        return pulled
+        before the model a run that adds no message and whose last message isn't a
+        human one, such as a wake with no news"""
+        pulled = await self._pulled(state) or {}
+        if pulled.get("messages") or isinstance(state["messages"][-1], HumanMessage):
+            return pulled
+        return {**pulled, "jump_to": "end"}
 
     @override
     async def abefore_model(
