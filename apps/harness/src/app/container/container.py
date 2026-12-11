@@ -94,6 +94,5 @@ class Container(containers.DeclarativeContainer):
         sandbox=settings.provided.sandbox,
         e2b_api_key=settings.provided.e2b_api_key,
         settings=settings.provided.experiments,
-        merge_model=sothoth.merge_model.provider,
     )
     """How the experiment endpoints run and file the users' experiments"""

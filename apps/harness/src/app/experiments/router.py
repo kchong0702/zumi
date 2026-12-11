@@ -1,8 +1,7 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from functools import partial
 from pathlib import PurePosixPath
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -10,12 +9,10 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.agents.sothoth.redo_edit import redo_edit
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.clients.sandbox import open_sandbox
@@ -51,6 +48,7 @@ from src.infrastructure.wiki import (
     PAGE_CHECKS,
     Access,
     Checkout,
+    Conflict,
     PagesFailedChecks,
     WikiFailed,
     last_author,
@@ -83,9 +81,6 @@ class Experiments:
 
     settings: ExperimentSettings
     """How long an experiment runs and how much of it is logged"""
-
-    merge_model: Callable[[], BaseChatModel]
-    """A new chat model that redoes an edit on a page another edit changed"""
 
 
 class ExperimentView(BaseModel):
@@ -173,8 +168,10 @@ async def _file(
     note: str,
 ) -> None:
     """Writes the run's result into note in the checkout, takes it out of the note it
-    was in before, pushes that as the research agent and records it"""
+    was in before, pushes that as the research agent, doing the same again on a page
+    another edit changed meanwhile, and records it"""
     name = run.declaration.name
+    block = note_block(run)
     previous = await get_experiment_note(setup.engine, user_id, name)
     if previous is not None and previous.note != note:
         page = checkout.path / previous.note
@@ -185,14 +182,20 @@ async def _file(
             )
     page = checkout.path / note
     page.write_text(
-        with_note_block(page.read_text(encoding="utf-8"), name, note_block(run)),
+        with_note_block(page.read_text(encoding="utf-8"), name, block),
         encoding="utf-8",
     )
+
+    async def redo(conflict: Conflict) -> str:
+        return with_note_block(
+            conflict.current, name, block if conflict.path == note else None
+        )
+
     await save_checkout(
         checkout,
         setup.wiki,
         access,
-        partial(redo_edit, setup.merge_model, checkout.path),
+        redo,
         PAGE_CHECKS,
         f"Add experiment {name} to {note}",
     )
