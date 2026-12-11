@@ -58,9 +58,10 @@ def _lines(text: str) -> list[str]:
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: only the harness's PATH, HOME, LANG and the variables
-    settings.git_env names, no user or system config, the research agent as author and
-    committer, Git LFS files left as pointers, links checked out as plain files, and
-    token as the HTTP username if given"""
+    settings.git_env names, no user or system config, paths taken as they are, not as
+    patterns, the research agent as author and committer, Git LFS files left as
+    pointers, links checked out as plain files, and token as the HTTP username if
+    given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -85,6 +86,7 @@ def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_LITERAL_PATHSPECS": "1",
         "GIT_AUTHOR_NAME": settings.author_name,
         "GIT_AUTHOR_EMAIL": settings.author_email,
         "GIT_COMMITTER_NAME": settings.author_name,
@@ -173,15 +175,7 @@ async def user_lines(
     )
     if missing or (ref is None and not (path / page).is_file()):
         return []
-    _, entry = await _git(
-        settings,
-        path,
-        "--literal-pathspecs",
-        "ls-tree",
-        ref or "HEAD",
-        "--",
-        page,
-    )
+    _, entry = await _git(settings, path, "ls-tree", ref or "HEAD", "--", page)
     if not entry:
         return []
     _, kind = await _git(settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}")
@@ -530,18 +524,10 @@ async def save_checkout(
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
-    changed, _ = await _git(
-        settings,
-        path,
-        "diff",
-        "--cached",
-        "--quiet",
-        "--",
-        ".",
-        ":(exclude).gitattributes",
-        check=False,
+    _, staged = await _git(
+        settings, path, "diff", "--cached", "--name-only", "-z", names=True
     )
-    if changed:
+    if set(staged.split("\0")[:-1]) - {".gitattributes"}:
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
         return
