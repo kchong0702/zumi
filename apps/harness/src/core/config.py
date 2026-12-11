@@ -383,8 +383,7 @@ class SandboxSettings(BaseModel):
 
     lean_max_output_chars: int = Field(default=20_000, gt=0)
     """How much of Lean's output and reasons a failed check gives the model, the
-    longest list of theorems a pass gives it, and the width Lean prints a statement
-    at"""
+    longest theorem list a pass gives it, and Lean's print width"""
 
     lean_max_print_steps: int = Field(default=50_000, gt=0)
     """Most steps Lean may take to print one statement, past which it leaves parts
