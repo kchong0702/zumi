@@ -219,13 +219,13 @@ class DeepResearchRun(BaseModel):
     it, running while the agent plans or researches"""
 
     question: str
-    """What the user asked"""
+    """What the user asked last on the thread, the question or a follow-up"""
 
     elapsed_s: float
-    """Seconds since the research started"""
+    """Seconds since the research of that question started"""
 
     steps: int | None
-    """How many sub-questions the plan has, none before it is written"""
+    """How many sub-questions its plan has, none before it is written"""
 
     steps_done: int | None
     """How many of them are marked answered or not found, none before the plan is

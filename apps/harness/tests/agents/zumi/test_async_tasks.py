@@ -105,6 +105,17 @@ class _StallingZumiModel(ScriptedChatModel):
         return super()._generate(*args, **kwargs)
 
 
+class _FollowUpHeldModel(ScriptedChatModel):
+    @override
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        """Answers the first four calls at once, and stalls on the fifth until the test
+        lets it go on"""
+        if len(self.requests) == 4:
+            RESEARCH_STALLED.set()
+            assert RESEARCH_MAY_GO_ON.wait(10)
+        return super()._generate(*args, **kwargs)
+
+
 class _StallingChatModel(ScriptedChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
@@ -564,6 +575,43 @@ def test_zumi_is_told_a_long_report_only_up_to_max_report_chars(
         assert REPORT[:20] in shown
         assert REPORT[:21] not in shown
         assert "longer than 20 characters" in shown
+
+
+def test_the_listing_shows_a_follow_ups_question_and_time_not_the_first_ones(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = _TaskChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            AIMessage("Your report is done."),
+            _call("update_async_task", task_id="TASK", message="In which year?"),
+            AIMessage("Sent."),
+        ]
+    )
+    research = _FollowUpHeldModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT), WRITE_PLAN]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+        _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 5)
+        _run(client, realm, "Ask it in which year")
+        assert RESEARCH_STALLED.wait(10)
+        [listed] = client.get("/sothoth/deep-research", headers=realm.headers()).json()
+        [since] = _rows(
+            database,
+            "SELECT extract(epoch FROM now() - max(runs.created_at)) AS s FROM runs"
+            " JOIN threads ON threads.id = runs.thread_id"
+            " WHERE threads.agent = 'sothoth'",
+        )
+        RESEARCH_MAY_GO_ON.set()
+        _settled(database, 8)
+
+    assert (listed["status"], listed["question"]) == ("running", "In which year?")
+    assert (listed["steps"], listed["round"], listed["note"]) == (None, None, None)
+    assert listed["elapsedS"] <= since["s"]
 
 
 def test_a_research_mode_question_is_researched_while_a_notification_waits(
