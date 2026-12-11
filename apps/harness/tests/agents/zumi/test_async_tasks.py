@@ -2,9 +2,12 @@ import re
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, override
+from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
@@ -12,13 +15,13 @@ from langchain_core.messages import (
     get_notification_metadata,
 )
 from langchain_core.outputs import ChatResult
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from src.agents.zumi.research_mode_middleware import DEEP_RESEARCH_STARTED
 from src.core.config import BrowserServer
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import _app, _call, _humans, _run, _system
-from tests.app.agui.test_router import _rows, _text, _thread
+from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
 
 pytestmark = [
@@ -29,9 +32,21 @@ pytestmark = [
 ]
 
 QUESTION = "Who wrote the first program?"
+REPORT = "No source I read says who wrote the first program."
+WRITE_PLAN = _call(
+    "write_research_plan",
+    sub_questions=["Who wrote the first program?", "When?"],
+    note="history/first-program.md",
+)
+MARK_FIRST = _call("mark_sub_question", number=1, status="not_found")
+MARK_SECOND = _call("mark_sub_question", number=2, status="not_found")
 browser = test_zumi.browser
 RESEARCH_MAY_ANSWER = threading.Event()
 """Lets the research agent's held model answer"""
+RESEARCH_STALLED = threading.Event()
+"""Set once the stalling research model is stalled"""
+RESEARCH_MAY_GO_ON = threading.Event()
+"""Lets the stalling research model go on"""
 
 
 @pytest.fixture(autouse=True)
@@ -39,14 +54,29 @@ def held() -> Iterator[None]:
     """A research agent that answers only once a test lets it, and at the test's
     end"""
     RESEARCH_MAY_ANSWER.clear()
+    RESEARCH_STALLED.clear()
+    RESEARCH_MAY_GO_ON.clear()
     yield
     RESEARCH_MAY_ANSWER.set()
+    RESEARCH_MAY_GO_ON.set()
 
 
 class _HeldChatModel(ScriptedChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
         assert RESEARCH_MAY_ANSWER.wait(10)
+        return super()._generate(*args, **kwargs)
+
+
+class _StallingChatModel(ScriptedChatModel):
+    @override
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        """Answers the first call once a test lets it, and stalls on the next until the
+        test ends"""
+        assert RESEARCH_MAY_ANSWER.wait(10)
+        if self.requests:
+            RESEARCH_STALLED.set()
+            assert RESEARCH_MAY_GO_ON.wait(30)
         return super()._generate(*args, **kwargs)
 
 
@@ -89,46 +119,100 @@ def _settled(database: Engine, runs: int) -> None:
         time.sleep(0.05)
 
 
-def test_deep_research_mode_starts_a_background_task_that_tells_zumi_when_it_ends(
+def _decide(
+    client: TestClient, realm: Realm, database: Engine, decision: dict[str, object]
+) -> list[Event]:
+    """Answers the deep research plan waiting for the user with decision, as the
+    client does, streaming the run that goes on"""
+    waiting = _rows(
+        database,
+        "SELECT runs.id, runs.thread_id FROM runs"
+        " JOIN threads ON threads.id = runs.thread_id"
+        " WHERE threads.agent = 'sothoth' AND runs.status = 'interrupted'",
+    )[0]
+    asked = _events(
+        client.get(f"/sothoth/runs/{waiting['id']}/events", headers=realm.headers())
+    )
+    return [
+        event
+        for _, event in _events(
+            client.post(
+                "/sothoth",
+                headers=realm.headers(),
+                json={
+                    "threadId": str(waiting["thread_id"]),
+                    "runId": str(uuid4()),
+                    "messages": [],
+                    "resume": [
+                        {
+                            "interruptId": asked[-1][1]["outcome"]["interrupts"][0][
+                                "id"
+                            ],
+                            "status": "resolved",
+                            "payload": decision,
+                        }
+                    ],
+                },
+            )
+        )
+    ]
+
+
+def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your research is done: Ada.")])
-    research = _HeldChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+    zumi = ScriptedChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
+    )
+    research = _HeldChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
 
     with _app(zumi, research, browser) as client:
         events = _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(database, 3)
+        researched = _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 5)
         thread = _thread(client, realm, "zumi")
         transcript = client.get(
             f"/zumi/threads/{thread}/messages", headers=realm.headers()
         ).json()
 
-    told = zumi.requests[0][-1]
+    waiting, done = zumi.requests[0][-1], zumi.requests[1][-1]
     task_id = str(
         _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")[0]["id"]
     )
     assert _text(events) == DEEP_RESEARCH_STARTED
-    assert len(zumi.requests) == 1
-    assert isinstance(told, HumanMessage)
-    assert get_notification_metadata(told) == {
+    assert isinstance(done, HumanMessage)
+    assert get_notification_metadata(waiting)["data"]["status"] == "waiting"
+    assert get_notification_metadata(done) == {
         "source": "async_subagent",
         "data": {
             "task_id": task_id,
             "agent_name": "research-agent",
             "status": "success",
-            "run_id": told.additional_kwargs["lc_data"]["run_id"],
+            "run_id": done.additional_kwargs["lc_data"]["run_id"],
         },
     }
-    assert "<status>success</status>" in told.text
-    assert "Ada Lovelace, in 1843." in told.text
-    assert "sothoth" not in told.text.lower()
+    assert REPORT in done.text
+    assert "sothoth" not in (waiting.text + done.text).lower()
     assert _humans(research, 0) == [QUESTION]
     assert "The user asked for deep research" in _system(research, 0)
+    assert [
+        (e["round"], [step["status"] for step in e["steps"]])
+        for e in (
+            event["value"]
+            for event in researched
+            if event["type"] == "CUSTOM" and event["name"] == "deep_research_progress"
+        )
+    ] == [(1, ["open", "open"]), (1, ["not_found", "open"]), (1, ["not_found"] * 2)]
+    assert _text(researched) == REPORT
     assert [(m["role"], m["content"]) for m in transcript] == [
         ("user", QUESTION),
         ("assistant", DEEP_RESEARCH_STARTED),
-        ("assistant", "Your research is done: Ada."),
+        ("assistant", "Your plan is ready."),
+        ("assistant", "Your report is done."),
     ]
     assert _rows(
         database,
@@ -143,12 +227,58 @@ def test_deep_research_mode_starts_a_background_task_that_tells_zumi_when_it_end
         database, "SELECT client_id, status FROM runs ORDER BY created_at"
     ) == [
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness", "status": "finished"},
+        {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "finished"},
     ]
 
 
-def test_zumi_starts_lists_and_follows_up_a_task_with_deepagents_tools(
+def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    dying = _app(
+        ScriptedChatModel(replies=[AIMessage("Your plan is ready.")]),
+        _StallingChatModel(replies=[WRITE_PLAN, MARK_FIRST]),
+        browser,
+    )
+    zumi = ScriptedChatModel(replies=[AIMessage("Your report is done.")])
+    research = ScriptedChatModel(replies=[MARK_FIRST, MARK_SECOND, AIMessage(REPORT)])
+
+    with dying as client, ThreadPoolExecutor() as pool:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        pool.submit(_decide, client, realm, database, {"type": "approve"})
+        assert RESEARCH_STALLED.wait(10)
+        client.portal.call(dying.app.state.runner.stop)
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
+                    " WHERE status = 'running'"
+                )
+            )
+        with _app(zumi, research, browser):
+            _settled(database, 5)
+        RESEARCH_MAY_GO_ON.set()
+
+    done = zumi.requests[0][-1]
+    assert get_notification_metadata(done)["data"]["status"] == "success"
+    assert REPORT in done.text
+    assert _rows(
+        database,
+        "SELECT messages.content FROM messages JOIN threads"
+        " ON threads.id = messages.thread_id WHERE threads.agent = 'sothoth'"
+        " AND messages.role = 'assistant'",
+    ) == [{"content": REPORT}]
+    assert [
+        row["status"]
+        for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
+    ] == ["finished", "interrupted", "finished", "finished", "finished"]
+
+
+def test_zumi_starts_and_lists_a_task_with_deepagents_tools(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
     zumi = _TaskChatModel(
@@ -159,29 +289,24 @@ def test_zumi_starts_lists_and_follows_up_a_task_with_deepagents_tools(
             AIMessage("I've started it."),
             _call("list_async_tasks"),
             _call("update_async_task", task_id="TASK", message="In which year?"),
-            AIMessage("Asked."),
+            AIMessage("It waits for you."),
         ]
     )
-    research = _HeldChatModel(
-        replies=[AIMessage("Ada Lovelace, in 1843."), AIMessage("In 1843.")]
-    )
+    research = _HeldChatModel(replies=[WRITE_PLAN])
 
     with _app(zumi, research, browser) as client:
         events = _run(client, realm, QUESTION)
         RESEARCH_MAY_ANSWER.set()
-        _settled(database, 5)
+        _settled(database, 3)
 
     tools = [m.text for m in zumi.requests[-1] if m.type == "tool"]
     assert _text(events) == "I've started it."
     assert tools[0].startswith("Started the task. task_id: ")
     assert re.fullmatch(
-        r"- task_id: [0-9a-f-]{36}  agent: research-agent  status: success", tools[1]
+        r"- task_id: [0-9a-f-]{36}  agent: research-agent  status: waiting", tools[1]
     )
-    assert tools[2] == "Sent the follow-up."
-    assert _humans(research, 1)[-1] == "In which year?"
-    assert _rows(database, "SELECT count(*) AS threads FROM threads") == [
-        {"threads": 2}
-    ]
+    assert tools[2] == "The task is waiting, so it takes no follow-up yet."
+    assert len(research.requests) == 1
 
 
 def test_zumi_cancels_a_running_task(
@@ -203,6 +328,7 @@ def test_zumi_cancels_a_running_task(
         _run(client, realm, QUESTION)
         _run(client, realm, "Cancel it")
         _settled(database, 3)
+        RESEARCH_MAY_ANSWER.set()
 
     assert [m.text for m in zumi.requests[3] if m.type == "tool"][-1] == (
         "Cancelled the task."
