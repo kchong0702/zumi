@@ -15,9 +15,11 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    delete,
     exists,
     func,
     insert,
+    literal,
     or_,
     select,
     true,
@@ -39,6 +41,7 @@ from src.infrastructure.persistence.tables import (
     run_model_usage,
     run_tool_usage,
     runs,
+    task_notifications,
     threads,
 )
 from src.infrastructure.persistence.types import (
@@ -48,6 +51,7 @@ from src.infrastructure.persistence.types import (
     RunEnd,
     RunView,
     StaleRun,
+    TaskNotification,
     ThreadMessage,
     ThreadView,
     UnreadableRun,
@@ -166,20 +170,25 @@ async def get_thread_user(engine: AsyncEngine, thread_id: UUID) -> UUID:
         )
 
 
-async def get_parent_thread(
-    engine: AsyncEngine, thread_id: UUID
-) -> ParentThread | None:
-    """The thread whose agent started the thread, when one did"""
-    parent = threads.alias()
-    async with engine.connect() as connection:
-        row = (
-            await connection.execute(
-                select(parent.c.id, parent.c.agent, parent.c.user_id)
-                .join(threads, threads.c.parent_thread_id == parent.c.id)
-                .where(threads.c.id == thread_id)
-            )
-        ).first()
-    return None if row is None else ParentThread.model_validate(row._asdict())
+_ANSWERED = and_(
+    messages.c.run_id == runs.c.id, messages.c.role == MessageRole.assistant
+)
+"""Joins a run to the agent's final answer, when it finished with one"""
+
+_LATEST_RUN = (
+    runs.c.id,
+    runs.c.status,
+    runs.c.error_code,
+    messages.c.content.label("answer"),
+    exists()
+    .where(
+        run_events.c.run_id == runs.c.id,
+        run_events.c.type == EventType.CUSTOM,
+        run_events.c.event["name"].astext == "deep_research_discarded",
+    )
+    .label("discarded"),
+)
+"""The columns a LatestRun reads, from runs joined to their answers"""
 
 
 async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
@@ -188,26 +197,8 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     async with engine.connect() as connection:
         row = (
             await connection.execute(
-                select(
-                    runs.c.id,
-                    runs.c.status,
-                    runs.c.error_code,
-                    messages.c.content.label("answer"),
-                    exists()
-                    .where(
-                        run_events.c.run_id == runs.c.id,
-                        run_events.c.type == EventType.CUSTOM,
-                        run_events.c.event["name"].astext == "deep_research_discarded",
-                    )
-                    .label("discarded"),
-                )
-                .outerjoin(
-                    messages,
-                    and_(
-                        messages.c.run_id == runs.c.id,
-                        messages.c.role == MessageRole.assistant,
-                    ),
-                )
+                select(*_LATEST_RUN)
+                .outerjoin(messages, _ANSWERED)
                 .where(runs.c.thread_id == thread_id)
                 .order_by(runs.c.created_at.desc())
                 .limit(1)
@@ -216,44 +207,54 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     return LatestRun.model_validate(row._asdict())
 
 
-async def list_unwoken_parents(
+async def list_task_notifications(
     engine: AsyncEngine, agents: Collection[str]
-) -> list[UUID]:
-    """The threads with one of agents that started a thread whose latest run ended
-    after their own latest run, which ended too, started"""
+) -> list[TaskNotification]:
+    """The ended runs whose news the agent of their thread's parent thread, one of
+    agents, hasn't heard yet"""
     parent = threads.alias()
-    parent_latest = (
-        select(runs.c.status, runs.c.created_at)
-        .where(runs.c.thread_id == parent.c.id)
-        .order_by(runs.c.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
-    child_latest = (
-        select(runs.c.status, runs.c.finished_at)
-        .where(runs.c.thread_id == threads.c.id)
-        .order_by(runs.c.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
     async with engine.connect() as connection:
-        return list(
-            (
-                await connection.scalars(
-                    select(parent.c.id)
-                    .distinct()
-                    .select_from(parent)
-                    .join(threads, threads.c.parent_thread_id == parent.c.id)
-                    .join(parent_latest, true())
-                    .join(child_latest, true())
-                    .where(
-                        parent.c.agent.in_(agents),
-                        parent_latest.c.status != RunStatus.running,
-                        child_latest.c.status != RunStatus.running,
-                        parent_latest.c.created_at < child_latest.c.finished_at,
-                    )
+        rows = (
+            await connection.execute(
+                select(
+                    *_LATEST_RUN,
+                    runs.c.thread_id,
+                    parent.c.id.label("parent_id"),
+                    parent.c.agent,
+                    parent.c.user_id,
                 )
-            ).all()
+                .select_from(task_notifications)
+                .join(runs, runs.c.id == task_notifications.c.run_id)
+                .outerjoin(messages, _ANSWERED)
+                .join(threads, threads.c.id == runs.c.thread_id)
+                .join(parent, parent.c.id == threads.c.parent_thread_id)
+                .where(parent.c.agent.in_(agents))
+            )
+        ).all()
+    return [
+        TaskNotification(
+            task_id=row.thread_id,
+            run=LatestRun(
+                id=row.id,
+                status=row.status,
+                error_code=row.error_code,
+                answer=row.answer,
+                discarded=row.discarded,
+            ),
+            parent=ParentThread(id=row.parent_id, agent=row.agent, user_id=row.user_id),
+        )
+        for row in rows
+    ]
+
+
+async def delete_task_notifications(
+    engine: AsyncEngine, run_ids: Collection[str]
+) -> None:
+    """Forgets the news of how the runs ended, which their parent threads' agents
+    heard"""
+    async with engine.begin() as connection:
+        await connection.execute(
+            delete(task_notifications).where(task_notifications.c.run_id.in_(run_ids))
         )
 
 
@@ -483,7 +484,8 @@ async def update_run_end(
     connection: AsyncConnection, run_id: str, owner: str, agent: str, end: RunEnd
 ) -> bool:
     """Ends the run in one transaction with its terminal event, answer and usage, and
-    says whether it did: only while owner holds the run and it is running"""
+    the news its thread's parent thread is owed, if any, and says whether it did: only
+    while owner holds the run and it is running"""
     async with connection.begin():
         thread = await connection.scalar(
             update(runs)
@@ -503,6 +505,14 @@ async def update_run_end(
         )
         if thread is None:
             return False
+        await connection.execute(
+            insert(task_notifications).from_select(
+                ["run_id"],
+                select(literal(run_id, Text)).where(
+                    threads.c.id == thread, threads.c.parent_thread_id.is_not(None)
+                ),
+            )
+        )
         if end.answer:
             await connection.execute(
                 insert(messages).values(
