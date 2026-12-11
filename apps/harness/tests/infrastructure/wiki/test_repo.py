@@ -1,0 +1,201 @@
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from src.clients.zumi_api import WikiAccess
+from src.core.config import WikiSettings
+from src.infrastructure.wiki import (
+    Conflict,
+    PagesFailedChecks,
+    open_checkout,
+    save_checkout,
+)
+
+SEED = "# Pods\n\nline 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5\n"
+
+
+def _remote(tmp_path: Path) -> Path:
+    """An empty bare repo standing in for the user's wiki repo"""
+    remote = tmp_path / "remote.git"
+    subprocess.run(
+        ["git", "init", "--quiet", "--bare", "--initial-branch=main", str(remote)],
+        check=True,
+    )
+    return remote
+
+
+def _settings(tmp_path: Path) -> WikiSettings:
+    return WikiSettings(dir=tmp_path / "runs")
+
+
+def _access(remote: Path):
+    async def access() -> WikiAccess:
+        return WikiAccess(repoUrl=str(remote), accessToken="unused", expiresIn=3600)
+
+    return access
+
+
+async def _no_redo(conflict: Conflict) -> str:
+    raise AssertionError(f"{conflict.path} was redone")
+
+
+def _show(remote: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", f"--git-dir={remote}", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+async def _seed(remote: Path, settings: WikiSettings) -> None:
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "k8s").mkdir()
+        (checkout.path / "k8s/pods.md").write_text(SEED)
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+
+
+async def test_a_new_wiki_keeps_media_in_lfs_and_every_commit_is_the_research_agents(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+
+    await _seed(remote, settings)
+
+    assert _show(remote, "show", "main:.gitattributes").splitlines() == [
+        f"{pattern} filter=lfs diff=lfs merge=lfs -text"
+        for pattern in settings.lfs_patterns
+    ]
+    assert _show(remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>") == (
+        "Research agent <research-agent@zumi.invalid>|"
+        "Research agent <research-agent@zumi.invalid>\n"
+    )
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED
+
+
+async def test_a_run_that_edits_nothing_pushes_nothing(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "none")
+
+    assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_two_runs_editing_different_lines_of_one_page_both_land(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 1", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 5", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, _no_redo, (), "second")
+
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
+        "line 1", "first run"
+    ).replace("line 5", "second run")
+    assert _show(remote, "log", "--format=%s", "main").split() == [
+        "second",
+        "first",
+        "seed",
+    ]
+
+
+async def test_a_same_line_conflict_is_redone_on_the_page_as_it_is_now(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+    redone: list[Conflict] = []
+
+    async def redo(conflict: Conflict) -> str:
+        redone.append(conflict)
+        return SEED.replace("line 3", "first run, then second run")
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 3", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, redo, (), "second")
+
+    assert redone == [
+        Conflict(
+            path="k8s/pods.md",
+            before=SEED,
+            edited=SEED.replace("line 3", "second run"),
+            current=SEED.replace("line 3", "first run"),
+        )
+    ]
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
+        "line 3", "first run, then second run"
+    )
+
+
+async def test_a_merge_that_fails_a_check_is_rejected(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    def one_run_per_page(root: Path, page: str) -> Sequence[str]:
+        text = (root / page).read_text()
+        return (
+            ["two runs edited this page"]
+            if "first run" in text and "second run" in text
+            else []
+        )
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 1", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 5", "second run"))
+        await save_checkout(first, settings, access, _no_redo, [one_run_per_page], "1")
+        landed = _show(remote, "rev-parse", "main")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(
+                second, settings, access, _no_redo, [one_run_per_page], "2"
+            )
+
+    assert failed.value.failures == {"k8s/pods.md": ["two runs edited this page"]}
+    assert _show(remote, "rev-parse", "main") == landed
+
+
+async def test_a_page_failing_a_check_never_lands(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "k8s/nodes.md").write_text("# Nodes\n")
+        (checkout.path / "k8s/notes.txt").write_text("not a page\n")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(
+                checkout,
+                settings,
+                access,
+                _no_redo,
+                [lambda root, page: [f"{page} is new"]],
+                "nodes",
+            )
+
+    assert failed.value.failures == {"k8s/nodes.md": ["k8s/nodes.md is new"]}
+    assert _show(remote, "rev-parse", "main") == head
