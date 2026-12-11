@@ -1351,3 +1351,36 @@ async def test_a_run_that_changes_a_file_the_user_last_committed_named_like_a_pa
         ]
     }
     assert _show(remote, "rev-parse", "main") == head
+
+
+@pytest.mark.parametrize(
+    ("page", "landed"),
+    [("b.md", b"# Second\n"), ("a.md", b"# First\n# Second\n")],
+    ids=["another page", "the same page"],
+)
+async def test_a_users_file_out_of_lfs_stays_as_it_is_while_the_run_is_rebased(
+    tmp_path: Path, page: str, landed: bytes
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_a_picture_kept_out_of_lfs(remote, tmp_path)
+    access = _access(remote)
+
+    async def redo(conflict: Conflict) -> str:
+        return "# First\n# Second\n"
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "a.md").write_text("# First\n")
+        (second.path / page).write_text("# Second\n")
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, redo, (), "second")
+
+    assert _git(remote, "show", "main:pic.png") == b"PNG\n"
+    assert _git(remote, "show", f"main:{page}") == landed
+    assert _show(remote, "log", "-2", "--format=%s", "main").split() == [
+        "second",
+        "first",
+    ]

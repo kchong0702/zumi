@@ -33,6 +33,17 @@ is empty or deleted now as it is"""
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
 
+_NO_LFS = (
+    "-c",
+    "filter.lfs.process=",
+    "-c",
+    "filter.lfs.clean=",
+    "-c",
+    "filter.lfs.required=false",
+)
+"""git options that turn Git LFS off, so a file the repo keeps out of Git LFS though
+.gitattributes puts it there doesn't look changed in the checkout"""
+
 _BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ [0-9]+")
 """The line git blame --line-porcelain starts each line's details with, its commit
 first"""
@@ -418,7 +429,7 @@ async def _rebase(
 ) -> None:
     """Rebases the run's commits on upstream, redoing each page they conflict on with
     redo"""
-    await _git(settings, path, "rebase", "--quiet", upstream, check=False)
+    await _git(settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False)
     while await _rebasing(settings, path):
         _, conflicted = await _git(
             settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
