@@ -566,7 +566,7 @@ Content-Type: <the file's media type>
 <the file's bytes>
 ```
 
-The Zumi API checks that the run is registered and is that user's, and that the hash matches the bytes, keeps the file private to the user when `Source-Origin` is `user`, and answers `{"url": "<the file's link>"}`, which goes into the ledger as `raw_url`. A run the Zumi API didn't register, a refusal or a failure keeps no raw file and leaves `raw_url` empty; the snapshot is kept either way. #60 isn't built yet, so `tests/clients/test_zumi_api.py` checks the call against a stand-in.
+The Zumi API checks that the run is registered and is that user's, and that the hash matches the bytes, keeps the file private to the user when `Source-Origin` is `user`, and answers `{"url": "<the file's link>"}`, which goes into the ledger as `raw_url`. The Zumi API keeps who may open a file per user and hash, not per hash alone: a later `web` PUT of the same bytes, by the same user or another, must never make a file a user gave public, and another user's PUT of the same bytes doesn't let them open the first user's private file. A run the Zumi API didn't register, a refusal or a failure keeps no raw file and leaves `raw_url` empty; the snapshot is kept either way. A read whose text is dropped after the run keeps its raw file; deleting raw files no kept read links to is left for #60. #60 isn't built yet, so `tests/clients/test_zumi_api.py` checks the call against a stand-in.
 
 ### Dropping uncited snapshots
 
