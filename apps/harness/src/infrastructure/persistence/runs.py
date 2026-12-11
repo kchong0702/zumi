@@ -15,6 +15,7 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    exists,
     func,
     insert,
     or_,
@@ -183,7 +184,7 @@ async def get_parent_thread(
 
 async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     """The latest run of a thread that has one, with the agent's answer when it
-    finished with one"""
+    finished with one and whether it sent deep_research_discarded"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
@@ -192,6 +193,13 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
                     runs.c.status,
                     runs.c.error_code,
                     messages.c.content.label("answer"),
+                    exists()
+                    .where(
+                        run_events.c.run_id == runs.c.id,
+                        run_events.c.type == EventType.CUSTOM,
+                        run_events.c.event["name"].astext == "deep_research_discarded",
+                    )
+                    .label("discarded"),
                 )
                 .outerjoin(
                     messages,
