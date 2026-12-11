@@ -183,3 +183,19 @@ async def test_a_save_refuses_a_page_only_for_the_broken_links_the_run_adds(
         "kamal.md: it links to pages that don't exist: [[argocd]]."
     )
     assert _show(remote, "show", "main:kamal.md") == f"{fetched}\nSee [[argocd]].\n"
+
+
+async def test_a_source_snapshot_is_saved_whatever_links_its_text_holds(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    snapshot = "---\nid: src_000000000000\n---\n\n[1] See [[missing]].\n"
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "sources").mkdir()
+        (checkout.path / "sources" / "src_000000000000.md").write_text(snapshot)
+        await save_checkout(
+            checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "read"
+        )
+
+    assert _show(remote, "show", "main:sources/src_000000000000.md") == snapshot
