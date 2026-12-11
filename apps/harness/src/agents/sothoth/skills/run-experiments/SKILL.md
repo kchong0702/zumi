@@ -26,6 +26,6 @@ Call `run_experiment` with the declaration's id. It is the only way to run the c
 
 ## Report it
 
-The user sees each run as a card with the claim, the verdict and the metrics, and can open its code from it. In your answer, write a citation such as [run_12:accuracy] where a result's number goes, and the number is written from the run's log before the user sees your answer. Never type a number a run logged, rounded or not: cite it. Cite only runs of this turn. Say what the verdict means for the question.
+The user sees each run as a card with the claim, the verdict and the metrics, and can open its code from it. In your answer, write a citation such as [run_12:accuracy] where a result's number goes, and the number is written from the run's log before the user sees your answer. Cite only runs of this turn and metrics they logged. Before the user sees your answer, code fails a sentence that types a number right before a result citation, unless it is exactly the value the citation shows, and a sentence that types a number a run of this turn logged, with or without a sign, as logged or as its citation shows it, unless it is in code or the source lines the sentence cites write it. Code doesn't catch a rounded result elsewhere in a sentence, such as 0.91 for 0.912346; the support check judges it against only the lines and results the sentence cites, so cite a result instead of rounding it. Say what the verdict means for the question.
 
 An experiment reaches a note only when the user adds it from its card, so never write its results into a wiki page yourself.
