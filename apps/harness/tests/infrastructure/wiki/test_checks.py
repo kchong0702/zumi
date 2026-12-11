@@ -107,6 +107,8 @@ def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link
         ("%% unclosed [[missing]]", "[[missing]]"),
         ("`%%` [[missing]] `%%`", "[[missing]]"),
         ("$ [[missing]] $", "[[missing]]"),
+        ("$a\n[[missing]] b$", "[[missing]]"),
+        ("$a$ $b\n[[missing]]$ $c$", "[[missing]]"),
     ],
 )
 def test_a_link_to_a_file_that_doesnt_exist_fails(
