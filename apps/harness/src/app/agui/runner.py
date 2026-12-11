@@ -80,7 +80,8 @@ class Runner:
         """The engine on the harness's tables that requests and workers use"""
 
         self._upkeep = upkeep
-        """The engine that marks runs alive, sweeps and hands runs over"""
+        """The engine that marks runs alive, sweeps, reads and forgets the news parent
+        threads are owed and hands runs over"""
 
         self._database = database
         """Where to listen for run notifications"""
@@ -293,7 +294,7 @@ class Runner:
                         None,
                         None,
                     )
-            await delete_task_notifications(self._engine, [owed.run.id])
+            await delete_task_notifications(self._upkeep, [owed.run.id])
         except (RunnerFull, ThreadBusy):
             structlog.stdlib.get_logger().info(
                 "the parent thread hears of the run at its next run or sweep",
@@ -307,7 +308,7 @@ class Runner:
     async def _wake_owed(self) -> None:
         """Tells the agents of parent threads how each run whose news they haven't
         heard ended, one at a time"""
-        for owed in await list_task_notifications(self._engine, list(self._agents)):
+        for owed in await list_task_notifications(self._upkeep, list(self._agents)):
             await self._wake(owed)
 
     def _cancel(self, run_id: str) -> None:
