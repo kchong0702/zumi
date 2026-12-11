@@ -142,11 +142,8 @@ async def _stage(
 async def _blame(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[str | None, str]]:
-    """Each line of page at ref, or in the working tree, without the carriage return a
-    CRLF line ends with, and where it was written when a commit by anyone but the
-    research agent, by name and mail as committed, wrote it; a line moved within the
-    page or whose whitespace alone changed keeps where it was written, and uncommitted
-    lines are the run's"""
+    """Each line of page at ref, or in the working tree, without a CRLF's carriage
+    return, and where a commit not the research agent's wrote it, following moves"""
     code, blamed = await _git(
         settings,
         path,
@@ -230,9 +227,8 @@ def _markdown() -> MarkdownIt:
 
 
 def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
-    """For each of lines, the kinds of the markdown blocks it is in, front matter from
-    a first line --- to the next line --- included, from the outermost, and the index of
-    the line its innermost block starts on"""
+    """For each of lines, the kinds of the markdown blocks, front matter included, it
+    is in, from the outermost, and the index of the line its innermost one starts on"""
     kinds: list[list[str]] = [[] for _ in lines]
     starts = list(range(len(lines)))
     fences = [index for index, line in enumerate(lines) if line == "---"]
@@ -272,11 +268,8 @@ def _marks(lines: list[str]) -> list[tuple[int, str]]:
 async def _user_lines_failures(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
-    """Why HEAD's page fails to keep the lines the user wrote in page at base: each
-    run of consecutive ones, but runs of blank lines, must stand in it together, as
-    written and in order, each line in the same kinds of blocks, and starting its block
-    or after the same lines of it, with git still crediting its lines to the user, and
-    the same HTML, %%, $$ and footnote labels above each of its lines"""
+    """Why HEAD's page fails to keep each run of lines the user wrote in page at base as
+    it was, still credited to the user and with the same marks above it"""
     blamed = await _blame(settings, path, page, base)
     runs: list[list[int]] = []
     for index, (written, _) in enumerate(blamed):
