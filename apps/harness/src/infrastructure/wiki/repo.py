@@ -513,8 +513,9 @@ async def save_checkout(
     pages they change, that they only add blocks to a page the user wrote in and leave
     the other files the user last committed as they are, else uncommitting them, and
     writing back the user's units as fetched on such a page when the run wrote them
-    otherwise; a push rejected because other edits landed rebases them on those and
-    tries again. A new wiki's .gitattributes alone is no edit"""
+    otherwise, pushing nothing when that leaves no edit; a push rejected because other
+    edits landed rebases them on those and tries again. A new wiki's .gitattributes
+    alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -599,6 +600,12 @@ async def save_checkout(
             (path / page).write_bytes(os.fsencode(text))
             await _git(settings, path, "add", "--", page)
         if restored:
+            unchanged, _ = await _git(
+                settings, path, "diff", "--cached", "--quiet", upstream, check=False
+            )
+            if unchanged == 0:
+                await _git(settings, path, "reset", "--quiet", "--soft", upstream)
+                return
             await _git(settings, path, "commit", "--quiet", "--amend", "--no-edit")
         code, pushed = await _git(
             settings,
