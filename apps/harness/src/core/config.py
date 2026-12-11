@@ -175,7 +175,8 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
     upkeep_pool_size: int = Field(default=2, gt=0)
-    """Connections the engine that marks runs alive and sweeps keeps open"""
+    """Connections the engine that marks runs alive, sweeps, lists the parent threads
+    owed news and hands runs over keeps open"""
 
 
 class RunSettings(BaseModel):
