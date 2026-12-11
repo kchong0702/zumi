@@ -10,6 +10,7 @@ dependencies = [
     "deepagents>=0.7.38",
     "dependency-injector>=4.49.1",
     "fastapi>=0.142.2",
+    "hindsight-client>=1.3.2",
     "httpx>=0.28.1",
     "langchain>=1.5.0",
     "anthropic>=2.12.0",

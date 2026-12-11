@@ -3,9 +3,11 @@ from jwt import PyJWKClient
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from src.agents import load_agents
+from src.agents.memory import retain_mission
 from src.app.agui import Runner
 from src.app.container.sothoth import SothothContainer
 from src.app.container.zumi import ZumiContainer
+from src.clients.hindsight import hindsight_memory
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
@@ -44,11 +46,20 @@ class Container(containers.DeclarativeContainer):
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
 
+    memory = providers.Singleton(
+        hindsight_memory,
+        settings.provided.memory,
+        retain_mission=providers.Callable(retain_mission),
+    )
+    """Hindsight, which keeps what users say about themselves; none when it is not
+    set"""
+
     sothoth = providers.Container(
         SothothContainer,
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
+        memory=memory,
     )
     """sothoth, the research agent"""
 
@@ -57,6 +68,7 @@ class Container(containers.DeclarativeContainer):
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
+        memory=memory,
         open_research_agent=sothoth.served.provided.open_graph,
     )
     """zumi, the orchestrator"""

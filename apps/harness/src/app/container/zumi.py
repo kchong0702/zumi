@@ -1,6 +1,8 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
+from typing import Protocol
+from uuid import UUID
 
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from dependency_injector import containers, providers
@@ -11,6 +13,11 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agents import Agent, described
+from src.agents.memory import (
+    MemoryRecallMiddleware,
+    MemoryRetainMiddleware,
+    MemoryStore,
+)
 from src.agents.prompt import read_prompt
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import research_agent_tool
@@ -21,22 +28,32 @@ from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpHubSettings, Settings, SummarizationSettings
 
 
+class OpenSothoth(Protocol):
+    def __call__(
+        self, run_tokens: RunTokenAuth | None, user_id: UUID, *, retains: bool
+    ) -> AbstractAsyncContextManager[CompiledStateGraph]:
+        """Opens the research agent's graph for one run of user_id with the run's
+        tokens, keeping what the user said only when it retains"""
+        ...
+
+
 @asynccontextmanager
 async def open_zumi(
     run_tokens: RunTokenAuth | None,
+    user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    open_research_agent: Callable[
-        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
-    ],
+    open_research_agent: OpenSothoth,
     summarization: SummarizationSettings,
     hub: McpHubSettings,
+    memory: MemoryStore | None,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools but web_search, both with the run's tokens"""
-    open_research = partial(open_research_agent, run_tokens)
+    """Builds zumi for one run of user_id with the research agent hand-off, which keeps
+    nothing of the user's, the hub's read-only tools but web_search, both with the
+    run's tokens, and the user's memories, recalled and kept"""
+    open_research = partial(open_research_agent, run_tokens, user_id, retains=False)
     own_tools = [research_agent_tool(open_research)]
     hub_tools = [
         tool
@@ -61,7 +78,9 @@ async def open_zumi(
             ),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+            *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
             ResearchModeMiddleware(open_research),
+            *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
         ],
         checkpointer=checkpointer(),
         name=agent.name,
@@ -77,6 +96,9 @@ class ZumiContainer(containers.DeclarativeContainer):
 
     checkpointer = providers.Dependency()
     """Where the agent keeps its conversations"""
+
+    memory = providers.Dependency()
+    """Where the agent recalls and keeps what the user says about themselves"""
 
     open_research_agent = providers.Dependency()
     """Opens the research agent's graph"""
@@ -105,6 +127,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_research_agent=open_research_agent,
             summarization=settings.provided.summarization,
             hub=settings.provided.mcp_hub,
+            memory=memory,
         ),
     )
     """zumi served over AG-UI, built for each run"""

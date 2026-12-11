@@ -27,7 +27,7 @@ services:
 
   postgres:
     <<: *base
-    image: postgres:17-alpine
+    build: infra/postgres
     restart: always
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-zumi}"
@@ -80,6 +80,41 @@ services:
       start_period: 30s
     ports:
       - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8180}:8080"
+
+  hindsight:
+    <<: *base
+    image: ghcr.io/vectorize-io/hindsight-api:1.3.2
+    restart: always
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        export HINDSIGHT_API_LLM_PROVIDER=none;
+        if [ -n "$$HINDSIGHT_API_LLM_API_KEY" ] && [ -n "$$HINDSIGHT_API_LLM_BASE_URL" ]; then
+        export HINDSIGHT_API_LLM_PROVIDER=openai; fi;
+        exec /app/start-all.sh
+    environment:
+      HINDSIGHT_API_DATABASE_URL: "postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}"
+      HINDSIGHT_API_DATABASE_SCHEMA: hindsight
+      HINDSIGHT_API_LLM_BASE_URL: "${AIGW_BASE_URL:-}"
+      HINDSIGHT_API_LLM_API_KEY: "${AIGW_API_KEY:-}"
+      HINDSIGHT_API_LLM_MODEL: "${HINDSIGHT_LLM_MODEL:-glm-5.3}"
+      HINDSIGHT_ENABLE_CP: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/health')"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    ports:
+      - "127.0.0.1:${HINDSIGHT_HOST_PORT:-8890}:8888"
 
 volumes:
   postgres-data:

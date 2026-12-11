@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -8,7 +9,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, override
 from urllib.parse import parse_qs
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -22,6 +23,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 
+from evals.memory.stores import hindsight_extraction
 from src.core.config import Settings, get_settings
 from src.infrastructure.persistence import metadata
 
@@ -30,6 +32,18 @@ USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
 HARNESS_ACCOUNT = "9c1d7e3a-5b2f-4a6c-8d0e-1f3a5c7e9b2d"
 CLIENT_SECRET = "test-harness-secret"
 DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
+HINDSIGHT_URL = os.environ.get("ZUMI_HARNESS_TEST_HINDSIGHT_URL", "")
+
+
+def pytest_report_header() -> str:
+    """Names the Hindsight the tests call and how it extracts what they retain"""
+    if not HINDSIGHT_URL:
+        return "hindsight: none, so the tests that need it are skipped"
+    try:
+        mode = asyncio.run(hindsight_extraction(HINDSIGHT_URL))
+    except OSError:
+        return f"hindsight: {HINDSIGHT_URL}, unreachable"
+    return f"hindsight: {HINDSIGHT_URL}, retain extraction mode {mode}"
 
 
 @pytest.fixture(autouse=True)
@@ -111,6 +125,23 @@ class ScriptedChatModel(BaseChatModel):
                 ],
             )
         )
+
+
+@dataclass
+class RememberingStore:
+    memories: dict[UUID, list[str]] = field(default_factory=dict)
+    queries: list[str] = field(default_factory=list)
+    retained: list[tuple[str, str]] = field(default_factory=list)
+
+    async def recall(self, user_id: UUID, query: str) -> list[str]:
+        """Every memory the user has, whatever the query, which it records"""
+        self.queries.append(query)
+        return list(self.memories.get(user_id, []))
+
+    async def retain(self, user_id: UUID, message_id: str, text: str) -> None:
+        """Records the message and keeps its text as a memory"""
+        self.retained.append((message_id, text))
+        self.memories.setdefault(user_id, []).append(text)
 
 
 @dataclass
