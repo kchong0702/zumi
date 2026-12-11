@@ -24,6 +24,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
 from langchain_core.tools import StructuredTool, ToolException, tool
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 from openai import OpenAIError
@@ -1639,12 +1640,21 @@ def test_a_run_whose_replica_died_after_its_last_checkpoint_ends_with_that_answe
 
 
 def test_a_resume_whose_replica_died_after_its_last_checkpoint_ends_with_that_answer(
-    database: Engine, realm: Realm
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
 ):
     first = ScriptedChatModel(
         replies=[_call("ask_before_greeting"), AIMessage("Hello, Ada!")]
     )
     second = ScriptedChatModel(replies=[AIMessage("Something else.")])
+    listed = AsyncPostgresSaver.alist
+    limits: list[int | None] = []
+
+    def alist(
+        self: AsyncPostgresSaver, config: object, **kwargs: object
+    ) -> AsyncIterator[object]:
+        """Lists as the saver does, noting how many checkpoints each listing may load"""
+        limits.append(kwargs.get("limit"))
+        return listed(self, config, **kwargs)
 
     with TestClient(_app(first)) as client:
         thread = _thread(client, realm)
@@ -1669,6 +1679,7 @@ def test_a_resume_whose_replica_died_after_its_last_checkpoint_ends_with_that_an
             ),
             {"run": RUN_2},
         )
+    monkeypatch.setattr(AsyncPostgresSaver, "alist", alist)
     with TestClient(_app(second)) as other:
         events = [
             event
@@ -1683,6 +1694,8 @@ def test_a_resume_whose_replica_died_after_its_last_checkpoint_ends_with_that_an
     assert _text(events) == "Hello, Ada!"
     assert events[-1]["type"] == "RUN_FINISHED"
     assert second.requests == []
+    assert limits
+    assert None not in limits
     assert [(m["role"], m["content"]) for m in transcript.json()] == [
         ("user", "Greet Lovelace"),
         ("assistant", "Hello, Ada!"),
