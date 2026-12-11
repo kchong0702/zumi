@@ -52,7 +52,9 @@ def _targets(text: str) -> Counter[str]:
             continue
         for child in token.children or ():
             if child.type == "text" or (
-                child.type == "text_special" and child.content == "|"
+                child.type == "text_special"
+                and child.info == "escape"
+                and child.content == "|"
             ):
                 prose += child.content
             elif child.type in ("softbreak", "hardbreak"):
