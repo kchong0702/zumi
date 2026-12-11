@@ -226,7 +226,17 @@ async def save_checkout(
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
         return
-    for _ in range(settings.max_push_attempts):
+    for attempt in range(settings.max_push_attempts):
+        if attempt:
+            await _git(
+                settings,
+                path,
+                "fetch",
+                "--quiet",
+                "origin",
+                token=(await access()).access_token,
+            )
+            await _rebase(settings, path, upstream, redo)
         if await _exists(settings, path, upstream):
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
@@ -257,7 +267,6 @@ async def save_checkout(
         }
         if failures:
             raise PagesFailedChecks(failures)
-        token = (await access()).access_token
         code, pushed = await _git(
             settings,
             path,
@@ -265,7 +274,7 @@ async def save_checkout(
             "--porcelain",
             "origin",
             f"HEAD:refs/heads/{settings.branch}",
-            token=token,
+            token=(await access()).access_token,
             check=False,
         )
         if code == 0:
@@ -273,6 +282,4 @@ async def save_checkout(
         if not any(line.startswith("!\t") for line in pushed.splitlines()):
             structlog.stdlib.get_logger().warning("git push failed", output=pushed)
             raise WikiFailed(_FAILED)
-        await _git(settings, path, "fetch", "--quiet", "origin", token=token)
-        await _rebase(settings, path, upstream, redo)
     raise WikiFailed("Other edits to the wiki kept landing first")

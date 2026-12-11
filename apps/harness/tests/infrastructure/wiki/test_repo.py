@@ -9,6 +9,7 @@ from src.core.config import WikiSettings
 from src.infrastructure.wiki import (
     Conflict,
     PagesFailedChecks,
+    WikiFailed,
     open_checkout,
     save_checkout,
 )
@@ -199,3 +200,26 @@ async def test_a_page_failing_a_check_never_lands(tmp_path: Path):
 
     assert failed.value.failures == {"k8s/nodes.md": ["k8s/nodes.md is new"]}
     assert _show(remote, "rev-parse", "main") == head
+
+
+async def test_a_run_out_of_push_attempts_gives_up_without_redoing_its_edit(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path).model_copy(update={"max_push_attempts": 1})
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text(SEED.replace("line 3", "first run"))
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        with pytest.raises(WikiFailed):
+            await save_checkout(second, settings, access, _no_redo, (), "second")
+
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
+        "line 3", "first run"
+    )
