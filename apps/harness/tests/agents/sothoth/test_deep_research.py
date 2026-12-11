@@ -17,6 +17,7 @@ from src.agents.sothoth.deep_research import (
     DeepResearchMiddleware,
     IgnoredPage,
     discarded,
+    unplanned,
 )
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
@@ -75,6 +76,7 @@ def _graph(
     support: Support,
     rounds: int = 3,
     ignored: IgnoredPage | None = _kept,
+    refusals: int = 3,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -97,7 +99,10 @@ def _graph(
             CompletionGateMiddleware(
                 reader, support, CompletionGateSettings(max_repairs=1), None
             ),
-            DeepResearchMiddleware(DeepResearchSettings(max_rounds=rounds), ignored),
+            DeepResearchMiddleware(
+                DeepResearchSettings(max_rounds=rounds, max_plan_refusals=refusals),
+                ignored,
+            ),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -319,6 +324,28 @@ async def test_plans_proposed_together_go_back_to_be_proposed_one_at_a_time(
         interrupt.value["args"]
         for interrupt in (await graph.aget_state(CONFIG)).interrupts
     ] == [PLAN]
+
+
+async def test_research_whose_plans_keep_failing_ends_with_no_plan(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    bad = _call("write_research_plan", "call-bad", **{**PLAN, "note": "sources/a.md"})
+    model = ScriptedChatModel(replies=[bad, bad, WRITE_PLAN])
+    graph = _graph(engine, run_id, tmp_path, model, Support(), refusals=1)
+
+    state, progress = await _step(
+        graph, {"messages": [HumanMessage(QUESTION)], "deep_research": True}
+    )
+
+    assert len(model.requests) == 2
+    assert (await graph.aget_state(CONFIG)).interrupts == ()
+    assert [m.status for m in state["messages"] if isinstance(m, ToolMessage)] == [
+        "error",
+        "error",
+    ]
+    assert state["messages"][-1].text == unplanned()
+    assert state.get("research_plan") is None
+    assert progress == []
 
 
 def _ignoring(wiki: Path, pattern: str) -> IgnoredPage:
