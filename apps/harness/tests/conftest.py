@@ -44,6 +44,15 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _outside_any_repo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keeps the GIT_* variables of a git command running the tests, such as
+    GIT_DIR under git rebase --exec, out of the git commands tests run"""
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+
+
 class ScriptedChatModel(BaseChatModel):
     replies: list[AIMessage]
     requests: list[list[BaseMessage]] = Field(default_factory=list)
