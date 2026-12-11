@@ -296,3 +296,49 @@ async def test_agent_writes_no_dot_path_in_its_wiki_but_writes_its_pages(
         **before,
         wiki / "k8s/pods.md": "[lfs]\nurl = http://x/\n",
     }
+
+
+async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path):
+    wiki = tmp_path / "wiki"
+    (wiki / ".git").mkdir(parents=True)
+    (wiki / ".git/config").write_text("[remote]\n")
+    (wiki / ".gitattributes").write_text("*.png filter=lfs diff=lfs merge=lfs -text\n")
+    calls = [
+        ("read_file", {"file_path": "/wiki/.GIT/config"}),
+        ("read_file", {"file_path": "/wiki/.Git/config"}),
+        ("read_file", {"file_path": "/wiki/.GITATTRIBUTES"}),
+        ("write_file", {"file_path": "/wiki/.GIT/hooks/pre-push", "content": "x"}),
+        ("write_file", {"file_path": "/wiki/.Gitattributes", "content": "* -text"}),
+        (
+            "edit_file",
+            {
+                "file_path": "/wiki/.Git/config",
+                "old_string": "[remote]",
+                "new_string": "[core]",
+            },
+        ),
+    ]
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": name, "args": args, "id": f"call-{index}"}
+                    for index, (name, args) in enumerate(calls)
+                ],
+            ),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+
+    result = await _ask(model, wiki=wiki)
+
+    answered = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert [m.status for m in answered] == ["error"] * len(calls)
+    assert all("permission denied" in m.text for m in answered)
+    assert sorted(path.name for path in wiki.rglob("*")) == [
+        ".git",
+        ".gitattributes",
+        "config",
+    ]
+    assert (wiki / ".git/config").read_text() == "[remote]\n"
