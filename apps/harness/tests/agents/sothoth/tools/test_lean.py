@@ -203,10 +203,13 @@ def created(lean_image: str, monkeypatch: pytest.MonkeyPatch) -> list[object]:
     return started
 
 
-async def _check(*sources: str) -> list[str]:
-    """What check_lean_proof answers for each source in turn, in one run's sandboxes"""
+async def _check(*sources: str, **limits: int) -> list[str]:
+    """What check_lean_proof answers for each source in turn, in one run's sandboxes
+    with limits"""
     async with open_lean_proofs(
-        SandboxSettings(command_timeout_s=1800), SecretStr("e2b-team-key"), RUN_ID
+        SandboxSettings(command_timeout_s=1800, **limits),
+        SecretStr("e2b-team-key"),
+        RUN_ID,
     ) as tool:
         return [str(await tool.ainvoke({"source": source})) for source in sources]
 
@@ -290,6 +293,20 @@ async def test_a_proof_that_builds_fails_on_sorry_or_an_axiom_beyond_the_standar
     [result] = await _check(f"import Mathlib\n\n{body}\n")
 
     assert result.startswith(f"Failed:\n{reasons}\nLean's output:\n")
+
+
+async def test_a_statement_lean_prints_only_in_part_within_its_steps_fails(
+    created: list[object],
+):
+    [result] = await _check(
+        "import Mathlib\n\ntheorem two_add_two : 2 + 2 = 4 := by norm_num\n",
+        lean_max_print_steps=10,
+    )
+
+    assert result.startswith(
+        "Failed:\ntwo_add_two's statement is too long for Lean to print in full.\n"
+        "Lean's output:\n"
+    )
 
 
 async def test_a_proof_the_kernel_never_checked_fails_when_leanchecker_replays_it(
