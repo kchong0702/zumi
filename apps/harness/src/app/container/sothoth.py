@@ -41,9 +41,8 @@ async def open_sothoth(
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr | None,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser that closes with it and needs browse, the
-    hub's read-only tools with the run's tokens, offered by skill and untrusted, and,
-    with an E2B key, Lean proofs in offline sandboxes that stop with it, by skill"""
+    """Builds sothoth for one run with a browser that needs browse, and the hub's
+    read-only, untrusted tools and, with an E2B key, Lean proofs, offered by skill"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, BROWSER_TOOLS | {"check_lean_proof"}, [untrusted_results]
     )

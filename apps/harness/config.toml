@@ -60,6 +60,8 @@ template = "zumi-code"
 browser_template = "zumi-browser"
 lean_template = "zumi-lean"
 lean_memory_mb = 4096
+lean_max_olean_bytes = 64000000
+lean_max_output_chars = 20000
 timeout_s = 1800
 command_timeout_s = 300
 

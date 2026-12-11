@@ -1,6 +1,8 @@
 import asyncio
 import os
 import subprocess
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,12 +144,16 @@ class DockerSandbox:
             stdout=stdout.decode(), stderr=stderr.decode(), exit_code=0
         )
 
-    async def _read(self, path: str, format: str) -> bytearray:
-        """path's bytes"""
+    async def _read(self, path: str, format: str) -> aclosing[AsyncIterator[bytes]]:
+        """path's bytes as one chunk of a stream"""
         code, stdout, stderr = await self._exec(["cat", path], "user")
         if code != 0:
             raise FileNotFoundError(stderr.decode())
-        return bytearray(stdout)
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield stdout
+
+        return aclosing(chunks())
 
     async def _write(self, path: str, content: str | bytes) -> None:
         """Writes content to path as the sandbox's user, making its folders"""
