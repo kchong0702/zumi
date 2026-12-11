@@ -1,6 +1,7 @@
 from src.infrastructure.wiki.checks import PAGE_CHECKS, PageCheck
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
 from src.infrastructure.wiki.index import search
+from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.repo import (
     Access,
     Redo,
@@ -20,6 +21,7 @@ __all__ = [
     "PagesFailedChecks",
     "Redo",
     "WikiFailed",
+    "escaped",
     "open_checkout",
     "save_checkout",
     "search",

@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage
 
 from src.agents.prompt import read_prompt
 from src.infrastructure.sources import SOURCES, cited, holds_snapshot
-from src.infrastructure.wiki import Conflict
+from src.infrastructure.wiki import Conflict, escaped
 
 
 @cache
@@ -23,7 +23,8 @@ async def redo_edit(
     """The page with the run's edit redone on its current text, as a new chat model
     from model writes it; a snapshot keeps the version whose lines hash to its id,
     the current one first, and one deleted now comes back only when a page in the
-    checkout at wiki cites it"""
+    checkout at wiki cites it; the page's name reaches the model with each byte of it
+    that isn't UTF-8 escaped"""
     if conflict.path.split("/")[0] == SOURCES:
         snapshot_id = PurePosixPath(conflict.path).stem
         if not conflict.current:
@@ -40,7 +41,7 @@ async def redo_edit(
         [
             HumanMessage(
                 _redo_prompt().substitute(
-                    path=conflict.path,
+                    path=escaped(conflict.path),
                     before=conflict.before,
                     edited=conflict.edited,
                     current=conflict.current,
