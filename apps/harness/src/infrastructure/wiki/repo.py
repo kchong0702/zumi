@@ -144,14 +144,13 @@ async def user_lines(
 ) -> list[tuple[int, str]]:
     """Each line of page at ref, or in the working tree, by its number from 1 and
     without the carriage return a CRLF line ends with, that a commit by anyone but the
-    research agent, by name and mail, wrote, a line moved within the page or a change
-    of whitespace alone keeping its author; uncommitted lines are the run's"""
+    research agent, by name and mail, wrote, a change of whitespace alone keeping its
+    author; uncommitted lines are the run's"""
     code, blamed = await _git(
         settings,
         path,
         "blame",
         "-w",
-        "-M",
         "--line-porcelain",
         *([] if ref is None else [ref]),
         "--",
