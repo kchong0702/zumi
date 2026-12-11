@@ -192,7 +192,7 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        middleware=[NotesMiddleware(tmp_path)],
+        middleware=[NotesMiddleware(tmp_path, max_chars=1000)],
         checkpointer=InMemorySaver(),
         wiki=tmp_path,
     )
@@ -223,9 +223,24 @@ async def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_u
 ):
     (tmp_path / "p.md").write_bytes(page)
 
-    update = await NotesMiddleware(tmp_path).aafter_agent(
+    update = await NotesMiddleware(tmp_path, max_chars=1000).aafter_agent(
         {"messages": [], "notes": {"p.md": []}}, Runtime()
     )
 
     assert update is not None
     assert "".join(update["notes"]["p.md"]) == shown
+
+
+async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
+    for page, text in {
+        "a.md": "A one.",
+        "b.md": "B is far too long.",
+        "c.md": "C.",
+    }.items():
+        (tmp_path / page).write_text(text)
+
+    update = await NotesMiddleware(tmp_path, max_chars=10).aafter_agent(
+        {"messages": [], "notes": {"a.md": [], "b.md": [], "c.md": []}}, Runtime()
+    )
+
+    assert update == {"notes": {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}}

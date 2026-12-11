@@ -173,7 +173,7 @@ async def open_sothoth(
                     []
                     if run_tokens is None or checkout is None
                     else [
-                        NotesMiddleware(checkout.path),
+                        NotesMiddleware(checkout.path, wiki.notes_max_chars),
                         WikiMiddleware(
                             partial(
                                 save_checkout,
