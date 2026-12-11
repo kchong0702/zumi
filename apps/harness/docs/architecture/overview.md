@@ -594,9 +594,9 @@ sequenceDiagram
   participant W as Wiki checkout
   participant Z as Zumi API
   M->>T: fetch_source(url)
-  T->>R: read(url, tool call, earlier calls)
-  R->>L: an earlier call read this canonical address?
-  alt read before
+  T->>R: read(url, tool call)
+  R->>L: this research call asked for this canonical address?
+  alt asked before
     L-->>R: its row
   else new
     R->>R: download, extract, split into lines
@@ -607,7 +607,7 @@ sequenceDiagram
     R->>Z: PUT /api/sources/sha256
     Z-->>R: raw file link
     R->>L: insert row
-    R->>W: write sources/id.md
+    R->>W: write sources/id.md, unless a file numbering the same lines is there
   end
   T-->>M: id and numbered lines, untrusted
   Note over M,W: when the agent ends
