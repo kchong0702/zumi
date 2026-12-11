@@ -86,6 +86,13 @@ def test_words_that_only_start_like_a_source_id_and_code_and_links_are_not_stray
     assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
 
 
+def test_a_sentence_never_ends_inside_a_web_address():
+    first = f"Read https://e.org/a?b=1&c=2 now [{SOURCE}:2]."
+    answer = f"{first} It is at https://e.org/x?y=1"
+
+    assert [answer[: claim.end] for claim in claims(answer)] == [first, answer]
+
+
 def test_a_claim_ends_where_its_text_ends_in_the_answer():
     answer = f"Pods run containers [{SOURCE}:2].   \nThey share a network."
 

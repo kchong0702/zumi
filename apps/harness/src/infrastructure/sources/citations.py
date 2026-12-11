@@ -12,7 +12,8 @@ _MENTION = re.compile(r"\[src_[0-9a-f]*:[^\]\n]*\]|\bsrc_[0-9a-f]{12}\b")
 """A source id, or anything in brackets written like a citation of one"""
 
 _UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://\S+")
-"""Inline code and web addresses, where a source id isn't a stray"""
+"""Inline code and web addresses, where a source id isn't a stray and no sentence
+ends"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
@@ -31,10 +32,16 @@ def _segmenter() -> pysbd.Segmenter:
 
 def _sentences(line: str, start: int) -> list[tuple[int, int]]:
     """Where each sentence of a line that starts at start in the answer starts and
-    ends, the citations that open a sentence moved to the one before it"""
+    ends, the citations that open a sentence moved to the one before it and a
+    sentence starting inside inline code or a web address joined to the one before
+    it"""
+    unsplit = [match.span() for match in _UNCHECKED.finditer(line)]
     spans: list[tuple[int, int]] = []
     for part in _segmenter().segment(line):
         begin = part.start
+        if spans and any(first < begin < last for first, last in unsplit):
+            spans[-1] = (spans[-1][0], part.end)
+            continue
         leading = _LEADING.match(line, begin)
         if spans and leading:
             spans[-1] = (spans[-1][0], leading.end())
