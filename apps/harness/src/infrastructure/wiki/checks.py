@@ -7,7 +7,9 @@ from functools import cache
 from pathlib import Path
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline
 from mdit_py_plugins.dollarmath import dollarmath_plugin
+from mdit_py_plugins.dollarmath.index import math_inline_dollar
 
 PageCheck = Callable[[Path, Mapping[str, str], Collection[str]], dict[str, list[str]]]
 """Checks pages, given the wiki's root, each page's path from it with its text as last
@@ -22,22 +24,31 @@ _COMMENT = re.compile(r"%%.*?%%", re.DOTALL)
 """An Obsidian comment, %%text%%, across lines and blocks"""
 
 
+_MATHS = math_inline_dollar(allow_space=False, allow_digits=False)
+"""dollarmath's $x$ rule, with no space just inside either $, no digit just before the
+opening one and none just after the closing one"""
+
+
+def _maths_on_one_line(state: StateInline, silent: bool) -> bool:
+    """dollarmath's $x$ rule for maths that doesn't cross a line break"""
+    start = state.pos
+    found = _MATHS(state, True)
+    end, state.pos = state.pos, start
+    return found and "\n" not in state.src[start:end] and _MATHS(state, silent)
+
+
 @cache
 def _markdown() -> MarkdownIt:
-    """A CommonMark parser with GitHub's tables and maths, $x$ and $$ blocks, that
-    keeps escaped characters apart"""
-    return (
+    """A CommonMark parser with GitHub's tables and maths, $x$ on one line and $$
+    blocks, that keeps escaped characters apart"""
+    markdown = (
         MarkdownIt("commonmark")
         .enable("table")
         .disable("text_join")
-        .use(
-            dollarmath_plugin,
-            allow_labels=False,
-            allow_space=False,
-            allow_digits=False,
-            allow_blank_lines=False,
-        )
+        .use(dollarmath_plugin, allow_labels=False, allow_blank_lines=False)
     )
+    markdown.inline.ruler.at("math_inline", _maths_on_one_line)
+    return markdown
 
 
 def _targets(text: str) -> Counter[str]:
