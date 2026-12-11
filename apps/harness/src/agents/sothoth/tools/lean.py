@@ -58,6 +58,11 @@ class Declaration(BaseModel):
     """The constants other than theorems that the declaration's type uses and the
     file itself declares"""
 
+    names: tuple[str, ...]
+    """The names Lean may print in the declaration's type other than constants from
+    outside the file: its universes, the theorems it uses that the file declares and
+    the variables it binds, without macro scopes"""
+
     axioms: tuple[str, ...]
     """Every axiom the declaration depends on, as #print axioms lists them"""
 
@@ -92,6 +97,23 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             if declaration.theorem
             and not re.fullmatch(
                 r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*", declaration.name
+            )
+        ),
+        *(
+            f"{declaration.name}'s statement has names that are not plain: "
+            f"{', '.join(unplain)}. Name each variable and universe a statement binds, "
+            "and each theorem it uses, with ASCII letters, digits, _ and ' only, "
+            "starting with a letter, and use no private theorem in a statement."
+            for declaration in declarations
+            if declaration.theorem
+            and (
+                unplain := sorted(
+                    name
+                    for name in declaration.names
+                    if not re.fullmatch(
+                        r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*", name
+                    )
+                )
             )
         ),
         *(

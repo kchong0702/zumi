@@ -221,6 +221,7 @@ def _theorem(name: str, statement: str, axioms: tuple[str, ...] = ()) -> dict:
         "theorem": True,
         "statement": statement,
         "declared_in_file": [],
+        "names": [],
         "axioms": list(axioms),
     }
 
@@ -409,6 +410,78 @@ async def test_a_statement_lean_prints_only_in_part_within_its_steps_fails(
     )
 
 
+async def test_a_statement_that_binds_or_uses_a_name_lean_prints_unescaped_fails(
+    created: list[object],
+):
+    [result] = await _check("""import Mathlib
+
+theorem hash_binder : ∀ («#n : ℕ) (h : n = 1» : ℕ), «#n : ℕ) (h : n = 1» = «#n : ℕ) (h : n = 1» :=
+  fun _ => rfl
+
+theorem hash_universe.{«#u»} : ∀ (T : Sort «#u»), T = T := fun _ => rfl
+
+private theorem «#p : 1 = 2» : True := trivial
+
+theorem private_theorem : (fun (_ : True) => (0 : ℕ)) «#p : 1 = 2» = 0 := rfl
+
+theorem real_binder : ∀ {«ℝ» : Type} [Subsingleton «ℝ»] (x y : «ℝ»), x = y :=
+  fun x y => Subsingleton.elim x y
+
+open Lean Meta in
+run_cmd Elab.Command.liftTermElabM do
+  for (name, binder) in [(`end_escape, "n»(h"), (`inaccessible, "x✝ y")] do
+    let (type, value) ← withLocalDeclD (.mkSimple binder) (mkConst ``Nat) fun n => do
+      return (← mkForallFVars #[n] (← mkEq n n), ← mkLambdaFVars #[n] (← mkEqRefl n))
+    addDecl (.thmDecl { name, levelParams := [], type, value })
+""")
+
+    assert result.startswith(
+        "Failed:\n"
+        + "".join(
+            f"{name}'s statement has names that are not plain: {names}. Name each "
+            "variable and universe a statement binds, and each theorem it uses, with "
+            "ASCII letters, digits, _ and ' only, starting with a letter, and use no "
+            "private theorem in a statement.\n"
+            for name, names in [
+                ("end_escape", "n»(h"),
+                ("hash_binder", "#n : ℕ) (h : n = 1"),
+                ("hash_universe", "#u"),
+                ("inaccessible", "x✝ y"),
+                ("private_theorem", "_private.Proof.0.«#p : 1 = 2»"),
+                ("real_binder", "ℝ"),
+            ]
+        )
+        + "Lean's output:\n"
+    )
+
+
+async def test_a_statement_that_binds_only_plain_or_lean_made_names_passes(
+    created: list[object],
+):
+    [result] = await _check("""import Mathlib
+
+theorem n_add_zero : ∀ n : ℕ, n + 0 = n := fun _ => rfl
+
+theorem pair_eta {T : Type} [Inhabited T] (p : T × T) : (⟨p.1, p.2⟩ : T × T) = p := rfl
+
+theorem below_pos : ∀ e > (0 : ℕ), ∃ d, d < e := fun _ h => ⟨0, h⟩
+
+theorem any_two : ∀ _ _ : ℕ, True := fun _ _ => trivial
+
+theorem sum_zero (n : ℕ) : ∑ i ∈ Finset.range n, i * 0 = 0 := by simp
+""")
+
+    header, *theorems = result.splitlines()
+    assert header.startswith("Passed: ")
+    assert [theorem.split(" : ")[0] for theorem in theorems] == [
+        "any_two",
+        "below_pos",
+        "n_add_zero",
+        "pair_eta",
+        "sum_zero",
+    ]
+
+
 async def test_a_proof_the_kernel_never_checked_fails_when_leanchecker_replays_it(
     created: list[object],
 ):
@@ -484,6 +557,29 @@ async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
         f"Failed:\n{name} is not a plain name. Name each theorem and its namespaces "
         "with ASCII letters, digits, _ and ' only, each starting with a letter.\n"
         "Lean's output:\nBuild completed successfully."
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["#n", "?n", "x✝", "n»(h", "_private.Proof.0.p", "ε", "two_add_two.1"]
+)
+async def test_a_statement_with_a_name_that_is_not_plain_fails(
+    monkeypatch: pytest.MonkeyPatch, name: str
+):
+    _script(
+        monkeypatch,
+        declarations=json.dumps(
+            [{**_theorem("t", "True"), "names": ["n", "t._proof_1", name]}]
+        ),
+    )
+
+    [result] = await _check("")
+
+    assert result == (
+        f"Failed:\nt's statement has names that are not plain: {name}. Name each "
+        "variable and universe a statement binds, and each theorem it uses, with "
+        "ASCII letters, digits, _ and ' only, starting with a letter, and use no "
+        "private theorem in a statement.\nLean's output:\nBuild completed successfully."
     )
 
 
