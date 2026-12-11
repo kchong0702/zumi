@@ -29,11 +29,7 @@ def main (args : List String) : IO Unit := do
   let env ← importModules #[{ module := `Proof }] {}
   let some proof := env.getModuleIdx? `Proof
     | throw <| IO.userError "Proof is not built"
-  let options := Options.empty
-    |>.setBool `pp.explicit true |>.setBool `pp.fieldNotation false
-    |>.setBool `pp.deepTerms true |>.setBool `pp.proofs true
-    |>.setBool `pp.universes true
-    |>.set `pp.maxSteps maxSteps
+  let options := Options.empty |>.setBool `pp.all true |>.set `pp.maxSteps maxSteps
   let mut declarations := #[]
   for (name, info) in env.constants.map₁.toList do
     if env.getModuleIdxFor? name == some proof then
