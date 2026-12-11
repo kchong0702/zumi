@@ -10,7 +10,7 @@ from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.completion_gate import UNCOVERED, CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DISCARDED, DeepResearchMiddleware
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
@@ -235,3 +235,76 @@ async def test_a_round_that_leaves_sub_questions_unmarked_is_followed_by_the_nex
     assert [event["round"] for event in progress][-2:] == [2, 2]
     assert progress[-1]["steps"] == _steps("answered", "not_found")
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+
+
+async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            AIMessage(CONTAINERS),
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), rounds=1)
+
+    await _planned(graph)
+    state, _ = await _step(graph, Command(resume={"type": "approve"}))
+
+    told = model.requests[4][-1]
+    assert isinstance(told, HumanMessage)
+    assert (
+        "- Sub-question 2: Who wrote the first pod?\n  Sub-question 2 isn't marked "
+        "answered or not_found with mark_sub_question" in told.text
+    )
+    assert "Sub-question 1" not in told.text
+    assert [round_["outcome"] for round_ in state["completion_gate"]] == [
+        "sent_back",
+        "passed",
+    ]
+    assert state["messages"][-1].text == CONTAINERS
+
+
+async def test_a_sub_question_still_uncovered_after_the_repairs_is_listed_unverified(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    wrong = _call(
+        "mark_sub_question",
+        "call-mark-1",
+        number=1,
+        status="answered",
+        citation=f"[{PODS}:40]",
+    )
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            wrong,
+            AIMessage(CONTAINERS),
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), rounds=1)
+
+    await _planned(graph)
+    state, _ = await _step(graph, Command(resume={"type": "approve"}))
+
+    gate = state["completion_gate"]
+    assert [round_["outcome"] for round_ in gate] == ["sent_back", "unverified"]
+    assert [
+        (claim["claim"], [failure["check"] for failure in claim["failures"]])
+        for claim in gate[-1]["claims"]
+    ] == [
+        (CONTAINERS, []),
+        ("Sub-question 1: What does a pod run?", ["quote_exists"]),
+        ("Sub-question 2: Who wrote the first pod?", ["plan_covered"]),
+    ]
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS}\n\n{UNCOVERED}\n"
+        "- Sub-question 1: What does a pod run? [unverified]\n"
+        "- Sub-question 2: Who wrote the first pod? [unverified]"
+    )
