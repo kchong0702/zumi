@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from src.agents import Agent, build_agent
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.require_deep_research import require_deep_research
+from src.agents.sothoth.tell_subject import tell_subject
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser, search_wiki_tool
 from src.agents.sothoth.untrusted import untrusted_results
@@ -83,6 +84,7 @@ async def open_sothoth(
             skill_tools=hub_tools,
             middleware=[
                 require_deep_research,
+                tell_subject,
                 ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
                 *(
                     []
