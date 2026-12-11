@@ -1,0 +1,18 @@
+name: zumi-egress
+
+services:
+  sandbox-egress:
+    image: 3proxy/3proxy:1.0.5
+    restart: always
+    volumes:
+      - ./3proxy.cfg:/etc/3proxy/3proxy.cfg:ro
+    configs:
+      - source: sandbox-egress-users
+        target: /etc/3proxy/users
+    ports:
+      - "${SANDBOX_EGRESS_SOCKS_BIND:-127.0.0.1}:${SANDBOX_EGRESS_SOCKS_PORT:-1080}:1080"
+      - "${SANDBOX_EGRESS_HTTP_BIND:-127.0.0.1}:${SANDBOX_EGRESS_HTTP_PORT:-3128}:3128"
+
+configs:
+  sandbox-egress-users:
+    content: "sandbox:CL:${ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD:?set ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD}\n"

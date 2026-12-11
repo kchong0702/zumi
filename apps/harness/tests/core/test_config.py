@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from src.core.config import RunSettings, Settings
+from src.core.config import HttpEgress, RunSettings, Settings, SocksEgress
 
 
 def test_a_run_lease_shorter_than_two_heartbeats_is_refused():
@@ -31,3 +31,23 @@ def test_an_mcp_hub_without_the_zumi_api_is_refused(monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(ValidationError, match="mcp_hub.api_url"):
         Settings()
+
+
+def test_an_http_egress_proxy_named_by_a_hostname_is_refused():
+    with pytest.raises(ValidationError, match="does not appear to be an IPv4 or IPv6"):
+        HttpEgress(kind="http", url="http://egress.internal:3128")
+
+
+def test_a_socks_egress_proxy_takes_its_password_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__EGRESS__KIND", "socks5")
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_SANDBOX__EGRESS__ADDRESS", "egress.example.com:1080"
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD", "egress-password")
+
+    egress = Settings().sandbox.egress
+
+    assert isinstance(egress, SocksEgress)
+    assert egress.password.get_secret_value() == "egress-password"

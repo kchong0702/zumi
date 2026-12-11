@@ -54,6 +54,13 @@ client_id = "zumi-harness"
 transport = "stdio"
 command = "npx"
 
+[sandbox]
+domain = "e2b.app"
+template = "zumi-code"
+browser_template = "zumi-browser"
+timeout_s = 1800
+command_timeout_s = 300
+
 [mcp_hub]
 audience = "zumi-api"
 timeout_s = 30
