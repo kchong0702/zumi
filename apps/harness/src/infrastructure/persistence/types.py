@@ -297,4 +297,8 @@ class SourceRead(BaseModel):
     picture"""
 
     fetched_at: datetime
-    """When the source was read"""
+    """When the source was fetched; for a reused read, when the read it repeats was"""
+
+    reused: bool
+    """Whether the read repeats an earlier read's snapshot from the ledger instead of
+    fetching the source"""

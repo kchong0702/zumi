@@ -75,6 +75,7 @@ commit_message = "Research agent edits"
 git_env = []
 git_timeout_s = 60
 max_push_attempts = 5
+max_save_repairs = 2
 search_limit = 10
 merge_family = "openai"
 merge_model = "gpt-6-luna"

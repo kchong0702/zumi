@@ -19,6 +19,7 @@ from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
+    SourceListMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
@@ -28,9 +29,11 @@ from src.agents.sothoth.tools import (
     fetch_source_error,
     fetch_source_tool,
     open_browser,
+    reuse_source_tool,
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
+from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
 from src.agents.sothoth.wiki_middleware import (
     UntrustedWikiMiddleware,
     WikiMiddleware,
@@ -59,6 +62,7 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    user_lines,
 )
 
 
@@ -85,7 +89,10 @@ async def open_sothoth(
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
     completion gate, whose answer the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
-        hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
+        hub,
+        run_tokens,
+        {*BROWSER_TOOLS, "fetch_source", "reuse_source"},
+        [untrusted_results],
     )
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
@@ -130,7 +137,14 @@ async def open_sothoth(
                 if run_tokens is None
                 else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
             ),
-            *([] if checkout is None else [UntrustedWikiMiddleware()]),
+            *(
+                []
+                if checkout is None
+                else [
+                    WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
+                    UntrustedWikiMiddleware(),
+                ]
+            ),
             SnippetsMiddleware(reader),
         ]
         yield build_agent(
@@ -140,6 +154,7 @@ async def open_sothoth(
             tools=[
                 *browser_tools,
                 fetch_source_tool(reader, sources.page_chars),
+                reuse_source_tool(reader, sources.page_chars),
                 *(
                     []
                     if checkout is None
@@ -149,6 +164,7 @@ async def open_sothoth(
             skill_tools=hub_tools,
             middleware=[
                 release_answer,
+                SourceListMiddleware(reader),
                 UncitedReadsMiddleware(reader),
                 require_deep_research,
                 *tool_calls,
@@ -165,7 +181,8 @@ async def open_sothoth(
                                 partial(redo_edit, merge_model, checkout.path),
                                 PAGE_CHECKS,
                                 wiki.commit_message,
-                            )
+                            ),
+                            wiki.max_save_repairs,
                         )
                     ]
                 ),

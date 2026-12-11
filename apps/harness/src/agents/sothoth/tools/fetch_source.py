@@ -6,7 +6,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.sothoth.numbered_lines import numbered_lines
 from src.infrastructure.sources import SourceReader, SourceUnreadable, canonical
 
 
@@ -28,34 +28,7 @@ async def _fetch_source(
         )
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
-    lines = (read.text or "").split("\n")
-    if start > len(lines):
-        raise ToolException(f"{read.source_id} has only {len(lines)} lines")
-    end = start
-    shown = len(lines[start - 1])
-    while end < len(lines) and shown + len(lines[end]) <= page_chars:
-        shown += len(lines[end])
-        end += 1
-    rest = (
-        f" Call fetch_source again with start {end + 1} for the rest."
-        if end < len(lines)
-        else ""
-    )
-    return (
-        f"Source {read.source_id}, lines {start} to {end} of {len(lines)}. Cite one "
-        f"line as [{read.source_id}:12] and several as [{read.source_id}:12-14].{rest}\n"
-        + untrusted(
-            "fetch_source",
-            f"Title: {read.title or 'none'}\nURL: {read.canonical_url}\n"
-            + "\n".join(
-                f"[{number}] {line}"
-                if len(line) <= page_chars
-                else f"[{number}] {line[:page_chars]} (cut: the line has {len(line)} "
-                "characters)"
-                for number, line in enumerate(lines[start - 1 : end], start=start)
-            ),
-        )
-    )
+    return numbered_lines("fetch_source", read, start, page_chars, "")
 
 
 def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:

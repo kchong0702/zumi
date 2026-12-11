@@ -1,9 +1,9 @@
 from collections.abc import Collection
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import Select, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.infrastructure.persistence.tables import source_reads
+from src.infrastructure.persistence.tables import runs, source_reads, threads
 from src.infrastructure.persistence.types import SourceRead
 
 _SOURCE_READ = [column for column in source_reads.c if column.name != "id"]
@@ -27,7 +27,7 @@ async def create_source_read(engine: AsyncEngine, read: SourceRead) -> None:
 async def get_scope_source(
     engine: AsyncEngine, scope_id: str, canonical_url: str
 ) -> SourceRead | None:
-    """The latest snapshot of canonical_url that the research call scope_id read and
+    """The latest snapshot of canonical_url that the research call scope_id fetched and
     whose text the ledger still keeps"""
     async with engine.connect() as connection:
         found = (
@@ -38,9 +38,65 @@ async def get_scope_source(
                     source_reads.c.text.is_not(None),
                     source_reads.c.source_id.is_not(None),
                     source_reads.c.canonical_url == canonical_url,
+                    source_reads.c.reused.is_(False),
                 )
                 .order_by(source_reads.c.id.desc())
                 .limit(1)
+            )
+        ).first()
+    return None if found is None else SourceRead.model_validate(found._asdict())
+
+
+def _fetched_by_user(run_id: str) -> Select:
+    """A query for the latest snapshot run_id's user fetched in any run"""
+    run = runs.alias("run")
+    thread = threads.alias("thread")
+    return (
+        select(*_SOURCE_READ)
+        .join(runs, runs.c.id == source_reads.c.run_id)
+        .join(threads, threads.c.id == runs.c.thread_id)
+        .where(
+            threads.c.user_id
+            == select(thread.c.user_id)
+            .join(run, run.c.thread_id == thread.c.id)
+            .where(run.c.id == run_id)
+            .scalar_subquery(),
+            source_reads.c.source_id.is_not(None),
+            source_reads.c.reused.is_(False),
+        )
+        .order_by(source_reads.c.fetched_at.desc(), source_reads.c.id.desc())
+        .limit(1)
+    )
+
+
+async def get_user_source(
+    engine: AsyncEngine, run_id: str, source_id: str
+) -> SourceRead | None:
+    """The latest fetch of the snapshot source_id by run_id's user whose text the
+    ledger still keeps"""
+    async with engine.connect() as connection:
+        found = (
+            await connection.execute(
+                _fetched_by_user(run_id).where(
+                    source_reads.c.source_id == source_id,
+                    source_reads.c.text.is_not(None),
+                )
+            )
+        ).first()
+    return None if found is None else SourceRead.model_validate(found._asdict())
+
+
+async def get_user_latest_read(
+    engine: AsyncEngine, run_id: str, canonical_url: str
+) -> SourceRead | None:
+    """The latest fetch of canonical_url by run_id's user that read text, whether the
+    ledger still keeps it or not"""
+    async with engine.connect() as connection:
+        found = (
+            await connection.execute(
+                _fetched_by_user(run_id).where(
+                    source_reads.c.canonical_url == canonical_url
+                )
             )
         ).first()
     return None if found is None else SourceRead.model_validate(found._asdict())

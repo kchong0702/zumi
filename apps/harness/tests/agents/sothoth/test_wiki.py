@@ -33,7 +33,13 @@ from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_cli
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
+from src.infrastructure.wiki import (
+    Conflict,
+    PagesFailedChecks,
+    WikiFailed,
+    open_checkout,
+    save_checkout,
+)
 from tests.agents.sothoth.test_sources import PAGES
 from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
 from tests.conftest import (
@@ -506,6 +512,23 @@ async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it
         assert landed.read_text() == _snapshot_file("Pods run containers.")
 
 
+async def test_the_merge_model_is_asked_about_a_page_whose_name_isnt_utf8_escaped(
+    tmp_path: Path,
+):
+    merger = ScriptedChatModel(replies=[AIMessage(PODS)])
+
+    page = await redo_edit(
+        lambda: merger,
+        tmp_path,
+        Conflict(path="caf\udce9.md", before=PODS, edited=PODS, current=PODS),
+    )
+
+    asked = merger.requests[0][0].text
+    assert page == PODS
+    assert "caf\\xe9.md" in asked
+    assert asked.encode()
+
+
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
 async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     wiki_repo: WikiAccess, tmp_path: Path
@@ -725,7 +748,8 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
                         _no_redo,
                         [no_todo],
                         "edits",
-                    )
+                    ),
+                    wiki.max_save_repairs,
                 )
             ],
             wiki=checkout.path,
@@ -733,11 +757,86 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
-    assert "a.md: it says TODO" in told.text
+    assert "<failures untrusted>\na.md: it says TODO\n</failures>" in told.text
     assert result["messages"][-1].text == "A is the first letter."
     assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
         "# A\nThe first letter.\n"
     )
+
+
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repairs(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    settings = get_settings()
+    wiki = WikiSettings(dir=tmp_path / "runs", max_save_repairs=1)
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    def never(root: Path, page: str) -> Sequence[str]:
+        return ["it can't pass"]
+
+    model = ScriptedChatModel(
+        replies=[
+            _call("write_file", "call-1", file_path="/wiki/a.md", content="# A\n"),
+            AIMessage("A is a letter."),
+            AIMessage("A is a letter."),
+            AIMessage("A is a letter."),
+        ]
+    )
+
+    async with open_checkout(wiki, access) as checkout:
+        with pytest.raises(WikiFailed):
+            await build_agent(
+                load_agents(settings.agents)["sothoth"],
+                model=model,
+                recursion_limit=settings.recursion_limit,
+                middleware=[
+                    WikiMiddleware(
+                        lambda: save_checkout(
+                            checkout, wiki, access, _no_redo, [never], "edits"
+                        ),
+                        wiki.max_save_repairs,
+                    )
+                ],
+                wiki=checkout.path,
+            ).ainvoke({"messages": [HumanMessage("What is A?")]})
+
+    assert len(model.requests) == 3
+
+
+async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
+    tmp_path: Path,
+):
+    settings = get_settings()
+    saves: list[str] = []
+
+    async def save() -> None:
+        saves.append("save")
+        if len(saves) == 1:
+            raise PagesFailedChecks({"caf\udce9.md": ["it says TODO"]})
+
+    model = ScriptedChatModel(
+        replies=[AIMessage("A is a letter."), AIMessage("A is the first letter.")]
+    )
+
+    result = await build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        middleware=[WikiMiddleware(save, 1)],
+        wiki=tmp_path,
+        checkpointer=InMemorySaver(),
+    ).ainvoke(
+        {"messages": [HumanMessage("What is A?")]},
+        {"configurable": {"thread_id": "t"}},
+    )
+
+    told = model.requests[1][-1]
+    assert isinstance(told, HumanMessage)
+    assert "<failures untrusted>\ncaf\\xe9.md: it says TODO\n</failures>" in told.text
+    assert result["messages"][-1].text == "A is the first letter."
 
 
 async def test_a_wiki_page_sothoth_reads_reaches_it_marked_untrusted(tmp_path: Path):

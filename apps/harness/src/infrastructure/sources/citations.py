@@ -19,7 +19,7 @@ ends; an address stops at a bracket, a parenthesis or an angle bracket"""
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
 
-_FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+_FENCE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
 """A line that opens or closes a fenced code block, indented as a list item may
 indent it"""
 
@@ -41,6 +41,16 @@ def fenced(text: str) -> list[tuple[int, int]]:
     if opened is not None:
         blocks.append((opened, len(text)))
     return blocks
+
+
+def open_fence(text: str) -> str:
+    """The fence, as indented, that opens the fenced code block text ends inside, empty
+    when it ends outside one"""
+    opened = ""
+    for line in text.split("\n"):
+        if fence := _FENCE.match(line):
+            opened = "" if opened else fence[0]
+    return opened
 
 
 @cache

@@ -1,5 +1,7 @@
 from collections.abc import Mapping, Sequence
 
+from src.infrastructure.wiki.names import escaped
+
 
 class WikiFailed(Exception):
     def __init__(self, reason: str) -> None:
@@ -9,10 +11,11 @@ class WikiFailed(Exception):
 
 class PagesFailedChecks(Exception):
     def __init__(self, failures: Mapping[str, Sequence[str]]) -> None:
-        """Says which checks each failing page failed"""
+        """Says which checks each failing page failed, escaping the bytes of a page's
+        name that aren't UTF-8"""
         super().__init__(
             "\n".join(
-                f"{page}: {reason}"
+                f"{escaped(page)}: {reason}"
                 for page, reasons in failures.items()
                 for reason in reasons
             )

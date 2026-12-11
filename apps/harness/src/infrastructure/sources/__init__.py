@@ -1,4 +1,4 @@
-from src.infrastructure.sources.citations import claims, fenced
+from src.infrastructure.sources.citations import claims, fenced, open_fence
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.reader import Captions, SourceReader, StoreRaw
@@ -30,5 +30,6 @@ __all__ = [
     "fenced",
     "holds_snapshot",
     "links",
+    "open_fence",
     "youtube_transcript",
 ]

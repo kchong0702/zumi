@@ -21,7 +21,7 @@ from openai import OpenAIError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.sources_middleware import SourcesState
+from src.agents.sothoth.sources_middleware import SourcesState, without_source_list
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources import Claim, SourceReader, claims, fenced
@@ -251,11 +251,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail while it has repairs left, else marking
-        them unverified"""
+        """Checks the answer's claims, sending the model back to fix the ones that fail
+        while it has repairs left, else marking them unverified"""
         answer = state["messages"][-1]
-        text = _unmarked(answer.text)
+        text = _unmarked(without_source_list(answer.text))
         found = claims(text)
         snapshots = await self._reader.snapshots(state["scope_id"])
         rounds = state.get("completion_gate", [])
