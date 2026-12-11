@@ -13,13 +13,15 @@ from src.core.config import SourcesSettings
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.types import Downloaded
 
-_NAT64 = ip_network("64:ff9b::/96")
-"""The well-known NAT64 prefix, whose addresses reach the IPv4 address they end with"""
+_EMBEDDED_IPV4 = (ip_network("64:ff9b::/96"), ip_network("::/96"))
+"""The well-known NAT64 prefix and the IPv4-compatible one, whose addresses reach the
+IPv4 address they end with"""
 
 
 def _public(address: IPv4Address | IPv6Address) -> bool:
-    """Whether address is public, a NAT64 address by the IPv4 address it reaches"""
-    if address in _NAT64:
+    """Whether address is public, a NAT64 or IPv4-compatible address by the IPv4
+    address it reaches"""
+    if any(address in prefix for prefix in _EMBEDDED_IPV4):
         return IPv4Address(int(address) & 0xFFFFFFFF).is_global
     return address.is_global
 

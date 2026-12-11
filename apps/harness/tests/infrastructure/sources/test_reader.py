@@ -490,6 +490,8 @@ async def test_a_search_result_with_nul_characters_is_kept_without_them(
         "http://169.254.169.254/",
         "http://[64:ff9b::7f00:1]:9/",
         "http://[64:ff9b::a9fe:a9fe]/",
+        "http://[::7f00:1]:9/",
+        "http://[::a9fe:a9fe]/",
     ],
 )
 async def test_fetching_refuses_addresses_that_are_not_public(url: str):
