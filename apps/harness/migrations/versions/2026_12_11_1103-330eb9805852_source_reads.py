@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "330eb9805852"
@@ -39,6 +40,12 @@ def upgrade() -> None:
         sa.Column("from_user", sa.Boolean(), nullable=False),
         sa.Column("raw_url", sa.Text(), nullable=True),
         sa.Column("text", sa.Text(), nullable=True),
+        sa.Column(
+            "machine_read",
+            postgresql.ARRAY(sa.Integer()),
+            server_default="{}",
+            nullable=False,
+        ),
         sa.Column(
             "fetched_at",
             sa.DateTime(timezone=True),

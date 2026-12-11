@@ -46,6 +46,22 @@ async def get_scope_source(
     return None if found is None else SourceRead.model_validate(found._asdict())
 
 
+async def list_scope_sources(engine: AsyncEngine, scope_id: str) -> list[SourceRead]:
+    """The snapshots the research call scope_id read whose text the ledger still
+    keeps"""
+    async with engine.connect() as connection:
+        found = await connection.execute(
+            select(*_SOURCE_READ)
+            .where(
+                source_reads.c.scope_id == scope_id,
+                source_reads.c.text.is_not(None),
+                source_reads.c.source_id.is_not(None),
+            )
+            .order_by(source_reads.c.id)
+        )
+    return [SourceRead.model_validate(row._asdict()) for row in found]
+
+
 async def update_uncited_sources(
     engine: AsyncEngine, scope_id: str, cited: Collection[str]
 ) -> None:

@@ -3,7 +3,6 @@ import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -16,6 +15,7 @@ from src.infrastructure.persistence import (
     SourceRead,
     create_source_read,
     get_scope_source,
+    list_scope_sources,
     update_uncited_sources,
 )
 from src.infrastructure.sources.errors import SourceUnreadable
@@ -86,16 +86,14 @@ class SourceReader:
         store_raw: StoreRaw | None,
         wiki: Path | None,
     ) -> None:
-        """Reads the sources of one of run_id's research calls into snapshots in wiki,
-        recording each read in the ledger and keeping raw files with store_raw"""
+        """Reads run_id's sources into snapshots in wiki, recording each read in the
+        ledger under the research call that made it and keeping raw files with
+        store_raw"""
         self._engine = engine
         """The harness's database, which holds the ledger"""
 
         self._run_id = run_id
         """The run reading the sources"""
-
-        self._scope_id = uuid4().hex
-        """The research call reading them, which scopes reusing and dropping reads"""
 
         self._settings = settings
         """Limits on fetching and reading a source"""
@@ -115,12 +113,8 @@ class SourceReader:
         self._wiki = wiki
         """The run's checkout of the user's wiki, none without one"""
 
-        self._recorded: set[str] = set()
-        """The ids of the snapshots this research call recorded in the ledger"""
-
-        self._written: dict[str, tuple[SourceRead, tuple[int, ...]]] = {}
-        """The snapshots this reader wrote into the wiki, by id, with the lines whose
-        maths a model read"""
+        self._written: set[str] = set()
+        """The ids of the snapshots this reader wrote into the wiki as new files"""
 
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
@@ -215,13 +209,21 @@ class SourceReader:
             status=downloaded.status,
         )
 
-    async def read(self, url: str, tool_call_id: str, from_user: bool) -> SourceRead:
-        """The snapshot of url that tool_call_id read, or the one this research call
-        read of the same address earlier; raises SourceUnreadable when no text could be
-        read"""
+    def _write(self, read: SourceRead) -> None:
+        """Writes read's snapshot into the wiki, noting it when it made a new file"""
+        if self._wiki is not None and write_snapshot(self._wiki, read):
+            self._written.add(str(read.source_id))
+
+    async def read(
+        self, url: str, scope_id: str, tool_call_id: str, from_user: bool
+    ) -> SourceRead:
+        """The snapshot of url that tool_call_id of the research call scope_id read, or
+        the one that research call read of the same address earlier; raises
+        SourceUnreadable when no text could be read"""
         asked = canonical(url)
-        earlier = await get_scope_source(self._engine, self._scope_id, asked)
+        earlier = await get_scope_source(self._engine, scope_id, asked)
         if earlier is not None:
+            self._write(earlier)
             return earlier
         fetched = await self._fetch(url)
         lines = tuple(line.replace("\x00", "") for line in fetched.extracted.lines)
@@ -231,7 +233,7 @@ class SourceReader:
         sha256 = text_sha256(text)
         read = SourceRead(
             run_id=self._run_id,
-            scope_id=self._scope_id,
+            scope_id=scope_id,
             tool_call_id=tool_call_id,
             kind=fetched.extracted.kind,
             url=url,
@@ -252,25 +254,22 @@ class SourceReader:
                 from_user,
             ),
             text=text,
+            machine_read=fetched.extracted.machine_read,
             fetched_at=datetime.now(UTC),
         )
         await create_source_read(self._engine, read)
-        self._recorded.add(read.source_id)
-        if self._wiki is not None and write_snapshot(
-            self._wiki, read, fetched.extracted.machine_read
-        ):
-            self._written[read.source_id] = (read, fetched.extracted.machine_read)
+        self._write(read)
         return read
 
     async def record_snippet(
-        self, tool_call_id: str, url: str, title: str, text: str
+        self, scope_id: str, tool_call_id: str, url: str, title: str, text: str
     ) -> None:
         """Records a search result's text as read but partial, with no snapshot"""
         await create_source_read(
             self._engine,
             SourceRead(
                 run_id=self._run_id,
-                scope_id=self._scope_id,
+                scope_id=scope_id,
                 tool_call_id=tool_call_id,
                 kind=SourceKind.snippet,
                 url=url,
@@ -284,26 +283,25 @@ class SourceReader:
                 from_user=False,
                 raw_url=None,
                 text=text,
+                machine_read=(),
                 fetched_at=datetime.now(UTC),
             ),
         )
 
-    def keep_cited_snapshots(self, answer: str) -> None:
+    async def keep_cited_snapshots(self, scope_id: str, answer: str) -> None:
         """Leaves in the wiki only the snapshots this reader wrote that answer or a wiki
-        page cites, writing back any it removed earlier that one now cites"""
+        page cites, and writes each one the research call scope_id read that one cites
+        from the ledger when the wiki lacks it"""
         if self._wiki is None:
             return
         kept = cited(self._wiki, answer)
-        for written_id, (read, machine_read) in self._written.items():
-            if written_id in kept:
-                write_snapshot(self._wiki, read, machine_read)
-            else:
-                snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
+        for read in await list_scope_sources(self._engine, scope_id):
+            if read.source_id in kept:
+                self._write(read)
+        for written_id in self._written - kept:
+            snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
 
-    async def drop_uncited(self, answer: str) -> None:
-        """Drops the text of this research call's reads that neither answer nor any wiki
-        page cites"""
-        if self._recorded:
-            await update_uncited_sources(
-                self._engine, self._scope_id, cited(self._wiki, answer)
-            )
+    async def drop_uncited(self, scope_id: str, answer: str) -> None:
+        """Drops the text of the research call scope_id's reads that neither answer nor
+        any wiki page cites"""
+        await update_uncited_sources(self._engine, scope_id, cited(self._wiki, answer))

@@ -16,7 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
 """The harness's own tables, which its Alembic migrations create"""
@@ -175,6 +175,7 @@ source_reads = Table(
     Column("from_user", Boolean, nullable=False),
     Column("raw_url", Text),
     Column("text", Text),
+    Column("machine_read", ARRAY(Integer), nullable=False, server_default="{}"),
     Column(
         "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),

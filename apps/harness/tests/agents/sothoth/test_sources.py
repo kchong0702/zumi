@@ -6,6 +6,8 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -95,6 +97,7 @@ async def _run(
     prompt: str,
     replies: list[AIMessage],
     save: Callable[[], Awaitable[None]] | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -118,7 +121,10 @@ async def _run(
         ],
         subagent_middleware=[snippets],
         wiki=wiki,
-    ).ainvoke({"messages": [HumanMessage(prompt)]})
+        checkpointer=checkpointer,
+    ).ainvoke(
+        {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
+    )
     return state, model
 
 
@@ -301,14 +307,14 @@ async def test_a_source_the_task_subagent_cannot_read_reaches_it_as_an_error(
     assert state["messages"][-1].text == "The page could not be read."
 
 
-async def test_snapshots_the_task_subagent_read_but_nothing_cites_are_dropped(
+async def test_a_link_the_task_subagent_reads_is_the_users_and_dropped_uncited(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     await _run(
         engine,
         run_id,
         tmp_path,
-        "Delegate it.",
+        "Delegate reading https://example.org/nodes.",
         [
             _call(
                 "task",
@@ -323,7 +329,9 @@ async def test_snapshots_the_task_subagent_read_but_nothing_cites_are_dropped(
     )
 
     assert not list((tmp_path / "sources").iterdir())
-    assert [(row[0], row[4]) for row in _ledger(database)] == [("page", False)]
+    assert [(row[0], row[3], row[4]) for row in _ledger(database)] == [
+        ("page", True, False)
+    ]
 
 
 async def test_research_calls_in_one_run_neither_reuse_nor_drop_each_others_reads(
@@ -388,3 +396,40 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
 
     assert snapshot_at_save == [False, True]
     assert [row[4] for row in _ledger(database)] == [True]
+
+
+async def test_a_later_message_on_the_thread_is_a_research_call_of_its_own(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    saver = InMemorySaver()
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read pods.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage(f"A pod runs containers [{pods_id}:2]."),
+        ],
+        checkpointer=saver,
+    )
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read pods and nodes again.",
+        [
+            _call("fetch_source", "call-2", url="https://example.org/pods"),
+            _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            AIMessage("Nothing to cite."),
+        ],
+        checkpointer=saver,
+    )
+
+    assert [(row[2] == pods_id, row[4]) for row in _ledger(database)] == [
+        (True, True),
+        (True, False),
+        (False, False),
+    ]

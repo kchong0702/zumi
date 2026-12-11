@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, NotRequired, override
+from uuid import uuid4
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
@@ -14,6 +15,10 @@ from src.infrastructure.sources import SourceReader, SourceUnreadable, links
 class SourcesState(AgentState):
     pasted_links: NotRequired[list[str]]
     """The canonical addresses of the links in the message that started the run"""
+
+    scope_id: NotRequired[str]
+    """The research call: a new id each time the agent starts on a message, which a
+    resumed run keeps and the task subagent is given"""
 
 
 class _Hit(BaseModel):
@@ -52,7 +57,9 @@ def _answer(state: AgentState) -> str:
     )
 
 
-class SnippetsMiddleware(AgentMiddleware):
+class SnippetsMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
     def __init__(self, reader: SourceReader) -> None:
         """Records search results as partial reads"""
         super().__init__()
@@ -83,7 +90,11 @@ class SnippetsMiddleware(AgentMiddleware):
         for hit in found.results:
             try:
                 await self._reader.record_snippet(
-                    result.tool_call_id, hit.url, hit.title, hit.text
+                    request.state["scope_id"],
+                    result.tool_call_id,
+                    hit.url,
+                    hit.title,
+                    hit.text,
                 )
             except SourceUnreadable:
                 structlog.stdlib.get_logger().info(
@@ -106,11 +117,15 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def abefore_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Notes the links in the message that started the run, which the user gave"""
+        """Starts a research call, noting the links in the message that started it,
+        which the user gave"""
         message = state["messages"][-1]
-        if not isinstance(message, HumanMessage):
-            return {"pasted_links": []}
-        return {"pasted_links": sorted(links(message.text))}
+        return {
+            "scope_id": uuid4().hex,
+            "pasted_links": sorted(links(message.text))
+            if isinstance(message, HumanMessage)
+            else [],
+        }
 
     @override
     async def aafter_agent(
@@ -118,11 +133,13 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     ) -> dict[str, Any] | None:
         """Leaves in the wiki only the snapshots this research call wrote that its
         answer or the wiki's pages cite"""
-        self._reader.keep_cited_snapshots(_answer(state))
+        await self._reader.keep_cited_snapshots(state["scope_id"], _answer(state))
         return None
 
 
-class UncitedReadsMiddleware(AgentMiddleware):
+class UncitedReadsMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
     def __init__(self, reader: SourceReader) -> None:
         """Drops the ledger's text of the reads the agent left uncited when it ends"""
         super().__init__()
@@ -131,9 +148,9 @@ class UncitedReadsMiddleware(AgentMiddleware):
 
     @override
     async def aafter_agent(
-        self, state: AgentState, runtime: Runtime
+        self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Drops the text of the reads this research call made that its answer and the
         wiki's pages leave uncited"""
-        await self._reader.drop_uncited(_answer(state))
+        await self._reader.drop_uncited(state["scope_id"], _answer(state))
         return None
