@@ -166,7 +166,7 @@ async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:
     """Each numbered line of page at ref, or in the working tree, that a commit by
-    anyone but the research agent wrote; raises WikiFailed if git can't blame page"""
+    anyone but the research agent wrote; raises WikiFailed if git can't read or blame it"""
     missing, _ = await _git(
         settings, path, "rev-parse", "--verify", "--quiet", ref or "HEAD", check=False
     )
@@ -312,7 +312,7 @@ async def _check_user_lines(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> tuple[list[str], str | None]:
     """Why HEAD's page does more than add allowed blocks to the user's page at base, or
-    else HEAD's page with base's units written back as they were, None if unchanged"""
+    else HEAD's page with base's units written back; ([], None) when nothing needs either"""
     if not await user_lines(settings, path, page, base):
         return [], None
     _, before = await _git(settings, path, "show", f"{base}:{page}", names=True)
