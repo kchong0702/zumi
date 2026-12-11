@@ -116,7 +116,7 @@ def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
     return Extracted(
         kind=SourceKind.pdf,
         lines=tuple(lines),
-        extractor=f"{read.extractor}, pysbd {version('pysbd')}",
+        extractor=f"{read.extractor}, pysbd {version('pysbd')}, split_chars {split_chars}",
         machine_read=tuple(machine_read),
     )
 

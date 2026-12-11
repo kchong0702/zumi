@@ -303,6 +303,7 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
     assert front["kind"] == "pdf"
     assert front["machine_read"] == [3]
     assert str(front["extractor"]).startswith("docling 2.158.0, pysbd ")
+    assert str(front["extractor"]).endswith(", split_chars 10000")
     assert b"%PDF-1.4 paper" in sandbox.uploaded.values()
     assert sandbox.commands[0].endswith("blocks.json formulas")
 
@@ -698,6 +699,7 @@ async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
     lines = str(read.text).split("\n")
     assert max(len(line) for line in lines) <= 100
     assert " ".join(lines) == words
+    assert str(read.extractor).endswith(", split_chars 100")
 
 
 async def test_fetching_a_host_that_does_not_resolve_cannot_be_read():

@@ -55,7 +55,10 @@ def page_lines(content: bytes, url: str, split_chars: int) -> Extracted:
     """The text of the HTML page at url with its formulas as LaTeX, split into
     sentences, table rows and code lines, splitting at most split_chars characters
     into sentences at once"""
-    extractor = f"trafilatura {version('trafilatura')}, pysbd {version('pysbd')}"
+    extractor = (
+        f"trafilatura {version('trafilatura')}, pysbd {version('pysbd')}, "
+        f"split_chars {split_chars}"
+    )
     loaded = load_html(content)
     if loaded is None:
         return Extracted(kind=SourceKind.page, lines=(), extractor=extractor)
