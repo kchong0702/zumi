@@ -1,12 +1,14 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -21,6 +23,7 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
+from src.infrastructure.persistence import list_scope_results
 from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_sources import _call, _reader
 from tests.conftest import DATABASE_URL, ScriptedChatModel
@@ -71,6 +74,7 @@ def _graph(
     support: Support,
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
+    tools: Sequence[BaseTool] = (),
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -78,12 +82,14 @@ def _graph(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000)],
+        tools=[fetch_source_tool(reader, 2000), *tools],
         middleware=[
             UncitedReadsMiddleware(reader),
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
-            CompletionGateMiddleware(reader, support, gate),
+            CompletionGateMiddleware(
+                reader, support, partial(list_scope_results, engine), gate
+            ),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),

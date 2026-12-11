@@ -3,7 +3,7 @@ import gc
 import time
 from itertools import pairwise
 
-from src.infrastructure.sources import claims
+from src.infrastructure.sources import claims, with_results
 
 SOURCE = "src_7f3a9c2e81b4"
 
@@ -179,3 +179,43 @@ async def test_other_tasks_keep_running_while_inline_code_of_many_lengths_is_fou
     ticking.cancel()
 
     assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
+
+
+def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
+    answer = (
+        "1. Accuracy was 0.9 [run_12:accuracy] over 1,200 trials, not `0.5` or "
+        "https://example.org/0.7.\n```\nscore = 0.8\n```\nOdd [run_x] and -3e-4."
+    )
+
+    found = claims(answer)
+
+    assert [
+        (
+            [result.written for result in claim.results],
+            [(result.run, result.metric) for result in claim.results],
+            claim.numbers,
+            claim.stray_ids,
+        )
+        for claim in found
+    ] == [
+        (["[run_12:accuracy]"], [(12, "accuracy")], ("0.9", "1,200"), ()),
+        ([], [], (), ()),
+        ([], [], ("-3e-4",), ("[run_x]",)),
+    ]
+
+
+def test_a_cited_result_gets_its_value_written_once_and_loses_it_again():
+    values = {12: {"accuracy": "0.9"}}
+    answer = (
+        "It was [run_12:accuracy], 10.9 [run_12:accuracy], not `[run_12:accuracy]` "
+        "or [run_3:accuracy]."
+    )
+
+    shown = with_results(answer, values, shown=True)
+
+    assert shown == (
+        "It was 0.9 [run_12:accuracy], 10.9 0.9 [run_12:accuracy], not "
+        "`[run_12:accuracy]` or [run_3:accuracy]."
+    )
+    assert with_results(shown, values, shown=True) == shown
+    assert with_results(shown, values, shown=False) == answer

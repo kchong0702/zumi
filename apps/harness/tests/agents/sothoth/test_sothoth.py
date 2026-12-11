@@ -29,7 +29,7 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= (
         BROWSER_TOOLS | {"fetch_source"}
     )
-    assert included == {"web_search"}
+    assert included == {"web_search", "declare_experiment", "run_experiment"}
 
 
 def test_find_sources_quotes_the_error_a_hub_call_that_fails_gives():

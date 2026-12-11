@@ -118,6 +118,19 @@ async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
     return code == 0
 
 
+async def last_author(
+    settings: WikiSettings, checkout: Checkout, path: str
+) -> str | None:
+    """The email of the author of the last commit that changed path in the checkout,
+    none when no commit did"""
+    if not await _exists(settings, checkout.path, "HEAD"):
+        return None
+    _, email = await _git(
+        settings, checkout.path, "log", "-1", "--format=%ae", "HEAD", "--", path
+    )
+    return email.strip() or None
+
+
 async def _stage(
     settings: WikiSettings, path: Path, stage: int, page: str
 ) -> str | None:

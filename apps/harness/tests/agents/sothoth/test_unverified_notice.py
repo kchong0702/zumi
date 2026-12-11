@@ -41,6 +41,11 @@ async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
     raise httpx.ConnectError("The gateway is down")
 
 
+async def _no_results(scope_id: str) -> dict[int, dict[str, float]]:
+    """Stands in for a research call that ran no experiment"""
+    return {}
+
+
 class _Codes(HTMLParser):
     @override
     def __init__(self) -> None:
@@ -71,7 +76,7 @@ async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str
     """The gate's update to the state of a research call that read nothing, had the
     gate's rounds and ended with answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
+        _NothingRead(), _down, _no_results, CompletionGateSettings(max_repairs=0)
     ).aafter_agent(
         {
             "messages": [
