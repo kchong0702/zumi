@@ -23,20 +23,21 @@ from src.core.config import McpHubSettings, Settings, SummarizationSettings
 
 @asynccontextmanager
 async def open_zumi(
+    run_id: str,
     run_tokens: RunTokenAuth | None,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
     open_research_agent: Callable[
-        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
+        [str, RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
     ],
     summarization: SummarizationSettings,
     hub: McpHubSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off and the hub's read-only
     tools but web_search, both with the run's tokens"""
-    open_research = partial(open_research_agent, run_tokens)
+    open_research = partial(open_research_agent, run_id, run_tokens)
     own_tools = [research_agent_tool(open_research)]
     hub_tools = [
         tool
