@@ -5,6 +5,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+import structlog
+
 from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.types import PageHit
 
@@ -27,8 +29,8 @@ _WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 
 def _pages(root: Path) -> dict[str, str]:
     """The text of every markdown page under root outside hidden folders, by its path
-    from root with each byte of it that isn't UTF-8 escaped, leaving out links and
-    anything else that isn't a regular file"""
+    from root, leaving out a page whose path isn't UTF-8, links and anything else that
+    isn't a regular file"""
     pages = {}
     for folder, folders, files in os.walk(root):
         folders[:] = [name for name in folders if not name.startswith(".")]
@@ -39,9 +41,13 @@ def _pages(root: Path) -> dict[str, str]:
                 and not name.startswith(".")
                 and page.is_file(follow_symlinks=False)
             ):
-                pages[escaped(page.relative_to(root).as_posix())] = page.read_text(
-                    encoding="utf-8", errors="replace"
-                )
+                path = page.relative_to(root).as_posix()
+                if escaped(path) != path:
+                    structlog.stdlib.get_logger().warning(
+                        "search_wiki left out a page whose name isn't UTF-8"
+                    )
+                    continue
+                pages[path] = page.read_text(encoding="utf-8", errors="replace")
     return pages
 
 
