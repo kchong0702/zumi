@@ -65,12 +65,15 @@ async def _ran(
     settings: ExperimentSettings,
     declaration: Declaration,
     printed: Callable[[str], None],
-) -> tuple[int, dict[str, float], str | None]:
-    """The exit code, metrics and failure of the declaration's script run on its files
-    in a folder of their own in sandbox, handing printed what it prints"""
+) -> tuple[datetime, datetime, int, dict[str, float], str | None]:
+    """When the declaration's script started and ended, run on its files in a folder
+    of their own in sandbox handing printed what it prints, its exit code, metrics and
+    failure"""
     folder = f"{settings.folder}/{uuid4().hex}"
     for path, text in declaration.files.items():
         await sandbox.files.write(f"{folder}/{path}", text.encode())
+    started_at = datetime.now(UTC)
+    exit_code, error = 0, None
     try:
         async with asyncio.timeout(settings.timeout_s):
             await sandbox.commands.run(
@@ -81,20 +84,25 @@ async def _ran(
                 retain_output=False,
             )
     except CommandExitException as exited:
-        return (
-            exited.exit_code,
-            {},
-            f"The script exited with code {exited.exit_code}",
-        )
+        exit_code = exited.exit_code
+        error = f"The script exited with code {exit_code}"
     except TimeoutError:
-        return -1, {}, f"The script ran longer than {settings.timeout_s} s"
+        exit_code, error = -1, f"The script ran longer than {settings.timeout_s} s"
+    finished_at = datetime.now(UTC)
+    if error is not None:
+        return started_at, finished_at, exit_code, {}, error
     try:
         written = await sandbox.commands.run(
             f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}"
         )
     except CommandExitException:
-        return 0, {}, f"The script wrote no {METRICS_FILE}"
-    return 0, *_metrics(written.stdout, settings.max_metrics_bytes)
+        return started_at, finished_at, 0, {}, f"The script wrote no {METRICS_FILE}"
+    return (
+        started_at,
+        finished_at,
+        0,
+        *_metrics(written.stdout, settings.max_metrics_bytes),
+    )
 
 
 async def run_declaration(
@@ -119,10 +127,10 @@ async def run_declaration(
         if on_output is not None:
             on_output(chunk)
 
-    started_at = datetime.now(UTC)
+    attempted_at = datetime.now(UTC)
     unrunnable = None
     try:
-        exit_code, metrics, error = await _ran(
+        started_at, finished_at, exit_code, metrics, error = await _ran(
             await start(), settings, declaration, printed
         )
     except Exception as failed:
@@ -132,8 +140,8 @@ async def run_declaration(
         unrunnable = ExperimentUnrunnable(
             f"The sandbox failed: {type(failed).__name__}"
         )
+        started_at, finished_at = attempted_at, datetime.now(UTC)
         exit_code, metrics, error = -1, {}, str(unrunnable)
-    finished_at = datetime.now(UTC)
     if error is None and declaration.metric not in metrics:
         error = f"{METRICS_FILE} has no {declaration.metric}"
     run = await create_experiment_run(
