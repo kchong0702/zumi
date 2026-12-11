@@ -13,7 +13,7 @@ from ag_ui.core.token_usage import (
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
-from langgraph.errors import GraphRecursionError
+from langgraph.errors import GraphRecursionError, is_invalid_resume
 
 from src.infrastructure.persistence import ModelUsage, RunErrorCode, ToolUsage
 
@@ -185,6 +185,8 @@ class RunUsage(AsyncCallbackHandler):
         error = self._error
         if isinstance(error, GraphRecursionError):
             return RunErrorCode.recursion_limit
+        if error is not None and is_invalid_resume(error):
+            return RunErrorCode.invalid_resume
         if error is not None and any(
             isinstance(cause, TimeoutError | httpx.TimeoutException)
             for cause in (error, error.__cause__)

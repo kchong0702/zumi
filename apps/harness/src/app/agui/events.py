@@ -57,8 +57,7 @@ async def _resumed(
     graph: CompiledStateGraph, turn: RunAgentInput
 ) -> RunAgentInput | AIMessage:
     """The checkpoint's last AI message when it finished the turn, else the turn, after
-    the latest step's node when the checkpoint holds the turn's user message or no
-    longer waits for the decision the turn resumes with"""
+    the latest step's node when the checkpoint already took the turn's input"""
     history = [
         state
         async for state in graph.aget_state_history(
@@ -245,7 +244,9 @@ class _RunTally:
         """How the run ends, as its stamped terminal event says"""
         failed = isinstance(event, RunErrorEvent)
         status = (
-            RunStatus.error
+            RunStatus.interrupted
+            if failed and event.code == RunErrorCode.invalid_resume
+            else RunStatus.error
             if failed
             else RunStatus.cancelled
             if isinstance(event.outcome, RunFinishedCancelledOutcome)

@@ -196,9 +196,8 @@ async def started_run(
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the last user message, or the resume, as a run on the named thread, or
-    finds its run with the id; 422 for a non-UUID id, 409 for a taken id or busy
-    thread, 503 when full"""
+    """Starts the last user message or the resume as a run on the thread, or finds it;
+    422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:

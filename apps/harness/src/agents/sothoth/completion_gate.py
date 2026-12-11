@@ -307,9 +307,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail while it has repairs left, else marking
-        them unverified; deep research whose plan the user discarded has none"""
+        """Checks the answer's claims and plan, sending the model back to fix failures
+        while repairs are left, else marking them unverified"""
         if state.get("deep_research") and state.get("research_plan") is None:
             return None
         answer = state["messages"][-1]

@@ -53,9 +53,8 @@ threads = Table(
     ),
     Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
-"""One conversation of a user with an agent: their general chat, their chat about a
-wiki subject, or one deep research run, which names the thread whose agent started
-it"""
+"""One conversation of a user with an agent: their general chat, a wiki subject's
+chat, or one deep research run, naming the thread that started it"""
 
 runs = Table(
     "runs",

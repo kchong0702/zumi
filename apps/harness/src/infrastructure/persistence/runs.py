@@ -9,7 +9,18 @@ from ag_ui.core import (
     RunStartedEvent,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import Row, Text, and_, cast, func, insert, or_, select, update
+from sqlalchemy import (
+    Row,
+    Text,
+    and_,
+    cast,
+    func,
+    insert,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -98,9 +109,8 @@ async def get_or_create_thread(
     subject: str | None,
     parent_thread_id: UUID | None = None,
 ) -> ThreadView:
-    """The user's general thread with the agent, or their thread on subject, made on
-    first use; a new thread every time for any other kind, started by the agent of
-    parent_thread_id when given"""
+    """The user's general or subject thread with the agent, made on first use; a new
+    one, started from parent_thread_id when given, for any other kind"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(
@@ -201,10 +211,11 @@ async def list_deep_research_runs(
     """The user's deep research threads with the agent whose latest run waits for them
     or is running, newest first, each with the progress its runs last sent"""
     latest = (
-        select(runs.c.thread_id, runs.c.id, runs.c.status)
-        .distinct(runs.c.thread_id)
-        .order_by(runs.c.thread_id, runs.c.created_at.desc())
-        .subquery()
+        select(runs.c.id, runs.c.status)
+        .where(runs.c.thread_id == threads.c.id)
+        .order_by(runs.c.created_at.desc())
+        .limit(1)
+        .lateral()
     )
     question = (
         select(messages.c.content)
@@ -241,7 +252,7 @@ async def list_deep_research_runs(
                     ),
                     progress.label("progress"),
                 )
-                .join(latest, latest.c.thread_id == threads.c.id)
+                .join(latest, true())
                 .where(
                     threads.c.agent == agent,
                     threads.c.user_id == user_id,
@@ -326,9 +337,8 @@ async def create_run(
     agent: str,
     started: RunStartedEvent,
 ) -> None:
-    """Records client_id's turn as a running run of owner with the first event and the
-    user's text, none for a turn that sends no message; raises RunExists for a known
-    run id, ThreadBusy for a busy thread"""
+    """Records client_id's turn as owner's running run with its first event and user
+    text, if any; raises RunExists for a known run id, ThreadBusy for a busy thread"""
     try:
         async with engine.begin() as connection:
             await connection.execute(

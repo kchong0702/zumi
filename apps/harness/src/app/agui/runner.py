@@ -163,9 +163,8 @@ class Runner:
         user_text: str | None,
         access_token: str | None,
     ) -> None:
-        """Records user_id's new run, sent by client_id, with its RUN_STARTED and works
-        on it as the caller with access_token, none for a run the harness starts;
-        raises RunnerFull at max_workers"""
+        """Records user_id's new run from client_id and works on it with access_token,
+        none for a run the harness starts; raises RunnerFull at max_workers"""
         if len(self._workers) + self._starting >= self._settings.max_workers:
             raise RunnerFull(self._settings.retry_after_s)
         self._starting += 1

@@ -83,10 +83,8 @@ async def open_sothoth(
     support_model: Callable[[], BaseChatModel],
     deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, deep
-    research whose plan the user starts, edits or discards, and the completion gate,
-    whose answer the client gets whole once it ends"""
+    """Builds sothoth for one run with a browser, sources, the hub's tools by skill, a
+    wiki checkout, deep research and the completion gate"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )

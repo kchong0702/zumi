@@ -39,9 +39,8 @@ async def open_zumi(
     engine: AsyncEngine,
     start_run: StartRun,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds zumi for one run with the research agent hand-off and the hub's read-only
-    tools but web_search, both with the run's tokens, and deep research as background
-    tasks"""
+    """Builds zumi for one run with the research agent hand-off, the hub's read-only
+    tools but web_search, and deep research as background tasks"""
     open_research = partial(open_research_agent, run_id, run_tokens)
     own_tools = [research_agent_tool(open_research)]
     tasks = AsyncTasksMiddleware(engine, start_run)
@@ -68,8 +67,8 @@ async def open_zumi(
             ),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
-            tasks,
             ResearchModeMiddleware(open_research, engine, start_run),
+            tasks,
         ],
         checkpointer=checkpointer(),
         name=agent.name,
