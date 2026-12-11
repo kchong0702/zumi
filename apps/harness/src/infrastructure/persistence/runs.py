@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from src.infrastructure.persistence.enums import (
     MessageRole,
     RunChannel,
+    RunErrorCode,
     RunStatus,
     ThreadKind,
 )
@@ -192,14 +193,18 @@ _LATEST_RUN = (
 
 
 async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
-    """The latest run of a thread that has one, with the agent's answer when it
-    finished with one and whether it sent deep_research_discarded"""
+    """The latest run of a thread that has one, but a refused resume, with the
+    agent's answer when it finished with one and whether it sent
+    deep_research_discarded"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
                 select(*_LATEST_RUN)
                 .outerjoin(messages, _ANSWERED)
-                .where(runs.c.thread_id == thread_id)
+                .where(
+                    runs.c.thread_id == thread_id,
+                    runs.c.error_code.is_distinct_from(RunErrorCode.invalid_resume),
+                )
                 .order_by(runs.c.created_at.desc())
                 .limit(1)
             )
@@ -234,6 +239,9 @@ async def list_task_notifications(
                     ~exists().where(
                         later.c.thread_id == runs.c.thread_id,
                         later.c.created_at > runs.c.created_at,
+                        later.c.error_code.is_distinct_from(
+                            RunErrorCode.invalid_resume
+                        ),
                     ),
                 )
                 .order_by(runs.c.created_at)
@@ -498,8 +506,9 @@ async def update_run_end(
     connection: AsyncConnection, run_id: str, owner: str, agent: str, end: RunEnd
 ) -> bool:
     """Ends the run in one transaction with its terminal event, answer and usage, and
-    the news its thread's parent thread is owed, if any, and says whether it did: only
-    while owner holds the run and it is running"""
+    the news its thread's parent thread is owed, if any and unless LangGraph refused
+    its resume, and says whether it did: only while owner holds the run and it is
+    running"""
     async with connection.begin():
         thread = await connection.scalar(
             update(runs)
@@ -519,14 +528,15 @@ async def update_run_end(
         )
         if thread is None:
             return False
-        await connection.execute(
-            insert(task_notifications).from_select(
-                ["run_id"],
-                select(literal(run_id, Text)).where(
-                    threads.c.id == thread, threads.c.parent_thread_id.is_not(None)
-                ),
+        if end.error_code != RunErrorCode.invalid_resume:
+            await connection.execute(
+                insert(task_notifications).from_select(
+                    ["run_id"],
+                    select(literal(run_id, Text)).where(
+                        threads.c.id == thread, threads.c.parent_thread_id.is_not(None)
+                    ),
+                )
             )
-        )
         if end.answer:
             await connection.execute(
                 insert(messages).values(
