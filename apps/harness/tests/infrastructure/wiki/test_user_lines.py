@@ -583,3 +583,65 @@ async def test_html_after_the_users_last_line_lands_but_not_moved_above_it(
         ]
     }
     assert _show(remote, "rev-parse", "main") == landed
+
+
+FLAG = "> [!warning] The sources say otherwise: pods take seconds [src_7f3a9c2e81b4:12]"
+
+
+async def _note_carrying_on(remote: Path, tmp_path: Path, block: str) -> None:
+    """Has the research agent write line 2 as block, then the user carry it on with
+    NOTE, with no blank line between them"""
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    async with open_checkout(settings, _access(remote)) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(page.read_text().replace("line 2\n", f"{block}line 2\n"))
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "block")
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "k8s/pods.md").write_text(
+            (clone / "k8s/pods.md")
+            .read_text()
+            .replace(f"{block}line 2\n", f"{block}line 2\n{NOTE}\n")
+        ),
+    )
+
+
+@pytest.mark.parametrize("block", ["", "- ", "> "], ids=["paragraph", "list", "quote"])
+async def test_a_flag_after_the_whole_block_the_users_line_carries_on_lands(
+    tmp_path: Path, block: str
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _note_carrying_on(remote, tmp_path, block)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(page.read_text().replace(f"{NOTE}\n", f"{NOTE}\n\n{FLAG}\n\n"))
+        await save_checkout(checkout, settings, access, _no_redo, (), "flag")
+
+    assert f"{block}line 2\n{NOTE}\n\n{FLAG}\n\n" in _show(
+        remote, "show", "main:k8s/pods.md"
+    )
+
+
+@pytest.mark.parametrize("block", ["- ", "> "], ids=["list", "quote"])
+async def test_a_blank_line_between_the_block_and_the_users_line_carrying_it_on_is_refused(
+    tmp_path: Path, block: str
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _note_carrying_on(remote, tmp_path, block)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(
+            page.read_text().replace(
+                f"{block}line 2\n{NOTE}\n", f"{block}line 2, updated\n\n{NOTE}\n"
+            )
+        )
+        with pytest.raises(PagesFailedChecks):
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
