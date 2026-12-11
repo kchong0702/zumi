@@ -572,6 +572,12 @@ async def test_a_run_that_could_hide_the_users_lines_is_refused(
         "[^1]: line 6",
         "[docs]: https://example.org/pods",
         "line 6\rline 7",
+        "> [docs]: https://example.org/pods",
+        "- [docs]: https://example.org/pods",
+        "[the\ndocs]: https://example.org/pods",
+        "[docs]:\nhttps://example.org/pods",
+        "> [^1]: line 6",
+        "- [^1]: line 6",
     ],
     ids=[
         "HTML",
@@ -581,6 +587,12 @@ async def test_a_run_that_could_hide_the_users_lines_is_refused(
         "a footnote",
         "a link",
         "a carriage return",
+        "a link in a quote",
+        "a link in a list",
+        "a link with its label on two lines",
+        "a link with its address on the next line",
+        "a footnote in a quote",
+        "a footnote in a list",
     ],
 )
 async def test_a_block_added_to_a_page_the_user_wrote_in_that_could_hide_lines_is_refused(
