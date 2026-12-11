@@ -115,22 +115,24 @@ async def _git(
     token: str | None = None,
     check: bool = True,
     names: bool = False,
+    stdin: bytes | None = None,
 ) -> tuple[int, str]:
-    """git's exit code and output for args in cwd, decoded as file names, keeping every
-    byte, when names is set; raises WikiFailed when it times out, killing every process
-    it started, or fails while check is set"""
+    """git's exit code and output for args in cwd, given stdin as its input if set,
+    decoded as file names, keeping every byte, when names is set; raises WikiFailed when
+    it times out, killing every process it started, or fails while check is set"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
         cwd=cwd,
         env=_env(settings, token),
+        stdin=None if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
     try:
         stdout, stderr = await asyncio.wait_for(
-            process.communicate(), settings.git_timeout_s
+            process.communicate(stdin), settings.git_timeout_s
         )
     except TimeoutError:
         structlog.stdlib.get_logger().warning("git timed out", command=args[0])
@@ -552,7 +554,22 @@ async def save_checkout(
         }
         if bases:
             _, blobs = await _git(
-                settings, path, "hash-object", "--no-filters", "--", *bases
+                settings,
+                path,
+                "hash-object",
+                "--no-filters",
+                "--stdin-paths",
+                stdin=b"".join(
+                    b'"'
+                    + b"".join(
+                        bytes([byte])
+                        if 32 <= byte < 127 and byte not in b'"\\'
+                        else b"\\%03o" % byte
+                        for byte in os.fsencode(page)
+                    )
+                    + b'"\n'
+                    for page in bases
+                ),
             )
             kept = [
                 page
@@ -560,7 +577,16 @@ async def save_checkout(
                 if blob == bases[page]
             ]
             if kept:
-                await _git(settings, path, "reset", "--quiet", "HEAD", "--", *kept)
+                await _git(
+                    settings,
+                    path,
+                    "reset",
+                    "--quiet",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                    "HEAD",
+                    stdin=b"".join(os.fsencode(page) + b"\0" for page in kept),
+                )
     _, staged = await _git(
         settings, path, "diff", "--cached", "--name-only", "-z", names=True
     )

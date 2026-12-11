@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -1415,3 +1416,68 @@ async def test_a_run_rebased_on_a_page_past_a_users_file_pushed_out_of_lfs_meanw
     assert _git(remote, "show", "main:pic.png") == b"PNG2\n"
     assert _git(remote, "show", "main:a.md") == b"# First\n# Second\n"
     assert _show(remote, "log", "-1", "--format=%s", "main").strip() == "second"
+
+
+async def test_a_run_lands_past_more_of_the_users_files_out_of_lfs_than_one_command_line_holds(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    pictures = [
+        f"{'d' * 200}/{'p' * 240}{number:05d}.png"
+        for number in range(os.sysconf("SC_ARG_MAX") // 450 + 1)
+    ]
+
+    def push_the_pictures(clone: Path) -> None:
+        (clone / pictures[0]).parent.mkdir()
+        for picture in pictures:
+            (clone / picture).write_bytes(picture.encode())
+
+    _push_as_user(remote, tmp_path, push_the_pictures)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / ".gitattributes").write_text(
+            "*.png filter=lfs diff=lfs merge=lfs -text\n"
+        ),
+    )
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        for picture in pictures:
+            os.utime(checkout.path / picture, (1, 1))
+        (checkout.path / "notes.md").write_text("# Notes\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
+    assert _git(remote, "show", f"main:{pictures[-1]}") == pictures[-1].encode()
+
+
+async def test_the_users_files_out_of_lfs_with_names_git_quotes_stay_as_they_are(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    pictures = ['"quoted".png', "back\\slash.png", "new\nline\r.png", "ünï\tcode.png"]
+
+    def push_the_pictures(clone: Path) -> None:
+        for picture in pictures:
+            (clone / picture).write_bytes(picture.encode())
+
+    _push_as_user(remote, tmp_path, push_the_pictures)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / ".gitattributes").write_text(
+            "*.png filter=lfs diff=lfs merge=lfs -text\n"
+        ),
+    )
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        for picture in pictures:
+            os.utime(checkout.path / picture, (1, 1))
+        await save_checkout(checkout, settings, access, _no_redo, (), "none")
+
+    assert _show(remote, "rev-parse", "main") == head
