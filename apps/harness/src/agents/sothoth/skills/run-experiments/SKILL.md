@@ -7,7 +7,7 @@ metadata:
 
 # Run experiments
 
-An experiment tests one claim with Python code that runs in a sandbox with no internet. The sandbox has Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn.
+An experiment tests one claim with Python code that runs in a sandbox. The sandbox has Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn.
 
 ## Declare it first
 

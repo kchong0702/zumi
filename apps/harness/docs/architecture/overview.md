@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                           |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                         |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                        |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                    |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                   |
+| Folder               | Holds                                                                                                                                                                                                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, the AG-UI routes in `agui/` and the experiment routes in `experiments/`                                                                                                                                                                     |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                                                           |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                                                                          |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                                                                      |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots answers into cited claims in `sources/`, and running and filing experiments in `experiments/` |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                                                     |
 
 ## Agents
 
@@ -147,6 +147,9 @@ Sothoth is the research agent, served at `/sothoth` and registered in `config.to
 | `browser_*`                | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                      |
 | `find-sources`             | Skill      | Divination | Says when and how to search, and what to do without search                                                                           |
 | `web_search`               | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                              |
+| `run-experiments`          | Skill      |            | Says how to declare, run and cite an experiment (see [Experiments](#experiments))                                                    |
+| `declare_experiment`       | Skill tool |            | Records an experiment's claim, prediction and code, and writes the code to the wiki (see [Experiments](#experiments))                |
+| `run_experiment`           | Skill tool |            | Runs a declared experiment in the code sandbox, logs it and shows it as a card (see [Experiments](#experiments))                     |
 | `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                     |
 | `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                           |
 | `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                            |
@@ -183,15 +186,18 @@ Sothoth gets every read-only hub tool as a skill tool, so it is offered one only
 
 `src/app/agui/router.py` serves every `ServedAgent(name, model_provider, open_graph)` in the container's `agents` at its own root, `/<name>`:
 
-| Route                               | Does                                                                                                                                                                                                                                   |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /<name>/threads`              | Takes `{"kind", "subject"}` and returns the caller's thread of that kind: `id`, `kind`, `subject`, `createdAt` (see [Threads](#threads-and-runs))                                                                                      |
-| `GET /<name>/threads`               | A page of the caller's threads with the agent, newest first: `limit` (default 50, at most 100) after skipping `offset`, only those of `kind` and on `subject` when given                                                               |
-| `GET /<name>/threads/<id>/messages` | One of the caller's threads' transcript, oldest first: the latest `limit` messages (default 50, at most 100), written before `before` when given                                                                                       |
-| `POST /<name>`                      | Takes an AG-UI `RunAgentInput` whose `threadId` is one of the caller's threads and whose `forwardedProps` holds at most a `mode`, starts the run, and streams its AG-UI events as `text/event-stream`, after `Last-Event-ID` when sent |
-| `GET /<name>/runs/<id>`             | The status of one of the caller's runs: `threadId`, `status`, `errorCode`, `error`, `createdAt`, `firstTokenAt`, `finishedAt`                                                                                                          |
-| `GET /<name>/runs/<id>/events`      | One of the caller's runs' events, after `Last-Event-ID` when sent, then new ones until the run ends                                                                                                                                    |
-| `POST /<name>/runs/<id>/cancel`     | Asks the process working on one of the caller's runs to cancel it                                                                                                                                                                      |
+| Route                                   | Does                                                                                                                                                                                                                                   |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /<name>/threads`                  | Takes `{"kind", "subject"}` and returns the caller's thread of that kind: `id`, `kind`, `subject`, `createdAt` (see [Threads](#threads-and-runs))                                                                                      |
+| `GET /<name>/threads`                   | A page of the caller's threads with the agent, newest first: `limit` (default 50, at most 100) after skipping `offset`, only those of `kind` and on `subject` when given                                                               |
+| `GET /<name>/threads/<id>/messages`     | One of the caller's threads' transcript, oldest first: the latest `limit` messages (default 50, at most 100), written before `before` when given                                                                                       |
+| `POST /<name>`                          | Takes an AG-UI `RunAgentInput` whose `threadId` is one of the caller's threads and whose `forwardedProps` holds at most a `mode`, starts the run, and streams its AG-UI events as `text/event-stream`, after `Last-Event-ID` when sent |
+| `GET /<name>/runs/<id>`                 | The status of one of the caller's runs: `threadId`, `status`, `errorCode`, `error`, `createdAt`, `firstTokenAt`, `finishedAt`                                                                                                          |
+| `GET /<name>/runs/<id>/events`          | One of the caller's runs' events, after `Last-Event-ID` when sent, then new ones until the run ends                                                                                                                                    |
+| `POST /<name>/runs/<id>/cancel`         | Asks the process working on one of the caller's runs to cancel it                                                                                                                                                                      |
+| `GET /sothoth/experiments/<name>`       | One of the caller's experiments: its runs as cards, newest first, the note it is in and whether they edited its code since its last run (see [Experiments](#experiments))                                                              |
+| `POST /sothoth/experiments/<name>/runs` | Runs the code of one of the caller's experiments in their wiki and streams `started`, `output`, then `finished` with its card or `failed`                                                                                              |
+| `POST /sothoth/experiments/<name>/note` | Takes `{"note", "run"}` and files that run's result into the note, taking it out of the note it was in                                                                                                                                 |
 
 `GET /health` reports that the server is up, with the app's version, and needs no token. `open_graph` is an async context manager that opens the agent's graph for one run, together with anything the run holds open, such as a browser. It gets the run's `RunTokenAuth`, or none when `[mcp_hub] url` is not set. It closes them when the run ends, including when the run fails, is cancelled or its process stops. Build the graph inside `open_graph` and ask the checkpointer's provider for the saver there, as `open_sothoth` does. The app makes the saver when it starts, inside the running event loop, as `AsyncPostgresSaver` must be.
 
@@ -403,15 +409,18 @@ When recording an event fails, the run stops, and the harness records a `RUN_ERR
 
 The harness's tables live in the `harness` schema (`[database] schema_name`) of the Postgres the root `docker-compose.yaml` runs, created by the Alembic migrations in `migrations/` (see [running the harness](../development/running.md)). `src/infrastructure/persistence/tables.py` defines them with SQLAlchemy Core:
 
-| Table             | Holds                                                                                                                                                                                                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `threads`         | Each conversation of a user with an agent: its `kind` and, for a `subject` thread, its `subject`                                                                                                                                                                          |
-| `runs`            | Each run: its thread, the `client_id` that sent it, `status`, `error_code`, `error`, the turn it ran as `input`, when it started, first wrote text and ended, its lease: `owner`, `heartbeat_at`, `cancel_requested_at`, and `attempts`, the times a process took it over |
-| `run_events`      | Every event a run sent, in order, with the agent that produced it                                                                                                                                                                                                         |
-| `messages`        | The transcript: each run's user text and, when it finished, the last text message it streamed, by the agent or a subagent                                                                                                                                                 |
-| `run_model_usage` | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                                                       |
-| `run_tool_usage`  | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                                                     |
-| `source_reads`    | The sources ledger: each source a run read, by tool call, with its addresses, status, snapshot id, hash, extractor and text, and each search result it was shown (see [Sources](#sources))                                                                                |
+| Table                     | Holds                                                                                                                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `threads`                 | Each conversation of a user with an agent: its `kind` and, for a `subject` thread, its `subject`                                                                                                                                                                          |
+| `runs`                    | Each run: its thread, the `client_id` that sent it, `status`, `error_code`, `error`, the turn it ran as `input`, when it started, first wrote text and ended, its lease: `owner`, `heartbeat_at`, `cancel_requested_at`, and `attempts`, the times a process took it over |
+| `run_events`              | Every event a run sent, in order, with the agent that produced it                                                                                                                                                                                                         |
+| `messages`                | The transcript: each run's user text and, when it finished, the last text message it streamed, by the agent or a subagent                                                                                                                                                 |
+| `run_model_usage`         | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                                                       |
+| `run_tool_usage`          | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                                                     |
+| `source_reads`            | The sources ledger: each source a run read, by tool call, with its addresses, status, snapshot id, hash, extractor and text, and each search result it was shown (see [Sources](#sources))                                                                                |
+| `experiment_declarations` | Each declared experiment: its user, name, hypothesis, metric, comparison and threshold, script, files and their hash, who declared it, and the run and research call that did (see [Experiments](#experiments))                                                           |
+| `experiment_runs`         | Each run of a declaration: who started it, when it started and ended, its exit code, the last of its output, its metrics, verdict and why it failed                                                                                                                       |
+| `experiment_notes`        | The note each of a user's experiments was added to, and the run it shows                                                                                                                                                                                                  |
 
 `run_events`, `messages`, `run_model_usage`, `run_tool_usage` and `source_reads` are deleted with their run (`ON DELETE CASCADE`). The usage tables' unique constraints treat nulls as equal (`NULLS NOT DISTINCT`), so a run has one row per agent and model, and per agent, tool and provider, even when `model` or `provider` is null. Every other usage column is `NOT NULL`.
 
@@ -637,19 +646,22 @@ Nothing the research agent says reaches the user as fact until it passes the com
 
 `claims` in `src/infrastructure/sources/citations.py` splits the answer into claims by a fixed rule. Each line is split into sentences with pySBD, the splitter snapshots use, so a list item or a table row is one claim and a paragraph is one per sentence. A sentence never ends inside inline code, from a run of backticks to the next run of as many, as CommonMark reads it, or a web address, from its scheme to the next space or bracket, parenthesis or angle bracket, so `https://e.org/a?b=1` stays whole. As in CommonMark, a backslash outside inline code escapes the backtick after it, which then starts no inline code, and one inside inline code is kept as written. A fenced code block, from a line that opens it with three backticks or tildes, after any indent, such as a list item's, to the line that closes it, is one claim. A citation that opens a sentence, as in "Pods run containers. [src_7f3a9c2e81b4:2] They share a network.", belongs to the sentence before it, and so does a line that holds only citations. A claim's citations are the ones written `[src_<id>:<line>]` or `[src_<id>:<first>-<last>]` outside inline code, web addresses and fenced code; one written inside them isn't a citation. A source id, `src_` and 12 hex digits, written outside a citation, or anything else in half-width or full-width brackets that starts with `src_` in any case, such as `[src_7f3a:2]`, `[SRC_7f3a9c2e81b4:1]` or `[src_7f3a9c2e81b4:1,2]`, is a stray id. A word that only starts with `src_`, such as `src_utils`, isn't one, and inline code, web addresses, from their scheme to the next space or bracket, and fenced code hold none. Cite a fenced code block on a line after it. The gate splits the answer into claims, and marks the failing ones, in a worker thread with `asyncio.to_thread`, so a long answer doesn't stop the event loop serving other runs while pySBD splits it. A regex holds the interpreter lock the thread shares with the loop, so each pattern `claims` uses reads a line once: a long word, a run of backticks or a `[src_` that no bracket closes never makes it scan the rest of the line again from each character, and inline code pairs each run of backticks with the next run of as many from a queue of the runs of each length, rather than searching the line again for each run. Two steps aren't linear, but both run in the worker thread, where Python hands the lock back to the loop between regex calls: pySBD's time grows with the square of a line's length, which `max_answer_chars` bounds: a 40,000-character line of 8,000 two-word sentences, the slowest answer the gate splits by default, takes about 3.8 seconds, and a citation that opens a sentence is read up to the next closing bracket, so a line whose sentences each open with a `[src_` that no bracket closes is read once per sentence.
 
+A claim also holds the experiment results it cites as `[run_<id>:<metric>]` and the numbers it writes outside citations, code and web addresses, but for an ordered list item's number (see [Experiments](#experiments)).
+
 Every claim is checked, whether it cites anything or not. Only a model can tell whether a sentence states a fact, so a sentence that cites nothing goes to the support check with no lines, which passes it only when it states no fact, such as a heading, a question or what the research agent couldn't read.
 
 ### Checks
 
-| Check               | Kind  | A claim fails it when                                                                                                                                                                                            |
-| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `answer_unfinished` | Code  | The answer is empty, or ended other than normally, such as cut at `max_tokens`; it is the one claim, and no other check runs                                                                                     |
-| `answer_length`     | Code  | The answer holds more than `[completion_gate] max_answer_chars` characters, 40,000 by default, or `max_claims` claims, 200 by default; every claim of it fails, and no other check runs                          |
-| `citation_format`   | Code  | It holds a stray id, or a citation naming no line (line 0, or a range that ends before it starts) or more than `[completion_gate] max_cited_lines` lines, 3 by default                                           |
-| `source_read`       | Code  | A cited id isn't a snapshot this research call read: no `source_reads` row of the call's `scope_id` has it. Snippets have no id, so a search result never counts, and neither does a source an earlier turn read |
-| `quote_exists`      | Code  | The cited snapshot, as its ledger row's text holds it, has fewer lines than the citation names                                                                                                                   |
-| `supported`         | Model | The support check says the cited lines don't say what the claim states                                                                                                                                           |
-| `support_unchecked` | Model | The support check could not run                                                                                                                                                                                  |
+| Check                | Kind  | A claim fails it when                                                                                                                                                                                                                                          |
+| -------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `answer_unfinished`  | Code  | The answer is empty, or ended other than normally, such as cut at `max_tokens`; it is the one claim, and no other check runs                                                                                                                                   |
+| `answer_length`      | Code  | The answer holds more than `[completion_gate] max_answer_chars` characters, 40,000 by default, or `max_claims` claims, 200 by default; every claim of it fails, and no other check runs                                                                        |
+| `citation_format`    | Code  | It holds a stray id, or a citation naming no line (line 0, or a range that ends before it starts) or more than `[completion_gate] max_cited_lines` lines, 3 by default                                                                                         |
+| `source_read`        | Code  | A cited id isn't a snapshot this research call read: no `source_reads` row of the call's `scope_id` has it. Snippets have no id, so a search result never counts, and neither does a source an earlier turn read                                               |
+| `quote_exists`       | Code  | The cited snapshot, as its ledger row's text holds it, has fewer lines than the citation names                                                                                                                                                                 |
+| `experiment_honesty` | Code  | A cited result, `[run_12:accuracy]`, names no run of `run_experiment` in this research call or a metric the run didn't log; or the claim cites no source and types, outside code, a number equal to a value a run of the call logged, as logged or as rendered |
+| `supported`          | Model | The support check says the cited lines don't say what the claim states                                                                                                                                                                                         |
+| `support_unchecked`  | Model | The support check could not run                                                                                                                                                                                                                                |
 
 The gate measures the answer's characters before it splits it, and splits only an answer of at most `max_answer_chars`, so pySBD never reads a longer one; a longer answer is one claim, the whole of it. An answer over either limit gets no other check, so it sends the support model nothing, and one answer's round makes at most `max_claims` support calls, one a claim. While the research call has a repair left, the hook sends the model back with `completion_gate_shorten.md`, which asks it to shorten the answer to at most `max_claims` sentences and `max_answer_chars` characters and end with it again; that counts as one of its `max_repairs`. Once it has none, every claim fails `answer_length` and is listed and marked `[unverified]` as below, so an answer that stays too long is never shown as fact. One over `max_answer_chars` isn't listed: its first paragraph is `TOO_LONG`, "This answer was too long to check; none of it is verified.", and ` [unverified]` follows its end, so the user and Zumi get the answer once with one fixed sentence before it, rather than the answer twice.
 
@@ -716,6 +728,77 @@ What the gate doesn't cover yet:
 - **No gateway.** Without `AIGW_BASE_URL` and `AIGW_API_KEY` the support check can't run, so every claim that passes the code checks is listed first, and shown `[unverified]` unless it is a fenced code block.
 - **Splitting.** A citation on its own line after its sentence is a claim of its own, and the sentence before it cites nothing.
 
+## Experiments
+
+An experiment (#57) tests one claim by running Python in the run's code sandbox, and its result reaches the user only as its run logged it. The code is in `src/infrastructure/experiments/`, the tools in `src/agents/sothoth/tools/experiments.py`, the `run-experiments` skill in `src/agents/sothoth/skills/`, and the routes in `src/app/experiments/router.py`.
+
+### Declaring and running
+
+`declare_experiment` and `run_experiment` are skill tools of `run-experiments`, offered only with `E2B_API_KEY`. `declare_experiment` takes a name, `[a-z0-9][a-z0-9-]{0,62}`, the hypothesis, the prediction as a metric, a comparison (`>`, `>=`, `<`, `<=`) and a threshold, the script and every file by its path. It refuses a path outside the experiment's folder or with a hidden part, a `metrics.json`, a script that isn't a `.py` file among the files, and code past `[experiments] max_code_bytes`. It records the declaration in `experiment_declarations` with the SHA-256 of the script and files, the run and the research call's `scope_id`, and writes the files to `experiments/<name>/` in the run's wiki checkout, which `WikiMiddleware` commits as the research agent with the rest of the run's edits. The builder's filesystem rules refuse the agent writes to `experiments/` in any letter case, so the files there are only ever what was declared. Declaring a name whose folder's last commit someone else wrote is refused, since that code is the user's.
+
+`run_experiment` takes a declaration id of the same research call and is the only way the agent runs code. A changed script is a new declaration. `run_declaration` uploads the declared files to a folder of their own in the sandbox, runs `python <script>` there for at most `[experiments] timeout_s`, then reads `metrics.json`, which the script must write: a JSON object of finite numbers, each named with letters, digits and `_`, at most `max_metrics_bytes`. The verdict is computed, never stated: `supported` when the declared metric meets the prediction, `refuted` when it misses it, `failed` when the script exits non-zero or doesn't log the metric, with why. It logs the run in `experiment_runs` with the last `max_output_chars` of its output, its metrics and verdict, and sends the client an AG-UI `CUSTOM` event named `experiment` with the card: `name`, `claim`, `prediction`, `verdict`, `result`, each metric rendered, `run`, such as `run_12`, `error`, `startedBy`, `startedAt`, `durationMs`, `exitCode`, `codePath` and `codeSha256`. The tool's answer lists each metric with its citation and the output inside `<run_experiment untrusted>`.
+
+### Citing a result
+
+The answer cites a result as `[run_12:accuracy]` where its number goes. `experiment_honesty` (see [Checks](#checks)) fails a cited run that isn't a run of the research call or a metric it didn't log, and a number typed in a claim that cites no source when it equals a logged value of the call, so the model can't type a result instead of citing it; numbers in code are exempt, so the check can always pass. The support check gets each cited result as a line, `[run_12:accuracy] accuracy = 0.9`. When the answer passes or its failing claims are marked, the gate writes each cited result's value before its citation, `0.9 [run_12:accuracy]`, with six significant digits, from the run's log; a value the model wrote right before its citation is dropped first, so writing it never doubles.
+
+### Notes and the editor
+
+An experiment reaches a note only when the user presses Add to note on its card. `POST /sothoth/experiments/<name>/note` writes the run's result into the note as a block between `<!-- experiment <name> -->` and `<!-- /experiment <name> -->`: an Obsidian `[!experiment]` callout with the verdict, claim, prediction, each metric with its citation, and a link to the script. It takes the block out of the note the experiment was in before, pushes as the research agent and records the note in `experiment_notes`. A note under `experiments/` or `sources/`, or with a hidden part, is refused.
+
+The routes reach the caller's wiki the way a run does: they register a run of their own with the Zumi API with the caller's token, get its wiki token, clone, and end the run. `GET /sothoth/experiments/<name>` returns `edited` true when the folder's last commit isn't the research agent's and the code's hash differs from the latest run's, which a client shows as "Edited by you, run again to update". `POST /sothoth/experiments/<name>/runs` runs the code in the user's wiki through the same `run_declaration`, declared again with `declared_by` `user` when it changed, in a code sandbox of its own, logs the run as started by the user and rewrites the note's block when the experiment is in one.
+
+```mermaid
+flowchart LR
+  model[Research agent] -- declare_experiment --> decl[(experiment_declarations)]
+  model -- declare_experiment --> checkout[(the run's wiki checkout: experiments/name)]
+  model -- run_experiment --> run[run_declaration]
+  run -- "files, python script, metrics.json" --> sandbox[Code sandbox]
+  run -- "output, metrics, verdict" --> runs[(experiment_runs)]
+  run -- "CUSTOM experiment: the card" --> client[Client]
+  gate[Completion gate] -- "results of this research call" --> runs
+  editor[Editor] -- "GET, runs, note" --> routes["/sothoth/experiments"]
+  routes -- "register a run, wiki token" --> api[Zumi API]
+  routes --> run
+  routes -- "note block, as the research agent" --> wiki[(user's wiki)]
+  routes --> notes[(experiment_notes)]
+```
+
+```mermaid
+sequenceDiagram
+  participant M as Model
+  participant D as declare_experiment
+  participant R as run_experiment
+  participant S as Code sandbox
+  participant P as Postgres
+  participant G as Completion gate
+  participant C as Client
+  M->>D: name, hypothesis, prediction, files
+  D->>P: experiment_declarations
+  D-->>M: declaration id
+  M->>R: declaration id
+  R->>S: upload files, python script
+  S-->>R: output, metrics.json
+  R->>P: experiment_runs: metrics, verdict
+  R-->>C: CUSTOM experiment card
+  R-->>M: metrics and their citations
+  M->>G: answer with [run_12:accuracy]
+  G->>P: results of this research call
+  alt a typed result or an unknown run
+    G->>M: the failing claims and why
+  else
+    G-->>C: 0.9 [run_12:accuracy]
+  end
+  C->>C: Add to note
+  C->>P: POST /sothoth/experiments/name/note
+```
+
+What experiments don't cover yet:
+
+- **Streaming.** deepagents' sandbox backend returns a command's output when it ends, so `output` arrives in one event after the run.
+- **Edits in the note.** The harness can't see the user's edits as they happen, so "Edited by you" is a state the client asks for, not text in the note, and Undo is left to the client (#78).
+- **Cost.** Each call to the routes clones the user's wiki, and each editor run starts a sandbox of its own.
+
 ## Observability
 
 `src/infrastructure/observability` follows renderverse's ezcareer-harness. `configure_logging` sends structlog and standard library logs, uvicorn's included, to stderr, as JSON lines or console text (`[observability] log_format`), each with the service and environment, cutting any field longer than 1000 characters. With `tracing_enabled` and `metrics_enabled`, traces and metrics go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, and `instrumentations = ["langchain"]` traces every LangChain and LangGraph run through OpenInference, hiding what `[observability.trace_redaction]` says. The app flushes traces and metrics when it stops.
@@ -772,7 +855,7 @@ Code a run executes, and a browser on E2B, run in [E2B](https://e2b.dev) sandbox
 - **No secrets inside.** A sandbox gets no environment but the HTTP egress proxy's address (below). The E2B key goes to E2B's API only, and the SOCKS5 proxy's password goes to E2B with the network rules, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
 - **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`. The code sandbox also has `expose_localhost_ports` off, so nothing listening on its loopback is served at its URLs. Both are set on each sandbox rather than left to the E2B project's defaults.
 
-No agent uses the code sandbox yet; Sothoth uses the extraction sandbox (see [Sources](#sources)): a tool that needs one, such as `run_experiment` (#57), gets the run's `RunSandbox` from its agent's `open_graph`, as the browser does.
+Sothoth uses the extraction sandbox (see [Sources](#sources)) and the code sandbox, which `run_experiment` gets as the run's `RunSandbox` from `open_sothoth` (see [Experiments](#experiments)).
 
 ### Templates
 
@@ -814,4 +897,4 @@ This is a spike. The local browser stays the default until a run on E2B proves i
 
 ## Settings
 
-`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. `[completion_gate]` holds the gate's limits and its support model (see [The completion gate](#the-completion-gate)). Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.
+`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. `[completion_gate]` holds the gate's limits and its support model (see [The completion gate](#the-completion-gate)), and `[experiments]` how long an experiment runs and how much of it is kept (see [Experiments](#experiments)). Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.
