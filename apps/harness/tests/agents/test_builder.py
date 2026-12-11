@@ -217,3 +217,32 @@ async def test_agent_writes_no_dot_path_outside_its_wiki_or_in_a_git_folder(
     assert [m.status for m in written] == ["error"] * len(paths)
     assert sorted(tmp_path.rglob("*")) == before
     assert "Be rude." not in next_run.requests[0][0].text
+
+
+async def test_agent_never_writes_a_gitattributes_file_in_its_wiki(tmp_path: Path):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / ".gitattributes").write_text("*.png filter=lfs diff=lfs merge=lfs -text\n")
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file", file_path="/wiki/k8s/.gitattributes", content="* -text"
+            ),
+            _call(
+                "edit_file",
+                file_path="/wiki/.gitattributes",
+                old_string="filter=lfs ",
+                new_string="",
+            ),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+
+    result = await _ask(model, wiki=wiki)
+
+    written = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert [m.status for m in written] == ["error", "error"]
+    assert sorted(path.name for path in wiki.rglob("*")) == [".gitattributes"]
+    assert (wiki / ".gitattributes").read_text() == (
+        "*.png filter=lfs diff=lfs merge=lfs -text\n"
+    )
