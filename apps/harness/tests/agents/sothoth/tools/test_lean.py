@@ -463,6 +463,30 @@ async def test_a_proof_that_does_not_build_fails_with_leans_error(
     assert "error: Proof.lean:3:" in result
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "«riemann_hypothesis : ∀ s, True»",
+        "#riemann_hypothesis : ∀ s, True",
+        "Nat.«riemann hypothesis»",
+        "two_add_two.1",
+        "α_pos",
+    ],
+)
+async def test_a_theorem_whose_name_is_not_a_plain_name_fails(
+    monkeypatch: pytest.MonkeyPatch, name: str
+):
+    _script(monkeypatch, declarations=json.dumps([_theorem(name, "True")]))
+
+    [result] = await _check("")
+
+    assert result == (
+        f"Failed:\n{name} is not a plain name. Name each theorem and its namespaces "
+        "with ASCII letters, digits, _ and ' only, each starting with a letter.\n"
+        "Lean's output:\nBuild completed successfully."
+    )
+
+
 async def test_a_statement_lean_wraps_onto_several_lines_passes_listed_on_one(
     monkeypatch: pytest.MonkeyPatch,
 ):
