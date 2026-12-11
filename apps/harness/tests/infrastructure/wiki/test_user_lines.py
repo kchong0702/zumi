@@ -1189,3 +1189,27 @@ async def test_the_users_lines_of_a_page_whose_folder_git_lost_fail(
 
     with pytest.raises(WikiFailed):
         await user_lines(settings, repo, "k8s/pods.md", ref)
+
+
+async def test_the_users_lines_of_a_page_named_like_a_pathspec_are_its_own(
+    tmp_path: Path,
+):
+    settings = _settings(tmp_path)
+    repo = tmp_path / "wiki"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main", str(repo))
+    (repo / ":(top)pods.md").write_text(f"{NOTE}\n")
+    _git(repo, "add", "--all")
+    _git(
+        repo,
+        "-c",
+        "user.name=Kelvin",
+        "-c",
+        "user.email=kelvin@zumi.invalid",
+        "commit",
+        "--quiet",
+        "--message",
+        "my note",
+    )
+
+    assert await user_lines(settings, repo, ":(top)pods.md", "HEAD") == [(1, NOTE)]
+    assert await user_lines(settings, repo, ":(top)pods.md") == [(1, NOTE)]

@@ -173,7 +173,15 @@ async def user_lines(
     )
     if missing or (ref is None and not (path / page).is_file()):
         return []
-    _, entry = await _git(settings, path, "ls-tree", ref or "HEAD", "--", page)
+    _, entry = await _git(
+        settings,
+        path,
+        "--literal-pathspecs",
+        "ls-tree",
+        ref or "HEAD",
+        "--",
+        page,
+    )
     if not entry:
         return []
     _, kind = await _git(settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}")
