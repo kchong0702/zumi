@@ -62,9 +62,12 @@ def _store(arguments: argparse.Namespace) -> EvalStore:
         return MemosEvalStore(arguments.url, arguments.timeout_s, arguments.top_k)
     return HindsightEvalStore(
         HindsightMemory(
-            arguments.url,
             get_settings().memory.model_copy(
-                update={"timeout_s": arguments.timeout_s, "retain_async": False}
+                update={
+                    "url": arguments.url,
+                    "timeout_s": arguments.timeout_s,
+                    "retain_async": False,
+                }
             ),
             retain_mission(),
         ),

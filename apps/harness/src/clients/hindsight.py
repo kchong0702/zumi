@@ -11,14 +11,12 @@ from src.core.config import MemorySettings
 
 
 class HindsightMemory:
-    def __init__(self, url: str, settings: MemorySettings, retain_mission: str) -> None:
-        """Keeps and recalls each user's memories in a Hindsight bank of their own at url,
-        extracting what retain_mission says to keep"""
-        self._url = url
-        """Hindsight's API"""
-
+    def __init__(self, settings: MemorySettings, retain_mission: str) -> None:
+        """Keeps and recalls each user's memories in a Hindsight bank of their own at
+        settings.url, extracting what retain_mission says to keep"""
         self._settings = settings
-        """The timeout, how much to recall and whether retains wait on extraction"""
+        """Hindsight's API, the timeout, how much to recall and whether retains wait on
+        extraction"""
 
         self._retain_mission = retain_mission
         """What Hindsight keeps of a user's message"""
@@ -33,7 +31,7 @@ class HindsightMemory:
             async with (
                 asyncio.timeout(self._settings.timeout_s),
                 aclosing(
-                    Hindsight(self._url, timeout=self._settings.timeout_s)
+                    Hindsight(self._settings.url, timeout=self._settings.timeout_s)
                 ) as client,
             ):
                 response = await client.arecall(
@@ -62,7 +60,7 @@ class HindsightMemory:
             async with (
                 asyncio.timeout(self._settings.timeout_s),
                 aclosing(
-                    Hindsight(self._url, timeout=self._settings.timeout_s)
+                    Hindsight(self._settings.url, timeout=self._settings.timeout_s)
                 ) as client,
             ):
                 if user_id not in self._banks:
@@ -93,4 +91,4 @@ def hindsight_memory(
     """Hindsight's memory, or None when no Hindsight is set"""
     if settings.url is None:
         return None
-    return HindsightMemory(settings.url, settings, retain_mission)
+    return HindsightMemory(settings, retain_mission)
