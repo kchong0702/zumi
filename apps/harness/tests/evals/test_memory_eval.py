@@ -4,7 +4,7 @@ import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 from uuid import UUID
 
 import httpx
@@ -14,10 +14,11 @@ from langchain_core.messages import AIMessage
 from evals.memory.meter import TokenMeter
 from evals.memory.runner import Judge, run_scenario
 from evals.memory.scenarios import load_scenarios
-from evals.memory.stores import HindsightEvalStore
+from evals.memory.stores import HindsightEvalStore, hindsight_extraction
 from src.agents.memory import retain_mission
 from src.clients.hindsight import HindsightMemory
 from src.core.config import MemorySettings
+from tests import conftest
 from tests.conftest import HINDSIGHT_URL, ScriptedChatModel
 
 SCENARIOS = load_scenarios(
@@ -178,3 +179,43 @@ async def test_the_judge_takes_the_verdict_the_model_gives_as_structured_output(
 
     assert correct is True
     assert model.offered_tools == [{"Verdict"}]
+
+
+class _BrokenConfigHindsight:
+    deleted: ClassVar[list[str]] = []
+
+    def __init__(self, url: str) -> None:
+        pass
+
+    async def acreate_bank(self, bank: str) -> None:
+        return None
+
+    async def aget_bank_config(self, bank: str) -> dict:
+        raise ConnectionError("hindsight went away")
+
+    async def adelete_bank(self, bank: str) -> None:
+        self.deleted.append(bank)
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def test_the_bank_that_reads_the_extraction_mode_is_deleted_when_reading_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr("evals.memory.stores.Hindsight", _BrokenConfigHindsight)
+
+    with pytest.raises(ConnectionError):
+        await hindsight_extraction("http://hindsight")
+
+    assert len(_BrokenConfigHindsight.deleted) == 1
+
+
+def test_the_report_header_says_when_hindsight_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(conftest, "HINDSIGHT_URL", "http://127.0.0.1:1")
+
+    assert (
+        conftest.pytest_report_header() == "hindsight: http://127.0.0.1:1, unreachable"
+    )

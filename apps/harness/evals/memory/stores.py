@@ -24,12 +24,14 @@ class EvalStore(MemoryStore, Protocol):
 
 async def hindsight_extraction(url: str) -> str:
     """How the Hindsight at url extracts what a retain keeps, as a new bank's
-    retain_extraction_mode says: chunks when it runs with no model"""
+    retain_extraction_mode says"""
     bank = f"memory-eval-{uuid4()}"
     async with aclosing(Hindsight(url)) as client:
         await client.acreate_bank(bank)
-        config = await client.aget_bank_config(bank)
-        await client.adelete_bank(bank)
+        try:
+            config = await client.aget_bank_config(bank)
+        finally:
+            await client.adelete_bank(bank)
     return config["config"]["retain_extraction_mode"]
 
 

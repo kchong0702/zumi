@@ -41,4 +41,4 @@ The report also gives:
 - **Hindsight** uses the harness's own `HindsightMemory`, with the retain mission, and Hindsight's API to invalidate and delete.
 - **MemOS** calls its server API: `/product/add` with the user's cube, `/product/search` and `/product/delete_memory`. It has no document id, so a retained message that is retained again is added twice. It has not been run against a MemOS server yet.
 
-The report opens with Hindsight's retain extraction mode, read from a bank it makes and deletes. `chunks` means Hindsight runs with no model, as compose starts it without `AIGW_API_KEY`: it keeps each message as written, so the checks pass and the low-value count is not zero.
+The report opens with Hindsight's retain extraction mode, read from a bank it makes and deletes. It names the mode and nothing more: it does not say whether a model was called. Compose starts Hindsight with no model unless the gateway key and base URL are both set, and a store run that way keeps each message as written, so the checks pass and the low-value count is not zero.
