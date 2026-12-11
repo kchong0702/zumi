@@ -77,7 +77,7 @@ async def _ran(
     try:
         async with asyncio.timeout(settings.timeout_s):
             await sandbox.commands.run(
-                f"cd {folder} && python {shlex.quote(declaration.script)}",
+                f"cd {shlex.quote(folder)} && python {shlex.quote(declaration.script)}",
                 on_stdout=printed,
                 on_stderr=printed,
                 timeout=0,
@@ -93,7 +93,7 @@ async def _ran(
         return started_at, finished_at, exit_code, {}, error
     try:
         written = await sandbox.commands.run(
-            f"cd {folder} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}",
+            f"cd {shlex.quote(folder)} && head -c {settings.max_metrics_bytes + 1} {METRICS_FILE}",
             timeout=settings.metrics_timeout_s,
         )
     except CommandExitException:
