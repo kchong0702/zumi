@@ -23,7 +23,7 @@ from langchain_core.messages import (
 from langchain_core.tools import StructuredTool
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
@@ -326,30 +326,45 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         return None
 
     @override
+    @hook_config(can_jump_to=["model"])
     async def aafter_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Reports a proposed plan as round 0 while it waits for the user"""
+        """Sends a proposed plan that write_research_plan would refuse back to the
+        model before the user sees it, and reports a valid one as round 0 while it
+        waits for the user"""
         message = state["messages"][-1]
-        proposed = next(
+        call = next(
             (
-                call["args"]
+                call
                 for call in getattr(message, "tool_calls", [])
                 if call["name"] == "write_research_plan"
             ),
             None,
         )
-        if state.get("research_plan") is None and proposed is not None:
-            await _report_progress(
-                ResearchPlan(
-                    sub_questions=list(proposed.get("sub_questions", [])),
-                    note=str(proposed.get("note", "")),
-                ),
-                str(proposed.get("note", "")),
-                {},
-                0,
-                self._settings.max_rounds,
-            )
+        if state.get("research_plan") is not None or call is None:
+            return None
+        try:
+            proposed = _PlanArgs.model_validate(call["args"])
+        except ValidationError as error:
+            return {
+                "messages": [
+                    ToolMessage(
+                        "\n".join(str(detail["msg"]) for detail in error.errors()),
+                        tool_call_id=call["id"],
+                        name="write_research_plan",
+                        status="error",
+                    )
+                ],
+                "jump_to": "model",
+            }
+        await _report_progress(
+            ResearchPlan(sub_questions=proposed.sub_questions, note=proposed.note),
+            proposed.note,
+            {},
+            0,
+            self._settings.max_rounds,
+        )
         return None
 
     @override

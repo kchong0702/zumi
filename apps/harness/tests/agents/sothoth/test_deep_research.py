@@ -255,6 +255,31 @@ async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
     ] == ["write_research_plan"]
 
 
+async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_research_plan", "call-bad", **{**PLAN, "note": "sources/a.md"}
+            ),
+            WRITE_PLAN,
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    proposed = await _planned(graph)
+
+    refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert refused.status == "error"
+    assert "The note must be a markdown page's path" in refused.text
+    assert [event["note"] for event in proposed] == [PLAN["note"]]
+    assert [
+        interrupt.value["args"]["note"]
+        for interrupt in (await graph.aget_state(CONFIG)).interrupts
+    ] == [PLAN["note"]]
+
+
 async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
