@@ -265,7 +265,7 @@ async def test_a_youtube_video_becomes_a_snapshot_of_its_timed_captions(
     read = await reader.read("https://youtu.be/dQw4w9WgXcQ?t=5", "call-1", (), False)
 
     assert read.kind == "transcript"
-    assert read.canonical_url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert read.canonical_url == "https://youtu.be/dQw4w9WgXcQ?t=5"
     assert _snapshot(tmp_path, str(read.source_id))[1] == [
         "[1] [0:00] Hello and welcome.",
         "[2] [1:02:05] Pods run containers.",
@@ -353,13 +353,13 @@ async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
     moved = await reader.read("https://example.org/old", "call-3", {"call-1"}, False)
 
     assert tracked == first
-    assert moved == first
+    assert moved.source_id == first.source_id
     assert asked == [
         "https://example.org/pods",
         "https://example.org/old",
         "https://example.org/pods",
     ]
-    assert [row["tool_call_id"] for row in _ledger(database)] == ["call-1"]
+    assert [row["tool_call_id"] for row in _ledger(database)] == ["call-1", "call-3"]
 
 
 async def test_the_same_text_at_another_address_reuses_the_snapshot(
@@ -522,17 +522,29 @@ async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_
     assert asked == ["https://evil.example.net/", "https://example.org/pods"]
 
 
-async def test_a_page_whose_canonical_link_is_malformed_is_read_without_it(
+async def test_a_page_naming_a_page_read_earlier_as_canonical_is_read_itself(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
-    page = ARTICLE.replace(b'href="/pods"', b'href="http://[bad]/x"')
+    site_wide = ARTICLE.replace(b'href="/pods"', b'href="/"')
     reader = _reader(
-        engine, run_id, tmp_path, {"https://example.org/p": (200, "text/html", page)}
+        engine,
+        run_id,
+        tmp_path,
+        {
+            "https://example.org/pods": (200, "text/html", site_wide),
+            "https://example.org/nodes": (
+                200,
+                "text/html",
+                site_wide.replace(b"Pods", b"Nodes"),
+            ),
+        },
     )
 
-    read = await reader.read("https://example.org/p", "call-1", (), False)
+    pods = await reader.read("https://example.org/pods", "call-1", (), False)
+    nodes = await reader.read("https://example.org/nodes", "call-2", {"call-1"}, False)
 
-    assert read.canonical_url == "https://example.org/p"
+    assert nodes.source_id != pods.source_id
+    assert "Nodes" in str(nodes.text)
 
 
 @pytest.mark.parametrize(

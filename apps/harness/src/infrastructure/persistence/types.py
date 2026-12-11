@@ -259,8 +259,8 @@ class SourceRead(BaseModel):
     """The address the source was read from after redirects, none for a snippet"""
 
     canonical_url: str
-    """The address that names the source: its rel=canonical or final address,
-    normalized, with tracking parameters stripped"""
+    """The address asked for, normalized, with its fragment and tracking parameters
+    stripped"""
 
     status: int | None
     """The HTTP status the source's server answered, none when no HTTP fetch read it"""
