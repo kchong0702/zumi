@@ -72,6 +72,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 self._start_run,
                 UUID(get_config()["configurable"]["thread_id"]),
                 message.text,
+                get_config()["metadata"]["run_id"],
             )
             answer = AIMessage(
                 _deep_research_busy() if task is None else deep_research_started(),
