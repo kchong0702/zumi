@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.completion_gate import UNCOVERED, CompletionGateMiddleware
-from src.agents.sothoth.deep_research import DISCARDED, DeepResearchMiddleware
+from src.agents.sothoth.deep_research import DeepResearchMiddleware, discarded
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
@@ -201,7 +201,7 @@ async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
     await _planned(graph)
     state, progress = await _step(graph, Command(resume={"type": "reject"}))
 
-    assert state["messages"][-1].text == DISCARDED
+    assert state["messages"][-1].text == discarded()
     assert len(model.requests) == 1
     assert state.get("research_plan") is None
     assert progress == []

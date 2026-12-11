@@ -28,9 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
 
-DISCARDED = "The research plan was discarded, so no research was done."
-"""The research agent's answer when the user discards its plan"""
-
 
 class SubQuestionMark(TypedDict):
     status: Literal["answered", "not_found"]
@@ -97,6 +94,12 @@ class _MarkArgs(BaseModel):
     citation: str | None = None
     """For answered, the citation of the lines that answer it, such as
     [src_7f3a9c2e81b4:12]; none for not_found"""
+
+
+@cache
+def discarded() -> str:
+    """The research agent's answer when the user discards its plan"""
+    return read_prompt(Path(__file__).with_name("deep_research_discarded.md"))
 
 
 @cache
@@ -268,7 +271,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             and decided["source"] == "hitl_interrupt_decision"
             and decided["data"]["decision"] == "reject"
         ):
-            return {"messages": [AIMessage(DISCARDED)], "jump_to": "end"}
+            return {"messages": [AIMessage(discarded())], "jump_to": "end"}
         plan = state.get("research_plan")
         if state.get("deep_research") and plan is not None:
             await _report_progress(
