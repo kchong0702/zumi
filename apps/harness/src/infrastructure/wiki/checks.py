@@ -1,11 +1,13 @@
 import os
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
 from functools import cache
 from pathlib import Path
 
 from markdown_it import MarkdownIt
+from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 PageCheck = Callable[[Path, str, str], Sequence[str]]
 """Checks one page, given the wiki's root, the page's path from it and its text as last
@@ -15,24 +17,37 @@ _WIKILINK = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 """An Obsidian wikilink or embed, [[target]], [[target|text]] or ![[target]], on one
 line"""
 
+_COMMENT = re.compile(r"%%.*?%%", re.DOTALL)
+"""An Obsidian comment, %%text%%, across lines and blocks"""
+
 
 @cache
 def _markdown() -> MarkdownIt:
-    """A CommonMark parser with GitHub's tables that keeps escaped characters apart"""
-    return MarkdownIt("commonmark").enable("table").disable("text_join")
+    """A CommonMark parser with GitHub's tables and maths, $x$ and $$ blocks, that
+    keeps escaped characters apart"""
+    return (
+        MarkdownIt("commonmark")
+        .enable("table")
+        .disable("text_join")
+        .use(
+            dollarmath_plugin,
+            allow_labels=False,
+            allow_space=False,
+            allow_digits=False,
+            allow_blank_lines=False,
+        )
+    )
 
 
 def _targets(text: str) -> Counter[str]:
-    """How often text's wikilinks outside code and HTML name each page, by its path or
-    file name in lower case, without the heading or block after #; empty for the page
-    itself, and a target holding anything but plain text as written, in brackets"""
-    found: Counter[str] = Counter()
+    """How often text's wikilinks outside code, maths, HTML and comments name each page,
+    by its path or file name in lower case and NFC, without the heading or block after
+    #; empty for the page itself, and a target holding anything but plain text as
+    written, in brackets"""
+    prose = ""
+    written: dict[int, str] = {}
     for token in _markdown().parse(text):
-        if token.type != "inline":
-            continue
-        prose = ""
-        written: dict[int, str] = {}
-        for child in token.children or ():
+        for child in token.children or () if token.type == "inline" else ():
             if child.type == "text" or (
                 child.type == "text_special" and child.content == "|"
             ):
@@ -46,18 +61,21 @@ def _targets(text: str) -> Counter[str]:
                     else child.markup + child.content + child.markup
                 )
                 prose += "\0"
-        for link in _WIKILINK.finditer(prose):
-            target = link[1].split("|", 1)[0].split("#", 1)[0]
-            found[
-                target.strip().lower()
-                if "\0" not in target
-                else "[["
-                + "".join(
-                    written.get(at, character)
-                    for at, character in enumerate(target, link.start(1))
-                )
-                + "]]"
-            ] += 1
+        prose += "\n"
+    prose = _COMMENT.sub(lambda comment: "\n" * len(comment[0]), prose)
+    found: Counter[str] = Counter()
+    for link in _WIKILINK.finditer(prose):
+        target = link[1].split("|", 1)[0].split("#", 1)[0]
+        found[
+            unicodedata.normalize("NFC", target.strip().lower())
+            if "\0" not in target
+            else "[["
+            + "".join(
+                written.get(at, character)
+                for at, character in enumerate(target, link.start(1))
+            )
+            + "]]"
+        ] += 1
     return found
 
 
@@ -68,7 +86,9 @@ def _files(root: Path) -> set[str]:
     for folder, folders, names in os.walk(root):
         folders[:] = [name for name in folders if not name.startswith(".")]
         files.update(
-            (Path(folder) / name).relative_to(root).as_posix().lower()
+            unicodedata.normalize(
+                "NFC", (Path(folder) / name).relative_to(root).as_posix().lower()
+            )
             for name in names
             if not name.startswith(".")
         )

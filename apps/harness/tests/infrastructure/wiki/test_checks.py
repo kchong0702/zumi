@@ -33,6 +33,8 @@ def _wiki(root: Path, page: str) -> Path:
         "k8s/nodes.md",
         "media/Figure 1.png",
         "Kamal.md",
+        "caf\u00e9.md",
+        "cafe\u0301 2.md",
         ".obsidian/workspace.md",
         ".hidden.md",
     ):
@@ -65,6 +67,11 @@ def _wiki(root: Path, page: str) -> Path:
         "\\[\\[missing]]",
         "[[missing\nacross lines]]",
         "[[pods|*Pods*, `kubectl get pods`]]",
+        "%% [[missing]] %%",
+        "Kept %%a [[missing]]\n\n[[missing]]%% here",
+        "$[[missing]]$",
+        "$$\n[[missing]]\n$$",
+        "[[cafe\u0301]], [[Caf\u00e9.md]] and [[caf\u00e9 2]]",
     ],
 )
 def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link: str):
@@ -93,6 +100,9 @@ def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link
         ("| [[missing\\|m]] | a |\n| --- | --- |", "[[missing]]"),
         ("**[[missing]]**", "[[missing]]"),
         ("[up: [[missing]]](https://e.org)", "[[missing]]"),
+        ("%% unclosed [[missing]]", "[[missing]]"),
+        ("`%%` [[missing]] `%%`", "[[missing]]"),
+        ("$ [[missing]] $", "[[missing]]"),
     ],
 )
 def test_a_link_to_a_file_that_doesnt_exist_fails(
