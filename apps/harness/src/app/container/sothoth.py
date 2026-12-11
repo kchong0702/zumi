@@ -58,9 +58,9 @@ from src.infrastructure.wiki import (
     PAGE_CHECKS,
     Checkout,
     WikiFailed,
-    ignored_page,
     open_checkout,
     save_checkout,
+    unsaved_page,
     written_pages,
 )
 
@@ -192,7 +192,7 @@ async def open_sothoth(
                 ),
                 DeepResearchMiddleware(
                     deep_research,
-                    None if checkout is None else partial(ignored_page, checkout, wiki),
+                    None if checkout is None else partial(unsaved_page, checkout, wiki),
                 ),
             ],
             subagent_middleware=tool_calls,

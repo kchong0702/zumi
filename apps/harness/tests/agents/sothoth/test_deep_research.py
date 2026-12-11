@@ -15,7 +15,7 @@ from src.agents import build_agent, load_agents
 from src.agents.sothoth.completion_gate import UNCOVERED, CompletionGateMiddleware
 from src.agents.sothoth.deep_research import (
     DeepResearchMiddleware,
-    IgnoredPage,
+    UnsavedPage,
     discarded,
     unplanned,
 )
@@ -30,8 +30,7 @@ from src.core.config import (
     WikiSettings,
     get_settings,
 )
-from src.infrastructure.wiki import Checkout, ignored_page
-from src.infrastructure.wiki.errors import WikiFailed
+from src.infrastructure.wiki import Checkout, Unsaved, WikiFailed, unsaved_page
 from tests.agents.sothoth.test_completion_gate import (
     CONTAINERS,
     FETCH_PODS,
@@ -65,8 +64,8 @@ MARK_SECOND = _call("mark_sub_question", "call-mark-2", number=2, status="not_fo
 CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
 
 
-async def _kept(page: str) -> bool:
-    return False
+async def _kept(page: str) -> Unsaved | None:
+    return None
 
 
 def _graph(
@@ -76,7 +75,7 @@ def _graph(
     model: ScriptedChatModel,
     support: Support,
     rounds: int = 3,
-    ignored: IgnoredPage | None = _kept,
+    unsaved: UnsavedPage | None = _kept,
     refusals: int = 3,
 ) -> CompiledStateGraph:
     settings = get_settings()
@@ -102,7 +101,7 @@ def _graph(
             ),
             DeepResearchMiddleware(
                 DeepResearchSettings(max_rounds=rounds, max_plan_refusals=refusals),
-                ignored,
+                unsaved,
             ),
         ],
         wiki=wiki,
@@ -220,7 +219,7 @@ async def test_research_without_the_wiki_shows_and_writes_no_note(
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
     )
-    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=None)
+    graph = _graph(engine, run_id, tmp_path, model, Support(), unsaved=None)
 
     proposed = await _planned(graph)
     _, progress = await _step(graph, Command(resume={"type": "approve"}))
@@ -352,12 +351,12 @@ async def test_research_whose_plans_keep_failing_ends_with_no_plan(
     assert progress == []
 
 
-def _ignoring(wiki: Path, pattern: str) -> IgnoredPage:
-    """ignored_page on wiki made a git repo whose .gitignore holds pattern"""
+def _ignoring(wiki: Path, pattern: str) -> UnsavedPage:
+    """unsaved_page on wiki made a git repo whose .gitignore holds pattern"""
     subprocess.run(["git", "init", "--quiet", str(wiki)], check=True)
     (wiki / ".gitignore").write_text(f"{pattern}\n")
     return partial(
-        ignored_page,
+        unsaved_page,
         Checkout(path=wiki, index=wiki / "index.sqlite", base=None),
         WikiSettings(dir=wiki / "runs"),
     )
@@ -371,7 +370,7 @@ async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_aga
     model = ScriptedChatModel(
         replies=[_call("write_research_plan", "call-left-out", **left_out), WRITE_PLAN]
     )
-    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=ignored)
+    graph = _graph(engine, run_id, tmp_path, model, Support(), unsaved=ignored)
 
     proposed = await _planned(graph)
     state, _ = await _step(
@@ -403,26 +402,51 @@ async def test_a_note_named_like_a_git_pathspec_is_checked_as_written(
         replies=[_call("write_research_plan", "call-plan", **{**PLAN, "note": note})]
     )
     ignored = _ignoring(tmp_path, "drafts/")
-    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=ignored)
+    graph = _graph(engine, run_id, tmp_path, model, Support(), unsaved=ignored)
 
     proposed = await _planned(graph)
 
     assert [event["note"] for event in proposed] == [note]
 
 
+@pytest.mark.parametrize(
+    ("blocker", "kind"), [("kubernetes", "file"), ("kubernetes/pods.md", "folder")]
+)
+async def test_a_note_the_checkout_has_no_room_for_goes_back_to_be_planned_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, blocker: str, kind: str
+):
+    ignored = _ignoring(tmp_path, "drafts/")
+    if kind == "file":
+        (tmp_path / blocker).write_text("A file, not a folder.\n")
+    else:
+        (tmp_path / blocker).mkdir(parents=True)
+    elsewhere = {**PLAN, "note": "pods.md"}
+    model = ScriptedChatModel(
+        replies=[WRITE_PLAN, _call("write_research_plan", "call-else", **elsewhere)]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), unsaved=ignored)
+
+    proposed = await _planned(graph)
+
+    refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert refused.status == "error"
+    assert f"a {kind} stands at {blocker}" in refused.text
+    assert [event["note"] for event in proposed] == ["pods.md"]
+
+
 async def test_a_note_the_wiki_cant_check_goes_back_to_be_planned_again(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
-    async def failing(page: str) -> bool:
+    async def failing(page: str) -> Unsaved | None:
         if page == "kubernetes/broken.md":
             raise WikiFailed("A git command on the wiki failed")
-        return False
+        return None
 
     broken = {**PLAN, "note": "kubernetes/broken.md"}
     model = ScriptedChatModel(
         replies=[_call("write_research_plan", "call-broken", **broken), WRITE_PLAN]
     )
-    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=failing)
+    graph = _graph(engine, run_id, tmp_path, model, Support(), unsaved=failing)
 
     proposed = await _planned(graph)
 

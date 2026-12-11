@@ -30,11 +30,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
-from src.infrastructure.wiki.errors import WikiFailed
+from src.infrastructure.wiki import Unsaved, WikiFailed
 
-IgnoredPage = Callable[[str], Awaitable[bool]]
-"""Whether the wiki's ignore rules leave a page, by its path from the wiki's root, out
-of what the run saves"""
+UnsavedPage = Callable[[str], Awaitable[Unsaved | None]]
+"""What keeps the run from saving a page, by its path from the wiki's root, none when
+nothing does; raises WikiFailed when it can't tell"""
 
 
 class SubQuestionMark(TypedDict):
@@ -189,19 +189,19 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     state_schema = DeepResearchState
 
     def __init__(
-        self, settings: DeepResearchSettings, ignored: IgnoredPage | None
+        self, settings: DeepResearchSettings, unsaved: UnsavedPage | None
     ) -> None:
         """Makes deep research plan first, research in rounds, mark each sub-question
-        and, in a run with the wiki, write the report into the plan's note, which its
-        ignore rules, told by ignored, must not leave out, reporting its progress to the
-        client"""
+        and, in a run with the wiki, write the report into the plan's note, which
+        nothing told by unsaved may keep from being saved, reporting its progress to
+        the client"""
         super().__init__()
         self._settings = settings
         """How many rounds the research takes at most"""
 
-        self._ignored = ignored
-        """Whether the wiki's ignore rules leave a page out, none in a run without the
-        wiki, whose report goes into no note"""
+        self._unsaved = unsaved
+        """What keeps the run from saving a page, none in a run without the wiki,
+        whose report goes into no note"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -224,17 +224,22 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
 
     async def _left_out(self, note: str) -> str | None:
         """Why the run can't save a report written into note, none when it can"""
-        if self._ignored is None:
+        if self._unsaved is None:
             return None
         try:
-            ignored = await self._ignored(note)
+            unsaved = await self._unsaved(note)
         except WikiFailed:
             return f"The wiki couldn't check {note}. Choose another note."
-        if not ignored:
+        if unsaved is None:
             return None
+        if unsaved.reason == "ignored":
+            return (
+                f"The wiki's .gitignore leaves {note} out, so a report written there "
+                "is never saved. Choose another note."
+            )
         return (
-            f"The wiki's .gitignore leaves {note} out, so a report written there is "
-            "never saved. Choose another note."
+            f"In the wiki a {unsaved.reason} stands at {unsaved.path}, so a report "
+            f"can't be written at {note}. Choose another note."
         )
 
     async def _write_plan(
@@ -317,7 +322,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                     tool_choice="write_research_plan",
                 )
             )
-        if self._ignored is not None:
+        if self._unsaved is not None:
             system_message = SystemMessage(
                 content_blocks=[
                     *system_message.content_blocks,
@@ -365,7 +370,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         if state.get("deep_research") and plan is not None:
             await _report_progress(
                 plan,
-                plan["note"] if self._ignored is not None else None,
+                plan["note"] if self._unsaved is not None else None,
                 state.get("plan_marks", {}),
                 state["research_round"],
                 self._settings.max_rounds,
