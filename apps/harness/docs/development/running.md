@@ -42,7 +42,7 @@ Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
-In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds:
+In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds. A research run with your wiki writes its report into the plan's note; one without it writes no note:
 
 ```sh
 INTERRUPT_ID=$(curl -s http://127.0.0.1:8300/sothoth/runs/$RUN_ID/events -H "Authorization: Bearer $TOKEN" \
@@ -53,7 +53,7 @@ curl -N http://127.0.0.1:8300/sothoth \
        "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
 ```
 
-Zumi hears in its general thread when the plan waits and when the research ends.
+Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (5) seconds, and runs in its place. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
 
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
