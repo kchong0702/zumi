@@ -15,7 +15,6 @@ from langchain.tools import ToolRuntime
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import (
     AIMessage,
-    AnyMessage,
     HumanMessage,
     SystemMessage,
     ToolMessage,
@@ -110,28 +109,6 @@ def _deep_research_prompt() -> Template:
 def _round_prompt() -> Template:
     """What the model is told when it is sent into the next round"""
     return Template(read_prompt(Path(__file__).with_name("deep_research_round.md")))
-
-
-def discarded(messages: list[AnyMessage]) -> bool:
-    """Whether the user discarded the plan the last message proposed"""
-    message = messages[-1]
-    found = get_notification_metadata(message)
-    return (
-        isinstance(message, ToolMessage)
-        and message.name == "write_research_plan"
-        and found is not None
-        and found["source"] == "hitl_interrupt_decision"
-        and found.get("data", {}).get("decision") == "reject"
-    )
-
-
-def unmarked(plan: ResearchPlan, marks: Mapping[str, SubQuestionMark]) -> list[int]:
-    """The numbers of the plan's sub-questions with no mark"""
-    return [
-        number
-        for number in range(1, len(plan["sub_questions"]) + 1)
-        if str(number) not in marks
-    ]
 
 
 async def _report_progress(
@@ -240,8 +217,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        """In deep research, adds its prompt and offers only write_research_plan until
-        the plan starts, then mark_sub_question as well; offers neither otherwise"""
+        """In deep research, adds its prompt and makes the model call
+        write_research_plan until the plan starts, then offers mark_sub_question as
+        well; offers neither otherwise"""
         write_plan, mark = self.tools
         tools = [tool for tool in request.tools if tool not in self.tools]
         if not request.state.get("deep_research"):
@@ -249,18 +227,22 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         prompt = _deep_research_prompt().substitute(
             max_rounds=self._settings.max_rounds
         )
-        return await handler(
-            request.override(
-                system_message=SystemMessage(
-                    content_blocks=[
-                        *request.system_message.content_blocks,
-                        {"type": "text", "text": f"\n\n{prompt}"},
-                    ]
-                ),
-                tools=[write_plan]
-                if request.state.get("research_plan") is None
-                else [*tools, mark],
+        system_message = SystemMessage(
+            content_blocks=[
+                *request.system_message.content_blocks,
+                {"type": "text", "text": f"\n\n{prompt}"},
+            ]
+        )
+        if request.state.get("research_plan") is None:
+            return await handler(
+                request.override(
+                    system_message=system_message,
+                    tools=[write_plan],
+                    tool_choice="write_research_plan",
+                )
             )
+        return await handler(
+            request.override(system_message=system_message, tools=[*tools, mark])
         )
 
     @override
@@ -277,7 +259,15 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     ) -> dict[str, Any] | None:
         """Ends the research call when the user discarded the plan, and reports the
         progress of a started one"""
-        if discarded(state["messages"]):
+        last = state["messages"][-1]
+        decided = get_notification_metadata(last)
+        if (
+            isinstance(last, ToolMessage)
+            and last.name == "write_research_plan"
+            and decided is not None
+            and decided["source"] == "hitl_interrupt_decision"
+            and decided.get("data", {}).get("decision") == "reject"
+        ):
             return {"messages": [AIMessage(DISCARDED)], "jump_to": "end"}
         plan = state.get("research_plan")
         if state.get("deep_research") and plan is not None:
@@ -320,19 +310,17 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def aafter_agent(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Sends deep research back to plan when it ended with none, or into the next
-        round while sub-questions are unmarked and rounds are left"""
-        if not state.get("deep_research") or discarded(state["messages"][:-1]):
-            return None
+        """Sends started deep research into the next round while sub-questions are
+        unmarked and rounds are left"""
         plan = state.get("research_plan")
-        if plan is None:
-            return {
-                "messages": [
-                    HumanMessage("Call write_research_plan before you research.")
-                ],
-                "jump_to": "model",
-            }
-        open_numbers = unmarked(plan, state.get("plan_marks", {}))
+        if not state.get("deep_research") or plan is None:
+            return None
+        marks = state.get("plan_marks", {})
+        open_numbers = [
+            number
+            for number in range(1, len(plan["sub_questions"]) + 1)
+            if str(number) not in marks
+        ]
         next_round = state["research_round"] + 1
         if not open_numbers or next_round > self._settings.max_rounds:
             return None

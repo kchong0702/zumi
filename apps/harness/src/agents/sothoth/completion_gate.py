@@ -158,33 +158,30 @@ def _plan_failures(
     checked: list[CheckedClaim] = []
     for number, question in enumerate(plan["sub_questions"], 1):
         mark = marks.get(str(number))
-        if mark is not None and mark["citation"] is None:
-            continue
+        failures: list[ClaimFailure] = []
         if mark is None:
-            failures: list[ClaimFailure] = [
+            failures = [
                 {
                     "check": "plan_covered",
                     "reason": f"Sub-question {number} isn't marked answered or "
                     "not_found with mark_sub_question",
                 }
             ]
-        else:
+        elif mark["citation"] is not None:
             cited = claims(mark["citation"])
             failures = [
                 failure
                 for claim in cited
                 for failure in _code_failures(claim, snapshots, max_lines)
-            ] or (
-                []
-                if any(claim.citations for claim in cited)
-                else [
+            ]
+            if not failures and not any(claim.citations for claim in cited):
+                failures = [
                     {
                         "check": "plan_covered",
                         "reason": f"Sub-question {number} is marked answered with "
                         "no citation of a line, written as [src_<12 hex digits>:<line>]",
                     }
                 ]
-            )
         if failures:
             checked.append(
                 {"claim": f"Sub-question {number}: {question}", "failures": failures}
