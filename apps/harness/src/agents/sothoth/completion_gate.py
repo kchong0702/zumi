@@ -305,13 +305,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, without its source list, with the list of
-        failing claims the gate last put first in it and every UNVERIFIED outside
-        fenced code removed, sending the model back to fix the ones that fail, or to
-        write again an answer that is empty or cut off or shorten one over the limits
-        without checking it, while it has repairs left, else marking them unverified
-        and listing them first, or raising AnswerUnfinished for an answer still empty
-        or cut off"""
+        """Checks the answer's claims, with the list of failing claims the gate last
+        put first in it and every UNVERIFIED outside fenced code removed, sending the
+        model back to fix the ones that fail, or to write again an answer that is empty
+        or cut off or shorten one over the limits without checking it, while it has
+        repairs left, else marking them unverified and listing them first, or
+        raising AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
