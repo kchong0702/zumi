@@ -8,9 +8,11 @@ import signal
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
+from functools import cache
 from pathlib import Path
 
 import structlog
+from markdown_it import MarkdownIt
 
 from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
@@ -166,23 +168,70 @@ async def user_lines(
     return found
 
 
-async def _dropped_user_lines(
+@cache
+def _markdown() -> MarkdownIt:
+    """A CommonMark parser with GitHub's tables"""
+    return MarkdownIt("commonmark").enable("table")
+
+
+def _blocks(lines: list[str]) -> list[tuple[tuple[str, ...], int]]:
+    """For each of lines, the kinds of the markdown blocks it is in, from the
+    outermost, and the index of the line its innermost block starts on"""
+    kinds: list[list[str]] = [[] for _ in lines]
+    starts = list(range(len(lines)))
+    for token in _markdown().parse("\n".join(lines).replace("\r", " ")):
+        if token.map is not None:
+            start, end = token.map
+            for index in range(start, end):
+                kinds[index].append(f"{token.type} {token.tag}")
+                starts[index] = start
+    return [(tuple(kind), start) for kind, start in zip(kinds, starts, strict=True)]
+
+
+async def _changed_user_runs(
     settings: WikiSettings, path: Path, base: str, page: str
 ) -> list[str]:
-    """The lines but blank ones that the user wrote in page at base which HEAD's page
-    no longer holds as written and in the same order"""
-    code, text = await _git(settings, path, "show", f"HEAD:{page}", check=False)
-    kept = [line.removesuffix("\r") for line in text.split("\n")] if code == 0 else []
-    dropped: list[str] = []
-    at = 0
-    for _, line in await user_lines(settings, path, page, base):
-        if not line.strip():
-            continue
-        if line in kept[at:]:
-            at = kept.index(line, at) + 1
+    """Each run of consecutive lines the user wrote in page at base, but runs of blank
+    lines, that HEAD's page no longer holds together, as written and in order, each
+    line in the same kinds of blocks, and starting its block or after the same lines
+    of it"""
+    runs: list[list[int]] = []
+    for number, _ in await user_lines(settings, path, page, base):
+        if runs and runs[-1][-1] == number - 2:
+            runs[-1].append(number - 1)
         else:
-            dropped.append(line)
-    return dropped
+            runs.append([number - 1])
+    if not runs:
+        return []
+    _, before = await _git(settings, path, "show", f"{base}:{page}")
+    code, after = await _git(settings, path, "show", f"HEAD:{page}", check=False)
+    old = [line.removesuffix("\r") for line in before.split("\n")]
+    new = [line.removesuffix("\r") for line in after.split("\n")] if code == 0 else []
+    old_blocks, new_blocks = _blocks(old), _blocks(new)
+    changed: list[str] = []
+    at = 0
+    for run in runs:
+        if not any(old[index].strip() for index in run):
+            continue
+        opened = old[old_blocks[run[0]][1] : run[0]]
+        found = next(
+            (
+                start
+                for start in range(at, len(new) - len(run) + 1)
+                if new[new_blocks[start][1] : start] in ([], opened)
+                and all(
+                    new[start + offset] == old[index]
+                    and new_blocks[start + offset][0] == old_blocks[index][0]
+                    for offset, index in enumerate(run)
+                )
+            ),
+            None,
+        )
+        if found is None:
+            changed.append("\n".join(old[index] for index in run))
+        else:
+            at = found + len(run)
+    return changed
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -339,12 +388,13 @@ async def save_checkout(
                 continue
             reasons = [
                 *(
-                    "it changes or drops a line the user wrote, which must stay as "
-                    f"written: {json.dumps(line, ensure_ascii=False)}"
-                    for line in (
+                    "it changes, splits, moves into another kind of block or drops "
+                    "these lines the user wrote, which must stay as written, together "
+                    f"and in order: {json.dumps(run, ensure_ascii=False)}"
+                    for run in (
                         []
                         if base is None or page.split("/")[0] == SOURCES
-                        else await _dropped_user_lines(settings, path, base, page)
+                        else await _changed_user_runs(settings, path, base, page)
                     )
                 ),
                 *(

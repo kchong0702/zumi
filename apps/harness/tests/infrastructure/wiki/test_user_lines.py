@@ -127,9 +127,105 @@ async def test_a_run_that_changes_the_users_line_is_refused(
             await save_checkout(checkout, settings, access, _no_redo, (), "edit")
 
     assert failed.value.failures["k8s/pods.md"] == [
-        f'it changes or drops a line the user wrote, which must stay as written: "{NOTE}"'
+        (
+            "it changes, splits, moves into another kind of block or drops these lines "
+            "the user wrote, which must stay as written, together and in order: "
+            f'"{NOTE}"'
+        )
     ]
     assert _show(remote, "rev-parse", "main") == head
+
+
+PARAGRAPH = "Pods are cheap to start.\nThey share one network namespace.\n"
+
+
+def _add_paragraph(clone: Path) -> None:
+    page = clone / "k8s/pods.md"
+    page.write_text(page.read_text().replace("line 2\n\n", f"line 2\n\n{PARAGRAPH}\n"))
+
+
+def _wrap(opening: str, closing: str) -> Callable[[str], str]:
+    return lambda text: text.replace("line 2\n", f"line 2\n{opening}\n").replace(
+        "line 3\n", f"line 3\n{closing}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _wrap("<!--", "-->"),
+        _wrap("```", "```"),
+        lambda text: text.replace(PARAGRAPH, f"{PARAGRAPH}===\n"),
+        lambda text: text.replace(
+            PARAGRAPH, PARAGRAPH.replace("start.\n", "start.\nNot really.\n")
+        ),
+        lambda text: text.replace(
+            "line 1\n", "line 1\n\nPods are cheap to start.\n"
+        ).replace("Pods are cheap to start.\nThey", "They"),
+    ],
+    ids=[
+        "inside a comment",
+        "inside a code block",
+        "underlined into a heading",
+        "a line put inside it",
+        "matched to a copy",
+    ],
+)
+async def test_a_run_that_changes_how_the_users_paragraph_reads_is_refused(
+    tmp_path: Path, edit: Callable[[str], str]
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_paragraph)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(edit(page.read_text()))
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+    assert list(failed.value.failures) == ["k8s/pods.md"]
+
+
+async def test_a_comment_opened_in_the_paragraph_the_users_line_carries_on_is_refused(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_note)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(
+            page.read_text().replace(f"line 2\n{NOTE}\n", f"line 2 <!--\n{NOTE}\n-->\n")
+        )
+        with pytest.raises(PagesFailedChecks):
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+
+async def test_the_runs_line_split_from_the_users_by_a_blank_line_may_change(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_note)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(
+            page.read_text().replace(
+                f"line 2\n{NOTE}\n", f"line 2, updated\n\n{NOTE}\n"
+            )
+        )
+        await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+    assert f"line 2, updated\n\n{NOTE}\n" in _show(remote, "show", "main:k8s/pods.md")
 
 
 async def test_a_merge_that_drops_a_line_the_user_wrote_meanwhile_is_refused(
