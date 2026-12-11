@@ -3,7 +3,6 @@ from functools import partial, update_wrapper
 import structlog
 from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
@@ -22,14 +21,9 @@ async def _fetch_source(
 ) -> str:
     """Reads a web page, PDF, YouTube video's captions or code file into a numbered
     snapshot you can cite, and shows its lines from start"""
-    earlier_calls = {
-        message.tool_call_id
-        for message in runtime.state["messages"]
-        if isinstance(message, ToolMessage) and message.name == "fetch_source"
-    }
     try:
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
-        read = await reader.read(url, runtime.tool_call_id, earlier_calls, from_user)
+        read = await reader.read(url, runtime.tool_call_id, from_user)
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
     lines = (read.text or "").split("\n")

@@ -34,7 +34,7 @@ from src.infrastructure.persistence.runs import (
 )
 from src.infrastructure.persistence.sources import (
     create_source_read,
-    get_run_source,
+    get_scope_source,
     update_uncited_sources,
 )
 from src.infrastructure.persistence.tables import metadata
@@ -79,7 +79,7 @@ __all__ = [
     "create_source_read",
     "get_or_create_thread",
     "get_run",
-    "get_run_source",
+    "get_scope_source",
     "get_thread",
     "list_run_events",
     "list_thread_messages",

@@ -96,22 +96,16 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Deletes the snapshots the run's fetch_source calls made that its answer and
-        the wiki's pages leave uncited"""
-        messages = state["messages"]
+        """Deletes the snapshots this research call read that its answer and the wiki's
+        pages leave uncited"""
         await self._reader.drop_uncited(
-            {
-                message.tool_call_id
-                for message in messages
-                if isinstance(message, ToolMessage) and message.name == "fetch_source"
-            },
             next(
                 (
                     message.text
-                    for message in reversed(messages)
+                    for message in reversed(state["messages"])
                     if isinstance(message, AIMessage)
                 ),
                 "",
-            ),
+            )
         )
         return None

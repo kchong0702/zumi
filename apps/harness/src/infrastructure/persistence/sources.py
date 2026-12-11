@@ -16,23 +16,19 @@ async def create_source_read(engine: AsyncEngine, read: SourceRead) -> None:
         await connection.execute(insert(source_reads).values(read.model_dump()))
 
 
-async def get_run_source(
-    engine: AsyncEngine,
-    run_id: str,
-    tool_call_ids: Collection[str],
-    canonical_url: str,
+async def get_scope_source(
+    engine: AsyncEngine, scope_id: str, canonical_url: str
 ) -> SourceRead | None:
-    """The latest snapshot of canonical_url that the run's tool_call_ids read and whose
-    text the ledger still keeps"""
+    """The latest snapshot of canonical_url that the research call scope_id read and
+    whose text the ledger still keeps"""
     async with engine.connect() as connection:
         found = (
             await connection.execute(
                 select(*_SOURCE_READ)
                 .where(
-                    source_reads.c.run_id == run_id,
+                    source_reads.c.scope_id == scope_id,
                     source_reads.c.text.is_not(None),
                     source_reads.c.source_id.is_not(None),
-                    source_reads.c.tool_call_id.in_(tool_call_ids),
                     source_reads.c.canonical_url == canonical_url,
                 )
                 .order_by(source_reads.c.id.desc())
@@ -43,19 +39,15 @@ async def get_run_source(
 
 
 async def update_uncited_sources(
-    engine: AsyncEngine,
-    run_id: str,
-    tool_call_ids: Collection[str],
-    cited: Collection[str],
+    engine: AsyncEngine, scope_id: str, cited: Collection[str]
 ) -> set[str]:
-    """Drops the text of the snapshots the run's tool_call_ids read that cited leaves
-    out, keeping the rest of each record, and returns their ids"""
+    """Drops the text of the snapshots the research call scope_id read that cited
+    leaves out, keeping the rest of each record, and returns their ids"""
     async with engine.begin() as connection:
         dropped = await connection.execute(
             update(source_reads)
             .where(
-                source_reads.c.run_id == run_id,
-                source_reads.c.tool_call_id.in_(tool_call_ids),
+                source_reads.c.scope_id == scope_id,
                 source_reads.c.source_id.is_not(None),
                 source_reads.c.source_id.not_in(cited),
                 source_reads.c.text.is_not(None),
