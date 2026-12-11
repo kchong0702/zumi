@@ -145,9 +145,10 @@ class Runner:
         started_at: datetime,
         resumed: bool,
         access_token: str | None,
+        client_id: str,
     ) -> None:
         """Starts the task that records the turn's run on the agent for user_id as the
-        caller with access_token"""
+        caller with access_token, sent by client_id"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
@@ -158,6 +159,7 @@ class Runner:
                 started_at,
                 resumed,
                 access_token,
+                client_id in (HARNESS_CLIENT, WAKE_CLIENT),
                 self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
@@ -230,6 +232,7 @@ class Runner:
             datetime.now(UTC),
             resumed=False,
             access_token=access_token,
+            client_id=client_id,
         )
 
     async def start_task(
@@ -370,6 +373,7 @@ class Runner:
                     run.created_at,
                     resumed=True,
                     access_token=None,
+                    client_id=run.client_id,
                 )
 
     async def _listen(self) -> None:

@@ -91,16 +91,17 @@ async def _agent_events(
     usage: RunUsage,
     resumed: bool,
     access_token: str | None,
+    harness: bool,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, without snapshots or the custom event
     that repeats a message sent whole, run_resumed first when resumed, ending in
-    RUN_FINISHED or RUN_ERROR; registers a new run first"""
+    RUN_FINISHED or RUN_ERROR; registers a new run a caller sent first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        registered = (
+        registered = not harness and (
             zumi_api is None
             or access_token is None
             or await zumi_api.register_run(turn.run_id, served.name, access_token)
@@ -362,12 +363,14 @@ async def record_run(
     started_at: datetime,
     resumed: bool,
     access_token: str | None,
+    harness: bool,
     zumi_api: ZumiApi | None,
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
-    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled"""
+    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled. A run
+    the harness started was never registered, so it gets no run tokens"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False
@@ -375,7 +378,14 @@ async def record_run(
     try:
         async with aclosing(
             _agent_events(
-                served, turn, user_id, tally.usage, resumed, access_token, zumi_api
+                served,
+                turn,
+                user_id,
+                tally.usage,
+                resumed,
+                access_token,
+                harness,
+                zumi_api,
             )
         ) as events:
             async for event in events:

@@ -21,7 +21,15 @@ from src.agents.zumi.research_mode_middleware import DEEP_RESEARCH_STARTED
 from src.app.agui.runner import Runner
 from src.core.config import BrowserServer
 from tests.agents.zumi import test_zumi
-from tests.agents.zumi.test_zumi import _app, _call, _humans, _run, _system
+from tests.agents.zumi.test_zumi import (
+    Hub,
+    ZumiApiStandIn,
+    _app,
+    _call,
+    _humans,
+    _run,
+    _system,
+)
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
 
@@ -42,6 +50,8 @@ WRITE_PLAN = _call(
 MARK_FIRST = _call("mark_sub_question", number=1, status="not_found")
 MARK_SECOND = _call("mark_sub_question", number=2, status="not_found")
 browser = test_zumi.browser
+api = test_zumi.api
+hub = test_zumi.hub
 RESEARCH_MAY_ANSWER = threading.Event()
 """Lets the research agent's held model answer"""
 RESEARCH_STALLED = threading.Event()
@@ -474,6 +484,25 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
         {"client_id": "harness-wake", "status": "cancelled"},
         {"client_id": "zumi-channel", "status": "finished"},
     ]
+
+
+def test_runs_the_harness_starts_ask_the_zumi_api_for_no_run_token(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        asked = str(_run(client, realm, QUESTION, mode="deep_research")[0]["runId"])
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+
+    assert set(api.asked) == {asked}
+    assert [run_id for run_id, _, _ in api.registered] == [asked]
 
 
 def test_a_research_mode_question_is_researched_while_a_notification_waits(
