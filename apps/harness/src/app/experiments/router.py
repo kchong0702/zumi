@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -374,6 +375,8 @@ async def run_experiment(
                         yield ServerSentEvent(event="output", data={"output": sent})
             finally:
                 running.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait([running])
             run = running.result()
             note = await get_experiment_note(setup.engine, claims.user_id, name)
             if note is not None and (checkout.path / note.note).is_file():
