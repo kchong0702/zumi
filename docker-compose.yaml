@@ -27,7 +27,7 @@ services:
 
   postgres:
     <<: *base
-    image: pgvector/pgvector:pg17
+    build: infra/postgres
     restart: always
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-zumi}"
