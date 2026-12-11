@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from src.core.config import HttpEgress, RunSettings, Settings, SocksEgress
+from src.core.config import (
+    E2BBrowser,
+    HttpEgress,
+    RunSettings,
+    Settings,
+    SocksEgress,
+)
 
 
 def test_a_run_lease_shorter_than_two_heartbeats_is_refused():
@@ -41,6 +47,20 @@ def test_a_browser_on_e2b_without_the_e2b_key_is_refused(
 
     with pytest.raises(ValidationError, match="E2B_API_KEY"):
         Settings()
+
+
+def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("E2B_API_KEY", "e2b-team-key")
+    monkeypatch.setenv("ZUMI_HARNESS_BROWSER__TRANSPORT", "e2b")
+    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__TIMEOUT_S", "60")
+
+    browser = Settings().browser_connection
+
+    assert isinstance(browser, E2BBrowser)
+    assert browser.api_key.get_secret_value() == "e2b-team-key"
+    assert browser.sandbox.timeout_s == 60
 
 
 def test_an_http_egress_proxy_named_by_a_hostname_is_refused():

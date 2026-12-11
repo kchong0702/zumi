@@ -30,6 +30,7 @@ from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     AgentSettings,
     BrowserSandbox,
+    E2BBrowser,
     HttpEgress,
     SandboxSettings,
     SocksEgress,
@@ -248,10 +249,12 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
 async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_with_it(
     e2b: FakeE2B,
 ):
-    settings = SandboxSettings(egress=SOCKS)
-
     async with open_browser(
-        BrowserSandbox(transport="e2b"), settings, E2B_KEY
+        E2BBrowser(
+            browser=BrowserSandbox(transport="e2b"),
+            sandbox=SandboxSettings(egress=SOCKS),
+            api_key=E2B_KEY,
+        )
     ) as tools:
         names = {tool.name for tool in tools}
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
