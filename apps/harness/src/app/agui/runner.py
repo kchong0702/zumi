@@ -18,7 +18,7 @@ from src.agents.zumi.async_tasks import moved_on, notification_id, task_notifica
 from src.app.agui.events import end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
-from src.core.config import DatabaseSettings, RunSettings
+from src.core.config import DatabaseSettings, DeepResearchSettings, RunSettings
 from src.infrastructure.persistence import (
     RunChannel,
     RunExists,
@@ -67,6 +67,7 @@ class Runner:
         upkeep: AsyncEngine,
         database: DatabaseSettings,
         settings: RunSettings,
+        deep_research: DeepResearchSettings,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
         checkpointer: Callable[[], BaseCheckpointSaver],
@@ -87,6 +88,9 @@ class Runner:
 
         self._settings = settings
         """How often to mark runs alive and sweep, and when to give up on a run"""
+
+        self._deep_research = deep_research
+        """When to give up on a deep research run"""
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
@@ -350,6 +354,7 @@ class Runner:
             list(self._agents),
             self._settings.dead_after_s,
             self._settings.resume_within_s,
+            self._deep_research.resume_within_s,
             free,
         ):
             if run.id in self._workers:

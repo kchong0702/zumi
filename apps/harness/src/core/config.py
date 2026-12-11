@@ -567,6 +567,10 @@ class DeepResearchSettings(BaseModel):
     max_rounds: int = Field(default=3, ge=1)
     """Most rounds deep research takes on its plan before its report is checked"""
 
+    resume_within_s: float = Field(default=14400, gt=0)
+    """A taken-over run on a deep research thread started this recently resumes, in
+    place of [runs] resume_within_s; an older one ends as a timeout"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
