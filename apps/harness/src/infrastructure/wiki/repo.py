@@ -19,8 +19,8 @@ Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
 
 Redo = Callable[[Conflict], Awaitable[str]]
-"""The page with the run's edit redone on its current text, empty to leave a page
-that is empty now deleted"""
+"""The page with the run's edit redone on its current text, empty to leave it
+deleted"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
@@ -28,14 +28,12 @@ _FAILED = "A git command on the wiki failed"
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
     """git's environment: no user or system config, the research agent as author and
-    committer, Git LFS files left as pointers, links checked out as plain files, and
-    token as the HTTP username if given"""
+    committer, Git LFS files left as pointers, and token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
         "filter.lfs.process": "git-lfs filter-process --skip",
         "filter.lfs.required": "true",
-        "core.symlinks": "false",
         **(
             {
                 "http.extraHeader": "Authorization: Basic "
@@ -140,21 +138,19 @@ async def _rebase(
             await _git(settings, path, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
-            conflict = Conflict(
-                path=page,
-                before=await _stage(settings, path, 1, page),
-                edited=await _stage(settings, path, 3, page),
-                current=await _stage(settings, path, 2, page),
+            text = await redo(
+                Conflict(
+                    path=page,
+                    before=await _stage(settings, path, 1, page),
+                    edited=await _stage(settings, path, 3, page),
+                    current=await _stage(settings, path, 2, page),
+                )
             )
-            text = await redo(conflict)
             if text:
                 (path / page).write_text(text, encoding="utf-8")
                 await _git(settings, path, "add", "--", page)
-            elif not conflict.current:
-                await _git(settings, path, "rm", "--quiet", "--force", "--", page)
             else:
-                await _git(settings, path, "rebase", "--abort")
-                raise WikiFailed("The merge model emptied a page that isn't empty now")
+                await _git(settings, path, "rm", "--quiet", "--force", "--", page)
         unchanged, _ = await _git(
             settings, path, "diff", "--cached", "--quiet", check=False
         )
@@ -230,17 +226,7 @@ async def save_checkout(
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
         return
-    for attempt in range(settings.max_push_attempts):
-        if attempt:
-            await _git(
-                settings,
-                path,
-                "fetch",
-                "--quiet",
-                "origin",
-                token=(await access()).access_token,
-            )
-            await _rebase(settings, path, upstream, redo)
+    for _ in range(settings.max_push_attempts):
         if await _exists(settings, path, upstream):
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
@@ -271,6 +257,7 @@ async def save_checkout(
         }
         if failures:
             raise PagesFailedChecks(failures)
+        token = (await access()).access_token
         code, pushed = await _git(
             settings,
             path,
@@ -278,12 +265,14 @@ async def save_checkout(
             "--porcelain",
             "origin",
             f"HEAD:refs/heads/{settings.branch}",
-            token=(await access()).access_token,
+            token=token,
             check=False,
         )
         if code == 0:
             return
-        if not any(line.startswith("!\t") for line in pushed.splitlines()):
+        if "[rejected]" not in pushed:
             structlog.stdlib.get_logger().warning("git push failed", output=pushed)
             raise WikiFailed(_FAILED)
+        await _git(settings, path, "fetch", "--quiet", "origin", token=token)
+        await _rebase(settings, path, upstream, redo)
     raise WikiFailed("Other edits to the wiki kept landing first")
