@@ -63,6 +63,12 @@ renew_before_s = 30
 trigger_tokens = 100000
 keep_messages = 20
 
+[memory]
+timeout_s = 10
+recall_budget = "low"
+recall_max_tokens = 1024
+retain_async = true
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]

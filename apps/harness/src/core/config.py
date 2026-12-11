@@ -320,6 +320,29 @@ class SummarizationSettings(BaseModel):
     """The latest messages a summary leaves as they are"""
 
 
+class MemorySettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """Hindsight's API, such as http://127.0.0.1:8890; the agents remember nothing
+    across chats when it is not set"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Longest wait on Hindsight's answer to one request"""
+
+    recall_budget: Literal["low", "mid", "high"] = "low"
+    """How much searching Hindsight does to recall the memories that match a message"""
+
+    recall_max_tokens: int = Field(default=1024, gt=0)
+    """Most tokens of memories recalled for one message"""
+
+    retain_async: bool = True
+    """Whether Hindsight extracts a turn's memories after it answers the retain, so a
+    turn never waits on extraction"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -385,6 +408,9 @@ class Settings(BaseSettings):
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
+
+    memory: MemorySettings = Field(default_factory=MemorySettings)
+    """Hindsight, which keeps what the user says about themselves across chats"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
