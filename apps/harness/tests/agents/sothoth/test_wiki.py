@@ -33,9 +33,9 @@ from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_cli
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
+from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
 from tests.agents.sothoth.test_sources import PAGES
-from tests.agents.zumi.test_zumi import _harness, _serve
+from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -630,6 +630,47 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
         (True, True),
         (False, False),
     ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
+    database: Engine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    web: None,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_api.access, wiki)
+    model = _ActingChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url="https://example.org/nodes"),
+            _call("write_file", "call-2", file_path="/wiki/a.md", content="# A\n"),
+            AIMessage("Nodes run pods."),
+        ],
+        act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
+    )
+
+    with pytest.raises(ExceptionGroup) as failed:
+        async with _open(
+            RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True),
+            model,
+            browser,
+            wiki,
+            run_id=run_id,
+        ) as graph:
+            await graph.ainvoke(
+                {"messages": [HumanMessage("What runs pods?")]},
+                {"configurable": {"thread_id": "t"}},
+            )
+
+    assert failed.group_contains(WikiFailed)
+    assert [row[1] for row in _ledger(database)] == [True]
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
