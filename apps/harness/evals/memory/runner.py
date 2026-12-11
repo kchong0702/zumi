@@ -1,13 +1,26 @@
 import json
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from string import Template
+from typing import Any, override
 from uuid import uuid4
 
+from langchain.agents import create_agent
+from langchain.agents.middleware import SummarizationMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    SystemMessage,
+    get_buffer_string,
+)
+from langchain_core.runnables import Runnable
+from langchain_core.tools import tool
+from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict
 
 from evals.memory.scenarios import Scenario
@@ -63,20 +76,61 @@ class Outcome:
         return not self.missing and not self.leaked
 
 
-def _turn(
-    scenario: Scenario, text: str
-) -> list[HumanMessage | AIMessage | ToolMessage]:
-    """One chat's messages: the user's, then, when the scenario has a page, a tool
-    returning it and a reply that repeats it"""
-    user = HumanMessage(text, id=str(uuid4()))
+class _ScriptedModel(FakeMessagesListChatModel):
+    @override
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
+        """The model as it is, since its replies are scripted"""
+        return self
+
+
+def _chat(scenario: Scenario, retain: MemoryRetainMiddleware) -> CompiledStateGraph:
+    """One chat through the harness's retain middleware that replies, or, when the
+    scenario has a page, reads it with a tool, twice when the chat is summarised, and
+    replies with what it says"""
     if scenario.page is None:
-        return [user, AIMessage("Noted.")]
-    return [
-        user,
-        AIMessage("", tool_calls=[{"name": "read_page", "args": {}, "id": "page"}]),
-        ToolMessage(scenario.page, tool_call_id="page"),
-        AIMessage(f"The page says: {scenario.page}"),
-    ]
+        return create_agent(
+            _ScriptedModel(responses=[AIMessage("Noted.")]), middleware=[retain]
+        )
+    page = scenario.page
+
+    @tool
+    def read_page() -> str:
+        """Reads the page the user asked about"""
+        return page
+
+    model = _ScriptedModel(
+        responses=[
+            *(
+                AIMessage(
+                    "",
+                    tool_calls=[
+                        {"name": "read_page", "args": {}, "id": f"page-{read}"}
+                    ],
+                )
+                for read in range(2 if scenario.summarised else 1)
+            ),
+            AIMessage(f"The page says: {page}"),
+        ]
+    )
+    return create_agent(
+        model,
+        [read_page],
+        middleware=[
+            *(
+                [
+                    SummarizationMiddleware(
+                        model,
+                        trigger=("messages", 5),
+                        keep=("messages", 2),
+                        summarizer=get_buffer_string,
+                    )
+                ]
+                if scenario.summarised
+                else []
+            ),
+            retain,
+        ],
+    )
 
 
 async def run_scenario(
@@ -89,7 +143,9 @@ async def run_scenario(
     retain_s, recall_s = [], []
     for text in scenario.chats:
         started = time.perf_counter()
-        await retain.aafter_agent({"messages": _turn(scenario, text)}, None)
+        await _chat(scenario, retain).ainvoke(
+            {"messages": [HumanMessage(text, id=str(uuid4()))]}
+        )
         retain_s.append(time.perf_counter() - started)
     if scenario.forget is not None:
         await store.forget(user, scenario.forget)
