@@ -1,3 +1,5 @@
+from functools import cache
+from pathlib import Path
 from typing import Any, NotRequired, override
 from uuid import UUID, uuid4
 
@@ -11,17 +13,21 @@ from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
+from src.agents.prompt import read_prompt
 from src.agents.zumi.async_tasks import StartRun, start_research_task
 from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
 
-DEEP_RESEARCH_STARTED = (
-    "I've started deep research on this. Its research plan will be ready for you "
-    "to start, edit or discard shortly, and I'll tell you when the report is done."
-)
-"""Zumi's answer to a deep research message once the task started"""
 
-DEEP_RESEARCH_BUSY = "I couldn't start deep research now, as I'm busy. Try again soon."
-"""Zumi's answer to a deep research message when the harness has no free worker"""
+@cache
+def deep_research_started() -> str:
+    """Zumi's answer to a deep research message once the task started"""
+    return read_prompt(Path(__file__).with_name("deep_research_started.md"))
+
+
+@cache
+def _deep_research_busy() -> str:
+    """Zumi's answer to a deep research message when the harness has no free worker"""
+    return read_prompt(Path(__file__).with_name("deep_research_busy.md"))
 
 
 class ModeState(AsyncSubAgentState):
@@ -68,7 +74,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 message.text,
             )
             answer = AIMessage(
-                DEEP_RESEARCH_BUSY if task is None else DEEP_RESEARCH_STARTED,
+                _deep_research_busy() if task is None else deep_research_started(),
                 id=str(uuid4()),
             )
             await adispatch_custom_event(
