@@ -36,9 +36,12 @@ _BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ [0-9]+")
 """The line git blame --line-porcelain starts each line's details with, its commit
 first"""
 
-_MARKS = re.compile(r"%%|\$\$|\[\^[^\]]+\]:")
-"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote
-definition, which can hide lines or change how they show"""
+_MARKS = re.compile(
+    r"%%|\$\$|\[\^[^\]]+\]:|(?:^|\s)\^[A-Za-z0-9-]+[ \t]*$|\ufeff", re.MULTILINE
+)
+"""What opens or closes a comment or maths block of Obsidian's, starts a footnote
+definition, names a block for Obsidian's block links, or is a byte order mark, which
+can hide lines, change how they show or take the user's links"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -266,7 +269,7 @@ def _units(lines: list[str]) -> list[tuple[str, ...]]:
 
 def _marked(unit: tuple[str, ...]) -> bool:
     """Whether unit is front matter or holds HTML, %%, $$, a footnote or link
-    definition, or a carriage return"""
+    definition, a Dataview block, a block ID, a byte order mark or a carriage return"""
     text = "\n".join(unit)
     env: dict[str, Any] = {}
     tokens = _markdown().parse(text, env)
@@ -279,6 +282,11 @@ def _marked(unit: tuple[str, ...]) -> bool:
             html.type in ("html_block", "html_inline")
             for token in tokens
             for html in [token, *(token.children or ())]
+        )
+        or any(
+            token.type == "fence"
+            and token.info.lower().split()[:1] in (["dataview"], ["dataviewjs"])
+            for token in tokens
         )
     )
 
@@ -312,8 +320,9 @@ async def _user_lines_failures(
         ]
     return [
         "the user wrote lines on this page, so a block you add to it may hold no HTML, "
-        "%%, $$, footnote or link definition, front matter or carriage return that "
-        "doesn't end a line, which could hide the user's lines: "
+        "%%, $$, footnote or link definition, front matter, Dataview block, block ID, "
+        "byte order mark or carriage return that doesn't end a line, which could hide "
+        "the user's lines or take their links: "
         + json.dumps("\n".join(unit), ensure_ascii=False)
         for unit in added
         if _marked(unit)
