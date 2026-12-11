@@ -330,7 +330,7 @@ class MemorySettings(BaseModel):
     across chats when it is not set"""
 
     timeout_s: float = Field(default=10, gt=0)
-    """Longest wait on Hindsight's answer to one request"""
+    """Longest one recall or one retain may take, with all its calls to Hindsight"""
 
     recall_budget: Literal["low", "mid", "high"] = "low"
     """How much searching Hindsight does to recall the memories that match a message"""

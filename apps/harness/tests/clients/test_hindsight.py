@@ -1,4 +1,10 @@
-from contextlib import aclosing
+import json
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import aclosing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import override
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,12 +21,69 @@ needs_hindsight = pytest.mark.skipif(
 )
 
 
-def _memory(url: str):
+def _memory(url: str, timeout_s: float = 10):
     memory = hindsight_memory(
-        MemorySettings(url=url, retain_async=False), retain_mission()
+        MemorySettings(url=url, timeout_s=timeout_s, retain_async=False),
+        retain_mission(),
     )
     assert memory is not None
     return memory
+
+
+class _SlowHindsight(BaseHTTPRequestHandler):
+    delay_s = 0.0
+
+    def _answer(self, status: int, body: dict, headers: dict[str, str]) -> None:
+        time.sleep(self.delay_s)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self) -> None:
+        self._answer(404, {"detail": "Bank not found"}, {})
+
+    def do_PUT(self) -> None:
+        bank = self.path.rsplit("/", 1)[-1]
+        self._answer(
+            200,
+            {
+                "bank_id": bank,
+                "name": bank,
+                "disposition": {"skepticism": 3, "literalism": 3, "empathy": 3},
+                "mission": "",
+                "background": "",
+            },
+            {},
+        )
+
+    def do_POST(self) -> None:
+        if self.path.endswith("/recall"):
+            self._answer(503, {"detail": "At capacity"}, {"Retry-After": "30"})
+            return
+        self._answer(
+            200,
+            {"success": True, "bank_id": "b", "items_count": 1, "async": False},
+            {},
+        )
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextmanager
+def _slow_hindsight(delay_s: float) -> Iterator[str]:
+    """A stand-in for Hindsight that answers each request after delay_s: no bank, a
+    bank made, a message retained, and a recall refused at capacity with Retry-After
+    30"""
+    handler = type("Handler", (_SlowHindsight,), {"delay_s": delay_s})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
 
 
 async def _valid_memories(user: UUID) -> list[str]:
@@ -46,6 +109,27 @@ async def test_an_unreachable_hindsight_recalls_nothing_and_fails_no_turn():
         "recalling the user's memories failed",
         "retaining the user's message failed",
     ]
+
+
+async def test_a_recall_hindsight_asks_to_retry_later_gives_up_within_the_timeout():
+    with _slow_hindsight(0) as url, capture_logs() as logs:
+        started = time.monotonic()
+        recalled = await _memory(url, timeout_s=0.5).recall(uuid4(), "What do I know?")
+        took = time.monotonic() - started
+
+    assert recalled == []
+    assert took < 2
+    assert [log["event"] for log in logs] == ["recalling the user's memories failed"]
+
+
+async def test_a_retain_whose_calls_together_outlast_the_timeout_gives_up_at_it():
+    with _slow_hindsight(1) as url, capture_logs() as logs:
+        started = time.monotonic()
+        await _memory(url, timeout_s=1.5).retain(uuid4(), "m-1", "I know Kubernetes.")
+        took = time.monotonic() - started
+
+    assert took < 1.9
+    assert [log["event"] for log in logs] == ["retaining the user's message failed"]
 
 
 @needs_hindsight
@@ -88,3 +172,20 @@ async def test_retaining_a_message_again_replaces_what_it_kept():
 
     assert first
     assert sorted(again) == sorted(first)
+
+
+@needs_hindsight
+async def test_the_users_bank_is_made_once_so_a_later_edit_to_it_is_kept():
+    user = uuid4()
+
+    await _memory(HINDSIGHT_URL).retain(user, "m-1", "I know Kubernetes from work.")
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        await client.acreate_bank(str(user), retain_mission="Keep only languages.")
+    memory = _memory(HINDSIGHT_URL)
+    await memory.retain(user, "m-2", "I speak Norwegian.")
+    await memory.retain(user, "m-3", "I teach chemistry.")
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        config = await client.aget_bank_config(str(user))
+        await client.adelete_bank(str(user))
+
+    assert config["config"]["retain_mission"] == "Keep only languages."
