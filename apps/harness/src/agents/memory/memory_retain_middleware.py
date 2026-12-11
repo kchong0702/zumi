@@ -26,11 +26,14 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
     @override
     async def abefore_agent(
         self, state: MemoryRetainState, runtime: Runtime
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         """Keeps the turn's input, the last message when the turn starts, when the user
-        sent it"""
+        sent it; a turn that starts with any other message keeps what a run that did
+        not finish saved"""
         message = state["messages"][-1]
-        return {"turn_message": message if isinstance(message, HumanMessage) else None}
+        if not isinstance(message, HumanMessage):
+            return None
+        return {"turn_message": message}
 
     @override
     async def aafter_agent(
