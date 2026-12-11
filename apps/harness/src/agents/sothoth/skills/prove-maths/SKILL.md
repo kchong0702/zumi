@@ -11,7 +11,7 @@ Use Lean only for maths claims: statements about numbers, sets, functions and ot
 
 ## Writing the proof
 
-`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares, but not private ones or those Lean makes itself, such as a structure's mk.injEq, or a theorem with a name Lean keeps for those, such as foo.proof_1. An example is not a theorem, so state the claim as a public theorem with a plain name.
+`check_lean_proof` takes a whole Lean 4 file and checks it with Mathlib. Start the file with `import Mathlib`, not with module, then state the claim as a theorem with a name, using Mathlib's definitions, then prove it. The check lists the theorems the file declares, but not private ones, those Lean makes itself, such as a structure's mk.injEq, or any with a name Lean keeps for those: a name with a part, its own or a namespace's, that starts with _, proof_, match_, unsafe_ or grind_, or a name right under something the file or Mathlib declares that Lean reserves, such as foo.eq_1 or foo.eq_def for a def foo, or Nat.casesOn. An example is not a theorem either. So state the claim as a theorem that is not private, at the top level or in a namespace of your own that names nothing the file or Mathlib declares, with no part of its name starting with _, proof_, match_, unsafe_ or grind_.
 
 ## What the check passes
 
