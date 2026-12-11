@@ -40,11 +40,11 @@ async def get_scope_source(
 
 async def update_uncited_sources(
     engine: AsyncEngine, scope_id: str, cited: Collection[str]
-) -> set[str]:
+) -> None:
     """Drops the text of the snapshots the research call scope_id read that cited
-    leaves out, keeping the rest of each record, and returns their ids"""
+    leaves out, keeping the rest of each record"""
     async with engine.begin() as connection:
-        dropped = await connection.execute(
+        await connection.execute(
             update(source_reads)
             .where(
                 source_reads.c.scope_id == scope_id,
@@ -53,6 +53,4 @@ async def update_uncited_sources(
                 source_reads.c.text.is_not(None),
             )
             .values(text=None)
-            .returning(source_reads.c.source_id)
         )
-        return {source_id for (source_id,) in dropped}

@@ -570,7 +570,7 @@ The Zumi API checks that the run is registered and is that user's, and that the 
 
 ### Dropping uncited snapshots
 
-When the research agent ends, `SourcesMiddleware` collects the ids cited in its final answer and in every page of the wiki outside `sources/` and hidden folders. Each read its `fetch_source` calls made that none of them cites loses its text in the ledger but keeps the rest of its row, and its snapshot is deleted from the wiki when this run wrote it; a snapshot that was already in the wiki stays, since an earlier answer may rely on it. `SourcesMiddleware` comes after `WikiMiddleware`, so this runs before the wiki is saved.
+When the research agent ends, `SourcesMiddleware` collects the ids cited in its final answer and in every page of the wiki outside `sources/` and hidden folders, and takes each snapshot this research call wrote that none of them cites out of the wiki; a snapshot that was already in the wiki stays, since an earlier answer may rely on it. `SourcesMiddleware` comes after `WikiMiddleware`, so this runs before the wiki is saved and an uncited snapshot is never pushed. A page that fails a check, or later #49's gate, sends the model back; when it ends again, the snapshots are sorted again, and one it took out that the model now cites is written back. `UncitedReadsMiddleware` comes first, so its `after_agent` runs last, once the wiki is saved: each read of the research call that the answer and the saved pages leave uncited then loses its text in the ledger but keeps the rest of its row. A hook that sends the model back, such as #49's gate, must come after it. A run whose save fails ends before it, so its reads keep their text.
 
 ```mermaid
 flowchart LR
@@ -611,8 +611,9 @@ sequenceDiagram
   end
   T-->>M: id and numbered lines, untrusted
   Note over M,W: when the agent ends
+  R->>W: take uncited snapshots out, write back cited ones
+  Note over M,W: the wiki is saved
   R->>L: drop text of uncited rows
-  R->>W: delete uncited snapshots
 ```
 
 What sources don't cover yet:

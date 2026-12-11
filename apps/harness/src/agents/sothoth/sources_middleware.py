@@ -40,12 +40,24 @@ class _Found(BaseModel):
     """What the search found"""
 
 
+def _answer(state: AgentState) -> str:
+    """The agent's last message's text, empty when it wrote none"""
+    return next(
+        (
+            message.text
+            for message in reversed(state["messages"])
+            if isinstance(message, AIMessage)
+        ),
+        "",
+    )
+
+
 class SourcesMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Notes the user's links, records search results as partial reads and drops
-        the snapshots the agent read but left uncited when it ends"""
+        """Notes the user's links, records search results as partial reads and takes
+        the snapshots the agent read but left uncited out of the wiki when it ends"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -96,16 +108,24 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Deletes the snapshots this research call read that its answer and the wiki's
-        pages leave uncited"""
-        await self._reader.drop_uncited(
-            next(
-                (
-                    message.text
-                    for message in reversed(state["messages"])
-                    if isinstance(message, AIMessage)
-                ),
-                "",
-            )
-        )
+        """Leaves in the wiki only the snapshots this research call wrote that its
+        answer or the wiki's pages cite"""
+        self._reader.keep_cited_snapshots(_answer(state))
+        return None
+
+
+class UncitedReadsMiddleware(AgentMiddleware):
+    def __init__(self, reader: SourceReader) -> None:
+        """Drops the ledger's text of the reads the agent left uncited when it ends"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def aafter_agent(
+        self, state: AgentState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Drops the text of the reads this research call made that its answer and the
+        wiki's pages leave uncited"""
+        await self._reader.drop_uncited(_answer(state))
         return None

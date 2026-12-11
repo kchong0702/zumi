@@ -431,6 +431,7 @@ async def test_snapshots_no_note_or_answer_cites_are_dropped_after_the_run(
     )
     (tmp_path / "sources/index.md").write_text(f"{nodes.source_id}")
 
+    reader.keep_cited_snapshots(f"Jobs finish [{jobs.source_id}:2-3].")
     await reader.drop_uncited(f"Jobs finish [{jobs.source_id}:2-3].")
 
     assert sorted(path.name for path in (tmp_path / "sources").iterdir()) == sorted(
@@ -601,6 +602,7 @@ async def test_dropping_uncited_reads_keeps_snapshots_the_run_did_not_write(
     reader = _reader(engine, run_id, tmp_path, pages)
     await reader.read("https://example.org/pods", "call-2", False)
 
+    reader.keep_cited_snapshots("No citations.")
     await reader.drop_uncited("No citations.")
 
     assert (tmp_path / "sources" / f"{earlier.source_id}.md").exists()
