@@ -398,6 +398,34 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
     assert [row[4] for row in _ledger(database)] == [True]
 
 
+async def test_a_snapshot_an_earlier_answer_of_the_call_cited_is_kept_when_the_last_does_not(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    saves: list[None] = []
+
+    async def save() -> None:
+        saves.append(None)
+        if len(saves) == 1:
+            raise PagesFailedChecks({"k8s/pods.md": ["it fails a check"]})
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Read pods.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage(f"Pods run containers [{pods_id}:2]."),
+            AIMessage("Fixed the page."),
+        ],
+        save,
+    )
+
+    assert (tmp_path / "sources" / f"{pods_id}.md").exists()
+    assert [row[4] for row in _ledger(database)] == [True]
+
+
 async def test_a_later_message_on_the_thread_is_a_research_call_of_its_own(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
