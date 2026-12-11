@@ -219,10 +219,11 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
 
 
 async def list_owed_parents(
-    engine: AsyncEngine, agents: Collection[str]
+    engine: AsyncEngine, agents: Collection[str], max_wake_attempts: int
 ) -> list[ParentThread]:
-    """The threads with one of agents owed news no wake claimed of how a run of a
-    thread they started ended, the one owed longest first"""
+    """The threads with one of agents owed news no wake claimed, and fewer than
+    max_wake_attempts wakes failed with, of how a run of a thread they started ended,
+    the one owed longest first"""
     task = threads.alias()
     async with engine.connect() as connection:
         rows = (
@@ -235,6 +236,7 @@ async def list_owed_parents(
                 .where(
                     threads.c.agent.in_(agents),
                     task_notifications.c.claimed_by.is_(None),
+                    task_notifications.c.wake_attempts < max_wake_attempts,
                 )
                 .group_by(threads.c.id)
                 .order_by(func.min(runs.c.created_at))
@@ -398,12 +400,13 @@ async def create_run(
     owner: str,
     agent: str,
     started: RunStartedEvent,
-    claim_owed: bool = False,
+    max_wake_attempts: int | None = None,
 ) -> None:
     """Records client_id's turn as owner's running run with its first event and user
-    text, if any, claiming the news owed to the thread that no wake claimed when
-    claim_owed; raises RunExists for a known run id, ThreadBusy for a busy thread and
-    NothingOwed for a claim that finds no news"""
+    text, if any, claiming, when max_wake_attempts is given, the news owed to the
+    thread that no wake claimed and fewer than max_wake_attempts wakes failed with;
+    raises RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed
+    for a claim that finds no news"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
@@ -417,12 +420,13 @@ async def create_run(
                     heartbeat_at=func.now(),
                 )
             )
-            if claim_owed:
+            if max_wake_attempts is not None:
                 task = threads.alias()
                 claimed = await connection.scalar(
                     update(task_notifications)
                     .where(
                         task_notifications.c.claimed_by.is_(None),
+                        task_notifications.c.wake_attempts < max_wake_attempts,
                         task_notifications.c.run_id == runs.c.id,
                         runs.c.thread_id == task.c.id,
                         task.c.parent_thread_id == thread,
@@ -507,7 +511,8 @@ async def update_run_end(
     the news its thread's parent thread is owed, if any and unless LangGraph refused
     its resume, and says whether it did: only while owner holds the run and it is
     running. The news a wake run claimed and its agent hasn't heard is dropped once it
-    finished, and is owed again otherwise"""
+    finished, and is owed again otherwise, counting the wake as failed with it when it
+    ended as an error"""
     async with connection.begin():
         thread = await connection.scalar(
             update(runs)
@@ -532,7 +537,13 @@ async def update_run_end(
             await connection.execute(delete(task_notifications).where(claimed))
         else:
             await connection.execute(
-                update(task_notifications).where(claimed).values(claimed_by=None)
+                update(task_notifications)
+                .where(claimed)
+                .values(
+                    claimed_by=None,
+                    wake_attempts=task_notifications.c.wake_attempts
+                    + (1 if end.status == RunStatus.error else 0),
+                )
             )
         if end.error_code != RunErrorCode.invalid_resume:
             await connection.execute(
