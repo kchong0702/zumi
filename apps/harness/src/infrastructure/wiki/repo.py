@@ -171,6 +171,19 @@ async def user_lines(
     return found
 
 
+async def _last_committed_by_user(
+    settings: WikiSettings, path: Path, ref: str, file: str
+) -> bool:
+    """Whether the last commit at ref that touched file is by anyone but the research
+    agent, by name and mail"""
+    _, author = await _git(
+        settings, path, "log", "-1", "--format=%an%x00%ae", ref, "--", file
+    )
+    return bool(author) and author.rstrip("\n") != (
+        f"{settings.author_name}\0{settings.author_email}"
+    )
+
+
 @cache
 def _markdown() -> MarkdownIt:
     """A CommonMark parser with GitHub's tables"""
@@ -340,9 +353,10 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change and that they keep the lines the user wrote, else uncommitting
-    them; a push rejected because other edits landed rebases them on those and tries
-    again. A new wiki's .gitattributes alone is no edit"""
+    pages they change, that they keep the lines the user wrote and leave the other
+    files the user last committed as they are, else uncommitting them; a push rejected
+    because other edits landed rebases them on those and tries again. A new wiki's
+    .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -388,6 +402,17 @@ async def save_checkout(
         failures: dict[str, list[str]] = {}
         for page in pages.split("\0")[:-1]:
             if not page.endswith(".md"):
+                if (
+                    base is not None
+                    and page.split("/")[0] != SOURCES
+                    and await _last_committed_by_user(settings, path, base, page)
+                ):
+                    failures[page] = [
+                        (
+                            "it changes, moves or deletes a file the user last "
+                            "committed, which must stay as it is"
+                        )
+                    ]
                 continue
             reasons = [
                 *(

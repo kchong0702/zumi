@@ -382,3 +382,42 @@ async def test_a_line_the_user_commits_with_the_research_agents_mail_is_the_user
         found = await user_lines(settings, checkout.path, "k8s/pods.md")
 
     assert found == [(6, NOTE)]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda board: board.write_text('{"nodes": []}\n'),
+        lambda board: board.unlink(),
+        lambda board: board.rename(board.with_name("moved.canvas")),
+    ],
+    ids=["changed", "deleted", "moved"],
+)
+async def test_a_run_that_changes_a_file_the_user_last_committed_is_refused(
+    tmp_path: Path, edit: Callable[[Path], object]
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "k8s/board.canvas").write_text('{"nodes": [1]}\n'),
+    )
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        edit(checkout.path / "k8s/board.canvas")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+
+    assert failed.value.failures == {
+        "k8s/board.canvas": [
+            (
+                "it changes, moves or deletes a file the user last committed, which "
+                "must stay as it is"
+            )
+        ]
+    }
+    assert _show(remote, "rev-parse", "main") == head
