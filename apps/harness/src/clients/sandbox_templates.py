@@ -45,8 +45,7 @@ LEAN_PROJECT = "/opt/proof"
 """The Lean sandbox's Lake project, whose Proof.lean holds the proof to check"""
 
 LEAN_BIN = "/opt/lean"
-"""The pinned Lean toolchain's binaries in the Lean sandbox, which only root may
-change"""
+"""The pinned Lean toolchain's binaries in the Lean sandbox"""
 
 LEAN = (
     Template(file_context_path=Path(__file__).parent / "lean_project")
@@ -83,8 +82,8 @@ LEAN = (
     )
     .copy("Axioms.lean", f"{LEAN_PROJECT}/", user="root")
 )
-"""Lean 4 and Mathlib, pinned and built, in a Lake project the sandbox's user may
-write only Proof.lean and its build output in"""
+"""Lean 4 and Mathlib, pinned and built, in a Lake project whose Proof.lean the
+sandbox's user writes"""
 
 
 async def main() -> None:

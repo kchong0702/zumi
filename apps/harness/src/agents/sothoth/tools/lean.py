@@ -33,9 +33,9 @@ CHECK_ENV = (
 """The checks' environment: Lean on the path, and Lean's search path limited to
 Mathlib's built packages and the built proof"""
 
-NOT_RENAMED = r"(?!(.*\.)?[xu]_[0-9]+(\.|$))"
-"""Rules out a name with a part such as x_1 or u_2, which reads as a variable or
-universe the check renamed"""
+NO_RENAMED_PART = r"(?!(.*\.)?[xu]_[0-9]+(\.|$))"
+"""Rules out a name with a part such as x_1 or u_2, the form the check names
+variables and universes in"""
 
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 """The axioms Lean's own library rests on, the only ones a proof may depend on"""
@@ -105,7 +105,7 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             for declaration in declarations
             if declaration.theorem
             and not re.fullmatch(
-                NOT_RENAMED + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*",
+                NO_RENAMED_PART + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*",
                 declaration.name,
             )
         ),
@@ -116,7 +116,8 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             if declaration.theorem
             and not all(
                 re.fullmatch(
-                    NOT_RENAMED + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*",
+                    NO_RENAMED_PART
+                    + r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*",
                     name,
                 )
                 for name in declaration.theorems_in_file
@@ -205,8 +206,8 @@ async def _check_lean_proof(
     lock: asyncio.Lock,
     source: str,
 ) -> str:
-    """Checks a Lean 4 file with Mathlib. It passes only when lake build succeeds, Lean's
-    kernel accepts it, it has no sorry and no axiom beyond the standard three"""
+    """Checks a Lean 4 file with Mathlib against every rule prove-maths lists, and on a
+    pass lists the theorems Lean proved"""
     async with lock:
         building = await _start(builder)
         try:
