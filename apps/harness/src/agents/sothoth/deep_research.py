@@ -17,6 +17,7 @@ from langchain_core.messages import (
     AIMessage,
     HumanMessage,
     SystemMessage,
+    ToolCall,
     ToolMessage,
     get_notification_metadata,
 )
@@ -166,6 +167,20 @@ async def _report_progress(
             ],
         },
     )
+
+
+def _sent_back(calls: list[ToolCall], reason: str) -> dict[str, Any]:
+    """Answers each of a proposal's calls with reason as a failed call and sends the
+    model back"""
+    return {
+        "messages": [
+            ToolMessage(
+                reason, tool_call_id=call["id"], name=call["name"], status="error"
+            )
+            for call in calls
+        ],
+        "jump_to": "model",
+    }
 
 
 class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
@@ -349,38 +364,24 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def aafter_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Sends a proposed plan that write_research_plan would refuse back to the
-        model before the user sees it, and reports a valid one as round 0 while it
-        waits for the user"""
-        message = state["messages"][-1]
-        call = next(
-            (
-                call
-                for call in getattr(message, "tool_calls", [])
-                if call["name"] == "write_research_plan"
-            ),
-            None,
-        )
-        if state.get("research_plan") is not None or call is None:
+        """Sends a proposed plan that write_research_plan would refuse, or plans
+        proposed together, back to the model before the user sees them, answering each
+        call, and reports a valid one as round 0 while it waits for the user"""
+        calls = getattr(state["messages"][-1], "tool_calls", [])
+        if state.get("research_plan") is not None or not any(
+            call["name"] == "write_research_plan" for call in calls
+        ):
             return None
+        if len(calls) > 1:
+            return _sent_back(calls, "Propose one plan: call write_research_plan once.")
         try:
-            proposed = _PlanArgs.model_validate(call["args"])
+            proposed = _PlanArgs.model_validate(calls[0]["args"])
         except ValidationError as error:
-            refused = "\n".join(str(detail["msg"]) for detail in error.errors())
-        else:
-            refused = await self._left_out(proposed.note)
-        if refused:
-            return {
-                "messages": [
-                    ToolMessage(
-                        refused,
-                        tool_call_id=call["id"],
-                        name="write_research_plan",
-                        status="error",
-                    )
-                ],
-                "jump_to": "model",
-            }
+            return _sent_back(
+                calls, "\n".join(str(detail["msg"]) for detail in error.errors())
+            )
+        if refused := await self._left_out(proposed.note):
+            return _sent_back(calls, refused)
         await _report_progress(
             ResearchPlan(sub_questions=proposed.sub_questions, note=proposed.note),
             proposed.note,

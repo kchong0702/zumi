@@ -294,6 +294,33 @@ async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user
     ] == [PLAN["note"]]
 
 
+@pytest.mark.parametrize("bad_first", [True, False])
+async def test_plans_proposed_together_go_back_to_be_proposed_one_at_a_time(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, bad_first: bool
+):
+    bad = {
+        "name": "write_research_plan",
+        "args": {**PLAN, "note": "sources/a.md"},
+        "id": "call-bad",
+    }
+    good = {"name": "write_research_plan", "args": PLAN, "id": "call-good"}
+    together = AIMessage(
+        content="", tool_calls=[bad, good] if bad_first else [good, bad]
+    )
+    model = ScriptedChatModel(replies=[together, WRITE_PLAN])
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+
+    refused = [m for m in model.requests[1] if isinstance(m, ToolMessage)]
+    assert sorted(m.tool_call_id for m in refused) == ["call-bad", "call-good"]
+    assert all(m.status == "error" and "once" in m.text for m in refused)
+    assert [
+        interrupt.value["args"]
+        for interrupt in (await graph.aget_state(CONFIG)).interrupts
+    ] == [PLAN]
+
+
 def _ignoring(wiki: Path, pattern: str) -> IgnoredPage:
     """ignored_page on wiki made a git repo whose .gitignore holds pattern"""
     subprocess.run(["git", "init", "--quiet", str(wiki)], check=True)
