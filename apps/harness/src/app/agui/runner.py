@@ -169,11 +169,11 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(lambda done: self._forget(turn, done))
 
-    async def cancel_and_wait(self, run_id: str) -> bool:
-        """Asks the run to cancel and says whether it ended within wake_cancel_s"""
+    async def cancel_and_wait(self, run_id: str, wait_s: float) -> bool:
+        """Asks the run to cancel and says whether it ended within wait_s"""
         await update_cancel_requested(self._engine, run_id)
         try:
-            async with asyncio.timeout(self._settings.wake_cancel_s):
+            async with asyncio.timeout(wait_s):
                 async with aclosing(self.events(run_id, sys.maxsize)) as events:
                     async for _ in events:
                         pass
@@ -221,7 +221,9 @@ class Runner:
                     client_id in (HARNESS_CLIENT, WAKE_CLIENT)
                     or busy.client_id != WAKE_CLIENT
                     or busy.running_run_id is None
-                    or not await self.cancel_and_wait(busy.running_run_id)
+                    or not await self.cancel_and_wait(
+                        busy.running_run_id, self._settings.wake_cancel_s
+                    )
                 ):
                     raise
                 await record()

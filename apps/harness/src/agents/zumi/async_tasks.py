@@ -50,7 +50,7 @@ StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[bool
 the user's text for the transcript; false when the harness has no free worker"""
 
 CancelRun = Callable[[str], Awaitable[bool]]
-"""Asks a run to cancel and waits up to [runs] wake_cancel_s for it to end; whether it
+"""Asks a run to cancel and waits up to [runs] cancel_wait_s for it to end; whether it
 ended"""
 
 

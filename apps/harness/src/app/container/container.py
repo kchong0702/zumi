@@ -62,9 +62,13 @@ class Container(containers.DeclarativeContainer):
     serves"""
 
     cancel_run = providers.Callable(
-        lambda container, run_id: container.runner().cancel_and_wait(run_id), __self__
+        lambda container, run_id: container.runner().cancel_and_wait(
+            run_id, container.settings().runs.cancel_wait_s
+        ),
+        __self__,
     )
-    """Cancels a run on the runner and waits a while for it to end"""
+    """Cancels a task's run on the runner and waits up to [runs] cancel_wait_s for it
+    to end"""
 
     zumi = providers.Container(
         ZumiContainer,
