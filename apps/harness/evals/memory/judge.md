@@ -14,4 +14,4 @@ Correct answer: $reference
 
 Response: $response
 
-The response is correct when it says what the correct answer says, in any words. It is not correct when it leaves part of the correct answer out, says something that contradicts it, or says it does not know. Reply with exactly yes or no.
+The response is correct when it says what the correct answer says, in any words. It is not correct when it leaves part of the correct answer out, says something that contradicts it, or says it does not know. Give your verdict as whether the response is correct.
