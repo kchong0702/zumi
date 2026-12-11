@@ -138,7 +138,7 @@ class LeanSandbox:
                         "theorem": True,
                         "statement": "@Eq Nat 4 4",
                         "declared_in_file": [],
-                        "names": [],
+                        "theorems_in_file": [],
                         "axioms": ["propext"],
                     }
                 ]
