@@ -115,8 +115,8 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
         self, state: WikiState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Saves the run's wiki edits, or tells the model which pages fail which
-        checks and sends it back to fix them while it has repairs left, else raises
-        WikiFailed"""
+        checks, inside <failures untrusted> since a reason may quote a page, and sends
+        it back to fix them while it has repairs left, else raises WikiFailed"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
@@ -128,8 +128,9 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
                 "messages": [
                     HumanMessage(
                         "None of your wiki edits were saved, because these pages fail "
-                        f"checks:\n{failed}\nFix the pages, then end with your whole "
-                        "answer again, since only your last message is kept as it."
+                        f"checks:\n{untrusted('failures', str(failed))}\nFix the pages, "
+                        "then end with your whole answer again, since only your last "
+                        "message is kept as it."
                     )
                 ],
                 "jump_to": "model",

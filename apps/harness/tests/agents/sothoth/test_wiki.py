@@ -734,7 +734,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
-    assert "a.md: it says TODO" in told.text
+    assert "<failures untrusted>\na.md: it says TODO\n</failures>" in told.text
     assert result["messages"][-1].text == "A is the first letter."
     assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
         "# A\nThe first letter.\n"
