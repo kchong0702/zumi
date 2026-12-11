@@ -8,6 +8,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
 from sqlalchemy import Engine
 
 from src.agents import build_agent, load_agents
@@ -205,3 +206,26 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
         "b.md": ["B."],
     }
     assert second["notes"] == {}
+
+
+@pytest.mark.parametrize(
+    ("page", "shown"),
+    [
+        (
+            b"# T\r\nUser line.\rLone CR. Bad \xff byte.\r\n",
+            "# T\r\nUser line.\rLone CR. Bad � byte.\r\n",
+        ),
+        ("# Café\r\n\r\nOne.\rTwo.\r\n".encode(), "# Café\r\n\r\nOne.\rTwo.\r\n"),
+    ],
+)
+async def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
+    tmp_path: Path, page: bytes, shown: str
+):
+    (tmp_path / "p.md").write_bytes(page)
+
+    update = await NotesMiddleware(tmp_path).aafter_agent(
+        {"messages": [], "notes": {"p.md": []}}, Runtime()
+    )
+
+    assert update is not None
+    assert "".join(update["notes"]["p.md"]) == shown
