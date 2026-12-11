@@ -2,17 +2,17 @@ import os
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping
 from functools import cache
 from pathlib import Path
 
 from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 
-PageCheck = Callable[[Path, str, str, Collection[str]], Sequence[str]]
-"""Checks one page, given the wiki's root, the page's path from it, its text as last
+PageCheck = Callable[[Path, Mapping[str, str], Collection[str]], dict[str, list[str]]]
+"""Checks pages, given the wiki's root, each page's path from it with its text as last
 fetched, empty when it is new, and the paths from the root of the files the run deleted
-or moved away, and returns why it fails, nothing when it passes"""
+or moved away, and returns why each page that fails does"""
 
 _WIKILINK = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 """An Obsidian wikilink or embed, [[target]], [[target|text]] or ![[target]], on one
@@ -83,10 +83,10 @@ def _targets(text: str) -> Counter[str]:
 
 
 def links_work(
-    root: Path, page: str, before: str, removed: Collection[str]
-) -> Sequence[str]:
-    """Why page adds wikilinks to files that don't exist under root, found by path
-    from root or by file name anywhere, in any case, with .md optional, keeps links
+    root: Path, pages: Mapping[str, str], removed: Collection[str]
+) -> dict[str, list[str]]:
+    """Why each of pages adds wikilinks to files that don't exist under root, found by
+    path from root or by file name anywhere, in any case, with .md optional, keeps links
     that named a file in removed, or adds links whose target isn't plain text"""
     found: list[str] = []
     for folder, folders, names in os.walk(root):
@@ -107,57 +107,61 @@ def links_work(
     names, gone_names = (
         {file.rsplit("/", 1)[-1] for file in kept} for kept in (files, gone)
     )
-    links = _targets(
-        (root / page).read_text(encoding="utf-8", errors="surrogateescape")
-    )
-    added = links - _targets(before)
-    broken = [
-        target
-        for target in links
-        if target
-        and not target.startswith("[[")
-        and not {target, f"{target}.md"} & (files if "/" in target else names)
-    ]
-    missing = sorted(target for target in broken if target in added)
-    cut = sorted(
-        target
-        for target in broken
-        if target not in added
-        and {target, f"{target}.md"} & (gone if "/" in target else gone_names)
-    )
-    marked = sorted(target for target in added if target.startswith("[["))
-    return (
-        (
-            [
-                "it links to pages that don't exist: "
-                + ", ".join(f"[[{target}]]" for target in missing)
-                + ". Link a page by its path from the wiki's root, such as [[k8s/pods]], "
-                "or by its file name, such as [[pods]], with .md optional and the "
-                "extension written for any other file, or write the page"
-            ]
-            if missing
-            else []
+    failures: dict[str, list[str]] = {}
+    for page, before in pages.items():
+        text = (root / page).read_text(encoding="utf-8", errors="surrogateescape")
+        links = _targets(text)
+        added = links - _targets(before) if before != text else Counter[str]()
+        broken = [
+            target
+            for target in links
+            if target
+            and not target.startswith("[[")
+            and not {target, f"{target}.md"} & (files if "/" in target else names)
+        ]
+        missing = sorted(target for target in broken if target in added)
+        cut = sorted(
+            target
+            for target in broken
+            if target not in added
+            and {target, f"{target}.md"} & (gone if "/" in target else gone_names)
         )
-        + (
-            [
-                "it links to pages the run deletes or moves: "
-                + ", ".join(f"[[{target}]]" for target in cut)
-                + ". Keep each page where it was, or change the links to it"
-            ]
-            if cut
-            else []
-        )
-        + (
-            [
-                "it has links whose target isn't plain text: "
-                + ", ".join(marked)
-                + ". Write a link's target as plain text, without emphasis, escapes, "
-                "entities, code or HTML"
-            ]
-            if marked
-            else []
-        )
-    )
+        marked = sorted(target for target in added if target.startswith("[["))
+        if reasons := (
+            (
+                [
+                    "it links to pages that don't exist: "
+                    + ", ".join(f"[[{target}]]" for target in missing)
+                    + ". Link a page by its path from the wiki's root, such as "
+                    "[[k8s/pods]], or by its file name, such as [[pods]], with .md "
+                    "optional and the extension written for any other file, or write "
+                    "the page"
+                ]
+                if missing
+                else []
+            )
+            + (
+                [
+                    "it links to pages the run deletes or moves: "
+                    + ", ".join(f"[[{target}]]" for target in cut)
+                    + ". Keep each page where it was, or change the links to it"
+                ]
+                if cut
+                else []
+            )
+            + (
+                [
+                    "it has links whose target isn't plain text: "
+                    + ", ".join(marked)
+                    + ". Write a link's target as plain text, without emphasis, "
+                    "escapes, entities, code or HTML"
+                ]
+                if marked
+                else []
+            )
+        ):
+            failures[page] = reasons
+    return failures
 
 
 PAGE_CHECKS: tuple[PageCheck, ...] = (links_work,)
