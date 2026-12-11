@@ -1,8 +1,10 @@
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from typing import Any, override
 from uuid import uuid4
 
@@ -1180,3 +1182,51 @@ def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_runnin
         {"client_id": "harness-wake", "status": "finished"},
         {"client_id": "harness-wake", "status": "finished"},
     ]
+
+
+def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = _TaskChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            _call("cancel_async_task", task_id="TASK"),
+            AIMessage("It had already finished."),
+        ]
+    )
+    research = _StallingChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
+
+    async def cancel_and_wait(self: Runner, run_id: str) -> bool:
+        """Lets the task's run finish in place of cancelling it, and waits for its
+        end"""
+        RESEARCH_MAY_GO_ON.set()
+        async with aclosing(self.events(run_id, sys.maxsize)) as events:
+            async for _ in events:
+                pass
+        return True
+
+    monkeypatch.setattr(Runner, "cancel_and_wait", cancel_and_wait)
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        researched = pool.submit(_decide, client, realm, database, {"type": "approve"})
+        assert RESEARCH_STALLED.wait(10)
+        _run(client, realm, "Cancel it")
+        researched.result(10)
+        _settled(database, 5)
+
+    answer = [m.text for m in zumi.requests[2] if m.type == "tool"][-1]
+    assert answer.startswith("The task is success, so there is nothing to cancel.")
+    assert REPORT in answer
+    assert len(zumi.requests) == 3
+    assert [
+        row["client_id"]
+        for row in _rows(database, "SELECT client_id FROM runs ORDER BY created_at")
+    ] == ["zumi-channel", "harness", "harness-wake", "zumi-channel", "zumi-channel"]
