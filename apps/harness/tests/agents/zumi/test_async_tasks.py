@@ -505,6 +505,32 @@ def test_runs_the_harness_starts_ask_the_zumi_api_for_no_run_token(
     assert [run_id for run_id, _, _ in api.registered] == [asked]
 
 
+def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            _call("list_async_tasks"),
+            AIMessage("You discarded it."),
+        ]
+    )
+    research = _HeldChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        _decide(client, realm, database, {"type": "reject"})
+        _settled(database, 5)
+
+    told = zumi.requests[1][-1]
+    assert get_notification_metadata(told)["data"]["status"] == "cancelled"
+    assert [m.text for m in zumi.requests[2] if m.type == "tool"][-1].endswith(
+        "status: cancelled"
+    )
+
+
 def test_a_research_mode_question_is_researched_while_a_notification_waits(
     database: Engine,
     realm: Realm,

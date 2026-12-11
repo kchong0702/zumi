@@ -29,6 +29,7 @@ from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.deep_research import discarded
 from src.agents.sothoth.untrusted import untrusted
 from src.infrastructure.persistence import (
     LatestRun,
@@ -50,9 +51,12 @@ the user's text for the transcript; false when the harness has no free worker"""
 
 
 def task_status(run: LatestRun) -> str:
-    """The status of a task whose thread's latest run is run, as deepagents names it"""
+    """The status of a task whose thread's latest run is run, as deepagents names it;
+    cancelled once the user discarded its plan"""
     if run.status == RunStatus.error:
         return "timeout" if run.error_code == RunErrorCode.timeout else "error"
+    if run.status == RunStatus.finished and run.answer == discarded():
+        return "cancelled"
     return {
         RunStatus.running: "running",
         RunStatus.interrupted: "waiting",
