@@ -1,7 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 
-from e2b import AsyncSandbox
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
@@ -16,7 +15,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import SecretStr
 
 from src.agents.sothoth.untrusted import untrusted
-from src.clients.sandbox import CreateSandbox, open_sandbox
+from src.clients.sandbox import open_sandbox
 from src.clients.sandbox_templates import CDP_PORT, DEVTOOLS_ACTIVE_PORT
 from src.core.config import (
     BrowserCommand,
@@ -79,12 +78,11 @@ async def _sandbox_browser(
     browser: BrowserSandbox,
     sandbox: SandboxSettings,
     api_key: SecretStr,
-    create: CreateSandbox,
 ) -> AsyncIterator[StdioConnection]:
     """Starts a browser sandbox and yields a Playwright MCP that drives its Chromium
     over CDP; the sandbox stops on exit"""
     async with open_sandbox(
-        sandbox, sandbox.browser_template, api_key, "localhost:${PORT}", create
+        sandbox, sandbox.browser_template, api_key, "localhost:${PORT}"
     ) as run_sandbox:
         started = await run_sandbox.start()
         path = (await started.files.read(DEVTOOLS_ACTIVE_PORT)).splitlines()[1]
@@ -93,8 +91,7 @@ async def _sandbox_browser(
             command=browser.command,
             args=list(browser.args),
             env={
-                "PLAYWRIGHT_MCP_CDP_ENDPOINT": f"{'ws' if started.connection_config.debug else 'wss'}"
-                f"://{started.get_host(CDP_PORT)}{path}",
+                "PLAYWRIGHT_MCP_CDP_ENDPOINT": f"wss://{started.get_host(CDP_PORT)}{path}",
                 "PLAYWRIGHT_MCP_CDP_HEADERS": "e2b-traffic-access-token: "
                 f"{started.traffic_access_token}",
             },
@@ -106,12 +103,11 @@ async def open_browser(
     browser: BrowserCommand | BrowserServer | BrowserSandbox,
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr | None,
-    create: CreateSandbox = AsyncSandbox.create,
 ) -> AsyncIterator[list[BaseTool]]:
     """Opens a Playwright MCP session, on a browser sandbox of its own for an E2B
     browser, and yields its browser tools; the browser closes on exit"""
     async with (
-        _sandbox_browser(browser, sandbox, e2b_api_key, create)
+        _sandbox_browser(browser, sandbox, e2b_api_key)
         if isinstance(browser, BrowserSandbox)
         else nullcontext(
             StdioConnection(
