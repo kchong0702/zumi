@@ -136,12 +136,15 @@ async def _stage(
 async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:
-    """Each line of page at ref, or in the working tree, by its number from 1, that a
-    commit by anyone but the research agent wrote; uncommitted lines are the run's"""
+    """Each line of page at ref, or in the working tree, by its number from 1 and
+    without the carriage return a CRLF line ends with, that a commit by anyone but the
+    research agent wrote, a change of whitespace alone keeping its author; uncommitted
+    lines are the run's"""
     code, blamed = await _git(
         settings,
         path,
         "blame",
+        "-w",
         "--line-porcelain",
         *([] if ref is None else [ref]),
         "--",
@@ -155,7 +158,7 @@ async def user_lines(
     for line in blamed.split("\n"):
         if line.startswith("\t"):
             if commit.strip("0") and mail != f"<{settings.author_email}>":
-                found.append((number, line[1:]))
+                found.append((number, line[1:].removesuffix("\r")))
         elif line.startswith("author-mail "):
             mail = line.removeprefix("author-mail ")
         elif header := _BLAMED.match(line):
@@ -169,7 +172,7 @@ async def _dropped_user_lines(
     """The lines but blank ones that the user wrote in page at base which HEAD's page
     no longer holds as written and in the same order"""
     code, text = await _git(settings, path, "show", f"HEAD:{page}", check=False)
-    kept = text.split("\n") if code == 0 else []
+    kept = [line.removesuffix("\r") for line in text.split("\n")] if code == 0 else []
     dropped: list[str] = []
     at = 0
     for _, line in await user_lines(settings, path, page, base):
