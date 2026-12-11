@@ -358,10 +358,7 @@ class Runner:
                 if (
                     ended
                     and self._zumi_api is not None
-                    and not (
-                        isinstance(run, StaleRun)
-                        and run.client_id in (HARNESS_CLIENT, WAKE_CLIENT)
-                    )
+                    and run.client_id not in (HARNESS_CLIENT, WAKE_CLIENT)
                 ):
                     self._spawn(self._zumi_api.end_run(run.id))
             elif isinstance(run, StaleRun):
