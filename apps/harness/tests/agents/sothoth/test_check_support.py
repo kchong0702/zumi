@@ -41,8 +41,8 @@ async def test_the_support_check_reads_the_claim_and_only_the_lines_it_cites():
 
 
 @pytest.mark.skipif(
-    not (os.environ.get("AIGW_BASE_URL") and os.environ.get("AIGW_API_KEY")),
-    reason="AIGW_BASE_URL and AIGW_API_KEY are not set, so no glm model can run",
+    not os.environ.get("ZUMI_HARNESS_TEST_LIVE_MODELS"),
+    reason="ZUMI_HARNESS_TEST_LIVE_MODELS is not set, so no glm model runs",
 )
 async def test_the_configured_support_model_tells_supported_from_unsupported():
     settings = get_settings()
