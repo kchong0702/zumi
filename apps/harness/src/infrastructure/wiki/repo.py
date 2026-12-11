@@ -223,9 +223,9 @@ def _markdown() -> MarkdownIt:
 
 def _units(lines: list[str]) -> list[tuple[str, ...]]:
     """lines split into their front matter, from a first line --- to the next, each
-    maybe with spaces after it, each top-level markdown block of the rest, without the
-    blank lines it ends with and joined with the blocks it shares a line with, and each
-    other line on its own"""
+    maybe with spaces after it, each top-level markdown block or link definition of the
+    rest, without the blank lines it ends with and joined with those it shares a line
+    with, and each other line on its own"""
     fences = [index for index, line in enumerate(lines) if line.rstrip(" \t") == "---"]
     matter = fences[1] + 1 if fences[:1] == [0] and len(fences) > 1 else 0
     body = [""] * matter + lines[matter:]
