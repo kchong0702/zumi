@@ -315,6 +315,33 @@ async def test_a_push_the_server_refuses_is_not_retried_and_says_why(tmp_path: P
     assert _show(remote, "rev-parse", "main") == head
 
 
+async def test_an_empty_redo_of_a_page_emptied_meanwhile_keeps_it_empty(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async def empty(conflict: Conflict) -> str:
+        return ""
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/pods.md").write_text("")
+        (second.path / "k8s/pods.md").write_text(SEED.replace("line 3", "second run"))
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(second, settings, access, empty, (), "second")
+
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "k8s/pods.md",
+    ]
+    assert _show(remote, "show", "main:k8s/pods.md") == ""
+
+
 def _push_link(remote: Path, tmp_path: Path) -> None:
     """Pushes a commit holding k8s/secret.md, a link to a file outside the repo, to
     remote"""

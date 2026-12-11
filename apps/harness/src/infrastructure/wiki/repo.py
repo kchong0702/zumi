@@ -20,8 +20,8 @@ Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
 
 Redo = Callable[[Conflict], Awaitable[str]]
-"""The page with the run's edit redone on its current text, empty to leave a page
-that is empty now deleted"""
+"""The page with the run's edit redone on its current text, empty to leave a page that
+is empty or deleted now as it is"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
@@ -118,10 +118,12 @@ async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
     return code == 0
 
 
-async def _stage(settings: WikiSettings, path: Path, stage: int, page: str) -> str:
-    """The text of page at stage of a conflicted merge, empty when it has none"""
+async def _stage(
+    settings: WikiSettings, path: Path, stage: int, page: str
+) -> str | None:
+    """The text of page at stage of a conflicted merge, None when it has none"""
     code, text = await _git(settings, path, "show", f":{stage}:{page}", check=False)
-    return text if code == 0 else ""
+    return text if code == 0 else None
 
 
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
@@ -144,17 +146,19 @@ async def _rebase(
             await _git(settings, path, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
-            conflict = Conflict(
-                path=page,
-                before=await _stage(settings, path, 1, page),
-                edited=await _stage(settings, path, 3, page),
-                current=await _stage(settings, path, 2, page),
+            current = await _stage(settings, path, 2, page)
+            text = await redo(
+                Conflict(
+                    path=page,
+                    before=await _stage(settings, path, 1, page) or "",
+                    edited=await _stage(settings, path, 3, page) or "",
+                    current=current or "",
+                )
             )
-            text = await redo(conflict)
-            if text:
+            if text or current == "":
                 (path / page).write_text(text, encoding="utf-8")
                 await _git(settings, path, "add", "--", page)
-            elif not conflict.current:
+            elif current is None:
                 await _git(settings, path, "rm", "--quiet", "--force", "--", page)
             else:
                 await _git(settings, path, "rebase", "--abort")
