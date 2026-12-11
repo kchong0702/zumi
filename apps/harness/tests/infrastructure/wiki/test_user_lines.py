@@ -156,12 +156,50 @@ async def test_a_merge_that_drops_a_line_the_user_wrote_meanwhile_is_refused(
         landed = _show(remote, "rev-parse", "main")
         with pytest.raises(PagesFailedChecks) as failed:
             await save_checkout(checkout, settings, access, redo, (), "edit")
-        page.write_text(page.read_text().replace("line 2, by the run", NOTE))
+        page.write_text(
+            page.read_text().replace(
+                "line 2, by the run", f"{NOTE}\nline 2, by the run"
+            )
+        )
         await save_checkout(checkout, settings, access, redo, (), "fixed")
 
     assert list(failed.value.failures) == ["k8s/pods.md"]
-    assert _show(remote, "rev-parse", "main~2") == landed
-    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace("line 2", NOTE)
+    assert _show(remote, "rev-parse", "main~1") == landed
+    assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
+        "line 2", f"{NOTE}\nline 2, by the run"
+    )
+    assert "author-mail <kelvin@zumi.invalid>" in _show(
+        remote, "blame", "--line-porcelain", "-L", "5,5", "main", "--", "k8s/pods.md"
+    )
+
+
+async def test_a_line_put_back_after_a_refused_save_is_still_the_users(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_as_user(remote, tmp_path, _add_note)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        page = checkout.path / "k8s/pods.md"
+        page.write_text(page.read_text().replace(NOTE, "Pods are slow to start."))
+        with pytest.raises(PagesFailedChecks):
+            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+        page.write_text(
+            page.read_text().replace("Pods are slow to start.", f"{NOTE}\nA flag.")
+        )
+        await save_checkout(checkout, settings, access, _no_redo, (), "fixed")
+
+    assert _show(remote, "log", "--format=%s", "main").splitlines() == [
+        "fixed",
+        "my note",
+        "seed",
+    ]
+    assert "author-mail <kelvin@zumi.invalid>" in _show(
+        remote, "blame", "--line-porcelain", "-L", "6,6", "main", "--", "k8s/pods.md"
+    )
 
 
 async def test_a_snapshot_the_user_edited_may_be_written_over(tmp_path: Path):
