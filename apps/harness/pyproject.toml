@@ -41,6 +41,7 @@ dependencies = [
     "lxml>=6.2.1",
     "markdown-it-py>=4.3.0",
     "jsonpatch>=1.48",
+    "mdit-py-plugins>=0.7.0",
 ]
 
 [dependency-groups]
