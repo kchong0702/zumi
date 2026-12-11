@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
@@ -27,6 +28,9 @@ from src.infrastructure.sources import Claim, SourceReader, claims
 
 UNVERIFIED = "[unverified]"
 """What follows each claim of the answer the user sees that failed the gate"""
+
+_MARKER = re.compile(rf"\s*{re.escape(UNVERIFIED)}")
+"""UNVERIFIED in an answer, with the spaces before it"""
 
 GateCheck = Literal[
     "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"
@@ -237,10 +241,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, sending the model back to fix the ones that
-        fail while it has repairs left, else marking them unverified"""
+        """Checks the answer's claims, with every UNVERIFIED in it removed, sending the
+        model back to fix the ones that fail while it has repairs left, else marking
+        them unverified"""
         answer = state["messages"][-1]
-        found = claims(answer.text)
+        text = _MARKER.sub("", answer.text)
+        found = claims(text)
         snapshots = await self._reader.snapshots(state["scope_id"])
         rounds = state.get("completion_gate", [])
         judged = {
@@ -291,19 +297,18 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
-        if not failing:
-            return {
-                "completion_gate": [
-                    *rounds,
-                    {"outcome": "passed", "claims": list(checked)},
-                ]
-            }
+        marked = _marked(text, failing)
         return {
             "completion_gate": [
                 *rounds,
-                {"outcome": "unverified", "claims": list(checked)},
+                {
+                    "outcome": "unverified" if failing else "passed",
+                    "claims": list(checked),
+                },
             ],
-            "messages": [
-                answer.model_copy(update={"content": _marked(answer.text, failing)})
-            ],
+            **(
+                {}
+                if marked == answer.text
+                else {"messages": [answer.model_copy(update={"content": marked})]}
+            ),
         }
