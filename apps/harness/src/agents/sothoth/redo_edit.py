@@ -1,13 +1,13 @@
 from collections.abc import Callable
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from string import Template
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 
 from src.agents.prompt import read_prompt
-from src.infrastructure.sources import SOURCES
+from src.infrastructure.sources import SOURCES, cited, holds_snapshot
 from src.infrastructure.wiki import Conflict
 
 
@@ -17,12 +17,25 @@ def _redo_prompt() -> Template:
     return Template(read_prompt(Path(__file__).with_suffix(".md")))
 
 
-async def redo_edit(model: Callable[[], BaseChatModel], conflict: Conflict) -> str:
+async def redo_edit(
+    model: Callable[[], BaseChatModel], wiki: Path, conflict: Conflict
+) -> str:
     """The page with the run's edit redone on its current text, as a new chat model
-    from model writes it; a snapshot stays as it is now, or as the run left it when
-    it is gone now"""
+    from model writes it; a snapshot keeps the version whose lines hash to its id,
+    the current one first, and one deleted now comes back only when a page in the
+    checkout at wiki cites it"""
     if conflict.path.split("/")[0] == SOURCES:
-        return conflict.current or conflict.edited
+        snapshot_id = PurePosixPath(conflict.path).stem
+        if not conflict.current:
+            return conflict.edited if snapshot_id in cited(wiki, "") else ""
+        return next(
+            (
+                page
+                for page in (conflict.current, conflict.edited)
+                if holds_snapshot(page, snapshot_id)
+            ),
+            conflict.current,
+        )
     reply = await model().ainvoke(
         [
             HumanMessage(

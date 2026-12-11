@@ -26,6 +26,7 @@ from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
+from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
 from tests.agents.zumi.test_zumi import _harness, _serve
 from tests.conftest import USER, Realm, ScriptedChatModel
@@ -367,6 +368,18 @@ async def test_two_runs_saving_at_the_same_moment_both_land(
     assert (landed / "k8s/services.md").read_text() == "# Services\n"
 
 
+PODS_ID = source_id(text_sha256("Pods run containers."))
+PODS_SNAPSHOT = f"sources/{PODS_ID}.md"
+
+
+def _snapshot_file(line: str) -> str:
+    return f"---\nid: {PODS_ID}\n---\n\n[1] {line}\n"
+
+
+def _no_model() -> ScriptedChatModel:
+    raise AssertionError("the merge model was asked")
+
+
 async def test_a_snapshot_two_runs_wrote_differently_keeps_the_one_that_landed(
     wiki_repo: WikiAccess, tmp_path: Path
 ):
@@ -376,9 +389,6 @@ async def test_a_snapshot_two_runs_wrote_differently_keeps_the_one_that_landed(
 
     async def access() -> WikiAccess:
         return wiki_repo
-
-    def no_model() -> ScriptedChatModel:
-        raise AssertionError("the merge model was asked")
 
     async with (
         open_checkout(wiki, access) as first,
@@ -391,12 +401,83 @@ async def test_a_snapshot_two_runs_wrote_differently_keeps_the_one_that_landed(
             )
         await save_checkout(first, wiki, access, _no_redo, (), "first")
         await save_checkout(
-            second, wiki, access, partial(redo_edit, no_model), (), "second"
+            second,
+            wiki,
+            access,
+            partial(redo_edit, _no_model, second.path),
+            (),
+            "second",
         )
 
     assert (_landed(wiki_repo, tmp_path) / snapshot).read_text() == (
         "---\nextractor: a 1.0\n---\n\n[1] Pods run containers.\n"
     )
+
+
+async def test_a_snapshot_whose_lines_do_not_hash_to_its_id_loses_to_one_that_does(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_repo, wiki)
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with (
+        open_checkout(wiki, access) as first,
+        open_checkout(wiki, access) as second,
+    ):
+        for checkout, line in (
+            (first, "Pods run nothing."),
+            (second, "Pods run containers."),
+        ):
+            (checkout.path / "sources").mkdir()
+            (checkout.path / PODS_SNAPSHOT).write_text(_snapshot_file(line))
+        await save_checkout(first, wiki, access, _no_redo, (), "first")
+        await save_checkout(
+            second,
+            wiki,
+            access,
+            partial(redo_edit, _no_model, second.path),
+            (),
+            "second",
+        )
+
+    assert (_landed(wiki_repo, tmp_path) / PODS_SNAPSHOT).read_text() == (
+        _snapshot_file("Pods run containers.")
+    )
+
+
+@pytest.mark.parametrize("cited", [True, False])
+async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it(
+    wiki_repo: WikiAccess, tmp_path: Path, cited: bool
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with open_checkout(wiki, access) as seeding:
+        (seeding.path / "sources").mkdir()
+        (seeding.path / PODS_SNAPSHOT).write_text(_snapshot_file("Pods run nothing."))
+        await save_checkout(seeding, wiki, access, _no_redo, (), "seed")
+    async with (
+        open_checkout(wiki, access) as user,
+        open_checkout(wiki, access) as run,
+    ):
+        (user.path / PODS_SNAPSHOT).unlink()
+        await save_checkout(user, wiki, access, _no_redo, (), "deleted")
+        (run.path / PODS_SNAPSHOT).write_text(_snapshot_file("Pods run containers."))
+        if cited:
+            (run.path / "pods.md").write_text(f"Pods run containers [{PODS_ID}:1].\n")
+        await save_checkout(
+            run, wiki, access, partial(redo_edit, _no_model, run.path), (), "run"
+        )
+
+    landed = _landed(wiki_repo, tmp_path) / PODS_SNAPSHOT
+    assert landed.exists() == cited
+    if cited:
+        assert landed.read_text() == _snapshot_file("Pods run containers.")
 
 
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
