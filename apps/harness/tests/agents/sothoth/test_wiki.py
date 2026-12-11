@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import subprocess
@@ -304,6 +305,31 @@ async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
         "Research agent edits",
         "seed",
     ]
+
+
+async def test_two_runs_saving_at_the_same_moment_both_land(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_repo, wiki)
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with (
+        open_checkout(wiki, access) as first,
+        open_checkout(wiki, access) as second,
+    ):
+        (first.path / "k8s/nodes.md").write_text("# Nodes\n")
+        (second.path / "k8s/services.md").write_text("# Services\n")
+        await asyncio.gather(
+            save_checkout(first, wiki, access, _no_redo, (), "first"),
+            save_checkout(second, wiki, access, _no_redo, (), "second"),
+        )
+
+    landed = _landed(wiki_repo, tmp_path)
+    assert (landed / "k8s/nodes.md").read_text() == "# Nodes\n"
+    assert (landed / "k8s/services.md").read_text() == "# Services\n"
 
 
 async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(

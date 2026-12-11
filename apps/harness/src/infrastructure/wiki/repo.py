@@ -270,7 +270,7 @@ async def save_checkout(
         )
         if code == 0:
             return
-        if "[rejected]" not in pushed:
+        if not any(line.startswith("!\t") for line in pushed.splitlines()):
             structlog.stdlib.get_logger().warning("git push failed", output=pushed)
             raise WikiFailed(_FAILED)
         await _git(settings, path, "fetch", "--quiet", "origin", token=token)
