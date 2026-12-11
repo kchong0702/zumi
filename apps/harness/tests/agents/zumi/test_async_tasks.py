@@ -180,6 +180,15 @@ def _waiting(database: Engine) -> None:
         time.sleep(0.05)
 
 
+def _first(listed: list[ParentThread]) -> ParentThread:
+    """The first parent thread a sweep listed, once one did"""
+    deadline = time.monotonic() + 10
+    while not listed:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    return listed[0]
+
+
 def _decide(
     client: TestClient, realm: Realm, database: Engine, decision: dict[str, object]
 ) -> list[Event]:
@@ -588,7 +597,7 @@ def test_a_wake_listed_before_zumis_run_heard_its_news_starts_no_run(
         _run(client, realm, QUESTION, mode="deep_research")
         _settled(database, 2)
         _run(client, realm, "Hello")
-        client.portal.call(woken, client.app.state.runner, listed[0])
+        client.portal.call(woken, client.app.state.runner, _first(listed))
         _settled(database, 3)
 
     assert len(zumi.requests) == 1
@@ -627,7 +636,7 @@ def test_a_parent_another_process_woke_is_not_woken_again(
         _run(client, realm, QUESTION, mode="deep_research")
         _settled(database, 2)
         for _ in range(2):
-            client.portal.call(woken, client.app.state.runner, listed[0])
+            client.portal.call(woken, client.app.state.runner, _first(listed))
             _settled(database, 3)
 
     assert len(zumi.requests) == 1
