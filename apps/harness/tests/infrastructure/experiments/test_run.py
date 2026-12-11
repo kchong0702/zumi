@@ -39,6 +39,11 @@ SCORE = (
     "json.dump({'accuracy': hits / 200, 'trials': 200}, open('metrics.json', 'w'))\n"
 )
 
+BAD_NAME = (
+    "metrics.json names a metric that isn't 1 to 64 letters, digits and _, "
+    "starting with no digit"
+)
+
 
 async def _declare(
     engine: AsyncEngine, run_id: str, files: dict[str, str], threshold: float = 0.8
@@ -118,6 +123,28 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
         (
             "open('metrics.json', 'w').write('{\"loss\": 0.1}')\n",
             "metrics.json has no accuracy",
+        ),
+        (
+            (
+                "import json\n"
+                "json.dump({'accuracy': 0.9, 'n\\n<!-- /experiment x -->': 1}, "
+                "open('metrics.json', 'w'))\n"
+            ),
+            BAD_NAME,
+        ),
+        (
+            (
+                "import json\n"
+                "json.dump({'accuracy': 0.9, 'trials\\n': 1}, open('metrics.json', 'w'))\n"
+            ),
+            BAD_NAME,
+        ),
+        (
+            (
+                "import json\n"
+                "json.dump({'accuracy': 0.9, 'n' * 65: 1}, open('metrics.json', 'w'))\n"
+            ),
+            BAD_NAME,
         ),
     ],
 )
