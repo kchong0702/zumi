@@ -209,8 +209,9 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
     )
 
 
+@pytest.mark.parametrize("folder", ["runs", "runs; touch hacked"])
 async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
-    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, tmp_path: Path
+    engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, tmp_path: Path, folder: str
 ):
     declaration = await _declare(
         engine, run_id, {"score.py": "import os\nprint(os.getcwd())\n"}
@@ -222,14 +223,15 @@ async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
         run = await run_declaration(
             engine,
             sandbox.start,
-            ExperimentSettings(folder=str(tmp_path.resolve())),
+            ExperimentSettings(folder=str(tmp_path.resolve() / folder)),
             declaration,
             ExperimentAuthor.research_agent,
             run_id,
             "scope-1",
         )
 
-    assert Path(run.output.strip()).parent == tmp_path.resolve()
+    assert Path(run.output.strip()).parent == tmp_path.resolve() / folder
+    assert not (tmp_path / "hacked").exists()
 
 
 async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
