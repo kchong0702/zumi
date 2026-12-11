@@ -612,7 +612,23 @@ async def save_checkout(
                             )
                         ]
             if page.endswith(".md") and (path / page).is_file():
-                reasons += [reason for check in checks for reason in check(path, page)]
+                code, before = (
+                    await _git(
+                        settings,
+                        path,
+                        "show",
+                        f"{upstream}:{page}",
+                        check=False,
+                        names=True,
+                    )
+                    if has_upstream
+                    else (1, "")
+                )
+                reasons += [
+                    reason
+                    for check in checks
+                    for reason in check(path, page, before if code == 0 else "")
+                ]
             if reasons:
                 failures[page] = reasons
         if failures:

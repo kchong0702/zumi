@@ -757,7 +757,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     async def access() -> WikiAccess:
         return wiki_repo
 
-    def no_todo(root: Path, page: str) -> Sequence[str]:
+    def no_todo(root: Path, page: str, before: str) -> Sequence[str]:
         return ["it says TODO"] if "TODO" in (root / page).read_text() else []
 
     model = ScriptedChatModel(
@@ -817,7 +817,7 @@ async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repair
     async def access() -> WikiAccess:
         return wiki_repo
 
-    def never(root: Path, page: str) -> Sequence[str]:
+    def never(root: Path, page: str, before: str) -> Sequence[str]:
         return ["it can't pass"]
 
     model = ScriptedChatModel(

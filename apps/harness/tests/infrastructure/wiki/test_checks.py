@@ -1,0 +1,149 @@
+from pathlib import Path
+
+import pytest
+
+from src.infrastructure.wiki import (
+    PAGE_CHECKS,
+    PagesFailedChecks,
+    links_work,
+    open_checkout,
+    save_checkout,
+)
+from tests.infrastructure.wiki.test_repo import (
+    _access,
+    _no_redo,
+    _remote,
+    _settings,
+    _show,
+)
+
+
+def _broken(links: str) -> str:
+    return (
+        f"it links to pages that don't exist: {links}. Link a page by its path from "
+        "the wiki's root, such as [[k8s/pods]], or by its file name, such as "
+        "[[pods]], with .md optional and the extension written for any other file, "
+        "or write the page"
+    )
+
+
+def _wiki(root: Path, page: str) -> Path:
+    for name in (
+        "k8s/Pods.md",
+        "k8s/nodes.md",
+        "media/Figure 1.png",
+        "Kamal.md",
+        ".obsidian/workspace.md",
+        ".hidden.md",
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("# Page\n")
+    (root / "notes.md").write_text(page)
+    return root
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[[k8s/pods]]",
+        "[[K8S/PODS.MD]]",
+        "[[pods]]",
+        "[[Nodes.md]]",
+        "[[kamal|Kamal, the deploy tool]]",
+        "[[k8s/pods#Scheduling]]",
+        "[[k8s/pods#Scheduling#Affinity]]",
+        "[[k8s/pods#^b1]]",
+        "![[Figure 1.png]]",
+        "![[media/figure 1.png|300]]",
+        "[[#Heading on this page]]",
+        "[[ kamal ]]",
+        "| [[pods\\|Pods]] | a |\n| --- | --- |",
+        "`[[missing]]`",
+        "```\n[[missing]]\n```",
+        "    [[missing]]",
+        "<div>\n[[missing]]\n</div>",
+        "\\[\\[missing]]",
+        "[[missing\nacross lines]]",
+    ],
+)
+def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link: str):
+    root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
+
+    assert links_work(root, "notes.md", "") == []
+
+
+@pytest.mark.parametrize(
+    ("link", "missing"),
+    [
+        ("[[k8s/missing]]", "[[k8s/missing]]"),
+        ("[[pods/k8s]]", "[[pods/k8s]]"),
+        ("[[nodes.md.md]]", "[[nodes.md.md]]"),
+        ("[[Figure 1]]", "[[figure 1]]"),
+        ("[[Pods.png]]", "[[pods.png]]"),
+        ("[[pods/]]", "[[pods/]]"),
+        ("[[s/pods]]", "[[s/pods]]"),
+        ("[[k8s]]", "[[k8s]]"),
+        ("[[workspace]]", "[[workspace]]"),
+        ("[[.obsidian/workspace]]", "[[.obsidian/workspace]]"),
+        ("[[hidden]]", "[[hidden]]"),
+        ("[[Missing|Pods]]", "[[missing]]"),
+        ("[[missing#Pods]]", "[[missing]]"),
+        ("![[missing.png]]", "[[missing.png]]"),
+        ("| [[missing\\|m]] | a |\n| --- | --- |", "[[missing]]"),
+        ("**[[missing]]**", "[[missing]]"),
+        ("[up: [[missing]]](https://e.org)", "[[missing]]"),
+    ],
+)
+def test_a_link_to_a_file_that_doesnt_exist_fails(
+    tmp_path: Path, link: str, missing: str
+):
+    root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
+
+    assert links_work(root, "notes.md", "") == [_broken(missing)]
+
+
+def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
+    fetched = "# Notes\n\nThe user's [[Someday]] and [[someday#later]].\n"
+    root = _wiki(
+        tmp_path,
+        f"{fetched}\nA third [[someday]], [[Later]] and [[pods]].\n",
+    )
+
+    assert links_work(root, "notes.md", fetched) == [_broken("[[later]], [[someday]]")]
+    assert links_work(root, "notes.md", (root / "notes.md").read_text()) == []
+
+
+def test_a_page_whose_bytes_arent_utf8_is_checked(tmp_path: Path):
+    root = _wiki(tmp_path, "")
+    (root / "notes.md").write_bytes(b"caf\xe9 [[missing]] [[pods]]\n")
+
+    assert links_work(root, "notes.md", "caf\udce9 [[pods]]\n")[0].startswith(
+        "it links to pages that don't exist: [[missing]]."
+    )
+
+
+async def test_a_save_refuses_a_page_only_for_the_broken_links_the_run_adds(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    fetched = "# Kamal\n\nLike [[someday]], which isn't written yet.\n"
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "kamal.md").write_text(fetched)
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "kamal.md").write_text(f"{fetched}\nSee [[argocd]].\n")
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(
+                checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "edits"
+            )
+        (checkout.path / "argocd.md").write_text("# ArgoCD\n")
+        await save_checkout(
+            checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "edits"
+        )
+
+    assert str(failed.value).startswith(
+        "kamal.md: it links to pages that don't exist: [[argocd]]."
+    )
+    assert _show(remote, "show", "main:kamal.md") == f"{fetched}\nSee [[argocd]].\n"
