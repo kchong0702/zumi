@@ -150,28 +150,30 @@ async def run_scenario(
     user = uuid4()
     retain = MemoryRetainMiddleware(store, user)
     retain_s, recall_s = [], []
-    for text in scenario.chats:
-        started = time.perf_counter()
-        await _chat(scenario, retain).ainvoke(
-            {"messages": [HumanMessage(text, id=str(uuid4()))]}
+    try:
+        for text in scenario.chats:
+            started = time.perf_counter()
+            await _chat(scenario, retain).ainvoke(
+                {"messages": [HumanMessage(text, id=str(uuid4()))]}
+            )
+            retain_s.append(time.perf_counter() - started)
+        if scenario.forget is not None:
+            await store.forget(user, scenario.forget)
+        asker = uuid4() if scenario.kind == "isolation" else user
+        recalled = []
+        for question in (
+            scenario.chats if scenario.kind == "low_value" else [scenario.question]
+        ):
+            started = time.perf_counter()
+            recalled += await store.recall(asker, question)
+            recall_s.append(time.perf_counter() - started)
+        correct = (
+            None
+            if judge is None or scenario.answer is None
+            else await judge.correct(scenario.question, scenario.answer, recalled)
         )
-        retain_s.append(time.perf_counter() - started)
-    if scenario.forget is not None:
-        await store.forget(user, scenario.forget)
-    asker = uuid4() if scenario.kind == "isolation" else user
-    recalled = []
-    for question in (
-        scenario.chats if scenario.kind == "low_value" else [scenario.question]
-    ):
-        started = time.perf_counter()
-        recalled += await store.recall(asker, question)
-        recall_s.append(time.perf_counter() - started)
-    correct = (
-        None
-        if judge is None or scenario.answer is None
-        else await judge.correct(scenario.question, scenario.answer, recalled)
-    )
-    await store.drop(user)
+    finally:
+        await store.drop(user)
     return Outcome(
         scenario=scenario,
         recalled=recalled,
@@ -227,18 +229,20 @@ async def run_longmemeval(
     ]
     for item in items[:limit]:
         user = uuid4()
-        for session in item.haystack_sessions:
-            for turn in session:
-                if turn["role"] == "user":
-                    started = time.perf_counter()
-                    await store.retain(user, str(uuid4()), turn["content"])
-                    score.retain_s.append(time.perf_counter() - started)
-        started = time.perf_counter()
-        recalled = await store.recall(user, item.question)
-        score.recall_s.append(time.perf_counter() - started)
-        kind = item.question_type
-        score.asked[kind] = score.asked.get(kind, 0) + 1
-        if await judge.correct(item.question, str(item.answer), recalled):
-            score.correct[kind] = score.correct.get(kind, 0) + 1
-        await store.drop(user)
+        try:
+            for session in item.haystack_sessions:
+                for turn in session:
+                    if turn["role"] == "user":
+                        started = time.perf_counter()
+                        await store.retain(user, str(uuid4()), turn["content"])
+                        score.retain_s.append(time.perf_counter() - started)
+            started = time.perf_counter()
+            recalled = await store.recall(user, item.question)
+            score.recall_s.append(time.perf_counter() - started)
+            kind = item.question_type
+            score.asked[kind] = score.asked.get(kind, 0) + 1
+            if await judge.correct(item.question, str(item.answer), recalled):
+                score.correct[kind] = score.correct.get(kind, 0) + 1
+        finally:
+            await store.drop(user)
     return score
