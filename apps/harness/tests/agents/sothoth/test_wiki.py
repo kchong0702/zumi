@@ -725,7 +725,8 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
                         _no_redo,
                         [no_todo],
                         "edits",
-                    )
+                    ),
+                    wiki.max_save_repairs,
                 )
             ],
             wiki=checkout.path,
@@ -738,6 +739,48 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
         "# A\nThe first letter.\n"
     )
+
+
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repairs(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    settings = get_settings()
+    wiki = WikiSettings(dir=tmp_path / "runs", max_save_repairs=1)
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    def never(root: Path, page: str) -> Sequence[str]:
+        return ["it can't pass"]
+
+    model = ScriptedChatModel(
+        replies=[
+            _call("write_file", "call-1", file_path="/wiki/a.md", content="# A\n"),
+            AIMessage("A is a letter."),
+            AIMessage("A is a letter."),
+            AIMessage("A is a letter."),
+        ]
+    )
+
+    async with open_checkout(wiki, access) as checkout:
+        with pytest.raises(WikiFailed):
+            await build_agent(
+                load_agents(settings.agents)["sothoth"],
+                model=model,
+                recursion_limit=settings.recursion_limit,
+                middleware=[
+                    WikiMiddleware(
+                        lambda: save_checkout(
+                            checkout, wiki, access, _no_redo, [never], "edits"
+                        ),
+                        wiki.max_save_repairs,
+                    )
+                ],
+                wiki=checkout.path,
+            ).ainvoke({"messages": [HumanMessage("What is A?")]})
+
+    assert len(model.requests) == 3
 
 
 async def test_a_wiki_page_sothoth_reads_reaches_it_marked_untrusted(tmp_path: Path):

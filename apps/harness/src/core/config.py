@@ -472,6 +472,10 @@ class WikiSettings(BaseModel):
     """Most times a run pushes its edits, rebasing them on the edits that landed
     meanwhile after each rejected push"""
 
+    max_save_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the pages that fail a check of
+    the save before the save fails"""
+
     search_limit: int = Field(default=10, gt=0)
     """Most pages one wiki search returns"""
 

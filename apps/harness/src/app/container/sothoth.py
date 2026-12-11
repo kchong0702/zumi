@@ -181,7 +181,8 @@ async def open_sothoth(
                                 partial(redo_edit, merge_model, checkout.path),
                                 PAGE_CHECKS,
                                 wiki.commit_message,
-                            )
+                            ),
+                            wiki.max_save_repairs,
                         )
                     ]
                 ),
