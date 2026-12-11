@@ -27,6 +27,7 @@ from src.infrastructure.persistence.runs import (
     get_run,
     get_thread,
     get_thread_user,
+    list_deep_research_runs,
     list_run_events,
     list_thread_messages,
     list_threads,
@@ -44,6 +45,7 @@ from src.infrastructure.persistence.sources import (
 )
 from src.infrastructure.persistence.tables import metadata
 from src.infrastructure.persistence.types import (
+    DeepResearchRun,
     LatestRun,
     ModelUsage,
     ParentThread,
@@ -58,6 +60,7 @@ from src.infrastructure.persistence.types import (
 )
 
 __all__ = [
+    "DeepResearchRun",
     "Heartbeat",
     "LatestRun",
     "MessageRole",
@@ -93,6 +96,7 @@ __all__ = [
     "get_scope_source",
     "get_thread",
     "get_thread_user",
+    "list_deep_research_runs",
     "list_run_events",
     "list_scope_hashes",
     "list_scope_sources",

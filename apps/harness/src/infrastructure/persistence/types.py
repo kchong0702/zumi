@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
@@ -196,6 +197,49 @@ class LatestRun(BaseModel):
 
     answer: str | None
     """The agent's final answer, when it finished with one"""
+
+
+class DeepResearchRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    thread_id: UUID
+    """The deep research thread"""
+
+    run_id: str
+    """Its latest run, which waits for the user or is running"""
+
+    status: Literal["awaiting_approval", "running"]
+    """awaiting_approval while the plan waits for the user to start, edit or discard
+    it, running while the agent plans or researches"""
+
+    question: str
+    """What the user asked"""
+
+    elapsed_s: float
+    """Seconds since the research started"""
+
+    steps: int | None
+    """How many sub-questions the plan has, none before it is written"""
+
+    steps_done: int | None
+    """How many of them are marked answered or not found, none before the plan is
+    written"""
+
+    round: int | None
+    """The round the research is in, 0 while the plan waits, none before it is
+    written"""
+
+    max_rounds: int | None
+    """Most rounds it takes, none before the plan is written"""
+
+    note: str | None
+    """The wiki note the report updates or creates, none before the plan is written"""
 
 
 class StaleRun(BaseModel):
