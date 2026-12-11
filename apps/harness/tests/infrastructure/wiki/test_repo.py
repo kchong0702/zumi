@@ -315,6 +315,32 @@ async def test_a_push_the_server_refuses_is_not_retried_and_says_why(tmp_path: P
     assert _show(remote, "rev-parse", "main") == head
 
 
+async def test_a_rebase_git_refuses_to_start_fails_the_save_as_git_failing(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    access = _access(remote)
+
+    async with (
+        open_checkout(settings, access) as first,
+        open_checkout(settings, access) as second,
+    ):
+        (first.path / "k8s/nodes.md").write_text("# Nodes\n")
+        (second.path / "k8s/jobs.md").write_text("# Jobs\n")
+        hook = second.path / ".git/hooks/pre-rebase"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        await save_checkout(first, settings, access, _no_redo, (), "first")
+        landed = _show(remote, "rev-parse", "main")
+        with pytest.raises(WikiFailed) as failed:
+            await save_checkout(second, settings, access, _no_redo, (), "second")
+
+    assert str(failed.value) == "A git command on the wiki failed"
+    assert _show(remote, "rev-parse", "main") == landed
+
+
 async def test_an_empty_redo_of_a_page_emptied_meanwhile_keeps_it_empty(
     tmp_path: Path,
 ):
