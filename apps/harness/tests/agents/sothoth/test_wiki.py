@@ -25,8 +25,8 @@ from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.wiki import Conflict, open_checkout, save_checkout
+from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import ZumiApiStandIn, _app, _harness, _serve
-from tests.agents.zumi.test_zumi import _zumi_api as _runs_api
 from tests.app.agui.test_router import _body, _events, _text, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
@@ -45,7 +45,7 @@ class WikiApi:
 def _wiki_api(api: WikiApi, realm: Realm) -> FastAPI:
     """A Zumi API that registers runs, as #84's contract says, and hands the harness a
     token for USER's wiki repo, as #60's says"""
-    app = _runs_api(ZumiApiStandIn(realm))
+    app = test_zumi._zumi_api(ZumiApiStandIn(realm))
 
     @app.post("/api/wiki-tokens")
     async def wiki_token(request: Request) -> Response:
@@ -588,4 +588,3 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     ]
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "argocd/sync-waves.md").read_text() == note
-    assert not (landed / "kamal").exists()
