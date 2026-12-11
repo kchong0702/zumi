@@ -8,8 +8,9 @@ from src.infrastructure.sources.types import Citation, Claim
 _CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
 """A citation of one line, [src_7f3a9c2e81b4:12], or of several, [src_7f3a9c2e81b4:12-14]"""
 
-_MENTION = re.compile(r"\[src_[0-9a-f]*:[^\]\n]*\]|\bsrc_[0-9a-f]{12}\b")
-"""A source id, or anything in brackets written like a citation of one"""
+_MENTION = re.compile(r"[\[［]src_[^\]］\n]*[\]］]|\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
+"""A source id, or anything in brackets, half-width or full-width, that starts like a
+citation of one"""
 
 _UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://[^\s\[\]()<>]+")
 """Inline code and web addresses, where a source id isn't a stray and no sentence

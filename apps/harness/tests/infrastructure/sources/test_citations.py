@@ -115,3 +115,15 @@ def test_a_citation_right_after_a_link_counts():
     answer = f"See [the guide](https://x.com/guide)[{SOURCE}:2]."
 
     assert _found(answer) == [(answer, [f"[{SOURCE}:2]"], ())]
+
+
+def test_a_bracket_written_like_a_citation_in_any_form_is_a_stray():
+    for written in (
+        "[src_7F3A9C2E81B4:1]",
+        "[SRC_7f3a9c2e81b4:1]",
+        "[src_x:0]",
+        "[src_7f3a9c2e81b4]",
+        "\uff3bsrc_7f3a9c2e81b4:1\uff3d",
+        "[Src_7f3a9c2e81b4:1\uff3d",
+    ):
+        assert _found(f"Pods run containers {written}.")[0][2] == (written,), written
