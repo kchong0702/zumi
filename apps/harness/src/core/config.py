@@ -210,8 +210,9 @@ class RunSettings(BaseModel):
     """The Retry-After a run refused by a process at max_workers gets"""
 
     wake_cancel_s: float = Field(default=20, gt=0)
-    """Longest a user's new run waits for the wake run it cancels on its thread to
-    end before it is refused as the thread being busy"""
+    """Longest a run waits for a run it cancels to end: a user's new run for the wake
+    run on its thread, before it is refused as the thread being busy, and
+    cancel_async_task for its task's run"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:

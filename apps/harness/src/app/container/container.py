@@ -61,6 +61,11 @@ class Container(containers.DeclarativeContainer):
     """Starts a run as the harness on the runner, which is made after the agents it
     serves"""
 
+    cancel_run = providers.Callable(
+        lambda container, run_id: container.runner().cancel_and_wait(run_id), __self__
+    )
+    """Cancels a run on the runner and waits a while for it to end"""
+
     zumi = providers.Container(
         ZumiContainer,
         settings=settings,
@@ -69,6 +74,7 @@ class Container(containers.DeclarativeContainer):
         open_research_agent=sothoth.served.provided.open_graph,
         engine=engine,
         start_run=start_run.provider,
+        cancel_run=cancel_run.provider,
     )
     """zumi, the orchestrator"""
 

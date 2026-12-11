@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, described
 from src.agents.prompt import read_prompt
-from src.agents.zumi.async_tasks import AsyncTasksMiddleware, StartRun
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
@@ -43,13 +43,14 @@ async def open_zumi(
     hub: McpHubSettings,
     engine: AsyncEngine,
     start_run: StartRun,
+    cancel_run: CancelRun,
     deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run with the research agent hand-off, the hub's read-only
     tools but web_search, and deep research as background tasks"""
     open_research = partial(open_research_agent, run_id, run_tokens)
     own_tools = [research_agent_tool(open_research)]
-    tasks = AsyncTasksMiddleware(engine, start_run, deep_research)
+    tasks = AsyncTasksMiddleware(engine, start_run, cancel_run, deep_research)
     hub_tools = [
         tool
         for tool in await load_hub_tools(
@@ -100,6 +101,9 @@ class ZumiContainer(containers.DeclarativeContainer):
     start_run = providers.Dependency()
     """Starts a run as the harness, for a deep research task"""
 
+    cancel_run = providers.Dependency()
+    """Cancels a deep research task's run and waits a while for it to end"""
+
     model = providers.Factory(
         llm_provider,
         registry.provided["zumi"].family,
@@ -126,6 +130,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             hub=settings.provided.mcp_hub,
             engine=engine,
             start_run=start_run,
+            cancel_run=cancel_run,
             deep_research=settings.provided.deep_research,
         ),
     )

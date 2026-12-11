@@ -40,7 +40,6 @@ from src.infrastructure.persistence import (
     get_latest_run,
     get_or_create_thread,
     get_thread_user,
-    update_cancel_requested,
 )
 
 RESEARCH_AGENT = "research-agent"
@@ -49,6 +48,10 @@ RESEARCH_AGENT = "research-agent"
 StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[bool]]
 """Starts a run of the named agent on one of the user's threads as the harness, with
 the user's text for the transcript; false when the harness has no free worker"""
+
+CancelRun = Callable[[str], Awaitable[bool]]
+"""Asks a run to cancel and waits up to [runs] wake_cancel_s for it to end; whether it
+ended"""
 
 
 def task_status(run: LatestRun) -> str:
@@ -211,7 +214,11 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     state_schema = AsyncSubAgentState
 
     def __init__(
-        self, engine: AsyncEngine, start_run: StartRun, settings: DeepResearchSettings
+        self,
+        engine: AsyncEngine,
+        start_run: StartRun,
+        cancel_run: CancelRun,
+        settings: DeepResearchSettings,
     ) -> None:
         """Gives Zumi deepagents' async task tools over the research agent's deep
         research threads, and tells it when a task's run ends"""
@@ -221,6 +228,9 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
 
         self._start_run = start_run
         """Starts a task's runs"""
+
+        self._cancel_run = cancel_run
+        """Cancels a task's run"""
 
         self._settings = settings
         """How much of a report Zumi is shown"""
@@ -364,25 +374,23 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         )
 
     async def _cancel(self, task_id: str, runtime: ToolRuntime) -> str | Command:
-        """cancel_async_task"""
+        """cancel_async_task, which waits a while for the task's run to end"""
         found = await self._latest(task_id, runtime)
         if isinstance(found, str):
             return found
         task, run = found
-        seen = _seen(task, run)
-        if seen["status"] != "running" or not await update_cancel_requested(
-            self._engine, run.id
-        ):
-            return _told(
-                runtime,
-                f"The task is {seen['status']}, so there is nothing to cancel.",
-                {task_id: seen},
-            )
-        return _told(
-            runtime,
-            "Cancelled the task.",
-            {task_id: {**seen, "status": "cancelled", "last_updated_at": _now()}},
-        )
+        asked = task_status(run) == "running"
+        if asked:
+            await self._cancel_run(run.id)
+            run = await self._known(task)
+        status = task_status(run)
+        if asked and status == "cancelled":
+            answer = "Cancelled the task."
+        elif status == "running":
+            answer = "Asked the task to cancel. You are told when it ends."
+        else:
+            answer = f"The task is {status}, so there is nothing to cancel."
+        return _told(runtime, answer, {task_id: _seen(task, run)})
 
     async def _list(
         self,
