@@ -1213,3 +1213,61 @@ async def test_the_users_lines_of_a_page_named_like_a_pathspec_are_its_own(
 
     assert await user_lines(settings, repo, ":(top)pods.md", "HEAD") == [(1, NOTE)]
     assert await user_lines(settings, repo, ":(top)pods.md") == [(1, NOTE)]
+
+
+@pytest.mark.parametrize(
+    ("written", "landed", "pushed"),
+    [
+        (b"a\nb\n\nA block.\n", b"a\r\nb\r\n\nA block.\n", True),
+        (b"a\nb\n", b"a\r\nb\r\n", False),
+    ],
+    ids=["a block added", "written back only"],
+)
+async def test_a_crlf_page_of_the_users_keeps_its_crlfs_when_their_gitattributes_would_change_them(
+    tmp_path: Path, written: bytes, landed: bytes, pushed: bool
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote, tmp_path, lambda clone: (clone / "notes.md").write_bytes(b"a\r\nb\r\n")
+    )
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / ".gitattributes").write_text("* text=auto\n"),
+    )
+    access = _access(remote)
+    head = _show(remote, "rev-parse", "main")
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_bytes(written)
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert _git(remote, "show", "main:notes.md") == landed
+    assert (_show(remote, "rev-parse", "main") != head) == pushed
+
+
+async def test_a_file_the_user_last_committed_stays_as_it_is_when_their_gitattributes_would_change_it(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    _push_as_user(
+        remote,
+        tmp_path,
+        lambda clone: (clone / "board.canvas").write_bytes(b'{"nodes": []}\r\n'),
+    )
+
+    def add_attributes(clone: Path) -> None:
+        (clone / ".git/info/attributes").write_text("* -text\n")
+        (clone / ".gitattributes").write_text("* text eol=crlf\n")
+
+    _push_as_user(remote, tmp_path, add_attributes)
+    access = _access(remote)
+
+    async with open_checkout(settings, access) as checkout:
+        (checkout.path / "notes.md").write_text("# Notes\n")
+        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+
+    assert _git(remote, "show", "main:board.canvas") == b'{"nodes": []}\r\n'
+    assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
