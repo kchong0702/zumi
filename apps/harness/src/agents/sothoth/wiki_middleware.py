@@ -3,17 +3,21 @@ from functools import cache
 from pathlib import Path
 from typing import Any, override
 
+from deepagents.backends.utils import validate_path
 from langchain.agents.middleware import (
     AgentMiddleware,
     AgentState,
     ModelRequest,
     ModelResponse,
+    ToolCallRequest,
     hook_config,
 )
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
+from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.untrusted import untrusted
 from src.infrastructure.wiki import PagesFailedChecks
 
 
@@ -25,8 +29,9 @@ def _wiki_prompt() -> str:
 
 class WikiMiddleware(AgentMiddleware):
     def __init__(self, save: Callable[[], Awaitable[None]]) -> None:
-        """Tells the model about the user's wiki and saves its edits with save when the
-        agent ends, sending it back to fix pages that fail a check"""
+        """Tells the model about the user's wiki, marks the wiki pages it reads untrusted
+        and saves its edits with save when the agent ends, sending it back to fix pages
+        that fail a check"""
         super().__init__()
         self._save = save
         """Saves the run's wiki edits"""
@@ -48,6 +53,29 @@ class WikiMiddleware(AgentMiddleware):
                 )
             )
         )
+
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Calls the tool, putting a wiki page read_file reads inside
+        <read_file untrusted>"""
+        result = await handler(request)
+        if (
+            request.tool_call["name"] == "read_file"
+            and isinstance(result, ToolMessage)
+            and result.status == "success"
+            and isinstance(result.content, str)
+            and validate_path(request.tool_call["args"]["file_path"]).startswith(
+                "/wiki/"
+            )
+        ):
+            return result.model_copy(
+                update={"content": untrusted("read_file", result.content)}
+            )
+        return result
 
     @override
     @hook_config(can_jump_to=["model"])

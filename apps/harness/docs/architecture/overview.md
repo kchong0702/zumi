@@ -142,13 +142,13 @@ A run another process takes over skips the exchange and the `PUT`, and starts at
 
 Sothoth is the research agent, served at `/sothoth` and registered in `config.toml` on `openai` `gpt-6-luna`. Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its browser tools live in `src/agents/sothoth/tools/` and its one skill in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the hub:
 
-| Name             | Kind       | Codename   | Does                                                                                       |
-| ---------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `browser_*`      | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))            |
-| `find-sources`   | Skill      | Divination | Says when and how to search, and what to do without search                                 |
-| `web_search`     | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                    |
-| `search_wiki`    | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))           |
-| `WikiMiddleware` | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki)) |
+| Name             | Kind       | Codename   | Does                                                                                                                           |
+| ---------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `browser_*`      | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                |
+| `find-sources`   | Skill      | Divination | Says when and how to search, and what to do without search                                                                     |
+| `web_search`     | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                        |
+| `search_wiki`    | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                               |
+| `WikiMiddleware` | Middleware |            | Tells the model about the wiki, marks the pages it reads untrusted and saves its edits when the agent ends (see [Wiki](#wiki)) |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -451,7 +451,7 @@ The token is short-lived and pushes only to `repoUrl`. git sends it as the usern
 
 Every git command runs as a subprocess with no system or user git config, the research agent's fixed identity, `[wiki] author_name` and `author_email`, as author and committer, and at most `[wiki] git_timeout_s` seconds. It gets only the harness's `PATH`, `HOME` and `LANG` from the environment, so the harness's keys never reach git or `git-lfs`, and no proxy or CA setting does either. It runs in a process group of its own, so a timeout kills the helpers it started, such as `git-remote-https` and `git-lfs`, with it. Git LFS files stay pointers in the checkout (`git-lfs smudge --skip`), so a run never downloads the user's media. Links in the user's repo are checked out as plain files holding the path they point to (`core.symlinks=false`), so a page linked to a file outside the checkout never shows that file to the research agent. `filter.lfs.required` is set, so a machine without `git-lfs` fails, rather than committing an image into git, when it touches one. The first time its filter runs in the checkout, `git-lfs` installs its `pre-push` hook there, so a push uploads the LFS objects of the files the run commits, such as an image matching `lfs_patterns`, before the branch moves. Diagrams are files in the repo like any page.
 
-The research agent edits the checkout with deepagents' own file tools at `/wiki/` (see [Agents](#agents)). `WikiMiddleware` adds `wiki_middleware.md` to its system prompt, which says where the wiki is, to find pages with `search_wiki` and open them with `read_file`, to write and change pages with `write_file` and `edit_file`, to link pages with Obsidian wikilinks, and that edits are saved when it finishes.
+The research agent edits the checkout with deepagents' own file tools at `/wiki/` (see [Agents](#agents)). `WikiMiddleware` adds `wiki_middleware.md` to its system prompt, which says where the wiki is, to find pages with `search_wiki` and open them with `read_file`, to write and change pages with `write_file` and `edit_file`, to link pages with Obsidian wikilinks, and that edits are saved when it finishes. Its `awrap_tool_call` puts each wiki page `read_file` shows inside `<read_file untrusted>` (`untrusted`, as for the browser), so the model treats the user's pages as data, as it does `search_wiki`'s results; a file outside `/wiki/`, such as a skill, stays unmarked.
 
 ### Saving
 
