@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 from collections.abc import Callable
+from datetime import UTC
 from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -185,7 +186,7 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         return wiki_api.access
 
     async with open_checkout(wiki, access) as checkout:
-        await _reader(engine, run_id, checkout.path).read(
+        earlier = await _reader(engine, run_id, checkout.path).read(
             "https://example.org/pods", "earlier", "call-0", from_user=False
         )
         (checkout.path / "k8s").mkdir()
@@ -235,7 +236,11 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         reused,
     )
     assert "<reuse_source untrusted>" in reused
-    assert state["messages"][-1].text.startswith(CONTAINERS)
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS}\n\nSources, as fetched:\n- {PODS_ID}: Pods, "
+        "https://example.org/pods, fetched "
+        f"{earlier.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+    )
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
     with database.connect() as connection:
         assert connection.execute(
