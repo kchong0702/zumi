@@ -371,6 +371,13 @@ class SandboxSettings(BaseModel):
     browser_template: str = "zumi-browser"
     """The E2B template a run's browser sandbox starts from"""
 
+    lean_template: str = "zumi-lean"
+    """The E2B template a run's Lean sandboxes, which build and check proofs, start
+    from"""
+
+    lean_memory_mb: int = Field(default=4096, gt=0)
+    """Memory a Lean sandbox gets, which loading Mathlib needs a few GB of"""
+
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never
     does"""
