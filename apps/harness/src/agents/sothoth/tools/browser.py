@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -35,6 +36,15 @@ BROWSER_TOOLS = frozenset(
 """The Playwright MCP tools the agent gets; the others run code, touch files, read
 the network or take screenshots"""
 
+INTERRUPTED_BY_ERROR_PAGE = (
+    'is interrupted by another navigation to "chrome-error://chromewebdata/"'
+)
+"""What Playwright MCP says when a navigation starts while Chromium is still
+committing the error page of the previous, failed one. The navigation itself carries
+on and loads the page, so the retry waits for RETRY_DELAY_S first."""
+
+RETRY_DELAY_S = 1.0
+
 
 async def _as_page(
     request: MCPToolCallRequest,
@@ -43,14 +53,22 @@ async def _as_page(
     ],
 ) -> CallToolResult | ToolMessage | Command:
     """Runs the tool without saving its output to a file, and returns its text inside
-    <page untrusted>"""
-    result = await handler(
-        request.override(
-            args={
-                key: value for key, value in request.args.items() if key != "filename"
-            }
-        )
+    <page untrusted>. A navigation that the previous failed one's error page
+    interrupted runs once more."""
+    request = request.override(
+        args={key: value for key, value in request.args.items() if key != "filename"}
     )
+    result = await handler(request)
+    if (
+        request.name == "browser_navigate"
+        and isinstance(result, CallToolResult)
+        and any(
+            isinstance(block, TextContent) and INTERRUPTED_BY_ERROR_PAGE in block.text
+            for block in result.content
+        )
+    ):
+        await asyncio.sleep(RETRY_DELAY_S)
+        result = await handler(request)
     if not isinstance(result, CallToolResult):
         return result
     return result.model_copy(
