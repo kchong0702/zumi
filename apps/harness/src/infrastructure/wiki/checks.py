@@ -11,7 +11,7 @@ PageCheck = Callable[[Path, str, str], Sequence[str]]
 """Checks one page, given the wiki's root, the page's path from it and its text as last
 fetched, empty when it is new, and returns why it fails, nothing when it passes"""
 
-_WIKILINK = re.compile(r"\[\[([^\[\]\0\n]+)\]\]")
+_WIKILINK = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 """An Obsidian wikilink or embed, [[target]], [[target|text]] or ![[target]], on one
 line"""
 
@@ -25,24 +25,39 @@ def _markdown() -> MarkdownIt:
 def _targets(text: str) -> Counter[str]:
     """How often text's wikilinks outside code and HTML name each page, by its path or
     file name in lower case, without the heading or block after #; empty for the page
-    itself"""
+    itself, and a target holding anything but plain text as written, in brackets"""
     found: Counter[str] = Counter()
     for token in _markdown().parse(text):
         if token.type != "inline":
             continue
-        prose = "".join(
-            child.content
-            if child.type == "text"
-            or (child.type == "text_special" and child.content == "|")
-            else "\n"
-            if child.type in ("softbreak", "hardbreak")
-            else "\0"
-            for child in token.children or ()
-        )
-        found.update(
-            link.split("|", 1)[0].split("#", 1)[0].strip().lower()
-            for link in _WIKILINK.findall(prose)
-        )
+        prose = ""
+        written: dict[int, str] = {}
+        for child in token.children or ():
+            if child.type == "text" or (
+                child.type == "text_special" and child.content == "|"
+            ):
+                prose += child.content
+            elif child.type in ("softbreak", "hardbreak"):
+                prose += "\n"
+            else:
+                written[len(prose)] = (
+                    child.markup
+                    if child.type == "text_special" or not child.content
+                    else child.markup + child.content + child.markup
+                )
+                prose += "\0"
+        for link in _WIKILINK.finditer(prose):
+            target = link[1].split("|", 1)[0].split("#", 1)[0]
+            found[
+                target.strip().lower()
+                if "\0" not in target
+                else "[["
+                + "".join(
+                    written.get(at, character)
+                    for at, character in enumerate(target, link.start(1))
+                )
+                + "]]"
+            ] += 1
     return found
 
 
@@ -62,7 +77,8 @@ def _files(root: Path) -> set[str]:
 
 def links_work(root: Path, page: str, before: str) -> Sequence[str]:
     """Why page adds wikilinks to files that don't exist under root, found by path
-    from root or by file name anywhere, in any case, with .md optional"""
+    from root or by file name anywhere, in any case, with .md optional, or whose target
+    isn't plain text"""
     files = _files(root)
     names = {file.rsplit("/", 1)[-1] for file in files}
     added = _targets(
@@ -71,17 +87,31 @@ def links_work(root: Path, page: str, before: str) -> Sequence[str]:
     missing = sorted(
         target
         for target in added
-        if target and not {target, f"{target}.md"} & (files if "/" in target else names)
+        if target
+        and not target.startswith("[[")
+        and not {target, f"{target}.md"} & (files if "/" in target else names)
     )
-    if not missing:
-        return []
-    return [
-        "it links to pages that don't exist: "
-        + ", ".join(f"[[{target}]]" for target in missing)
-        + ". Link a page by its path from the wiki's root, such as [[k8s/pods]], or "
-        "by its file name, such as [[pods]], with .md optional and the extension "
-        "written for any other file, or write the page"
-    ]
+    marked = sorted(target for target in added if target.startswith("[["))
+    return (
+        [
+            "it links to pages that don't exist: "
+            + ", ".join(f"[[{target}]]" for target in missing)
+            + ". Link a page by its path from the wiki's root, such as [[k8s/pods]], "
+            "or by its file name, such as [[pods]], with .md optional and the "
+            "extension written for any other file, or write the page"
+        ]
+        if missing
+        else []
+    ) + (
+        [
+            "it has links whose target isn't plain text: "
+            + ", ".join(marked)
+            + ". Write a link's target as plain text, without emphasis, escapes, "
+            "entities, code or HTML"
+        ]
+        if marked
+        else []
+    )
 
 
 PAGE_CHECKS: tuple[PageCheck, ...] = (links_work,)

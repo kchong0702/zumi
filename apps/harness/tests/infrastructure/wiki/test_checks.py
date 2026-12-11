@@ -64,6 +64,7 @@ def _wiki(root: Path, page: str) -> Path:
         "<div>\n[[missing]]\n</div>",
         "\\[\\[missing]]",
         "[[missing\nacross lines]]",
+        "[[pods|*Pods*, `kubectl get pods`]]",
     ],
 )
 def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link: str):
@@ -100,6 +101,31 @@ def test_a_link_to_a_file_that_doesnt_exist_fails(
     root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
 
     assert links_work(root, "notes.md", "") == [_broken(missing)]
+
+
+@pytest.mark.parametrize(
+    ("link", "shown"),
+    [
+        ("[[*nope*]]", "[[*nope*]]"),
+        ("[[no\\_such]]", "[[no\\_such]]"),
+        ("[[a&amp;b]]", "[[a&amp;b]]"),
+        ("[[k8s/`pods`]]", "[[k8s/`pods`]]"),
+        ("[[<b>pods</b>]]", "[[<b>pods</b>]]"),
+        ("[[**Pods**#Scheduling|Pods]]", "[[**Pods**]]"),
+    ],
+)
+def test_a_link_whose_target_isnt_plain_text_fails(
+    tmp_path: Path, link: str, shown: str
+):
+    root = _wiki(tmp_path, f"# Notes\n\n{link} and {link}\n")
+
+    assert links_work(root, "notes.md", "") == [
+        (
+            f"it has links whose target isn't plain text: {shown}. Write a link's "
+            "target as plain text, without emphasis, escapes, entities, code or HTML"
+        )
+    ]
+    assert links_work(root, "notes.md", f"{link}\n\n{link}") == []
 
 
 def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
