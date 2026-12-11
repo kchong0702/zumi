@@ -67,10 +67,11 @@ class RunLost(Exception):
 
 
 class ThreadBusy(Exception):
-    def __init__(self, running_run_id: str | None) -> None:
-        """Names the run already running on the thread"""
+    def __init__(self, running_run_id: str | None, client_id: str | None) -> None:
+        """Names the run already running on the thread and the client that sent it"""
         super().__init__(f"run {running_run_id} is already running on this thread")
         self.running_run_id = running_run_id
+        self.client_id = client_id
 
 
 class RecordedEvent(BaseModel):
@@ -373,13 +374,17 @@ async def create_run(
                 raise RunExists(existing) from error
             if error.orig.diag.constraint_name != "ix_runs_running_thread_id":
                 raise
-            raise ThreadBusy(
-                await connection.scalar(
-                    select(runs.c.id).where(
+            running = (
+                await connection.execute(
+                    select(runs.c.id, runs.c.client_id).where(
                         runs.c.thread_id == thread,
                         runs.c.status == RunStatus.running,
                     )
                 )
+            ).first()
+            raise ThreadBusy(
+                None if running is None else running.id,
+                None if running is None else running.client_id,
             ) from error
 
 
