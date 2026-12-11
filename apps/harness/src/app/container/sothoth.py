@@ -15,6 +15,7 @@ from src.agents import Agent, build_agent
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
+    SnippetsMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
@@ -27,7 +28,10 @@ from src.agents.sothoth.tools import (
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
-from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.wiki_middleware import (
+    UntrustedWikiMiddleware,
+    WikiMiddleware,
+)
 from src.app.agui import ServedAgent
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
@@ -105,6 +109,23 @@ async def open_sothoth(
             None if run_tokens is None else run_tokens.store_source,
             None if checkout is None else checkout.path,
         )
+        tool_calls = [
+            ToolErrorMiddleware(
+                lambda error, request: (
+                    fetch_source_error
+                    if request.tool_call["name"] == "fetch_source"
+                    else hub_tool_error
+                )(error, request),
+                tools=[*hub_tools, "fetch_source"],
+            ),
+            *(
+                []
+                if run_tokens is None
+                else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
+            ),
+            *([] if checkout is None else [UntrustedWikiMiddleware()]),
+            SnippetsMiddleware(reader),
+        ]
         yield build_agent(
             agent,
             model=model(),
@@ -122,19 +143,7 @@ async def open_sothoth(
             middleware=[
                 UncitedReadsMiddleware(reader),
                 require_deep_research,
-                ToolErrorMiddleware(
-                    lambda error, request: (
-                        fetch_source_error
-                        if request.tool_call["name"] == "fetch_source"
-                        else hub_tool_error
-                    )(error, request),
-                    tools=[*hub_tools, "fetch_source"],
-                ),
-                *(
-                    []
-                    if run_tokens is None
-                    else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
-                ),
+                *tool_calls,
                 *(
                     []
                     if run_tokens is None or checkout is None
@@ -154,6 +163,7 @@ async def open_sothoth(
                 ),
                 SourcesMiddleware(reader),
             ],
+            subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
         )

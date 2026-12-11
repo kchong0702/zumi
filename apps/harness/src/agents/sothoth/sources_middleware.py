@@ -52,25 +52,12 @@ def _answer(state: AgentState) -> str:
     )
 
 
-class SourcesMiddleware(AgentMiddleware[SourcesState]):
-    state_schema = SourcesState
-
+class SnippetsMiddleware(AgentMiddleware):
     def __init__(self, reader: SourceReader) -> None:
-        """Notes the user's links, records search results as partial reads and takes
-        the snapshots the agent read but left uncited out of the wiki when it ends"""
+        """Records search results as partial reads"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
-
-    @override
-    async def abefore_agent(
-        self, state: SourcesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Notes the links in the message that started the run, which the user gave"""
-        message = state["messages"][-1]
-        if not isinstance(message, HumanMessage):
-            return {"pasted_links": []}
-        return {"pasted_links": sorted(links(message.text))}
 
     @override
     async def awrap_tool_call(
@@ -103,6 +90,27 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
                     "a search result's address can't be read", url=hit.url
                 )
         return result
+
+
+class SourcesMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Notes the user's links and takes the snapshots the agent read but left
+        uncited out of the wiki when it ends"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def abefore_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Notes the links in the message that started the run, which the user gave"""
+        message = state["messages"][-1]
+        if not isinstance(message, HumanMessage):
+            return {"pasted_links": []}
+        return {"pasted_links": sorted(links(message.text))}
 
     @override
     async def aafter_agent(
