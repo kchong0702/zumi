@@ -1259,8 +1259,6 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             recursion_limit=settings.recursion_limit,
             checkpointer=InMemorySaver,
             browser=BrowserServer(transport="streamable_http", url=url),
-            sandbox=settings.sandbox,
-            e2b_api_key=None,
             hub=settings.mcp_hub,
             wiki=settings.wiki,
             merge_model=lambda: research,

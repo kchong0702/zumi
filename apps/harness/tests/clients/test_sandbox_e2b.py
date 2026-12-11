@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from src.agents.sothoth.tools import open_browser
 from src.clients.sandbox import open_sandbox
-from src.core.config import BrowserSandbox, SandboxSettings
+from src.core.config import BrowserSandbox, E2BBrowser, SandboxSettings
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("E2B_API_KEY"),
@@ -47,7 +47,11 @@ async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
 
     monkeypatch.setattr(AsyncSandbox, "create", create)
     async with open_browser(
-        BrowserSandbox(transport="e2b"), SandboxSettings(timeout_s=120), key
+        E2BBrowser(
+            browser=BrowserSandbox(transport="e2b"),
+            sandbox=SandboxSettings(timeout_s=120),
+            api_key=key,
+        )
     ) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
         opened = str(
