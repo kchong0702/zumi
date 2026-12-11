@@ -340,12 +340,16 @@ class HttpEgress(BaseModel):
     """The proxy's URL, such as http://10.0.0.5:3128; E2B matches names only on ports
     80 and 443, so its host must be an IP address"""
 
-    @field_validator("url")
-    @classmethod
-    def _host_is_an_ip(cls, url: HttpUrl) -> HttpUrl:
+    @property
+    def ip(self) -> str:
+        """The proxy's IP address, without the brackets of an IPv6 URL"""
+        return (self.url.host or "").strip("[]")
+
+    @model_validator(mode="after")
+    def _host_is_an_ip(self) -> Self:
         """Refuses a proxy named by a hostname"""
-        ip_address(url.host or "")
-        return url
+        ip_address(self.ip)
+        return self
 
 
 class SandboxSettings(BaseModel):

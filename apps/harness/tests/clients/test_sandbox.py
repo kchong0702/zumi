@@ -213,6 +213,20 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly():
                 "https_proxy": "http://10.0.0.5:3128/",
             },
         ),
+        (
+            HttpEgress(kind="http", url="http://[fd00::5]:3128"),
+            {
+                "allow_out": ["fd00::5"],
+                "deny_out": [ALL_TRAFFIC],
+                "allow_public_traffic": False,
+            },
+            {
+                "HTTP_PROXY": "http://[fd00::5]:3128/",
+                "HTTPS_PROXY": "http://[fd00::5]:3128/",
+                "http_proxy": "http://[fd00::5]:3128/",
+                "https_proxy": "http://[fd00::5]:3128/",
+            },
+        ),
     ],
 )
 async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_holds_no_secret(
