@@ -342,6 +342,11 @@ class SourceReader:
             ),
         )
 
+    async def reads(self, scope_id: str) -> list[SourceRead]:
+        """The reads of snapshots by the research call scope_id whose text the ledger
+        still keeps, oldest first"""
+        return await list_scope_sources(self._engine, scope_id)
+
     async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
         """The lines of each snapshot the research call scope_id read, by id, from the
         ledger"""

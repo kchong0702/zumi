@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,7 @@ from src.agents import build_agent, load_agents
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.sources_middleware import (
+    SourceListMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
@@ -71,6 +73,7 @@ def _graph(
     support: Support,
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
+    listed: bool = False,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -80,6 +83,7 @@ def _graph(
         recursion_limit=settings.recursion_limit,
         tools=[fetch_source_tool(reader, 2000)],
         middleware=[
+            *([SourceListMiddleware(reader)] if listed else []),
             UncitedReadsMiddleware(reader),
             *([] if save is None else [WikiMiddleware(save)]),
             SourcesMiddleware(reader),
@@ -250,6 +254,35 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
 
     assert support.asked == [("Kubernetes came out in 2014.", [])]
     assert state["messages"][-1].text == "Kubernetes came out in 2014. [unverified]"
+
+
+async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_fetched(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(
+                f"{CONTAINERS}\n\nSources, as fetched:\n- {PODS}: a list I wrote"
+            ),
+        ]
+    )
+    support = Support()
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, support, listed=True),
+        "What is a pod?",
+    )
+
+    assert support.asked == [
+        (CONTAINERS, [f"[{PODS}:2] A pod runs one or more containers."])
+    ]
+    assert _outcomes(state) == ["passed"]
+    assert re.fullmatch(
+        rf"{re.escape(CONTAINERS)}\n\nSources, as fetched:\n- {PODS}: Pods, "
+        r"https://example\.org/pods, fetched \d{4}-\d\d-\d\d \d\d:\d\d UTC",
+        state["messages"][-1].text,
+    )
 
 
 async def test_only_the_gate_writes_the_unverified_marker(

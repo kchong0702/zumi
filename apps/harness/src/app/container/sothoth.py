@@ -19,6 +19,7 @@ from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
+    SourceListMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
@@ -163,6 +164,7 @@ async def open_sothoth(
             skill_tools=hub_tools,
             middleware=[
                 release_answer,
+                SourceListMiddleware(reader),
                 UncitedReadsMiddleware(reader),
                 require_deep_research,
                 *tool_calls,
