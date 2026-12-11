@@ -483,7 +483,14 @@ async def test_a_search_result_with_nul_characters_is_kept_without_them(
 
 
 @pytest.mark.parametrize(
-    "url", ["http://127.0.0.1:9/", "http://localhost:9/", "http://169.254.169.254/"]
+    "url",
+    [
+        "http://127.0.0.1:9/",
+        "http://localhost:9/",
+        "http://169.254.169.254/",
+        "http://[64:ff9b::7f00:1]:9/",
+        "http://[64:ff9b::a9fe:a9fe]/",
+    ],
 )
 async def test_fetching_refuses_addresses_that_are_not_public(url: str):
     with pytest.raises(SourceUnreadable, match="is not a public address"):
