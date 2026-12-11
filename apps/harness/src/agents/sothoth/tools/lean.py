@@ -128,9 +128,9 @@ def _verdict(build_output: str, declarations: list[Declaration], max_chars: int)
             )
         ),
         *(
-            f"{declaration.name}'s statement uses Lean's metaprogramming data, such as "
-            "a Name, Syntax or Expr, which Lean prints as code. State a maths claim "
-            "with no constant from the Lean namespace."
+            f"{declaration.name}'s statement uses a constant from the Lean namespace, "
+            "Lean's own metaprogramming types such as Name or Expr, which no maths "
+            "claim needs. State a maths claim with no constant from the Lean namespace."
             for declaration in declarations
             if declaration.theorem and declaration.uses_lean
         ),
