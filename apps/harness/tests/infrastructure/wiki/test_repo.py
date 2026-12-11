@@ -93,6 +93,16 @@ async def test_a_run_that_edits_nothing_pushes_nothing(tmp_path: Path):
     assert _show(remote, "rev-parse", "main") == head
 
 
+async def test_a_run_that_edits_nothing_in_a_new_wiki_pushes_nothing(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "none")
+
+    assert _show(remote, "branch", "--list") == ""
+
+
 async def test_two_runs_editing_different_lines_of_one_page_both_land(tmp_path: Path):
     remote = _remote(tmp_path)
     settings = _settings(tmp_path)

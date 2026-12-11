@@ -224,11 +224,22 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change; a rejected push rebases them on what landed and tries again"""
+    pages they change; a rejected push rebases them on what landed and tries again. A
+    new wiki's .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
-    changed, _ = await _git(settings, path, "diff", "--cached", "--quiet", check=False)
+    changed, _ = await _git(
+        settings,
+        path,
+        "diff",
+        "--cached",
+        "--quiet",
+        "--",
+        ".",
+        ":(exclude).gitattributes",
+        check=False,
+    )
     if changed:
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
