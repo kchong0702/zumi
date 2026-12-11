@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -327,3 +328,41 @@ async def test_a_save_that_deletes_a_page_walks_the_wiki_once_off_the_event_loop
         ]
     }
     assert len(walks) == 1
+
+
+async def test_a_save_that_deletes_a_page_skips_a_submodule_named_like_a_page(
+    tmp_path: Path,
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "kamal.md").write_text("Like [[argocd]].\n")
+        (checkout.path / "argocd.md").write_text("# ArgoCD\n")
+        (checkout.path / "old.md").write_text("# Old\n")
+        (checkout.path / "module.md").mkdir()
+        await asyncio.to_thread(
+            subprocess.run,
+            [
+                "git",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                f"160000,{'1' * 40},module.md",
+            ],
+            cwd=checkout.path,
+            check=True,
+        )
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "old.md").unlink()
+        await save_checkout(
+            checkout, settings, _access(remote), _no_redo, PAGE_CHECKS, "delete"
+        )
+
+    assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitattributes",
+        "argocd.md",
+        "kamal.md",
+        "module.md",
+    ]
