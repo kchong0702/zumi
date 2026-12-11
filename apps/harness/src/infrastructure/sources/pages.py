@@ -51,9 +51,10 @@ def _with_latex(page: HtmlElement) -> HtmlElement:
     return page
 
 
-def page_lines(content: bytes, url: str) -> Extracted:
+def page_lines(content: bytes, url: str, split_chars: int) -> Extracted:
     """The text of the HTML page at url with its formulas as LaTeX, split into
-    sentences, table rows and code lines"""
+    sentences, table rows and code lines, splitting at most split_chars characters
+    into sentences at once"""
     extractor = f"trafilatura {version('trafilatura')}, pysbd {version('pysbd')}"
     loaded = load_html(content)
     if loaded is None:
@@ -87,9 +88,9 @@ def page_lines(content: bytes, url: str) -> Extracted:
             lines.extend(file_lines("".join(block.itertext())))
         elif block.tag == "list":
             for item in block.findall("item"):
-                lines.extend(sentences(" ".join(item.itertext())))
+                lines.extend(sentences(" ".join(item.itertext()), split_chars))
         else:
-            lines.extend(sentences(" ".join(block.itertext())))
+            lines.extend(sentences(" ".join(block.itertext()), split_chars))
     return Extracted(
         kind=SourceKind.page,
         lines=tuple(lines),
