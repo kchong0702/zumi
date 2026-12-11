@@ -6,6 +6,7 @@ from src.agents import load_agents
 from src.app.agui import Runner
 from src.app.container.sothoth import SothothContainer
 from src.app.container.zumi import ZumiContainer
+from src.app.experiments import Experiments
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
@@ -84,3 +85,15 @@ class Container(containers.DeclarativeContainer):
         zumi_api=zumi_api,
     )
     """What works on the agents' runs in this process and takes over stopped ones"""
+
+    experiments = providers.Singleton(
+        Experiments,
+        engine=engine,
+        zumi_api=zumi_api,
+        wiki=settings.provided.wiki,
+        sandbox=settings.provided.sandbox,
+        e2b_api_key=settings.provided.e2b_api_key,
+        settings=settings.provided.experiments,
+        merge_model=sothoth.merge_model.provider,
+    )
+    """How the experiment endpoints run and file the users' experiments"""
