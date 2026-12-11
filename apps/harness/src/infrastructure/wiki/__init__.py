@@ -1,4 +1,4 @@
-from src.infrastructure.wiki.checks import PAGE_CHECKS, PageCheck
+from src.infrastructure.wiki.checks import PAGE_CHECKS, PageCheck, links_work
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
 from src.infrastructure.wiki.index import search
 from src.infrastructure.wiki.names import escaped
@@ -22,6 +22,7 @@ __all__ = [
     "Redo",
     "WikiFailed",
     "escaped",
+    "links_work",
     "open_checkout",
     "save_checkout",
     "search",

@@ -168,7 +168,7 @@ async def test_a_merge_that_fails_a_check_is_rejected(tmp_path: Path):
     await _seed(remote, settings)
     access = _access(remote)
 
-    def one_run_per_page(root: Path, page: str) -> Sequence[str]:
+    def one_run_per_page(root: Path, page: str, before: str) -> Sequence[str]:
         text = (root / page).read_text()
         return (
             ["two runs edited this page"]
@@ -209,7 +209,7 @@ async def test_a_page_failing_a_check_never_lands(tmp_path: Path):
                 settings,
                 access,
                 _no_redo,
-                [lambda root, page: [f"{page} is new"]],
+                [lambda root, page, before: [f"{page} is new"]],
                 "nodes",
             )
 
