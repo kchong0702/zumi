@@ -4,7 +4,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -758,9 +758,13 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
         return wiki_repo
 
     def no_todo(
-        root: Path, page: str, before: str, removed: Collection[str]
-    ) -> Sequence[str]:
-        return ["it says TODO"] if "TODO" in (root / page).read_text() else []
+        root: Path, pages: Mapping[str, str], removed: Collection[str]
+    ) -> dict[str, list[str]]:
+        return {
+            page: ["it says TODO"]
+            for page in pages
+            if "TODO" in (root / page).read_text()
+        }
 
     model = ScriptedChatModel(
         replies=[
@@ -820,9 +824,9 @@ async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repair
         return wiki_repo
 
     def never(
-        root: Path, page: str, before: str, removed: Collection[str]
-    ) -> Sequence[str]:
-        return ["it can't pass"]
+        root: Path, pages: Mapping[str, str], removed: Collection[str]
+    ) -> dict[str, list[str]]:
+        return {page: ["it can't pass"] for page in pages}
 
     model = ScriptedChatModel(
         replies=[

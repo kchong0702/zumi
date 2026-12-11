@@ -1,3 +1,7 @@
+import asyncio
+import os
+import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -77,7 +81,7 @@ def _wiki(root: Path, page: str) -> Path:
 def test_a_link_obsidian_resolves_or_that_is_no_link_passes(tmp_path: Path, link: str):
     root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
 
-    assert links_work(root, "notes.md", "", ()) == []
+    assert links_work(root, {"notes.md": ""}, ()) == {}
 
 
 @pytest.mark.parametrize(
@@ -110,7 +114,7 @@ def test_a_link_to_a_file_that_doesnt_exist_fails(
 ):
     root = _wiki(tmp_path, f"# Notes\n\n{link}\n")
 
-    assert links_work(root, "notes.md", "", ()) == [_broken(missing)]
+    assert links_work(root, {"notes.md": ""}, ()) == {"notes.md": [_broken(missing)]}
 
 
 @pytest.mark.parametrize(
@@ -129,13 +133,15 @@ def test_a_link_whose_target_isnt_plain_text_fails(
 ):
     root = _wiki(tmp_path, f"# Notes\n\n{link} and {link}\n")
 
-    assert links_work(root, "notes.md", "", ()) == [
-        (
-            f"it has links whose target isn't plain text: {shown}. Write a link's "
-            "target as plain text, without emphasis, escapes, entities, code or HTML"
-        )
-    ]
-    assert links_work(root, "notes.md", f"{link}\n\n{link}", ()) == []
+    assert links_work(root, {"notes.md": ""}, ()) == {
+        "notes.md": [
+            (
+                f"it has links whose target isn't plain text: {shown}. Write a link's "
+                "target as plain text, without emphasis, escapes, entities, code or HTML"
+            )
+        ]
+    }
+    assert links_work(root, {"notes.md": f"{link}\n\n{link}"}, ()) == {}
 
 
 def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
@@ -145,19 +151,19 @@ def test_only_links_the_page_as_last_fetched_lacks_fail(tmp_path: Path):
         f"{fetched}\nA third [[someday]], [[Later]] and [[pods]].\n",
     )
 
-    assert links_work(root, "notes.md", fetched, ()) == [
-        _broken("[[later]], [[someday]]")
-    ]
-    assert links_work(root, "notes.md", (root / "notes.md").read_text(), ()) == []
+    assert links_work(root, {"notes.md": fetched}, ()) == {
+        "notes.md": [_broken("[[later]], [[someday]]")]
+    }
+    assert links_work(root, {"notes.md": (root / "notes.md").read_text()}, ()) == {}
 
 
 def test_a_page_whose_bytes_arent_utf8_is_checked(tmp_path: Path):
     root = _wiki(tmp_path, "")
     (root / "notes.md").write_bytes(b"caf\xe9 [[missing]] [[pods]]\n")
 
-    assert links_work(root, "notes.md", "caf\udce9 [[pods]]\n", ())[0].startswith(
-        "it links to pages that don't exist: [[missing]]."
-    )
+    assert links_work(root, {"notes.md": "caf\udce9 [[pods]]\n"}, ())["notes.md"][
+        0
+    ].startswith("it links to pages that don't exist: [[missing]].")
 
 
 async def test_a_save_refuses_a_page_only_for_the_broken_links_the_run_adds(
@@ -261,3 +267,60 @@ async def test_a_moved_page_keeps_the_links_it_had(tmp_path: Path):
         ".gitattributes",
         "new/kamal.md",
     ]
+
+
+async def test_a_save_that_deletes_a_page_walks_the_wiki_once_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    async with open_checkout(settings, _access(remote)) as checkout:
+        for page in range(50):
+            (checkout.path / f"page{page}.md").write_text(f"See [[page{page + 1}]].\n")
+        (checkout.path / "page50.md").write_text("# Last\n")
+        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+    walks: list[str | os.PathLike[str]] = []
+    walk = os.walk
+
+    def counted_walk(top: str | os.PathLike[str]):
+        walks.append(top)
+        return walk(top)
+
+    monkeypatch.setattr(os, "walk", counted_walk)
+    checking = threading.Event()
+    ticked = threading.Event()
+
+    async def ticker() -> None:
+        while not checking.is_set():
+            await asyncio.sleep(0.01)
+        ticked.set()
+
+    def waits_for_the_ticker(
+        root: Path, pages: Mapping[str, str], removed: object
+    ) -> dict[str, list[str]]:
+        checking.set()
+        return {} if ticked.wait(5) else {"*": ["the event loop stood still"]}
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        (checkout.path / "page50.md").unlink()
+        ticking = asyncio.create_task(ticker())
+        with pytest.raises(PagesFailedChecks) as failed:
+            await save_checkout(
+                checkout,
+                settings,
+                _access(remote),
+                _no_redo,
+                [*PAGE_CHECKS, waits_for_the_ticker],
+                "delete",
+            )
+        await ticking
+
+    assert failed.value.failures == {
+        "page49.md": [
+            (
+                "it links to pages the run deletes or moves: [[page50]]. Keep each "
+                "page where it was, or change the links to it"
+            )
+        ]
+    }
+    assert len(walks) == 1

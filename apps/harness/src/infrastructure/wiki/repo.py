@@ -602,6 +602,7 @@ async def save_checkout(
                     moved[next(fields)] = old
         failures: dict[str, list[str]] = {}
         restored: dict[str, str] = {}
+        fetched: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
             reasons: list[str] = []
             if has_upstream and page.split("/")[0] != SOURCES:
@@ -648,13 +649,7 @@ async def save_checkout(
                     if has_upstream
                     else (1, "")
                 )
-                reasons += [
-                    reason
-                    for check in checks
-                    for reason in check(
-                        path, page, before if code == 0 else "", removed
-                    )
-                ]
+                fetched[page] = before if code == 0 else ""
             if reasons:
                 failures[page] = reasons
         if removed:
@@ -663,15 +658,16 @@ async def save_checkout(
             )
             for page in set(tree.split("\0")[:-1]) - set(pages.split("\0")[:-1]):
                 if page.endswith(".md") and page.split("/")[0] != SOURCES:
-                    text = (path / page).read_text(
-                        encoding="utf-8", errors="surrogateescape"
+                    fetched[page] = await asyncio.to_thread(
+                        (path / page).read_text,
+                        encoding="utf-8",
+                        errors="surrogateescape",
                     )
-                    if reasons := [
-                        reason
-                        for check in checks
-                        for reason in check(path, page, text, removed)
-                    ]:
-                        failures[page] = reasons
+        for check in checks:
+            for page, reasons in (
+                await asyncio.to_thread(check, path, fetched, removed)
+            ).items():
+                failures[page] = [*failures.get(page, []), *reasons]
         if failures:
             if has_upstream:
                 await _git(settings, path, "reset", "--quiet", "--soft", upstream)
