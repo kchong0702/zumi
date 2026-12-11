@@ -85,7 +85,7 @@ def _graph(
         middleware=[
             *([SourceListMiddleware(reader)] if listed else []),
             UncitedReadsMiddleware(reader),
-            *([] if save is None else [WikiMiddleware(save)]),
+            *([] if save is None else [WikiMiddleware(save, 2)]),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(reader, support, gate),
         ],
