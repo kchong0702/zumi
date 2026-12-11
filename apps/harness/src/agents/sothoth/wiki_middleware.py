@@ -27,11 +27,48 @@ def _wiki_prompt() -> str:
     return read_prompt(Path(__file__).with_suffix(".md"))
 
 
+def _shows_wiki(tool: str, args: dict[str, Any]) -> bool:
+    """Whether a call of the file tool named tool with args can show the text of the
+    wiki's files"""
+    try:
+        match tool:
+            case "read_file":
+                return validate_path(args["file_path"]).startswith("/wiki/")
+            case "grep":
+                folder = validate_path(args.get("path") or "/").rstrip("/") + "/"
+                return folder.startswith("/wiki/") or "/wiki/".startswith(folder)
+            case _:
+                return False
+    except ValueError:
+        return False
+
+
+class UntrustedWikiMiddleware(AgentMiddleware):
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Calls the tool, putting the wiki text read_file or grep shows inside
+        <read_file untrusted> or <grep untrusted>"""
+        result = await handler(request)
+        name = request.tool_call["name"]
+        if (
+            isinstance(result, ToolMessage)
+            and isinstance(result.content, str)
+            and _shows_wiki(name, request.tool_call["args"])
+        ):
+            return result.model_copy(
+                update={"content": untrusted(name, result.content)}
+            )
+        return result
+
+
 class WikiMiddleware(AgentMiddleware):
     def __init__(self, save: Callable[[], Awaitable[None]]) -> None:
-        """Tells the model about the user's wiki, marks the wiki pages it reads untrusted
-        and saves its edits with save when the agent ends, sending it back to fix pages
-        that fail a check"""
+        """Tells the model about the user's wiki and saves its edits with save when the
+        agent ends, sending it back to fix pages that fail a check"""
         super().__init__()
         self._save = save
         """Saves the run's wiki edits"""
@@ -53,29 +90,6 @@ class WikiMiddleware(AgentMiddleware):
                 )
             )
         )
-
-    @override
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        """Calls the tool, putting a wiki page read_file reads inside
-        <read_file untrusted>"""
-        result = await handler(request)
-        if (
-            request.tool_call["name"] == "read_file"
-            and isinstance(result, ToolMessage)
-            and result.status == "success"
-            and isinstance(result.content, str)
-            and validate_path(request.tool_call["args"]["file_path"]).startswith(
-                "/wiki/"
-            )
-        ):
-            return result.model_copy(
-                update={"content": untrusted("read_file", result.content)}
-            )
-        return result
 
     @override
     @hook_config(can_jump_to=["model"])

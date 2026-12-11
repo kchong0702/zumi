@@ -30,6 +30,7 @@ from src.app.container import Container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
+from src.infrastructure.persistence import create_engine
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
@@ -188,6 +189,9 @@ class Hub:
 
     unauthorized: list[str] = field(default_factory=list)
     """The tokens it answered 401"""
+
+    results: list[dict[str, str]] = field(default_factory=list)
+    """What web_search finds"""
 
 
 class _RunTokenCheck:
@@ -368,7 +372,7 @@ def _hub_server(found: Hub) -> FastMCP:
         ran.append("web_search")
         return CallToolResult(
             content=[TextContent(type="text", text=SEARCH_TEXT)],
-            structuredContent={"provider": "site_apis", "results": []},
+            structuredContent={"provider": "site_apis", "results": found.results},
         )
 
     return server
@@ -1228,6 +1232,7 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
     ],
 )
 async def test_the_research_agent_browses_only_while_the_run_token_grants_browse(
+    database: Engine,
     api: ZumiApiStandIn,
     hub: Hub,
     scope: str,
@@ -1263,6 +1268,10 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             hub=settings.mcp_hub,
             wiki=settings.wiki,
             merge_model=lambda: research,
+            engine=create_engine(settings.database, settings.database.pool_size),
+            sources=settings.sources,
+            sandbox=settings.sandbox,
+            e2b_api_key=None,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1276,6 +1285,63 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
     else:
         assert opened == []
         assert (result.status, result.text) == ("error", error)
+
+
+async def test_the_task_subagent_records_search_results_and_browses_only_with_browse(
+    database: Engine, run_id: str, api: ZumiApiStandIn, hub: Hub
+):
+    settings = get_settings()
+    opened: list[str] = []
+    api.scopes["sothoth"] = "openid search"
+    api.runs[run_id] = (USER, "sothoth")
+    hub.results.append(
+        {"title": "Pods", "url": "https://example.org/pods", "text": "A pod runs."}
+    )
+    zumi_api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    assert zumi_api is not None
+    research = ScriptedChatModel(
+        replies=[
+            _call("task", description="Find pods", subagent_type="general-purpose"),
+            _call("read_file", file_path="/find-sources/SKILL.md"),
+            _call("web_search", query="pods"),
+            _call("browser_navigate", url="https://example.org"),
+            AIMessage("A pod runs."),
+            AIMessage("Done."),
+        ]
+    )
+
+    for url in _serve(_navigating_browser(opened)):
+        async with open_sothoth(
+            run_id,
+            RunTokenAuth(zumi_api, run_id, UUID(USER), registered=True),
+            agent=load_agents(settings.agents)["sothoth"],
+            model=lambda: research,
+            recursion_limit=settings.recursion_limit,
+            checkpointer=InMemorySaver,
+            browser=BrowserServer(transport="streamable_http", url=url),
+            hub=settings.mcp_hub,
+            wiki=settings.wiki,
+            merge_model=lambda: research,
+            engine=create_engine(settings.database, settings.database.pool_size),
+            sources=settings.sources,
+            sandbox=settings.sandbox,
+            e2b_api_key=None,
+        ) as graph:
+            await graph.ainvoke(
+                {"messages": [HumanMessage("Find pods")]},
+                {"configurable": {"thread_id": "task"}},
+            )
+
+    browsed = [m for m in research.requests[4] if m.type == "tool"][-1]
+    assert hub.ran == ["web_search"]
+    assert _rows(database, "SELECT kind, url FROM source_reads") == [
+        {"kind": "snippet", "url": "https://example.org/pods"}
+    ]
+    assert opened == []
+    assert (browsed.status, browsed.text) == (
+        "error",
+        "This run may not use browser_navigate: its token doesn't grant browse",
+    )
 
 
 def test_the_research_agent_browses_inside_a_zumi_run(

@@ -9,6 +9,7 @@ from src.infrastructure.persistence.enums import (
     MessageRole,
     RunErrorCode,
     RunStatus,
+    SourceKind,
     ThreadKind,
 )
 
@@ -235,3 +236,65 @@ class ThreadMessage(BaseModel):
 
     created_at: datetime
     """When it was written"""
+
+
+class SourceRead(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    run_id: str
+    """The run that read the source"""
+
+    scope_id: str
+    """The research call that read it: the research agent's work on one message, which
+    its task subagent and a run that took it over share"""
+
+    tool_call_id: str
+    """The tool call that read it"""
+
+    kind: SourceKind
+    """What the source is, which says how its text was read"""
+
+    url: str
+    """The address the agent asked for"""
+
+    final_url: str | None
+    """The address the source was read from after redirects, none for a snippet"""
+
+    canonical_url: str
+    """The address asked for, normalized, with its fragment and tracking parameters
+    stripped"""
+
+    status: int | None
+    """The HTTP status the source's server answered, none when no HTTP fetch read it"""
+
+    source_id: str | None
+    """The snapshot's id, src_ and the first 12 hex digits of sha256, none for a
+    snippet or a fetch that read no text"""
+
+    sha256: str | None
+    """The SHA-256 of text, in hex"""
+
+    extractor: str | None
+    """The libraries and their versions that read the text"""
+
+    title: str | None
+    """The source's title, when it has one"""
+
+    from_user: bool
+    """Whether the user gave the source, by pasting its link or uploading it"""
+
+    raw_url: str | None
+    """The Zumi API's link to the raw file, kept by its content hash"""
+
+    text: str | None
+    """The snapshot's numbered lines joined by newlines, the first line being 1; none
+    once the run ended without citing it"""
+
+    machine_read: tuple[int, ...]
+    """The lines, counted from 1, whose maths a model read from the original's
+    picture"""
+
+    fetched_at: datetime
+    """When the source was read"""

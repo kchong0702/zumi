@@ -3,6 +3,7 @@ from src.infrastructure.persistence.enums import (
     RunChannel,
     RunErrorCode,
     RunStatus,
+    SourceKind,
     ThreadKind,
 )
 from src.infrastructure.persistence.postgres import (
@@ -31,11 +32,19 @@ from src.infrastructure.persistence.runs import (
     update_heartbeats,
     update_run_end,
 )
+from src.infrastructure.persistence.sources import (
+    create_source_read,
+    get_scope_source,
+    list_scope_hashes,
+    list_scope_sources,
+    update_uncited_sources,
+)
 from src.infrastructure.persistence.tables import metadata
 from src.infrastructure.persistence.types import (
     ModelUsage,
     RunEnd,
     RunView,
+    SourceRead,
     StaleRun,
     ThreadMessage,
     ThreadView,
@@ -55,6 +64,8 @@ __all__ = [
     "RunLost",
     "RunStatus",
     "RunView",
+    "SourceKind",
+    "SourceRead",
     "StaleRun",
     "ThreadBusy",
     "ThreadKind",
@@ -67,10 +78,14 @@ __all__ = [
     "create_pool",
     "create_run",
     "create_run_event",
+    "create_source_read",
     "get_or_create_thread",
     "get_run",
+    "get_scope_source",
     "get_thread",
     "list_run_events",
+    "list_scope_hashes",
+    "list_scope_sources",
     "list_thread_messages",
     "list_threads",
     "listen_run_notifications",
@@ -80,4 +95,5 @@ __all__ = [
     "update_cancel_requested",
     "update_heartbeats",
     "update_run_end",
+    "update_uncited_sources",
 ]

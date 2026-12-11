@@ -58,6 +58,7 @@ command = "npx"
 domain = "e2b.app"
 template = "zumi-code"
 browser_template = "zumi-browser"
+extract_template = "zumi-extract"
 timeout_s = 1800
 command_timeout_s = 300
 
@@ -77,6 +78,18 @@ max_push_attempts = 5
 search_limit = 10
 merge_family = "openai"
 merge_model = "gpt-6-luna"
+
+[sources]
+fetch_timeout_s = 30
+max_bytes = 50000000
+user_agent = "Mozilla/5.0 (compatible; zumi-research-agent)"
+page_chars = 20000
+split_chars = 10000
+render_timeout_s = 60
+render_budget_s = 10
+pdf_timeout_s = 900
+pdf_formulas = true
+transcript_languages = ["en"]
 
 [summarization]
 trigger_tokens = 100000

@@ -1,0 +1,101 @@
+import re
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
+
+from src.infrastructure.sources.errors import SourceUnreadable
+
+_LINK = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+"""A link written in text"""
+
+_ARXIV = re.compile(
+    r"^/(?:abs|pdf|html)/(?P<id>(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})(?:v\d+)?)(?:\.pdf)?/?$",
+    re.IGNORECASE,
+)
+"""The path of an arXiv paper's abstract, PDF or HTML page, holding its id"""
+
+_TRACKERS = frozenset(
+    {"fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "igshid"}
+    | {"mc_cid", "mc_eid", "_ga", "_gl"}
+)
+"""Query parameters that only track a click, dropped with every utm_* one"""
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+"""The port each scheme uses when an address names none"""
+
+_GITHUB_BLOB = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/blob/(?P<path>.+)$")
+"""The path of a file's page on GitHub"""
+
+
+def canonical(url: str) -> str:
+    """url without its fragment, user, default port and tracking parameters, its query
+    sorted; raises SourceUnreadable for one that isn't a valid http(s) address"""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError as error:
+        raise SourceUnreadable(f"{url} is not a valid address") from error
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS or not parts.hostname:
+        raise SourceUnreadable(f"{url} is not an http or https address")
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    query = sorted(
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.lower().startswith("utm_") and key.lower() not in _TRACKERS
+    )
+    return urlunsplit(
+        (
+            scheme,
+            host if port in (None, _DEFAULT_PORTS[scheme]) else f"{host}:{port}",
+            parts.path or "/",
+            urlencode(query),
+            "",
+        )
+    )
+
+
+def links(text: str) -> set[str]:
+    """The canonical addresses of the links written in text"""
+    found = set()
+    for link in _LINK.findall(text):
+        try:
+            found.add(canonical(link.rstrip(".,;:!?)]}")))
+        except SourceUnreadable:
+            continue
+    return found
+
+
+def youtube_video(url: str) -> str | None:
+    """The id of the YouTube video url shows, none for another address"""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").removeprefix("www.").removeprefix("m.")
+    if host == "youtu.be":
+        return parts.path.strip("/") or None
+    if host != "youtube.com":
+        return None
+    if parts.path == "/watch":
+        return next(iter(parse_qs(parts.query).get("v", [])), None)
+    found = re.match(r"^/(?:shorts|embed|live)/([\w-]+)", parts.path)
+    return found.group(1) if found else None
+
+
+def arxiv_paper(url: str) -> str | None:
+    """The id of the arXiv paper url shows, with its version when it names one"""
+    parts = urlsplit(url)
+    if (parts.hostname or "").removeprefix("www.") != "arxiv.org":
+        return None
+    found = _ARXIV.match(parts.path)
+    return found.group("id") if found else None
+
+
+def github_raw(url: str) -> str | None:
+    """The address of the raw file whose GitHub page url is, none for another
+    address"""
+    parts = urlsplit(url)
+    if (parts.hostname or "").removeprefix("www.") != "github.com":
+        return None
+    found = _GITHUB_BLOB.match(parts.path)
+    if found is None:
+        return None
+    return (
+        f"https://raw.githubusercontent.com/{found.group('repo')}/{found.group('path')}"
+    )
