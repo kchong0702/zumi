@@ -48,21 +48,27 @@ def test_a_line_that_is_only_citations_belongs_to_the_claim_before_it():
 
 
 def test_a_fenced_code_block_is_one_claim():
-    answer = f"A pod:\n```yaml\nkind: Pod [{SOURCE}:8]\nname: web\n```\nDone."
+    answer = f"A pod:\n```yaml\nkind: Pod\nname: web\n```\n[{SOURCE}:8]\nDone."
 
     assert _found(answer) == [
         ("A pod:", [], ()),
-        (f"```yaml\nkind: Pod [{SOURCE}:8]\nname: web\n```", [f"[{SOURCE}:8]"], ()),
+        (
+            f"```yaml\nkind: Pod\nname: web\n```\n[{SOURCE}:8]",
+            [f"[{SOURCE}:8]"],
+            (),
+        ),
         ("Done.", [], ()),
     ]
 
 
 def test_a_fenced_code_block_indented_in_a_list_item_is_one_claim():
-    answer = f"1. A pod:\n\n    ~~~\n    x = 1. y = 2. [{SOURCE}:8]\n    ~~~\n2. Done."
+    answer = (
+        f"1. A pod:\n\n    ~~~\n    x = 1. y = 2.\n    ~~~\n    [{SOURCE}:8]\n2. Done."
+    )
 
     assert _found(answer) == [
         ("1. A pod:", [], ()),
-        (f"~~~\n    x = 1. y = 2. [{SOURCE}:8]\n    ~~~", [f"[{SOURCE}:8]"], ()),
+        (f"~~~\n    x = 1. y = 2.\n    ~~~\n    [{SOURCE}:8]", [f"[{SOURCE}:8]"], ()),
         ("2. Done.", [], ()),
     ]
 
@@ -127,3 +133,18 @@ def test_a_bracket_written_like_a_citation_in_any_form_is_a_stray():
         "[Src_7f3a9c2e81b4:1\uff3d",
     ):
         assert _found(f"Pods run containers {written}.")[0][2] == (written,), written
+
+
+def test_a_citation_written_in_inline_code_or_fenced_code_is_not_one():
+    answer = f"Write `[{SOURCE}:2]` like so.\n```\n[{SOURCE}:3] src_7f3a9c2e81b4\n```"
+
+    assert _found(answer) == [
+        (f"Write `[{SOURCE}:2]` like so.", [], ()),
+        (f"```\n[{SOURCE}:3] src_7f3a9c2e81b4\n```", [], ()),
+    ]
+
+
+def test_a_source_id_in_fenced_code_is_not_a_stray():
+    answer = "```\nsrc_7f3a9c2e81b4 [src_7f3a:2]\n```"
+
+    assert _found(answer) == [(answer, [], ())]

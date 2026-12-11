@@ -24,6 +24,25 @@ _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
 indent it"""
 
 
+def fenced(text: str) -> list[tuple[int, int]]:
+    """Where each fenced code block of text starts and ends"""
+    blocks: list[tuple[int, int]] = []
+    opened: int | None = None
+    start = 0
+    for line in text.split("\n"):
+        end = start + len(line)
+        if _FENCE.match(line):
+            if opened is None:
+                opened = start
+            else:
+                blocks.append((opened, end))
+                opened = None
+        start = end + 1
+    if opened is not None:
+        blocks.append((opened, len(text)))
+    return blocks
+
+
 @cache
 def _segmenter() -> pysbd.Segmenter:
     """pySBD's English sentence splitter, giving where each sentence starts and
@@ -78,11 +97,20 @@ def _spans(answer: str) -> list[tuple[int, int]]:
 
 def claims(answer: str) -> list[Claim]:
     """Each sentence of answer, split by pySBD line by line, and each fenced code
-    block, with the citations written in it"""
+    block, with the citations written in it outside inline code, web addresses and
+    fenced code"""
     found = []
     for begin, end in _spans(answer):
         text = answer[begin:end].strip()
-        cited = list(_CITED.finditer(text))
+        free = [
+            *fenced(text),
+            *(match.span() for match in _UNCHECKED.finditer(text)),
+        ]
+        cited = [
+            match
+            for match in _CITED.finditer(text)
+            if not any(first <= match.start() < last for first, last in free)
+        ]
         found.append(
             Claim(
                 text=text,
@@ -100,8 +128,11 @@ def claims(answer: str) -> list[Claim]:
                     mention[0]
                     for mention in _MENTION.finditer(text)
                     if not any(
-                        match.start() <= mention.start() < match.end()
-                        for match in [*cited, *_UNCHECKED.finditer(text)]
+                        first <= mention.start() < last
+                        for first, last in [
+                            *free,
+                            *(match.span() for match in cited),
+                        ]
                     )
                 ),
             )
