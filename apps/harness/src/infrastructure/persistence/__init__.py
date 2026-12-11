@@ -21,9 +21,12 @@ from src.infrastructure.persistence.runs import (
     claim_stale,
     create_run,
     create_run_event,
+    get_latest_run,
     get_or_create_thread,
+    get_parent_thread,
     get_run,
     get_thread,
+    get_thread_user,
     list_run_events,
     list_thread_messages,
     list_threads,
@@ -41,7 +44,9 @@ from src.infrastructure.persistence.sources import (
 )
 from src.infrastructure.persistence.tables import metadata
 from src.infrastructure.persistence.types import (
+    LatestRun,
     ModelUsage,
+    ParentThread,
     RunEnd,
     RunView,
     SourceRead,
@@ -54,8 +59,10 @@ from src.infrastructure.persistence.types import (
 
 __all__ = [
     "Heartbeat",
+    "LatestRun",
     "MessageRole",
     "ModelUsage",
+    "ParentThread",
     "RecordedEvent",
     "RunChannel",
     "RunEnd",
@@ -79,10 +86,13 @@ __all__ = [
     "create_run",
     "create_run_event",
     "create_source_read",
+    "get_latest_run",
     "get_or_create_thread",
+    "get_parent_thread",
     "get_run",
     "get_scope_source",
     "get_thread",
+    "get_thread_user",
     "list_run_events",
     "list_scope_hashes",
     "list_scope_sources",
