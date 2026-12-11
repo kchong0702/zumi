@@ -21,9 +21,6 @@ class HindsightMemory:
         self._retain_mission = retain_mission
         """What Hindsight keeps of a user's message"""
 
-        self._banks: set[UUID] = set()
-        """Users whose bank this process has seen in Hindsight"""
-
     async def recall(self, user_id: UUID, query: str) -> list[str]:
         """The user's memories that match query, none for a user Hindsight has no bank
         for; logs a failure, or no answer within the timeout, and recalls none"""
@@ -63,14 +60,12 @@ class HindsightMemory:
                     Hindsight(self._settings.url, timeout=self._settings.timeout_s)
                 ) as client,
             ):
-                if user_id not in self._banks:
-                    try:
-                        await client.banks.get_bank_config(str(user_id))
-                    except NotFoundException:
-                        await client.acreate_bank(
-                            str(user_id), retain_mission=self._retain_mission
-                        )
-                    self._banks.add(user_id)
+                try:
+                    await client.banks.get_bank_config(str(user_id))
+                except NotFoundException:
+                    await client.acreate_bank(
+                        str(user_id), retain_mission=self._retain_mission
+                    )
                 await client.aretain(
                     str(user_id),
                     text,

@@ -189,3 +189,19 @@ async def test_the_users_bank_is_made_once_so_a_later_edit_to_it_is_kept():
         await client.adelete_bank(str(user))
 
     assert config["config"]["retain_mission"] == "Keep only languages."
+
+
+@needs_hindsight
+async def test_a_bank_deleted_since_the_last_retain_is_made_again_with_the_mission():
+    memory = _memory(HINDSIGHT_URL)
+    user = uuid4()
+
+    await memory.retain(user, "m-1", "I know Kubernetes from work.")
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        await client.adelete_bank(str(user))
+    await memory.retain(user, "m-2", "I speak Norwegian.")
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        config = await client.aget_bank_config(str(user))
+        await client.adelete_bank(str(user))
+
+    assert config["config"]["retain_mission"] == retain_mission()
