@@ -1,7 +1,12 @@
+import asyncio
 import json
+import socket
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
+import uvicorn
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
@@ -58,3 +63,19 @@ class TokenMeter:
             answer.status_code,
             media_type=answer.headers.get("content-type"),
         )(scope, receive, send)
+
+    @asynccontextmanager
+    async def serve(self, port: int) -> AsyncIterator[None]:
+        """Serves the meter on 127.0.0.1:port, already listening when the block starts,
+        until it ends"""
+        server = uvicorn.Server(
+            uvicorn.Config(self, lifespan="off", log_level="warning")
+        )
+        serving = asyncio.create_task(
+            server.serve([socket.create_server(("127.0.0.1", port))])
+        )
+        try:
+            yield
+        finally:
+            server.should_exit = True
+            await serving
