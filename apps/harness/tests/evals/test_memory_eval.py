@@ -9,15 +9,16 @@ from uuid import UUID
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage
 
 from evals.memory.meter import TokenMeter
-from evals.memory.runner import run_scenario
+from evals.memory.runner import Judge, run_scenario
 from evals.memory.scenarios import load_scenarios
 from evals.memory.stores import HindsightEvalStore
 from src.agents.memory import retain_mission
 from src.clients.hindsight import HindsightMemory
 from src.core.config import MemorySettings
-from tests.conftest import HINDSIGHT_URL
+from tests.conftest import HINDSIGHT_URL, ScriptedChatModel
 
 SCENARIOS = load_scenarios(
     Path(__file__).parents[2] / "evals" / "memory" / "scenarios.yaml"
@@ -141,3 +142,24 @@ async def test_the_meter_answers_a_call_made_as_soon_as_it_serves():
 
     assert response.status_code == 200
     assert (meter.calls, meter.input_tokens, meter.output_tokens) == (1, 9, 4)
+
+
+async def test_the_judge_takes_the_verdict_the_model_gives_as_structured_output():
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("You teach at a secondary school in Tromsø."),
+            AIMessage(
+                "",
+                tool_calls=[{"name": "Verdict", "args": {"correct": True}, "id": "v"}],
+            ),
+        ]
+    )
+
+    correct = await Judge(model).correct(
+        "Where do I teach?",
+        "At a secondary school in Tromsø.",
+        ["I teach chemistry at a secondary school in Tromsø."],
+    )
+
+    assert correct is True
+    assert model.offered_tools == [{"Verdict"}]

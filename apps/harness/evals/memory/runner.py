@@ -35,6 +35,15 @@ def _prompt(name: str) -> Template:
     return Template(read_prompt(Path(__file__).with_name(name)))
 
 
+class Verdict(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    correct: bool
+    """Whether the response says what the correct answer says"""
+
+
 @dataclass(frozen=True)
 class Judge:
     model: BaseChatModel
@@ -52,12 +61,12 @@ class Judge:
                 HumanMessage(question),
             ]
         )
-        verdict = await self.model.ainvoke(
+        verdict = await self.model.with_structured_output(Verdict).ainvoke(
             _prompt("judge.md").substitute(
                 question=question, reference=reference, response=response.text
             )
         )
-        return verdict.text.strip().lower() == "yes"
+        return verdict.correct
 
 
 @dataclass(frozen=True)
