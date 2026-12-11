@@ -52,7 +52,9 @@ class RunSandbox:
             case HttpEgress():
                 rules = {
                     "allow_out": [egress.ip],
-                    "deny_out": [ALL_TRAFFIC],
+                    "deny_out": [ALL_TRAFFIC, "::/0"]
+                    if ":" in egress.ip
+                    else [ALL_TRAFFIC],
                 }
             case None:
                 rules = {"deny_out": [ALL_TRAFFIC]}
