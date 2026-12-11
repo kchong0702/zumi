@@ -123,8 +123,8 @@ class Runner:
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, logging what it failed with, and,
-        unless the process stopped it, wakes the parent threads owed news, of the
-        run's end included"""
+        unless the process stopped it, wakes the parent threads owed news, such as of
+        the run's end"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
@@ -264,10 +264,10 @@ class Runner:
         return True
 
     async def _wake(self, parent: ParentThread) -> None:
-        """Starts a run on the parent thread that claims the news it is owed, which
-        its agent's AsyncTasksMiddleware reads; one another wake claimed starts none,
-        and a busy parent hears it at its next run, and a full or stopping process
-        leaves it to the sweep"""
+        """Starts a run on the parent thread that claims the news the thread is owed,
+        for its agent's AsyncTasksMiddleware to tell; none once nothing is left to
+        claim, and a busy parent hears it at its next run and a full or stopping
+        process leaves it to the sweep"""
         try:
             if self._stopping:
                 return

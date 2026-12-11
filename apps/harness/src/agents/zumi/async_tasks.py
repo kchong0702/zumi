@@ -435,8 +435,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
 
     async def _pulled(self, state: AsyncSubAgentState) -> dict[str, Any] | None:
         """Records the tasks whose runs moved on, with a notification for each run
-        that ended, which replaces the one a run that woke Zumi carries, so Zumi isn't
-        woken for them"""
+        that ended, and drops their owed news, so Zumi isn't woken for them"""
         tasks = state.get("async_tasks") or {}
         moved = await moved_on(self._engine, tasks)
         if not moved:
