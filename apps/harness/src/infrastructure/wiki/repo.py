@@ -222,6 +222,17 @@ async def open_checkout(
         await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
+async def ignored_page(checkout: Checkout, settings: WikiSettings, page: str) -> bool:
+    """Whether the wiki's ignore rules leave page, by its path from the wiki's root, out
+    of what the run saves"""
+    code, _ = await _git(
+        settings, checkout.path, "check-ignore", "--quiet", "--", page, check=False
+    )
+    if code > 1:
+        raise WikiFailed(_FAILED)
+    return code == 0
+
+
 async def written_pages(checkout: Checkout, settings: WikiSettings) -> frozenset[str]:
     """The files the run wrote since the checkout started, saved or not, by their paths
     from the wiki's root; those it deleted are left out"""

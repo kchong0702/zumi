@@ -1,3 +1,5 @@
+import subprocess
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -11,13 +13,23 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.completion_gate import UNCOVERED, CompletionGateMiddleware
-from src.agents.sothoth.deep_research import DeepResearchMiddleware, discarded
+from src.agents.sothoth.deep_research import (
+    DeepResearchMiddleware,
+    IgnoredPage,
+    discarded,
+)
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
-from src.core.config import CompletionGateSettings, DeepResearchSettings, get_settings
+from src.core.config import (
+    CompletionGateSettings,
+    DeepResearchSettings,
+    WikiSettings,
+    get_settings,
+)
+from src.infrastructure.wiki import Checkout, ignored_page
 from tests.agents.sothoth.test_completion_gate import (
     CONTAINERS,
     FETCH_PODS,
@@ -51,6 +63,10 @@ MARK_SECOND = _call("mark_sub_question", "call-mark-2", number=2, status="not_fo
 CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
 
 
+async def _kept(page: str) -> bool:
+    return False
+
+
 def _graph(
     engine: AsyncEngine,
     run_id: str,
@@ -58,7 +74,7 @@ def _graph(
     model: ScriptedChatModel,
     support: Support,
     rounds: int = 3,
-    with_wiki: bool = True,
+    ignored: IgnoredPage | None = _kept,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -81,9 +97,7 @@ def _graph(
             CompletionGateMiddleware(
                 reader, support, CompletionGateSettings(max_repairs=1), None
             ),
-            DeepResearchMiddleware(
-                DeepResearchSettings(max_rounds=rounds), wiki=with_wiki
-            ),
+            DeepResearchMiddleware(DeepResearchSettings(max_rounds=rounds), ignored),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -200,7 +214,7 @@ async def test_research_without_the_wiki_shows_and_writes_no_note(
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
     )
-    graph = _graph(engine, run_id, tmp_path, model, Support(), with_wiki=False)
+    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=None)
 
     proposed = await _planned(graph)
     _, progress = await _step(graph, Command(resume={"type": "approve"}))
@@ -278,6 +292,49 @@ async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user
         interrupt.value["args"]["note"]
         for interrupt in (await graph.aget_state(CONFIG)).interrupts
     ] == [PLAN["note"]]
+
+
+def _ignoring(wiki: Path, pattern: str) -> IgnoredPage:
+    """ignored_page on wiki made a git repo whose .gitignore holds pattern"""
+    subprocess.run(["git", "init", "--quiet", str(wiki)], check=True)
+    (wiki / ".gitignore").write_text(f"{pattern}\n")
+    return partial(
+        ignored_page,
+        Checkout(path=wiki, index=wiki / "index.sqlite", base=None),
+        WikiSettings(dir=wiki / "runs"),
+    )
+
+
+async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_again(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    ignored = _ignoring(tmp_path, "drafts/")
+    left_out = {**PLAN, "note": "drafts/pods.md"}
+    model = ScriptedChatModel(
+        replies=[_call("write_research_plan", "call-left-out", **left_out), WRITE_PLAN]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support(), ignored=ignored)
+
+    proposed = await _planned(graph)
+    state, _ = await _step(
+        graph,
+        Command(
+            resume={
+                "type": "edit",
+                "edited_action": {"name": "write_research_plan", "args": left_out},
+            }
+        ),
+    )
+
+    refusals = [
+        m.text
+        for m in model.requests[-1]
+        if isinstance(m, ToolMessage) and m.name == "write_research_plan"
+    ]
+    assert len(refusals) == 2
+    assert all("leaves drafts/pods.md out" in text for text in refusals)
+    assert [event["note"] for event in proposed] == [PLAN["note"]]
+    assert state.get("research_plan") is None
 
 
 async def test_a_discarded_plan_ends_the_research_with_nothing_researched(

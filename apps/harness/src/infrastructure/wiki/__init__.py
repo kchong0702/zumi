@@ -4,6 +4,7 @@ from src.infrastructure.wiki.index import search
 from src.infrastructure.wiki.repo import (
     Access,
     Redo,
+    ignored_page,
     open_checkout,
     save_checkout,
     written_pages,
@@ -20,6 +21,7 @@ __all__ = [
     "PagesFailedChecks",
     "Redo",
     "WikiFailed",
+    "ignored_page",
     "open_checkout",
     "save_checkout",
     "search",

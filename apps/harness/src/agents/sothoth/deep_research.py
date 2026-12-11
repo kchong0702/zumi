@@ -29,6 +29,10 @@ from src.agents.builder import wiki_writable
 from src.agents.prompt import read_prompt
 from src.core.config import DeepResearchSettings
 
+IgnoredPage = Callable[[str], Awaitable[bool]]
+"""Whether the wiki's ignore rules leave a page, by its path from the wiki's root, out
+of what the run saves"""
+
 
 class SubQuestionMark(TypedDict):
     status: Literal["answered", "not_found"]
@@ -167,17 +171,20 @@ async def _report_progress(
 class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     state_schema = DeepResearchState
 
-    def __init__(self, settings: DeepResearchSettings, wiki: bool) -> None:
+    def __init__(
+        self, settings: DeepResearchSettings, ignored: IgnoredPage | None
+    ) -> None:
         """Makes deep research plan first, research in rounds, mark each sub-question
-        and, in a run with the wiki, write the report into the plan's note, reporting
-        its progress to the client"""
+        and, in a run with the wiki, write the report into the plan's note, which its
+        ignore rules, told by ignored, must not leave out, reporting its progress to the
+        client"""
         super().__init__()
         self._settings = settings
         """How many rounds the research takes at most"""
 
-        self._wiki = wiki
-        """Whether the run has the user's wiki, so the report goes into the plan's
-        note"""
+        self._ignored = ignored
+        """Whether the wiki's ignore rules leave a page out, none in a run without the
+        wiki, whose report goes into no note"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -198,10 +205,21 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             ),
         ]
 
+    async def _left_out(self, note: str) -> str | None:
+        """Why the run can't save a report written into note, none when it can"""
+        if self._ignored is None or not await self._ignored(note):
+            return None
+        return (
+            f"The wiki's .gitignore leaves {note} out, so a report written there is "
+            "never saved. Choose another note."
+        )
+
     async def _write_plan(
         self, sub_questions: list[str], note: str, runtime: ToolRuntime
-    ) -> Command:
+    ) -> str | Command:
         """write_research_plan, which runs once the user starts the plan"""
+        if refused := await self._left_out(note):
+            return refused
         return Command(
             update={
                 "research_plan": ResearchPlan(sub_questions=sub_questions, note=note),
@@ -276,7 +294,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                     tool_choice="write_research_plan",
                 )
             )
-        if self._wiki:
+        if self._ignored is not None:
             system_message = SystemMessage(
                 content_blocks=[
                     *system_message.content_blocks,
@@ -318,7 +336,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         if state.get("deep_research") and plan is not None:
             await _report_progress(
                 plan,
-                plan["note"] if self._wiki else None,
+                plan["note"] if self._ignored is not None else None,
                 state.get("plan_marks", {}),
                 state["research_round"],
                 self._settings.max_rounds,
@@ -347,10 +365,14 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         try:
             proposed = _PlanArgs.model_validate(call["args"])
         except ValidationError as error:
+            refused = "\n".join(str(detail["msg"]) for detail in error.errors())
+        else:
+            refused = await self._left_out(proposed.note)
+        if refused:
             return {
                 "messages": [
                     ToolMessage(
-                        "\n".join(str(detail["msg"]) for detail in error.errors()),
+                        refused,
                         tool_call_id=call["id"],
                         name="write_research_plan",
                         status="error",
