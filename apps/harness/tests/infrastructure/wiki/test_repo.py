@@ -275,3 +275,40 @@ async def test_an_empty_redo_of_a_page_deleted_meanwhile_leaves_it_deleted(
         ".gitattributes",
         "k8s/nodes.md",
     ]
+
+
+def _push_link(remote: Path, tmp_path: Path) -> None:
+    """Pushes a commit holding k8s/secret.md, a link to a file outside the repo, to
+    remote"""
+    clone = tmp_path / "user"
+    subprocess.run(["git", "clone", "--quiet", str(remote), str(clone)], check=True)
+    (clone / "secret.txt").write_text("a secret\n")
+    (clone / "k8s/secret.md").symlink_to(clone / "secret.txt")
+    for args in (
+        ["add", "k8s/secret.md"],
+        [
+            "-c",
+            "user.name=User",
+            "-c",
+            "user.email=u@zumi.invalid",
+            "commit",
+            "-qm",
+            "l",
+        ],
+        ["push", "--quiet", "origin", "HEAD:main"],
+    ):
+        subprocess.run(["git", "-C", str(clone), *args], check=True)
+
+
+async def test_a_link_in_the_wiki_is_checked_out_as_a_plain_file(tmp_path: Path):
+    remote = _remote(tmp_path)
+    settings = _settings(tmp_path)
+    await _seed(remote, settings)
+    _push_link(remote, tmp_path)
+
+    async with open_checkout(settings, _access(remote)) as checkout:
+        page = checkout.path / "k8s/secret.md"
+        linked, text = page.is_symlink(), page.read_text()
+
+    assert not linked
+    assert text == str(tmp_path / "user/secret.txt")
