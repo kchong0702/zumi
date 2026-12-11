@@ -285,9 +285,9 @@ async def save_checkout(
     message: str,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change and that they keep the lines the user wrote; a push rejected
-    because other edits landed rebases them on those and tries again. A new wiki's
-    .gitattributes alone is no edit"""
+    pages they change and that they keep the lines the user wrote, else uncommitting
+    them; a push rejected because other edits landed rebases them on those and tries
+    again. A new wiki's .gitattributes alone is no edit"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -353,6 +353,8 @@ async def save_checkout(
             if reasons:
                 failures[page] = reasons
         if failures:
+            if base is not None:
+                await _git(settings, path, "reset", "--quiet", "--soft", base)
             raise PagesFailedChecks(failures)
         code, pushed = await _git(
             settings,
