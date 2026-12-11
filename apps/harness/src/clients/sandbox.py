@@ -21,9 +21,8 @@ class RunSandbox:
         run_id: str,
         serves_localhost: bool,
     ) -> None:
-        """Holds run_id's sandbox from template, which starts on first use tagged with
-        the run's id and, when it serves localhost, serves its loopback ports at its
-        URLs as localhost"""
+        """Holds run_id's sandbox from template, which starts on first use; one that
+        serves localhost serves its loopback ports at its URLs as localhost"""
         self._settings = settings
         self._template = template
         self._api_key = api_key
@@ -104,7 +103,7 @@ class RunSandbox:
         """Kills the sandbox once starting has started it, and logs how long it ran"""
         log = structlog.stdlib.get_logger().bind(template=self._template)
         try:
-            sandbox = await asyncio.shield(starting)
+            sandbox = await starting
         except Exception as error:
             log.error("sandbox start failed", exc_info=error)
             return
