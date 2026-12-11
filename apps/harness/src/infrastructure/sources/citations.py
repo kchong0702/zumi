@@ -41,7 +41,8 @@ def _sentences(line: str, start: int) -> list[tuple[int, int]]:
 
 
 def _spans(answer: str) -> list[tuple[int, int]]:
-    """Where each sentence and each fenced code block of answer starts and ends"""
+    """Where each sentence and each fenced code block of answer starts and ends, a
+    line that holds only citations joined to the one before it"""
     spans: list[tuple[int, int]] = []
     fence: int | None = None
     start = 0
@@ -53,6 +54,8 @@ def _spans(answer: str) -> list[tuple[int, int]]:
             else:
                 spans.append((fence, end))
                 fence = None
+        elif fence is None and spans and _LEADING.fullmatch(line.rstrip()):
+            spans[-1] = (spans[-1][0], end)
         elif fence is None and line.strip():
             spans.extend(_sentences(line, start))
         start = end + 1
