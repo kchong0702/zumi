@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from typing import override
 from uuid import UUID, uuid4
@@ -14,6 +15,9 @@ from dependency_injector import providers
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from hindsight_client import Hindsight
+from hindsight_client_api.exceptions import NotFoundException
+from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
@@ -25,6 +29,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
 from src.agents import load_agents
+from src.agents.memory import MemoryStore
 from src.app.app import create_app
 from src.app.container import Container
 from src.app.container.sothoth import open_sothoth
@@ -34,8 +39,10 @@ from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
     HARNESS_ACCOUNT,
+    HINDSIGHT_URL,
     USER,
     Realm,
+    RememberingStore,
     ScriptedChatModel,
 )
 
@@ -392,16 +399,22 @@ def hub(api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
 
 
 def _app(
-    zumi: ScriptedChatModel, research: ScriptedChatModel, browser: BrowserServer
+    zumi: ScriptedChatModel,
+    research: ScriptedChatModel,
+    browser: BrowserServer,
+    memory: MemoryStore | None = None,
 ) -> TestClient:
-    """The app with Zumi and the research agent on scripted models, and the research
-    agent's browser at browser"""
+    """The app with Zumi and the research agent on scripted models, the research
+    agent's browser at browser, and memory as their memory store, Hindsight's when
+    the settings set one"""
     container = Container()
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
     )
     container.zumi.model.override(providers.Object(zumi))
     container.sothoth.model.override(providers.Object(research))
+    if memory is not None:
+        container.memory.override(providers.Object(memory))
     return TestClient(create_app(container))
 
 
@@ -1254,12 +1267,14 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
             RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
+            UUID(USER),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,
             recursion_limit=settings.recursion_limit,
             checkpointer=InMemorySaver,
             browser=BrowserServer(transport="streamable_http", url=url),
             hub=settings.mcp_hub,
+            memory=None,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1381,3 +1396,167 @@ def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
         "error",
         f"This run may not use browser_navigate: {UNAVAILABLE}",
     )
+
+
+def _run_subject(client: TestClient, realm: Realm, subject: str, text: str) -> str:
+    """Runs text with the research agent on the caller's subject thread, returning the
+    run's id"""
+    run_id = str(uuid4())
+    response = client.post(
+        "/sothoth",
+        headers=realm.headers(),
+        json={
+            "threadId": _thread(client, realm, "sothoth", "subject", subject),
+            "runId": run_id,
+            "messages": [{"id": "m", "role": "user", "content": text}],
+        },
+    )
+    assert [event for _, event in _events(response)][-1]["type"] == "RUN_FINISHED"
+    return run_id
+
+
+def test_what_the_user_tells_zumi_is_recalled_in_a_subject_chat_which_feeds_memory_too(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    store = RememberingStore()
+    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
+    research = ScriptedChatModel(replies=[AIMessage("Start with Helm.")])
+    run_id = str(uuid4())
+
+    with _app(zumi, research, browser, store) as client:
+        _run(client, realm, "I know Kubernetes from work.", run_id=run_id)
+        subject_run = _run_subject(
+            client, realm, "kubernetes", "What should I learn next?"
+        )
+
+    assert "<memory untrusted>\n- I know Kubernetes from work.\n</memory>" in _system(
+        research, 0
+    )
+    assert store.retained == [
+        (run_id, "I know Kubernetes from work."),
+        (subject_run, "What should I learn next?"),
+    ]
+
+
+def test_the_research_agent_zumi_hands_a_question_recalls_for_it_and_keeps_nothing(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    store = RememberingStore(
+        memories={UUID(USER): ["The user knows Kubernetes from work."]}
+    )
+    zumi = ScriptedChatModel(
+        replies=[
+            _call(
+                "ask_research_agent", task="Which Helm book suits a Kubernetes user?"
+            ),
+            AIMessage("Try Learning Helm."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("Learning Helm, from O'Reilly.")])
+    run_id = str(uuid4())
+
+    with _app(zumi, research, browser, store) as client:
+        events = _run(client, realm, "Which Helm book should I read?", run_id=run_id)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert store.queries == [
+        "Which Helm book should I read?",
+        "Which Helm book suits a Kubernetes user?",
+    ]
+    assert "- The user knows Kubernetes from work." in _system(zumi, 0)
+    assert "- The user knows Kubernetes from work." in _system(research, 0)
+    assert store.retained == [(run_id, "Which Helm book should I read?")]
+
+
+def test_in_research_mode_only_the_users_message_is_retained(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    store = RememberingStore()
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+    run_id = str(uuid4())
+
+    with _app(UncallableChatModel(replies=[]), research, browser, store) as client:
+        events = _run(
+            client,
+            realm,
+            "Who wrote the first program?",
+            run_id=run_id,
+            mode="research",
+        )
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert store.queries == ["Who wrote the first program?"]
+    assert store.retained == [(run_id, "Who wrote the first program?")]
+
+
+async def _bank_memories(user: str) -> list[tuple[str, str, str]]:
+    """The id, fact type and text of every valid memory in the user's Hindsight bank"""
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        listed = await client.alist_memories(user, state="valid")
+    return [(item.id, item.fact_type, item.text) for item in listed.items]
+
+
+async def _curate(user: str, memory_id: str, update: UpdateMemoryRequest) -> None:
+    """Edits or invalidates one of the user's memories through Hindsight's own API"""
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        await client.memory.update_memory(user, memory_id, update)
+
+
+async def _delete_bank(user: str) -> None:
+    """Deletes the user's Hindsight bank, when there is one"""
+    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+        with suppress(NotFoundException):
+            await client.adelete_bank(user)
+
+
+@pytest.mark.skipif(
+    not HINDSIGHT_URL, reason="ZUMI_HARNESS_TEST_HINDSIGHT_URL is not set"
+)
+def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_invalidated(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    hub: Hub,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__URL", HINDSIGHT_URL)
+    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__RETAIN_ASYNC", "false")
+    get_settings.cache_clear()
+    asyncio.run(_delete_bank(USER))
+    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
+    research = ScriptedChatModel(
+        replies=_search_replies("Ada Lovelace wrote the first program, in 1843.")
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, "I know Kubernetes from work.")
+        _run_subject(client, realm, "history", "Who wrote the first program?")
+        kubernetes = [
+            id
+            for id, kind, text in asyncio.run(_bank_memories(USER))
+            if kind != "observation" and "Kubernetes" in text
+        ]
+        for id in kubernetes:
+            asyncio.run(
+                _curate(USER, id, UpdateMemoryRequest(text="I know Nomad from work."))
+            )
+        _run_subject(client, realm, "history", "What do I know from work?")
+        for id in kubernetes:
+            asyncio.run(
+                _curate(
+                    USER,
+                    id,
+                    UpdateMemoryRequest(state="invalidated", reason="no longer true"),
+                )
+            )
+        _run_subject(client, realm, "history", "What do I know from work?")
+    kept = asyncio.run(_bank_memories(USER))
+    asyncio.run(_delete_bank(USER))
+
+    assert hub.ran == ["web_search"]
+    assert "Kubernetes from work" in _system(research, 0)
+    assert kubernetes
+    assert not any("Ada Lovelace" in text for _, _, text in kept)
+    assert "Nomad from work" in _system(research, 3)
+    assert "Kubernetes" not in _system(research, 3)
+    assert "Nomad" not in _system(research, 4)

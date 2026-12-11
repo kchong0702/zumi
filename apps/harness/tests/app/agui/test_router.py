@@ -183,7 +183,7 @@ def _served(
     return ServedAgent(
         name=name,
         model_provider="openai",
-        open_graph=lambda _: open_graph(
+        open_graph=lambda *_: open_graph(
             build_agent(
                 Agent.load(GREETER),
                 model=model,

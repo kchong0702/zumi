@@ -103,7 +103,8 @@ async def _agent_events(
         async with served.open_graph(
             None
             if zumi_api is None
-            else RunTokenAuth(zumi_api, turn.run_id, user_id, registered)
+            else RunTokenAuth(zumi_api, turn.run_id, user_id, registered),
+            user_id,
         ) as graph:
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):

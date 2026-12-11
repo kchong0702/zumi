@@ -20,7 +20,7 @@ class HindsightMemory:
         """The timeout, how much to recall and whether retains wait on extraction"""
 
         self._retain_mission = retain_mission
-        """What Hindsight keeps of a turn"""
+        """What Hindsight keeps of a user's message"""
 
     async def recall(self, user_id: UUID, query: str) -> list[str]:
         """The user's memories that match query, none for a user Hindsight has no bank
