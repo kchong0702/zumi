@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import structlog
 from markdown_it import MarkdownIt
@@ -35,9 +36,9 @@ _BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ [0-9]+")
 """The line git blame --line-porcelain starts each line's details with, its commit
 first"""
 
-_MARKS = re.compile(r"%%|\$\$|^ {0,3}\[[^\]]+\]:")
-"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote or
-link definition, which can hide lines or change how they show"""
+_MARKS = re.compile(r"%%|\$\$|\[\^[^\]]+\]:")
+"""What opens or closes a comment or maths block of Obsidian's, or starts a footnote
+definition, which can hide lines or change how they show"""
 
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
@@ -220,16 +221,32 @@ def _units(lines: list[str]) -> list[tuple[str, ...]]:
     rows = [
         index for index, line in enumerate(body) for _ in re.split(r"\r(?!$)", line)
     ]
+    env: dict[str, Any] = {}
+    tokens = _markdown().parse("\n".join(body), env)
     spans = [(0, matter)] if matter else []
-    for token in _markdown().parse("\n".join(body)):
-        if token.level == 0 and token.map is not None:
-            start, end = rows[token.map[0]], rows[token.map[1] - 1] + 1
-            while end > start + 1 and not lines[end - 1].strip(" \t"):
-                end -= 1
-            if spans and start < spans[-1][1]:
-                spans[-1] = (spans[-1][0], max(spans[-1][1], end))
-            else:
-                spans.append((start, end))
+    for first, last in sorted(
+        [
+            *(
+                token.map
+                for token in tokens
+                if token.level == 0 and token.map is not None
+            ),
+            *(
+                reference["map"]
+                for reference in [
+                    *env.get("references", {}).values(),
+                    *env.get("duplicate_refs", []),
+                ]
+            ),
+        ]
+    ):
+        start, end = rows[first], rows[last - 1] + 1
+        while end > start + 1 and not lines[end - 1].strip(" \t"):
+            end -= 1
+        if spans and start < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
     ends = dict(spans)
     units: list[tuple[str, ...]] = []
     index = 0
@@ -243,12 +260,17 @@ def _units(lines: list[str]) -> list[tuple[str, ...]]:
 def _marked(unit: tuple[str, ...]) -> bool:
     """Whether unit is front matter or holds HTML, %%, $$, a footnote or link
     definition, or a carriage return"""
+    text = "\n".join(unit)
+    env: dict[str, Any] = {}
+    tokens = _markdown().parse(text, env)
     return (
         (unit[0] == "---" and len(unit) > 1)
-        or any(_MARKS.search(line) or "\r" in line for line in unit)
+        or "\r" in text
+        or bool(_MARKS.search(text))
+        or bool(env.get("references"))
         or any(
             html.type in ("html_block", "html_inline")
-            for token in _markdown().parse("\n".join(unit))
+            for token in tokens
             for html in [token, *(token.children or ())]
         )
     )
