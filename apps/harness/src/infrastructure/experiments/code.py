@@ -12,6 +12,9 @@ EXPERIMENTS = "experiments"
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 """An experiment's name, its folder's: lowercase letters, digits and hyphens"""
 
+METRIC_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+"""A metric's name, which a citation such as [run_12:accuracy] can name"""
+
 METRICS_FILE = "metrics.json"
 """The file an experiment's script writes its metrics to, in its folder"""
 

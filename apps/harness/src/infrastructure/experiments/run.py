@@ -9,7 +9,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import ExperimentSettings
-from src.infrastructure.experiments.code import METRICS_FILE
+from src.infrastructure.experiments.code import METRIC_PATTERN, METRICS_FILE
 from src.infrastructure.experiments.errors import ExperimentUnrunnable
 from src.infrastructure.persistence import (
     Comparison,
@@ -20,9 +20,6 @@ from src.infrastructure.persistence import (
     Verdict,
     create_experiment_run,
 )
-
-_METRIC = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-"""A metric's name, which a citation such as [run_12:accuracy] can name"""
 
 _METRICS = TypeAdapter(
     dict[str, Annotated[float, Field(strict=True, allow_inf_nan=False)]]
@@ -39,7 +36,7 @@ def _metrics(written: str, max_bytes: int) -> tuple[dict[str, float], str | None
         metrics = _METRICS.validate_json(written)
     except ValidationError:
         return {}, f"{METRICS_FILE} isn't a JSON object of finite numbers by name"
-    named = next((name for name in metrics if not _METRIC.fullmatch(name)), None)
+    named = next((name for name in metrics if not re.match(METRIC_PATTERN, name)), None)
     if named is not None:
         return {}, f"{METRICS_FILE} names {named!r}: use letters, digits and _"
     return metrics, None

@@ -1,5 +1,6 @@
 from src.infrastructure.experiments.code import (
     EXPERIMENTS,
+    METRIC_PATTERN,
     METRICS_FILE,
     NAME_PATTERN,
     checked_code,
@@ -20,6 +21,7 @@ from src.infrastructure.experiments.types import ExperimentCard
 __all__ = [
     "EXPERIMENTS",
     "METRICS_FILE",
+    "METRIC_PATTERN",
     "NAME_PATTERN",
     "ExperimentCard",
     "ExperimentUnrunnable",

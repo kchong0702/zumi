@@ -13,6 +13,7 @@ from src.clients.sandbox import RunSandbox
 from src.core.config import ExperimentSettings, WikiSettings
 from src.infrastructure.experiments import (
     EXPERIMENTS,
+    METRIC_PATTERN,
     NAME_PATTERN,
     ExperimentUnrunnable,
     checked_code,
@@ -131,7 +132,7 @@ def declare_experiment_tool(
             metric=(
                 str,
                 Field(
-                    pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
+                    pattern=METRIC_PATTERN,
                     description="The metric in metrics.json that decides the verdict",
                 ),
             ),
