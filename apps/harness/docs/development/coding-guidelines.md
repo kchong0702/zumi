@@ -8,23 +8,25 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 
 Examples in this codebase:
 
-| Need                                               | Convention used                                                                      |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`               |
-| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                 |
-| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                    |
-| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`       |
-| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                           |
-| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input          |
-| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])` |
-| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                         |
-| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                |
-| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                      |
-| Call the MCP hub as the run's user                 | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection         |
-| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does  |
-| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                   |
-| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                         |
-| Wire singletons and dependencies                   | `dependency-injector` containers                                                     |
+| Need                                               | Convention used                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`                |
+| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                  |
+| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                     |
+| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`        |
+| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                            |
+| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input           |
+| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])`  |
+| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                          |
+| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                 |
+| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                       |
+| Call the MCP hub as the run's user                 | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection          |
+| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does   |
+| Let an agent edit a folder                         | A deepagents `FilesystemBackend` route with `FilesystemPermission` rules, as the wiki |
+| Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`  |
+| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                    |
+| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                          |
+| Wire singletons and dependencies                   | `dependency-injector` containers                                                      |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
 

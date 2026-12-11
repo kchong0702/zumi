@@ -9,6 +9,23 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      gitea:
+        image: gitea/gitea:28.4.0
+        env:
+          GITEA__security__INSTALL_LOCK: "true"
+          GITEA__database__DB_TYPE: sqlite3
+          GITEA__server__ROOT_URL: http://localhost:3000/
+          GITEA__server__LFS_START_SERVER: "true"
+          GITEA__repository__DEFAULT_BRANCH: main
+        ports:
+          - 3000:3000
+        options: >-
+          --health-cmd "curl -fs http://localhost:3000/api/healthz"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -35,8 +52,17 @@ jobs:
           pnpm run bootstrap:env
           pnpm exec nx run-many -t bootstrap
 
+      - name: Make the Gitea admin the wiki tests use
+        run: >-
+          docker exec -u git ${{ job.services.gitea.id }}
+          gitea admin user create --admin --username ci-admin
+          --password ci-admin-password --email ci-admin@zumi.invalid
+          --must-change-password=false
+
       - name: Test
         env:
+          ZUMI_HARNESS_TEST_GITEA_URL: http://localhost:3000
+          ZUMI_HARNESS_TEST_GITEA_ADMIN: ci-admin:ci-admin-password
           OPENAI_API_KEY: ci-no-calls
           OPENAI_BASE_URL: http://127.0.0.1:9
           ANTHROPIC_BASE_URL: http://127.0.0.1:9

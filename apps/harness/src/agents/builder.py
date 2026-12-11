@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from functools import partial
+from pathlib import Path
 
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
@@ -37,12 +38,21 @@ def build_agent(
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
     checkpointer: BaseCheckpointSaver | None = None,
+    wiki: Path | None = None,
 ) -> CompiledStateGraph:
-    """Builds a registered agent on model as a deep agent that reads its skills, is
-    offered skill_tools by skill and stops after recursion_limit steps"""
+    """Builds a registered agent on model as a deep agent that reads its skills, edits
+    the wiki checkout at /wiki/ when given one and is offered skill_tools by skill"""
+    skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
-        default=FilesystemBackend(root_dir=agent.skills, virtual_mode=True),
-        routes={"/conversation_history/": StateBackend()},
+        default=skills,
+        routes={
+            "/conversation_history/": StateBackend(),
+            **(
+                {}
+                if wiki is None
+                else {"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)}
+            ),
+        },
     )
     descriptions = agent.profile.tool_description_overrides
 
@@ -52,13 +62,20 @@ def build_agent(
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
             FilesystemMiddleware(
-                backend=backend, tools=["ls", "read_file", "glob", "grep"]
+                backend=backend,
+                tools=[
+                    "ls",
+                    "read_file",
+                    "glob",
+                    "grep",
+                    *([] if wiki is None else ["write_file", "edit_file"]),
+                ],
             ),
             *middleware,
             *(
                 [
                     SkillsMiddleware(
-                        backend=backend,
+                        backend=skills,
                         sources=["/"],
                         tools=partial(
                             _skill_tool,
@@ -74,7 +91,19 @@ def build_agent(
             ),
         ],
         permissions=[
-            FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")
+            *(
+                []
+                if wiki is None
+                else [
+                    FilesystemPermission(
+                        operations=["read", "write"],
+                        paths=["/wiki/**/.*", "/wiki/**/.*/**"],
+                        mode="deny",
+                    ),
+                    FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
+                ]
+            ),
+            FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
         ],
         backend=backend,
         checkpointer=checkpointer,

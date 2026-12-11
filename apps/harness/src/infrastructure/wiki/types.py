@@ -1,0 +1,52 @@
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+
+class Checkout(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    path: Path
+    """The run's working tree of its user's wiki"""
+
+    index: Path
+    """The run's SQLite search index of the working tree's pages"""
+
+
+class Conflict(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    path: str
+    """The page, relative to the wiki's root, that the run and another edit changed on
+    the same lines"""
+
+    before: str
+    """The page before the run edited it, empty when it didn't exist"""
+
+    edited: str
+    """The page as the run left it, empty when the run deleted it"""
+
+    current: str
+    """The page as it is on the wiki now, empty when it was deleted"""
+
+
+class PageHit(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    path: str
+    """The page, relative to the wiki's root"""
+
+    snippet: str
+    """The part of the page that matched, with the matches inside [ and ]"""
+
+    links: tuple[str, ...]
+    """The pages it names in [[wikilinks]], as written"""
+
+    linked_from: tuple[str, ...]
+    """The pages whose [[wikilinks]] name it, by its path or its file name"""

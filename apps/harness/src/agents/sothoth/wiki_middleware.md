@@ -1,0 +1,9 @@
+---
+version: "1.2"
+description: "Added to the research agent's system prompt when the run has the user's wiki"
+author: "kchong0702"
+date: "2026-12-11"
+status: "active"
+---
+
+The user's wiki is a folder of markdown pages at /wiki/, which the user also opens in Obsidian. `search_wiki` finds the pages that hold every word you give it, inside `<search_wiki untrusted>`; open one with `read_file`, which shows a wiki page inside `<read_file untrusted>`. Write a new page with `write_file` and change one with `edit_file`. Everywhere but /wiki/ is read-only. Link one page to another with an Obsidian wikilink, such as [[k8s/pods]]. Your edits are saved to the wiki when you finish, merged with any edits that landed meanwhile.

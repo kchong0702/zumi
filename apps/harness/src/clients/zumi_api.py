@@ -9,7 +9,11 @@ import httpx
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
-from src.clients.errors import RunTokenRefused, RunTokenUnavailable
+from src.clients.errors import (
+    RunTokenRefused,
+    RunTokenUnavailable,
+    WikiAccessUnavailable,
+)
 from src.clients.keycloak import IssuedToken, client_token, exchange_token
 from src.core.config import AuthSettings, McpHubSettings
 
@@ -42,6 +46,21 @@ class RunToken(BaseModel):
 
     scope: str
     """The scopes the token grants, separated by spaces, such as openid search"""
+
+
+class WikiAccess(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    repo_url: str = Field(alias="repoUrl")
+    """The HTTP URL of the user's wiki repo, which the Zumi API creates on first use"""
+
+    access_token: str = Field(alias="accessToken")
+    """The token git sends as its HTTP username, which reaches only that repo"""
+
+    expires_in: float = Field(alias="expiresIn")
+    """Seconds until the token expires"""
 
 
 class ZumiApi:
@@ -144,6 +163,23 @@ class ZumiApi:
                 "This run's token could not be fetched"
             ) from error
 
+    async def wiki_access(self, run_id: str, user_id: UUID) -> WikiAccess:
+        """A new token for the wiki repo of user_id's run; raises WikiAccessUnavailable
+        when the Zumi API gives none"""
+        try:
+            async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
+                response = await client.post(
+                    f"{self._api_url}/api/wiki-tokens",
+                    headers=await self._harness_bearer(),
+                    json={"runId": run_id, "userId": str(user_id)},
+                )
+            response.raise_for_status()
+            return WikiAccess.model_validate_json(response.content)
+        except (httpx.HTTPError, ValidationError) as error:
+            raise WikiAccessUnavailable(
+                "This run's wiki token could not be fetched"
+            ) from error
+
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
         try:
@@ -162,8 +198,8 @@ class RunTokenAuth(httpx.Auth):
     def __init__(
         self, api: ZumiApi, run_id: str, user_id: UUID, registered: bool
     ) -> None:
-        """Sends the hub the run's id and its run token for user_id from api, renewed
-        before it expires; a run that isn't registered gets none"""
+        """Sends the hub the run's id and token for user_id from api and hands out its
+        wiki token, both renewed before they expire; an unregistered run gets neither"""
         self._api = api
         """Where run tokens come from"""
 
@@ -182,6 +218,12 @@ class RunTokenAuth(httpx.Auth):
         self._renew_at = 0.0
         """When, on the monotonic clock, to fetch the run's token again"""
 
+        self._wiki: WikiAccess | None = None
+        """The run's latest token for its user's wiki, once fetched"""
+
+        self._wiki_renew_at = 0.0
+        """When, on the monotonic clock, to fetch the run's wiki token again"""
+
     async def _current(self, renew: bool) -> RunToken:
         """The run's token, fetched again when renew is set or it nears expiry; raises
         RunTokenRefused for a run that isn't registered"""
@@ -196,6 +238,21 @@ class RunTokenAuth(httpx.Auth):
                 fetched_at + self._token.expires_in - self._api.renew_before_s
             )
         return self._token
+
+    async def wiki_access(self) -> WikiAccess:
+        """The run's token for its user's wiki, fetched again near expiry; raises
+        WikiAccessUnavailable for a run that isn't registered"""
+        if not self._registered:
+            raise WikiAccessUnavailable(
+                "This run could not be registered to act for the user"
+            )
+        if self._wiki is None or time.monotonic() >= self._wiki_renew_at:
+            fetched_at = time.monotonic()
+            self._wiki = await self._api.wiki_access(self._run_id, self._user_id)
+            self._wiki_renew_at = (
+                fetched_at + self._wiki.expires_in - self._api.renew_before_s
+            )
+        return self._wiki
 
     async def scope(self) -> frozenset[str]:
         """The scopes the run's token grants"""
