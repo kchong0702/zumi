@@ -257,16 +257,17 @@ theorem square_nonneg (x : ℝ) : 0 ≤ x ^ 2 := sq_nonneg x
         "them:"
     )
     assert theorems[0].startswith(
-        "square_nonneg : ∀ (x_1 : Real), @LE.le Real Real.instLE "
-        "(@OfNat.ofNat Real (nat_lit 0) (@Zero.toOfNat0 Real Real.instZero)) "
-        "(@HPow.hPow Real Nat Real (@instHPow Real"
+        "square_nonneg : ∀ (x_1 : Real), @LE.le.{0} Real Real.instLE "
+        "(@OfNat.ofNat.{0} Real (nat_lit 0) (@Zero.toOfNat0.{0} Real Real.instZero)) "
+        "(@HPow.hPow.{0, 0, 0} Real Nat Real (@instHPow.{0, 0} Real"
     )
     assert theorems[1:] == [
         (
-            "two_add_two : @Eq Nat (@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) "
-            "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) "
-            "(@OfNat.ofNat Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) "
-            "(@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
+            "two_add_two : @Eq.{1} Nat (@HAdd.hAdd.{0, 0, 0} Nat Nat Nat "
+            "(@instHAdd.{0} Nat instAddNat) "
+            "(@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2))) "
+            "(@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))) "
+            "(@OfNat.ofNat.{0} Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))"
         )
     ]
     assert [(sandbox["template"], sandbox["metadata"]) for sandbox in created] == [
@@ -284,9 +285,20 @@ async def test_a_pass_shows_an_instance_that_makes_a_statement_read_as_another(
 
     assert result.startswith("Passed:")
     assert result.endswith(
-        "(@OfNat.mk Nat (@OfNat.ofNat Nat (nat_lit 5) (instOfNatNat (nat_lit 5))) "
-        "(@OfNat.ofNat Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))))"
+        "(@OfNat.mk.{0} Nat (@OfNat.ofNat.{0} Nat (nat_lit 5) (instOfNatNat (nat_lit 5))) "
+        "(@OfNat.ofNat.{0} Nat (nat_lit 4) (instOfNatNat (nat_lit 4)))))"
     )
+
+
+async def test_a_pass_shows_the_universe_levels_that_make_a_statement_read_as_another(
+    created: list[object],
+):
+    [result] = await _check(
+        "import Mathlib\n\ntheorem type_small : Small.{1, 1} Type := small_self Type\n"
+    )
+
+    assert result.startswith("Passed:")
+    assert result.endswith("them:\ntype_small : Small.{1, 1} Type")
 
 
 @pytest.mark.parametrize(
@@ -347,9 +359,9 @@ theorem sum_comm (x y : ℕ) : x + y = y + x := by
     )
 
     assert result.endswith(
-        "them:\nsum_comm : ∀ (x_1 x_2 : Nat), @Eq Nat "
-        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x_1 x_2) "
-        "(@HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) x_2 x_1)"
+        "them:\nsum_comm : ∀ (x_1 x_2 : Nat), @Eq.{1} Nat "
+        "(@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) x_1 x_2) "
+        "(@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) x_2 x_1)"
     )
 
 
@@ -362,7 +374,7 @@ async def test_a_statement_that_holds_a_proof_lean_makes_a_theorem_of_passes(
 
     assert result.startswith("Passed:")
     assert result.splitlines()[1].startswith(
-        "fin_five : @Eq Nat (@Fin.val (@OfNat.ofNat Nat (nat_lit 10) "
+        "fin_five : @Eq.{1} Nat (@Fin.val (@OfNat.ofNat.{0} Nat (nat_lit 10) "
         "(instOfNatNat (nat_lit 10))) (@Fin.mk"
     )
     assert "fin_five._proof_1" in result
@@ -420,21 +432,21 @@ run_cmd Elab.Command.liftTermElabM do
     assert header.startswith("Passed: ")
     assert theorems == [
         (
-            "alpha_twice : And (∀ (x_1 : Nat), @Eq Nat x_1 x_1) "
-            "(∀ (x_2 : Nat), @Eq Nat x_2 x_2)"
+            "alpha_twice : And (∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1) "
+            "(∀ (x_2 : Nat), @Eq.{1} Nat x_2 x_2)"
         ),
-        "dotted : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
-        "end_escape : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
-        "greek : ∀ (x_1 : Real) (x_2 : Nat), And (@Eq Real x_1 x_1) (@Eq Nat x_2 x_2)",
-        "hash_binder : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
-        "hash_universe : ∀ (x_1 : Sort u_1), @Eq (Sort u_1) x_1 x_1",
-        "inaccessible : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        "dotted : ∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1",
+        "end_escape : ∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1",
+        "greek : ∀ (x_1 : Real) (x_2 : Nat), And (@Eq.{1} Real x_1 x_1) (@Eq.{1} Nat x_2 x_2)",
+        "hash_binder : ∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1",
+        "hash_universe : ∀ (x_1 : Sort u_1), @Eq.{u_1 + 1} (Sort u_1) x_1 x_1",
+        "inaccessible : ∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1",
         (
-            "real_twice : And (∀ {x_1 : Type} [x_2 : Subsingleton x_1] (x_3 x_4 : x_1), "
-            "@Eq x_1 x_3 x_4) (∀ {x_5 : Type} [x_6 : Subsingleton x_5] (x_7 x_8 : x_5), "
-            "@Eq x_5 x_7 x_8)"
+            "real_twice : And (∀ {x_1 : Type} [x_2 : Subsingleton.{1} x_1] (x_3 x_4 : x_1), "
+            "@Eq.{1} x_1 x_3 x_4) (∀ {x_5 : Type} [x_6 : Subsingleton.{1} x_5] (x_7 x_8 : x_5), "
+            "@Eq.{1} x_5 x_7 x_8)"
         ),
-        "with_mdata : ∀ (x_1 : Nat), @Eq Nat x_1 x_1",
+        "with_mdata : ∀ (x_1 : Nat), @Eq.{1} Nat x_1 x_1",
     ]
 
 
@@ -521,9 +533,10 @@ theorem field_cast {K : Type} [Field K] : ((2 : ℕ) : K) = 2 := by norm_num
         "two_prime",
     ]
     assert (
-        "pair_eta : ∀ {x_1 : Type} [x_2 : Inhabited x_1] (x_3 : Prod x_1 x_1), "
-        "@Eq (Prod x_1 x_1) (@Prod.mk x_1 x_1 (@Prod.fst x_1 x_1 x_3) "
-        "(@Prod.snd x_1 x_1 x_3)) x_3"
+        "pair_eta : ∀ {x_1 : Type} [x_2 : Inhabited.{1} x_1] "
+        "(x_3 : Prod.{0, 0} x_1 x_1), @Eq.{1} (Prod.{0, 0} x_1 x_1) "
+        "(@Prod.mk.{0, 0} x_1 x_1 (@Prod.fst.{0, 0} x_1 x_1 x_3) "
+        "(@Prod.snd.{0, 0} x_1 x_1 x_3)) x_3"
     ) in theorems
 
 
