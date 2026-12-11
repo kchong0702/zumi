@@ -209,7 +209,7 @@ class RunSettings(BaseModel):
     retry_after_s: int = Field(default=5, gt=0)
     """The Retry-After a run refused by a process at max_workers gets"""
 
-    wake_cancel_s: float = Field(default=5, gt=0)
+    wake_cancel_s: float = Field(default=15, gt=0)
     """Longest a user's new run waits for the wake run it cancels on its thread to
     end before it is refused as the thread being busy"""
 
@@ -218,6 +218,14 @@ class RunSettings(BaseModel):
         """Refuses a dead_after_s shorter than two heartbeats"""
         if self.dead_after_s < 2 * self.heartbeat_s:
             raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
+        return self
+
+    @model_validator(mode="after")
+    def _wake_cancel_outlasts_a_heartbeat(self) -> Self:
+        """Refuses a wake_cancel_s no longer than a heartbeat, which sees every cancel
+        a notification missed"""
+        if self.wake_cancel_s <= self.heartbeat_s:
+            raise ValueError("runs.wake_cancel_s must be longer than heartbeat_s")
         return self
 
 
