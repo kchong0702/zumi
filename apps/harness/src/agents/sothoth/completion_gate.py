@@ -194,12 +194,15 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         claim: Claim,
         snapshots: Mapping[str, Sequence[str]],
         slots: asyncio.Semaphore,
+        judged: Mapping[str, list[ClaimFailure]],
     ) -> CheckedClaim:
-        """claim with the code checks' failures, or else the support check's, run once
-        slots has room"""
+        """claim with the code checks' failures, or else the support check's: the one
+        judged holds for the same text, or one run once slots has room"""
         failures = _code_failures(claim, snapshots, self._settings.max_cited_lines)
         if failures:
             return {"claim": claim.text, "failures": failures}
+        if claim.text in judged:
+            return {"claim": claim.text, "failures": judged[claim.text]}
         try:
             async with slots:
                 verdict = await self._check_support(
@@ -239,11 +242,17 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         answer = state["messages"][-1]
         found = claims(answer.text)
         snapshots = await self._reader.snapshots(state["scope_id"])
+        rounds = state.get("completion_gate", [])
+        judged = {
+            claim["claim"]: claim["failures"]
+            for round_ in rounds
+            for claim in round_["claims"]
+            if all(failure["check"] == "supported" for failure in claim["failures"])
+        }
         slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
         checked = await asyncio.gather(
-            *(self._checked(claim, snapshots, slots) for claim in found)
+            *(self._checked(claim, snapshots, slots, judged) for claim in found)
         )
-        rounds = state.get("completion_gate", [])
         fixable = [
             claim
             for claim in checked

@@ -161,10 +161,10 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
 ):
     mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3].\n\nThat is all."
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(mars), AIMessage(mars)])
+    support = Support(unsupported=("Mars",))
 
     state = await _ask(
-        _graph(engine, run_id, tmp_path, model, Support(unsupported=("Mars",))),
-        "What is a pod?",
+        _graph(engine, run_id, tmp_path, model, support), "What is a pod?"
     )
 
     assert state["messages"][-1].text == (
@@ -179,6 +179,11 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
         (CONTAINERS, []),
         (f"The first pod ran on Mars [{PODS}:3].", ["supported"]),
         ("That is all.", []),
+    ]
+    assert [claim for claim, _ in support.asked] == [
+        CONTAINERS,
+        f"The first pod ran on Mars [{PODS}:3].",
+        "That is all.",
     ]
 
 
