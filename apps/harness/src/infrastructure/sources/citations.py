@@ -92,6 +92,11 @@ def _unchecked(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def numbers(text: str) -> list[str]:
+    """The numbers text writes, as prose writes them"""
+    return [number[0] for number in _NUMBER.finditer(text)]
+
+
 def _free(text: str) -> list[tuple[int, int]]:
     """Where text's fenced code, inline code and web addresses start and end"""
     return [*fenced(text), *_unchecked(text)]

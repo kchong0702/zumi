@@ -419,3 +419,34 @@ async def test_a_typed_number_a_run_logged_is_sent_back_naming_each_metric_it_eq
         "result, write its citation instead; if not, write the number another way, "
         "such as in words, or cite source lines that write it"
     )
+
+
+async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_write_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    written = f"Dr. Smith wrote the first one in 2015 [{PODS}:3]."
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"{written} Accuracy was 0.912346 [{PODS}:2]."),
+            AIMessage(written),
+        ]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"year": 2015, "accuracy": 0.912346}),
+        ),
+        "What happened?",
+    )
+
+    told = _sent_back(model.requests[2])
+    assert "0.912346 is the value [run_1:accuracy] logged" in told
+    assert "2015" not in told
+    assert state["messages"][-1].text == written
+    assert _outcomes(state) == ["sent_back", "passed"]

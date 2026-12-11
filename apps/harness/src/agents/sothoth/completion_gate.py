@@ -32,6 +32,7 @@ from src.infrastructure.sources import (
     SourceReader,
     claims,
     fenced,
+    numbers,
     with_results,
 )
 
@@ -128,10 +129,11 @@ def _shorten_prompt() -> Template:
 
 
 def _honesty_failures(
-    claim: Claim, logged: Mapping[int, Mapping[str, float]]
+    claim: Claim, cited: Sequence[str], logged: Mapping[int, Mapping[str, float]]
 ) -> list[ClaimFailure]:
     """Why claim fails experiment honesty: each result it cites is a metric a run in
-    logged logged, and, when it cites no source, it types no number a run logged"""
+    logged logged, and it types no number a run logged that the lines it cites, cited,
+    don't write"""
     failures: list[ClaimFailure] = []
     for result in claim.results:
         metrics = logged.get(result.run)
@@ -151,10 +153,13 @@ def _honesty_failures(
                     + (", ".join(metrics) or "no metrics"),
                 }
             )
-    if claim.citations:
-        return failures
+    quoted = {
+        Decimal(number.replace(",", "")) for line in cited for number in numbers(line)
+    }
     for number in claim.numbers:
         typed = Decimal(number.replace(",", ""))
+        if typed in quoted:
+            continue
         cites = [
             f"[run_{run}:{metric}]"
             for run, metrics in logged.items()
@@ -227,7 +232,14 @@ def _code_failures(
                     f"doesn't have: it has {len(lines)}",
                 }
             )
-    return [*failures, *_honesty_failures(claim, logged)]
+    cited = [
+        line
+        for citation in claim.citations
+        for line in snapshots.get(citation.source_id, ())[
+            max(citation.first, 1) - 1 : citation.last
+        ]
+    ]
+    return [*failures, *_honesty_failures(claim, cited, logged)]
 
 
 def _notice(failing: Sequence[str], max_chars: int) -> str:
