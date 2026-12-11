@@ -140,8 +140,8 @@ async def user_lines(
 ) -> list[tuple[int, str]]:
     """Each line of page at ref, or in the working tree, by its number from 1 and
     without the carriage return a CRLF line ends with, that a commit by anyone but the
-    research agent wrote, a change of whitespace alone keeping its author; uncommitted
-    lines are the run's"""
+    research agent, by name and mail, wrote, a change of whitespace alone keeping its
+    author; uncommitted lines are the run's"""
     code, blamed = await _git(
         settings,
         path,
@@ -156,11 +156,14 @@ async def user_lines(
     if code:
         return []
     found: list[tuple[int, str]] = []
-    commit, number, mail = "", 0, ""
+    agent = (settings.author_name, f"<{settings.author_email}>")
+    commit, number, name, mail = "", 0, "", ""
     for line in blamed.split("\n"):
         if line.startswith("\t"):
-            if commit.strip("0") and mail != f"<{settings.author_email}>":
+            if commit.strip("0") and (name, mail) != agent:
                 found.append((number, line[1:].removesuffix("\r")))
+        elif line.startswith("author "):
+            name = line.removeprefix("author ")
         elif line.startswith("author-mail "):
             mail = line.removeprefix("author-mail ")
         elif header := _BLAMED.match(line):
