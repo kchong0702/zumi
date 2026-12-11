@@ -212,18 +212,25 @@ def _markdown() -> MarkdownIt:
 
 def _units(lines: list[str]) -> list[tuple[str, ...]]:
     """lines split into their front matter, from a first line --- to the next line ---,
-    each top-level markdown block of the rest, without the blank lines it ends with, and
-    each other line on its own"""
+    each top-level markdown block of the rest, without the blank lines it ends with and
+    joined with the blocks it shares a line with, and each other line on its own"""
     fences = [index for index, line in enumerate(lines) if line == "---"]
     matter = fences[1] + 1 if fences[:1] == [0] and len(fences) > 1 else 0
-    ends = {0: matter} if matter else {}
-    body = "\n".join([""] * matter + lines[matter:]).replace("\r", " ")
-    for token in _markdown().parse(body):
+    body = [""] * matter + lines[matter:]
+    rows = [
+        index for index, line in enumerate(body) for _ in re.split(r"\r(?!$)", line)
+    ]
+    spans = [(0, matter)] if matter else []
+    for token in _markdown().parse("\n".join(body)):
         if token.level == 0 and token.map is not None:
-            start, end = token.map
+            start, end = rows[token.map[0]], rows[token.map[1] - 1] + 1
             while end > start + 1 and not lines[end - 1].strip(" \t"):
                 end -= 1
-            ends[start] = end
+            if spans and start < spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+            else:
+                spans.append((start, end))
+    ends = dict(spans)
     units: list[tuple[str, ...]] = []
     index = 0
     while index < len(lines):
@@ -234,14 +241,14 @@ def _units(lines: list[str]) -> list[tuple[str, ...]]:
 
 
 def _marked(unit: tuple[str, ...]) -> bool:
-    """Whether unit is front matter or holds HTML, %%, $$, or a footnote or link
-    definition"""
+    """Whether unit is front matter or holds HTML, %%, $$, a footnote or link
+    definition, or a carriage return"""
     return (
         (unit[0] == "---" and len(unit) > 1)
-        or any(_MARKS.search(line) for line in unit)
+        or any(_MARKS.search(line) or "\r" in line for line in unit)
         or any(
             html.type in ("html_block", "html_inline")
-            for token in _markdown().parse("\n".join(unit).replace("\r", " "))
+            for token in _markdown().parse("\n".join(unit))
             for html in [token, *(token.children or ())]
         )
     )
@@ -276,8 +283,9 @@ async def _user_lines_failures(
         ]
     return [
         "the user wrote lines on this page, so a block you add to it may hold no HTML, "
-        "%%, $$, footnote or link definition or front matter, which could hide the "
-        "user's lines: " + json.dumps("\n".join(unit), ensure_ascii=False)
+        "%%, $$, footnote or link definition, front matter or carriage return that "
+        "doesn't end a line, which could hide the user's lines: "
+        + json.dumps("\n".join(unit), ensure_ascii=False)
         for unit in added
         if _marked(unit)
     ][:1]
