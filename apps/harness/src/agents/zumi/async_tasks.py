@@ -4,7 +4,7 @@ from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any, Literal, override
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from ag_ui.core import RunAgentInput, UserMessage
 from deepagents.middleware.async_subagents import (
@@ -69,11 +69,6 @@ def task_status(run: LatestRun) -> str:
     }[run.status]
 
 
-def notification_id(run: LatestRun) -> str:
-    """The id of the notification of how run ended, which its id and status fix"""
-    return str(uuid5(UUID(run.id), task_status(run)))
-
-
 @cache
 def _cut_prompt() -> Template:
     """What Zumi is told after a report cut to fit"""
@@ -99,8 +94,7 @@ def task_notification(
     task_id: str, run: LatestRun, max_report_chars: int
 ) -> HumanMessage | None:
     """What Zumi is told of how the task's latest run ended, with up to
-    max_report_chars of its report, under an id the run and status fix; none while it
-    runs"""
+    max_report_chars of its report; none while it runs"""
     status = task_status(run)
     if status == "running":
         return None
@@ -119,8 +113,7 @@ def task_notification(
                 result=f"{_report(run.answer, max_report_chars)}\n"
                 if status == "success" and run.answer
                 else "",
-            ),
-            id=notification_id(run),
+            )
         ),
         source="async_subagent",
         data=event,

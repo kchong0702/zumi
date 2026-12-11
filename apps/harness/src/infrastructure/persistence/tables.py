@@ -136,8 +136,8 @@ task_notifications = Table(
         name="fk_task_notifications_run_id_runs",
     ),
 )
-"""Each ended run of a thread another thread started, until the agent of that parent
-thread hears how it ended"""
+"""Each ended run of a thread another thread started, until a wake of that parent
+thread claims it or its agent hears how the run ended"""
 
 run_model_usage = Table(
     "run_model_usage",

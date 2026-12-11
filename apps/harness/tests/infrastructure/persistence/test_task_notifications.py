@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.infrastructure.persistence import (
     delete_task_notifications,
-    list_task_notifications,
+    list_owed_parents,
 )
 from tests.app.agui.test_router import _rows
 from tests.conftest import DATABASE_URL, USER
@@ -48,32 +48,32 @@ def _task(database: Engine, parent: UUID, runs: list[tuple[int, str, bool]]) -> 
     return thread
 
 
-def _zumi(database: Engine) -> UUID:
-    """A general thread of Zumi's"""
+def _zumi(database: Engine, user: UUID | str = USER) -> UUID:
+    """A general thread of Zumi's with user"""
     with database.begin() as connection:
         return connection.execute(
             text(
                 "INSERT INTO threads (agent, user_id, kind)"
                 " VALUES ('zumi', :user, 'general') RETURNING id"
             ),
-            {"user": USER},
+            {"user": user},
         ).scalar_one()
 
 
-async def test_only_each_task_threads_latest_run_is_owed_oldest_first(
+async def test_each_parent_owed_news_is_listed_once_the_one_owed_longest_first(
     database: Engine, engine: AsyncEngine
 ):
-    zumi = _zumi(database)
-    waited = _task(database, zumi, [(1, "interrupted", True), (4, "finished", True)])
-    ended = _task(database, zumi, [(2, "finished", True)])
-    _task(database, zumi, [(3, "finished", True), (5, "running", False)])
+    later, sooner, heard = (_zumi(database, uuid4()) for _ in range(3))
+    _task(database, later, [(2, "interrupted", True), (4, "finished", True)])
+    _task(database, sooner, [(1, "finished", True)])
+    _task(database, sooner, [(3, "finished", True)])
+    _task(database, heard, [(5, "finished", False)])
 
-    owed = await list_task_notifications(engine, ["zumi"])
+    owed = await list_owed_parents(engine, ["zumi"])
+    others = await list_owed_parents(engine, ["sothoth"])
 
-    assert [(news.task_id, news.run.id, news.run.status) for news in owed] == [
-        (ended, f"{ended}-2", "finished"),
-        (waited, f"{waited}-4", "finished"),
-    ]
+    assert [parent.id for parent in owed] == [sooner, later]
+    assert others == []
 
 
 async def test_forgetting_a_runs_news_forgets_its_threads_earlier_news_only(

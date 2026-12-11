@@ -202,21 +202,6 @@ class LatestRun(BaseModel):
     """Whether the user discarded the run's deep research plan"""
 
 
-class TaskNotification(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    task_id: UUID
-    """The thread another thread started"""
-
-    run: LatestRun
-    """Its run that ended"""
-
-    parent: ParentThread
-    """The thread that started it, whose agent hasn't heard how the run ended"""
-
-
 class DeepResearchRun(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
