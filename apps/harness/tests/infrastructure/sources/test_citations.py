@@ -267,3 +267,11 @@ def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
         "0.93",
         "95",
     )
+
+
+def test_a_number_after_a_letter_and_a_hyphen_or_in_a_date_is_not_a_number():
+    answer = "GPT-4 and Llama-3.1 shipped on 2026-12-01, with 4 runs of 3-4 steps."
+
+    (claim,) = claims(answer)
+
+    assert claim.numbers == ("4", "3", "4")

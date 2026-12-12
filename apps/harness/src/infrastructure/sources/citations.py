@@ -20,11 +20,14 @@ source or a result, or such an opening bracket with the rest of its line when no
 bracket closes it, so a line is read once"""
 
 _NUMBER = re.compile(
-    r"(?<![\w.,])[-+\u2212]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-    r"(?:[eE][-+]?\d+)?(?!\w|[.,]\d)"
+    r"(?<![\w.,])(?<![^\W\d_]-)(?:\d{4}-\d{2}-\d{2}|(?P<number>[-+\u2212]?"
+    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?))"
+    r"(?!\w|[.,]\d)"
 )
 """A number as prose writes it, signed with +, - or \u2212 or not, such as 0.93, .93,
-\u22122, 1,200 or 3e-4; the end of a range such as 0.9-0.95 is a number of its own"""
+\u22122, 1,200 or 3e-4, in the group number; the end of a range such as 0.9-0.95 is a
+number of its own, while a date such as 2026-12-01 and the digits after a letter and
+a hyphen, such as GPT-4's, are none"""
 
 _ALONE_AFTER = re.compile(r"[.,;:!?)|*]*(?:\s|$)")
 """What may follow a result citation that stands alone"""
@@ -100,7 +103,7 @@ def _unchecked(text: str) -> list[tuple[int, int]]:
 
 def numbers(text: str) -> list[str]:
     """The numbers text writes, as prose writes them"""
-    return [number[0] for number in _NUMBER.finditer(text)]
+    return [match["number"] for match in _NUMBER.finditer(text) if match["number"]]
 
 
 def decimal(number: str) -> Decimal:
@@ -246,9 +249,10 @@ def claims(answer: str) -> list[Claim]:
                     for match in results
                 ),
                 numbers=tuple(
-                    number[0]
+                    number["number"]
                     for number in _NUMBER.finditer(text)
-                    if not any(
+                    if number["number"]
+                    and not any(
                         first <= number.start() < last
                         for first, last in [
                             *free,

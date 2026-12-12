@@ -482,6 +482,40 @@ async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
     assert _outcomes(state) == ["sent_back", "passed"]
 
 
+async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fails(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    passing = "GPT-4 scored [run_1:accuracy] on 2026-12-01."
+    model = ScriptedChatModel(
+        replies=[AIMessage(f"{passing} It used 4 seeds."), AIMessage(passing)]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.9, "seeds": 4, "month": 12, "day": 1}),
+        ),
+        "How did GPT-4 do?",
+    )
+
+    assert _sent_back(model.requests[1]).splitlines()[2:4] == [
+        "- It used 4 seeds.",
+        (
+            "  4 is the value [run_1:seeds] logged: if you mean that result, write "
+            "its citation instead; if not, write the number another way, such as in "
+            "words, or cite source lines that write it"
+        ),
+    ]
+    assert state["messages"][-1].text == (
+        "GPT-4 scored 0.9 [run_1:accuracy] on 2026-12-01."
+    )
+    assert _outcomes(state) == ["sent_back", "passed"]
+
+
 async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_no_value(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
