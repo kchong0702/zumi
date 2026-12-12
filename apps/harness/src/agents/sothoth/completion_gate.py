@@ -30,8 +30,8 @@ from src.infrastructure.sources import (
     Claim,
     SourceReader,
     claims,
+    decimal,
     fenced,
-    magnitude,
     numbers,
     with_results,
 )
@@ -133,7 +133,7 @@ def _honesty_failures(
 ) -> list[ClaimFailure]:
     """Why claim fails experiment honesty: each result it cites stands alone and is
     a metric a run in logged logged, and it types no number a run logged, sign aside,
-    that the lines it cites, cited, don't write"""
+    that the lines it cites, cited, don't write with the same sign"""
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
@@ -164,16 +164,16 @@ def _honesty_failures(
                     + (", ".join(metrics) or "no metrics"),
                 }
             )
-    quoted = {magnitude(number) for line in cited for number in numbers(line)}
+    quoted = {decimal(number) for line in cited for number in numbers(line)}
     for number in claim.numbers:
-        typed = magnitude(number)
-        if typed in quoted:
+        if decimal(number) in quoted:
             continue
         cites = [
             f"[run_{run}:{metric}]"
             for run, metrics in logged.items()
             for metric, value in metrics.items()
-            if typed in (magnitude(repr(value)), magnitude(rendered(value)))
+            if abs(decimal(number))
+            in (abs(decimal(repr(value))), abs(decimal(rendered(value))))
         ]
         if cites:
             failures.append(
