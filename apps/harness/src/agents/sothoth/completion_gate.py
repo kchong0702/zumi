@@ -131,17 +131,20 @@ def _shorten_prompt() -> Template:
 def _honesty_failures(
     claim: Claim, cited: Sequence[str], logged: Mapping[int, Mapping[str, float]]
 ) -> list[ClaimFailure]:
-    """Why claim fails experiment honesty: it types no number right before a result
-    it cites, each result it cites is a metric a run in logged logged, and it types no
-    number a run logged, sign aside, that the lines it cites, cited, don't write"""
+    """Why claim fails experiment honesty: each result it cites stands alone and is
+    a metric a run in logged logged, and it types no number a run logged, sign aside,
+    that the lines it cites, cited, don't write"""
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
-            "reason": f"{result.typed} is typed right before {result.written}: write "
-            "only the citation, and its value from the run's log is written before it",
+            "reason": f"{result.written} doesn't stand alone: start a line with it, or "
+            "write it after a word and a space or after ( : = | or *, and end it with "
+            "a space, a line break or the answer's end, with only . , ; : ! ? ) | or * "
+            "between; its value from the run's log is written before it, so type no "
+            "sign, digit, point or % next to it",
         }
         for result in claim.results
-        if result.typed is not None
+        if not result.alone
     ]
     for result in claim.results:
         metrics = logged.get(result.run)
@@ -403,12 +406,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with the list of failing claims the gate last
-        put first in it, every UNVERIFIED outside fenced code and every cited result's
-        value removed, sending the model back to fix the ones that fail, or to write
-        again an answer that is empty or cut off or shorten one over the limits without
-        checking it, while it has repairs left, else marking them unverified, listing
-        them first and writing each cited result's value before its citation, or
-        raising AnswerUnfinished for an answer still empty or cut off"""
+        put first in it and every UNVERIFIED outside fenced code removed, sending the
+        model back to fix the ones that fail, or to write again an answer that is empty
+        or cut off or shorten one over the limits without checking it, while it has
+        repairs left, else marking them unverified, listing them first and writing each
+        cited result's value before its citation when it stands alone, or raising
+        AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -424,11 +427,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             run: {metric: rendered(value) for metric, value in metrics.items()}
             for run, metrics in logged.items()
         }
-        text = with_results(
-            _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars)),
-            values,
-            shown=False,
-        )
+        text = _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars))
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if not text.strip() or answer.response_metadata.get(
             "normalized_finish_reason"
@@ -563,7 +562,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 _marked, text, failing, self._settings.max_answer_chars
             ),
             values,
-            shown=True,
         )
         return {
             "completion_gate": [

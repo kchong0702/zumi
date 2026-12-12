@@ -26,8 +26,8 @@ _NUMBER = re.compile(
 """A number as prose writes it, signed with +, - or \u2212 or not, such as 0.93, .93,
 \u22122, 1,200 or 3e-4; the end of a range such as 0.9-0.95 is a number of its own"""
 
-_BETWEEN = re.compile(r"[ \t]*%?[ \t]*")
-"""What may stand between a number and the result citation it is typed right before"""
+_ALONE_AFTER = re.compile(r"[.,;:!?)|*]*(?:\s|$)")
+"""What may follow a result citation that stands alone"""
 
 _LIST_ITEM = re.compile(r"\s*\d+[.)]\s")
 """An ordered list item's number"""
@@ -113,25 +113,33 @@ def _free(text: str) -> list[tuple[int, int]]:
     return [*fenced(text), *_unchecked(text)]
 
 
-def with_results(
-    text: str, values: Mapping[int, Mapping[str, str]], shown: bool
-) -> str:
+def _alone(text: str, start: int, end: int) -> bool:
+    """Whether the result citation text holds from start to end stands alone: right
+    after the start of its line, a letter and then spaces or tabs, or one of ( : = | *
+    and then spaces or tabs or none, and right before whitespace or text's end, with
+    only . , ; : ! ? ) | or * between"""
+    line = text[text.rfind("\n", 0, start) + 1 : start]
+    left = line.rstrip(" \t")
+    return (
+        not left or left[-1] in "(:=|*" or (left[-1].isalpha() and left != line)
+    ) and _ALONE_AFTER.match(text, end) is not None
+
+
+def with_results(text: str, values: Mapping[int, Mapping[str, str]]) -> str:
     """text with the value values gives each result citation outside code and web
-    addresses written before it when shown, or taken from before it, with the spaces
-    and tabs after it, when not"""
+    addresses that stands alone written before it"""
     free = _free(text)
     kept = ""
     end = 0
     for match in _RESULT.finditer(text):
         value = values.get(int(match[1]), {}).get(match[2])
-        if value is None or any(first <= match.start() < last for first, last in free):
+        if (
+            value is None
+            or any(first <= match.start() < last for first, last in free)
+            or not _alone(text, match.start(), match.end())
+        ):
             continue
-        before = re.sub(
-            rf"(?<![\w.,+\-\u2212]){re.escape(value)}[ \t]+$",
-            "",
-            text[end : match.start()],
-        )
-        kept += before + (f"{value} " if shown else "") + match[0]
+        kept += text[end : match.start()] + f"{value} " + match[0]
         end = match.end()
     return kept + text[end:]
 
@@ -195,6 +203,7 @@ def claims(answer: str) -> list[Claim]:
     found = []
     for begin, end in _spans(answer):
         text = answer[begin:end].strip()
+        offset = begin + len(answer[begin:end]) - len(answer[begin:end].lstrip())
         free = _free(text)
         cited = [
             match
@@ -212,24 +221,6 @@ def claims(answer: str) -> list[Claim]:
             if not any(first <= match.start() < last for first, last in free)
         ]
         listed = _LIST_ITEM.match(text)
-        numbers = [
-            number
-            for number in _NUMBER.finditer(text)
-            if not any(
-                first <= number.start() < last
-                for first, last in [
-                    *free,
-                    *(match.span() for match in [*cited, *results]),
-                    *([listed.span()] if listed else []),
-                ]
-            )
-        ]
-        typed = {
-            result.start(): number[0]
-            for result in results
-            for number in numbers
-            if _BETWEEN.fullmatch(text, number.end(), result.start())
-        }
         found.append(
             Claim(
                 text=text,
@@ -248,16 +239,22 @@ def claims(answer: str) -> list[Claim]:
                         run=int(match[1]),
                         metric=match[2],
                         written=match[0],
-                        typed=typed.get(match.start()),
+                        alone=_alone(
+                            answer, offset + match.start(), offset + match.end()
+                        ),
                     )
                     for match in results
                 ),
                 numbers=tuple(
                     number[0]
-                    for number in numbers
+                    for number in _NUMBER.finditer(text)
                     if not any(
-                        _BETWEEN.fullmatch(text, number.end(), result.start())
-                        for result in results
+                        first <= number.start() < last
+                        for first, last in [
+                            *free,
+                            *(match.span() for match in [*cited, *results]),
+                            *([listed.span()] if listed else []),
+                        ]
                     )
                 ),
                 stray_ids=tuple(

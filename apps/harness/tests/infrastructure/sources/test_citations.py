@@ -3,6 +3,8 @@ import gc
 import time
 from itertools import pairwise
 
+import pytest
+
 from src.infrastructure.sources import claims, with_results
 
 SOURCE = "src_7f3a9c2e81b4"
@@ -183,7 +185,7 @@ async def test_other_tasks_keep_running_while_inline_code_of_many_lengths_is_fou
 
 def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
     answer = (
-        "1. Accuracy was 0.9 [run_12:accuracy] over 1,200 trials, not `0.5` or "
+        "1. Accuracy was [run_12:accuracy] over 1,200 trials, not `0.5` or "
         "https://example.org/0.7.\n```\nscore = 0.8\n```\nOdd [run_x] and -3e-4."
     )
 
@@ -192,40 +194,65 @@ def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
     assert [
         (
             [result.written for result in claim.results],
-            [(result.run, result.metric, result.typed) for result in claim.results],
+            [(result.run, result.metric, result.alone) for result in claim.results],
             claim.numbers,
             claim.stray_ids,
         )
         for claim in found
     ] == [
-        (["[run_12:accuracy]"], [(12, "accuracy", "0.9")], ("1,200",), ()),
+        (["[run_12:accuracy]"], [(12, "accuracy", True)], ("1,200",), ()),
         ([], [], (), ()),
         ([], [], ("-3e-4",), ("[run_x]",)),
     ]
 
 
-def test_a_cited_result_gets_its_value_written_once_and_loses_it_again():
+@pytest.mark.parametrize(
+    ("answer", "alone"),
+    [
+        ("Accuracy was [run_1:accuracy].", True),
+        ("[run_1:accuracy] was the accuracy.", True),
+        ("| accuracy | [run_1:accuracy] |", True),
+        ("Accuracy ([run_1:accuracy]) held.", True),
+        ("**Accuracy:** [run_1:accuracy], then more.", True),
+        ("Accuracy = [run_1:accuracy]!", True),
+        ("Accuracy was -[run_1:accuracy].", False),
+        ("Accuracy was \u2212 [run_1:accuracy].", False),
+        ("Accuracy was 0.9 [run_1:accuracy].", False),
+        ("Accuracy was 91% [run_1:accuracy].", False),
+        ("Accuracy was ~[run_1:accuracy].", False),
+        ("Accuracy was[run_1:accuracy].", False),
+        ("Accuracy was [run_1:accuracy]%.", False),
+        ("Accuracy was [run_1:accuracy].5 higher.", False),
+        ("Accuracy rose [src_7f3a9c2e81b4:2] [run_1:accuracy].", False),
+    ],
+)
+def test_a_result_citation_stands_alone_only_after_a_word_and_before_a_space(
+    answer: str, alone: bool
+):
+    found = [result.alone for claim in claims(answer) for result in claim.results]
+
+    assert found == [alone]
+
+
+def test_only_a_result_citation_standing_alone_gets_its_value_written():
     values = {12: {"accuracy": "0.9"}}
     answer = (
-        "It was [run_12:accuracy], 10.9 [run_12:accuracy], not `[run_12:accuracy]` "
+        "It was [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
         "or [run_3:accuracy]."
     )
 
-    shown = with_results(answer, values, shown=True)
+    shown = with_results(answer, values)
 
     assert shown == (
-        "It was 0.9 [run_12:accuracy], 10.9 0.9 [run_12:accuracy], not "
-        "`[run_12:accuracy]` or [run_3:accuracy]."
+        "It was 0.9 [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
+        "or [run_3:accuracy]."
     )
-    assert with_results(shown, values, shown=True) == shown
-    assert with_results(shown, values, shown=False) == answer
+    assert with_results(shown, values) == shown
 
 
 def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
     answer = (
-        "It was .876543 or +3 or \u22122 or -0.5, in 0.90-0.95, near .95 "
-        "[run_1:accuracy], \u22120.95 [run_1:accuracy], +0.95 % [run_1:accuracy], "
-        "0.94, [run_1:accuracy] and 0.93 (95% CI) [run_1:accuracy]."
+        "It was .876543 or +3 or \u22122 or -0.5, in 0.90-0.95, near 0.93 (95% CI)."
     )
 
     (claim,) = claims(answer)
@@ -237,20 +264,6 @@ def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
         "-0.5",
         "0.90",
         "0.95",
-        "0.94",
         "0.93",
         "95",
     )
-    assert [result.typed for result in claim.results] == [
-        ".95",
-        "\u22120.95",
-        "+0.95",
-        None,
-        None,
-    ]
-
-
-def test_a_value_after_a_sign_is_not_taken_as_the_value_its_citation_shows():
-    answer = "It was \u22120.95 [run_1:accuracy] or +0.95 [run_1:accuracy]."
-
-    assert with_results(answer, {1: {"accuracy": "0.95"}}, shown=False) == answer

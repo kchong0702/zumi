@@ -452,16 +452,16 @@ async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_wr
     assert _outcomes(state) == ["sent_back", "passed"]
 
 
-async def test_a_number_typed_right_before_a_result_citation_fails_unless_it_is_its_value(
+async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_no_value(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
             AIMessage(
-                "Accuracy was 0.95 [run_1:accuracy]. Rounded, it was 91% "
-                "[run_1:accuracy]."
+                "Accuracy was -[run_1:accuracy]. Loss was \u2212[run_1:loss]. It "
+                "was 0.912346 [run_1:accuracy]."
             ),
-            AIMessage("Accuracy was 0.912346  [run_1:accuracy]."),
+            AIMessage("Accuracy was -[run_1:accuracy]. Loss was [run_1:loss]."),
         ]
     )
 
@@ -472,19 +472,26 @@ async def test_a_number_typed_right_before_a_result_citation_fails_unless_it_is_
             tmp_path,
             model,
             Support(),
-            results=_logged({"accuracy": 0.912346}),
+            results=_logged({"accuracy": 0.912346, "loss": 0.5}),
         ),
         "How accurate was it?",
     )
 
     told = _sent_back(model.requests[1])
     assert (
-        "0.95 is typed right before [run_1:accuracy]: write only the citation, and "
-        "its value from the run's log is written before it" in told
+        "[run_1:accuracy] doesn't stand alone: start a line with it, or write it "
+        "after a word and a space or after ( : = | or *, and end it with a space, a "
+        "line break or the answer's end, with only . , ; : ! ? ) | or * between; its "
+        "value from the run's log is written before it, so type no sign, digit, "
+        "point or % next to it" in told
     )
-    assert "91 is typed right before [run_1:accuracy]" in told
-    assert state["messages"][-1].text == "Accuracy was 0.912346 [run_1:accuracy]."
-    assert _outcomes(state) == ["sent_back", "passed"]
+    assert "[run_1:loss] doesn't stand alone" in told
+    assert told.count("[run_1:accuracy] doesn't stand alone") == 2
+    assert state["messages"][-1].text == (
+        "Couldn't verify: ` Accuracy was -[run_1:accuracy]. `\n\n"
+        "Accuracy was -[run_1:accuracy]. [unverified] Loss was 0.5 [run_1:loss]."
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
 
 
 @pytest.mark.parametrize(
@@ -492,11 +499,11 @@ async def test_a_number_typed_right_before_a_result_citation_fails_unless_it_is_
     [
         (
             "Accuracy was .912346 [run_1:accuracy].",
-            ".912346 is typed right before [run_1:accuracy]",
+            ".912346 is the value [run_1:accuracy] logged",
         ),
         (
             "Accuracy was \u22120.912346 [run_1:accuracy].",
-            "\u22120.912346 is typed right before [run_1:accuracy]",
+            "\u22120.912346 is the value [run_1:accuracy] logged",
         ),
         (
             "Accuracy was .912346, as [run_1:accuracy] shows.",
