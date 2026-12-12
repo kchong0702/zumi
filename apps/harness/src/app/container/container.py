@@ -47,7 +47,7 @@ class Container(containers.DeclarativeContainer):
     every five minutes"""
 
     experiment_slots = providers.Singleton(
-        ExperimentSlots, settings.provided.experiments.max_running
+        ExperimentSlots, settings.provided.experiments
     )
     """The experiments this process runs, by who runs them"""
 

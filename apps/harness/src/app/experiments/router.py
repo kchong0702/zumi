@@ -280,11 +280,7 @@ async def experiment_slot(
     may"""
     with ExitStack() as stack:
         try:
-            stack.enter_context(
-                setup.slots.held(
-                    f"user {claims.user_id}", setup.settings.max_running_per_user
-                )
-            )
+            stack.enter_context(setup.slots.held(claims.user_id, None))
         except ExperimentUnrunnable as error:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,

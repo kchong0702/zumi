@@ -596,7 +596,8 @@ class ExperimentSettings(BaseModel):
     """Most experiments this process runs at once, each in a sandbox of its own"""
 
     max_running_per_user: int = Field(default=2, gt=0)
-    """Most experiments one user runs from the editor at once"""
+    """Most experiments one user runs at once, from the editor and research calls
+    together"""
 
     max_running_per_call: int = Field(default=3, gt=0)
     """Most experiments one research call runs at once"""

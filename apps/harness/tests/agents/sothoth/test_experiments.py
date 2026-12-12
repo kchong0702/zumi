@@ -67,7 +67,7 @@ def tools(engine: AsyncEngine, run_id: str, local_e2b: LocalE2B) -> list[BaseToo
             ExperimentSettings(),
             SandboxSettings(),
             SecretStr("key"),
-            ExperimentSlots(ExperimentSettings().max_running),
+            ExperimentSlots(ExperimentSettings()),
             run_id,
         ),
     ]
@@ -253,7 +253,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
             settings,
             SandboxSettings(),
             SecretStr("key"),
-            ExperimentSlots(settings.max_running),
+            ExperimentSlots(settings),
             run_id,
         ),
     ]
@@ -278,7 +278,18 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
             ),
         ),
         (
-            ExperimentSettings(max_running=2, max_running_per_call=3),
+            ExperimentSettings(
+                max_running=8, max_running_per_call=3, max_running_per_user=2
+            ),
+            (
+                "As many of your experiments as may run at once are running: run this "
+                "one once one of them ends"
+            ),
+        ),
+        (
+            ExperimentSettings(
+                max_running=2, max_running_per_call=3, max_running_per_user=3
+            ),
             (
                 "As many experiments as the harness runs at once are running: try "
                 "again later"
@@ -322,7 +333,7 @@ async def test_parallel_runs_past_a_cap_fail_with_why_and_start_no_sandbox(
             settings,
             SandboxSettings(),
             SecretStr("key"),
-            ExperimentSlots(settings.max_running),
+            ExperimentSlots(settings),
             run_id,
         ),
     ]
