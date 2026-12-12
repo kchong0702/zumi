@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
+import anyio
 import structlog
 
 from src.clients.zumi_api import WikiAccess
@@ -194,8 +195,9 @@ async def _rebase(
 async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
-    """Clones the user's wiki into a folder of the run's own, removed when it closes; a
-    new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
+    """Clones the user's wiki into a folder of the run's own, removed when it closes,
+    even when cancelled; a new repo gets a .gitattributes that keeps lfs_patterns in
+    Git LFS"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
@@ -230,7 +232,8 @@ async def open_checkout(
             )
         yield checkout
     finally:
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        with anyio.CancelScope(shield=True):
+            await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
 async def save_checkout(

@@ -602,3 +602,5 @@ async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
         "first\n",
     )
     assert local_e2b.sandboxes[-1].killed
+    assert not any((tmp_path / "checkouts").iterdir())
+    assert api.ended == api.registered
