@@ -25,7 +25,7 @@ from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
 from src.infrastructure.persistence import list_scope_results
 from src.infrastructure.sources.lines import source_id, text_sha256
-from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_sources import PAGES, _call, _reader
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -449,6 +449,36 @@ async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_wr
     assert "0.912346 is the value [run_1:accuracy] logged" in told
     assert "2015" not in told
     assert state["messages"][-1].text == written
+    assert _outcomes(state) == ["sent_back", "passed"]
+
+
+async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setitem(PAGES, "https://example.org/drift.json", b'{"drift": -0.9}')
+    drift = source_id(text_sha256('{"drift": -0.9}'))
+    model = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url="https://example.org/drift.json"),
+            AIMessage(f"It reaches 0.9 accuracy [{drift}:1]."),
+            AIMessage(f"It drifts by -0.9 [{drift}:1]."),
+        ]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.9}),
+        ),
+        "How far does it drift?",
+    )
+
+    assert "0.9 is the value [run_1:accuracy] logged" in _sent_back(model.requests[2])
+    assert state["messages"][-1].text == f"It drifts by -0.9 [{drift}:1]."
     assert _outcomes(state) == ["sent_back", "passed"]
 
 

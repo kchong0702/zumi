@@ -103,9 +103,9 @@ def numbers(text: str) -> list[str]:
     return [number[0] for number in _NUMBER.finditer(text)]
 
 
-def magnitude(number: str) -> Decimal:
-    """The size of a number as prose writes it, its sign aside"""
-    return abs(Decimal(number.replace(",", "").replace("\u2212", "-")))
+def decimal(number: str) -> Decimal:
+    """A number as prose writes it, with its sign"""
+    return Decimal(number.replace(",", "").replace("\u2212", "-"))
 
 
 def _free(text: str) -> list[tuple[int, int]]:
