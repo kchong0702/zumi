@@ -167,8 +167,8 @@ async def _run_experiment(
     runtime: ToolRuntime,
 ) -> str:
     """Runs a declared experiment's code in a sandbox of its own, while slots has room
-    for it, and logs its output, metrics and verdict; the user sees the result as a
-    card"""
+    for it, its user and its research call, and logs its output, metrics and verdict;
+    the user sees the result as a card"""
     found = await get_declaration(engine, declaration)
     if found is None or found.scope_id != runtime.state["scope_id"]:
         raise ToolException(
@@ -176,9 +176,7 @@ async def _run_experiment(
             "with declare_experiment first"
         )
     try:
-        with slots.held(
-            f"research call {found.scope_id}", settings.max_running_per_call
-        ):
+        with slots.held(found.user_id, found.scope_id):
             async with open_sandbox(
                 sandbox, sandbox.template, e2b_api_key, run_id
             ) as opened:
@@ -219,7 +217,7 @@ def run_experiment_tool(
     run_id: str,
 ) -> BaseTool:
     """run_experiment, which runs each of the run's declared experiments in a sandbox
-    of its own, at most max_running_per_call of a research call at once"""
+    of its own while slots has room for it"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(

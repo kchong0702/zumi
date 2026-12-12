@@ -254,7 +254,7 @@ def _open(
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         experiments=settings.experiments,
-        slots=ExperimentSlots(settings.experiments.max_running),
+        slots=ExperimentSlots(settings.experiments),
     )
 
 
