@@ -120,6 +120,17 @@ def test_a_link_to_a_file_that_doesnt_exist_fails(
     assert links_work(root, {"notes.md": ""}, ()) == {"notes.md": [_broken(missing)]}
 
 
+def test_a_link_to_a_symlink_to_nothing_fails(tmp_path: Path):
+    root = _wiki(tmp_path, "# Notes\n\n[[alias]] and [[kamal]]\n")
+    (root / "alias.md").symlink_to(root / "nowhere.md")
+    (root / "Kamal.md").unlink()
+    (root / "Kamal.md").symlink_to(root / "k8s/Pods.md")
+
+    assert links_work(root, {"notes.md": ""}, ()) == {
+        "notes.md": [_broken("[[alias]]")]
+    }
+
+
 @pytest.mark.parametrize(
     ("link", "shown"),
     [

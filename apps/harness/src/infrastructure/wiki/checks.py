@@ -107,7 +107,7 @@ def links_work(
         found += [
             (Path(folder) / name).relative_to(root).as_posix()
             for name in names
-            if not name.startswith(".")
+            if not name.startswith(".") and (Path(folder) / name).is_file()
         ]
     files, gone = (
         {
