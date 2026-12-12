@@ -92,8 +92,9 @@ async def _agent_events(
     access_token: str | None,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, once
-    it differs from the thread's at the start, as one snapshot then JSON Patch deltas,
+    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
+    when the thread's last run stopped partway, else once it differs from the thread's
+    at the start, as one snapshot then JSON Patch deltas,
     without other snapshots or the custom event that repeats a message sent whole,
     run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a
     new run first"""
@@ -147,20 +148,22 @@ async def _agent_events(
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
+            thread = (
+                None
+                if resumed or not served.shared_state
+                else await graph.aget_state(
+                    {"configurable": {"thread_id": turn.thread_id}}
+                )
+            )
             started = {
                 key: value
-                for key, value in (
-                    {}
-                    if resumed or not served.shared_state
-                    else (
-                        await graph.aget_state(
-                            {"configurable": {"thread_id": turn.thread_id}}
-                        )
-                    ).values
-                ).items()
+                for key, value in ({} if thread is None else thread.values).items()
                 if key in served.shared_state
             }
             shared: dict[str, object] | None = None
+            if thread is not None and thread.next:
+                yield StateSnapshotEvent(snapshot=started)
+                shared = started
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
                     if isinstance(event, StateSnapshotEvent) and served.shared_state:
