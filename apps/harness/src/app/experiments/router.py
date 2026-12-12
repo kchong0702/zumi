@@ -131,7 +131,8 @@ async def _users_wiki(
     setup: Experiments, claims: Claims, token: str, run_id: str
 ) -> AsyncIterator[tuple[Checkout, Access]]:
     """A checkout of the caller's wiki, reached as run_id, which is registered for
-    the request and ended after it; raises WikiFailed when the wiki can't be reached"""
+    the request and ended after it, even when the request is cancelled; raises
+    WikiFailed when the wiki can't be reached"""
     if setup.zumi_api is None:
         raise WikiFailed("The harness reaches no wiki without the Zumi API")
     registered = await setup.zumi_api.register_run(run_id, "sothoth", token)
@@ -144,7 +145,8 @@ async def _users_wiki(
     except WikiAccessUnavailable as error:
         raise WikiFailed(str(error)) from error
     finally:
-        await setup.zumi_api.end_run(run_id)
+        with anyio.CancelScope(shield=True):
+            await setup.zumi_api.end_run(run_id)
 
 
 async def _edited(
