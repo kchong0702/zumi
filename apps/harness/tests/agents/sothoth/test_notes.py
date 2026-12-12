@@ -1,15 +1,20 @@
 import asyncio
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, override
 from uuid import uuid4
 
+import httpx
 import jsonpatch
 import pytest
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.runtime import Runtime
 from sqlalchemy import Engine
@@ -28,7 +33,7 @@ from tests.agents.zumi.test_zumi import (
     _serve,
     _zumi_api,
 )
-from tests.app.agui.test_router import _events, _thread
+from tests.app.agui.test_router import Event, _events, _rows, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 __all__ = ["browser", "wiki_repo"]
@@ -259,6 +264,91 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
             )
 
     assert types == [["STATE_SNAPSHOT", "STATE_DELTA"], []]
+
+
+class _StuckChatModel(ScriptedChatModel):
+    stuck: threading.Event
+    """Set when the model is called a second time, which then waits until cancelled"""
+
+    @override
+    async def _astream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        if len(self.requests) == 1:
+            self.stuck.set()
+            await asyncio.sleep(600)
+        for chunk in self._stream(messages, *args, **kwargs):
+            yield chunk
+
+
+def _shown(state: dict[str, object], response: httpx.Response) -> dict[str, object]:
+    """state after the response's STATE_SNAPSHOT and STATE_DELTA events"""
+    for _, event in _events(response):
+        if event["type"] == "STATE_SNAPSHOT":
+            state = event["snapshot"]
+        elif event["type"] == "STATE_DELTA":
+            state = jsonpatch.apply_patch(state, event["delta"])
+    return state
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+@pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
+def test_a_research_turn_that_keeps_no_notes_leaves_the_next_turn_showing_none(
+    database: Engine, api: WikiApiStandIn, browser: BrowserServer, cancelled: bool
+):
+    replies: list[AIMessage] = [
+        _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
+        AIMessage("Kamal deploys containers to Docker hosts."),
+    ]
+    stuck = threading.Event()
+    research = (
+        _StuckChatModel(replies=replies, stuck=stuck)
+        if cancelled
+        else ScriptedChatModel(replies=replies)
+    )
+    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Kamal.")])
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor(1) as pool:
+        thread = _thread(client, api.realm, "zumi")
+        shown: list[dict[str, object]] = [{}]
+        ends: list[Event] = []
+        for mode in ("research", "normal"):
+            run_id = str(uuid4())
+            streamed = pool.submit(
+                client.post,
+                "/zumi",
+                headers=api.realm.headers(),
+                json={
+                    "threadId": thread,
+                    "runId": run_id,
+                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                    "forwardedProps": {"mode": mode},
+                },
+            )
+            if mode == "research" and cancelled:
+                assert stuck.wait(10)
+                deadline = time.monotonic() + 10
+                while not _rows(
+                    database,
+                    "SELECT 1 FROM run_events WHERE run_id = :run AND type = :type",
+                    run=run_id,
+                    type="STATE_DELTA",
+                ):
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+                client.post(f"/zumi/runs/{run_id}/cancel", headers=api.realm.headers())
+            response = streamed.result(30)
+            shown.append(_shown(shown[-1], response))
+            ends.append(_events(response)[-1][1])
+
+    assert ends[0]["type"] == ("RUN_FINISHED" if cancelled else "RUN_ERROR")
+    assert ends[0].get("outcome") == ({"type": "cancelled"} if cancelled else None)
+    assert ends[1]["type"] == "RUN_FINISHED"
+    assert list(shown[1]["notes"]) == ["kamal.md"]
+    assert shown[2] == {}
 
 
 async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_sentence(
