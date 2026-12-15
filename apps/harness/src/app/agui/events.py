@@ -15,6 +15,7 @@ from ag_ui.core import (
     RunErrorEvent,
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     RunStartedEvent,
     SubagentFinishedEvent,
     SubagentStartedEvent,
@@ -25,6 +26,7 @@ from ag_ui.core import (
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
@@ -55,23 +57,30 @@ def _innermost(error: BaseException) -> BaseException:
 async def _resumed(
     graph: CompiledStateGraph, turn: RunAgentInput
 ) -> RunAgentInput | AIMessage:
-    """The checkpoint's last AI message when it finished the turn, else the turn, after
-    the latest step's node when the checkpoint holds the turn's user message"""
-    history = [
-        state
-        async for state in graph.aget_state_history(
-            {"configurable": {"thread_id": turn.thread_id}}, limit=2
-        )
-    ]
-    messages = history[0].values.get("messages", []) if history else []
-    if turn.run_id not in {message.id for message in messages}:
+    """The last AI message the turn's run added when its checkpoint finished the turn,
+    else the turn, after the latest step's node when the checkpoint already took the
+    turn's input"""
+    config: RunnableConfig = {"configurable": {"thread_id": turn.thread_id}}
+    history = [state async for state in graph.aget_state_history(config, limit=2)]
+    if (
+        not history
+        or (turn.resume and history[0].interrupts)
+        or (history[0].metadata or {}).get("run_id") != turn.run_id
+    ):
         return turn
     if not history[0].next:
+        before: set[str | None] = set()
+        state = history[0]
+        while state.parent_config:
+            state = await graph.aget_state(state.parent_config)
+            if (state.metadata or {}).get("run_id") != turn.run_id:
+                before = {message.id for message in state.values.get("messages", [])}
+                break
         return next(
             (
                 message
-                for message in reversed(messages)
-                if isinstance(message, AIMessage)
+                for message in reversed(history[0].values.get("messages", []))
+                if isinstance(message, AIMessage) and message.id not in before
             ),
             AIMessage(""),
         )
@@ -87,16 +96,17 @@ async def _agent_events(
     usage: RunUsage,
     resumed: bool,
     access_token: str | None,
+    harness: bool,
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, without snapshots or the custom event
     that repeats a message sent whole, run_resumed first when resumed, ending in
-    RUN_FINISHED or RUN_ERROR; registers a new run first"""
+    RUN_FINISHED or RUN_ERROR; registers a new run a caller sent first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
-        registered = (
+        registered = not harness and (
             zumi_api is None
             or access_token is None
             or await zumi_api.register_run(turn.run_id, served.name, access_token)
@@ -138,7 +148,16 @@ async def _agent_events(
             agent = LangGraphAgent(
                 name=served.name,
                 graph=graph,
-                config={**graph.config, "callbacks": [usage]},
+                config={
+                    **graph.config,
+                    "callbacks": [usage],
+                    "metadata": {
+                        **graph.config.get("metadata", {}),
+                        "run_id": turn.run_id,
+                    },
+                },
+                enable_legacy_on_interrupt_event=False,
+                emit_interrupt_outcome=True,
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
@@ -238,10 +257,14 @@ class _RunTally:
         """How the run ends, as its stamped terminal event says"""
         failed = isinstance(event, RunErrorEvent)
         status = (
-            RunStatus.error
+            RunStatus.interrupted
+            if failed and event.code == RunErrorCode.invalid_resume
+            else RunStatus.error
             if failed
             else RunStatus.cancelled
             if isinstance(event.outcome, RunFinishedCancelledOutcome)
+            else RunStatus.interrupted
+            if isinstance(event.outcome, RunFinishedInterruptOutcome)
             else RunStatus.finished
         )
         return RunEnd(
@@ -352,12 +375,15 @@ async def record_run(
     started_at: datetime,
     resumed: bool,
     access_token: str | None,
+    harness: bool,
     zumi_api: ZumiApi | None,
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
-    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled"""
+    ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled. A run
+    the harness started was never registered, so it gets no run tokens and isn't ended
+    there"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False
@@ -365,7 +391,14 @@ async def record_run(
     try:
         async with aclosing(
             _agent_events(
-                served, turn, user_id, tally.usage, resumed, access_token, zumi_api
+                served,
+                turn,
+                user_id,
+                tally.usage,
+                resumed,
+                access_token,
+                harness,
+                zumi_api,
             )
         ) as events:
             async for event in events:
@@ -410,5 +443,5 @@ async def record_run(
     finally:
         with anyio.CancelScope(shield=True):
             await connection.close()
-            if ended_here and zumi_api is not None:
+            if ended_here and zumi_api is not None and not harness:
                 await zumi_api.end_run(turn.run_id)

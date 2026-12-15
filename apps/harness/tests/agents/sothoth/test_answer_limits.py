@@ -50,6 +50,7 @@ async def _gated(
         _NothingRead(),
         support,
         CompletionGateSettings(max_claims=3, max_answer_chars=100, max_repairs=1),
+        None,
     ).aafter_agent(
         {
             "messages": [

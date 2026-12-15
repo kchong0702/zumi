@@ -4,11 +4,27 @@ from uuid import UUID, uuid4
 
 from ag_ui.core import (
     BaseEvent,
+    EventType,
     RunAgentInput,
     RunStartedEvent,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import Row, Text, and_, cast, func, insert, or_, select, update
+from sqlalchemy import (
+    Row,
+    Text,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -16,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from src.infrastructure.persistence.enums import (
     MessageRole,
     RunChannel,
+    RunErrorCode,
     RunStatus,
     ThreadKind,
 )
@@ -25,9 +42,13 @@ from src.infrastructure.persistence.tables import (
     run_model_usage,
     run_tool_usage,
     runs,
+    task_notifications,
     threads,
 )
 from src.infrastructure.persistence.types import (
+    DeepResearchRun,
+    LatestRun,
+    ParentThread,
     RunEnd,
     RunView,
     StaleRun,
@@ -51,11 +72,19 @@ class RunLost(Exception):
         self.run_id = run_id
 
 
+class NothingOwed(Exception):
+    def __init__(self, thread_id: UUID) -> None:
+        """Names the thread a wake found no news owed to"""
+        super().__init__(f"no news is owed to thread {thread_id}")
+        self.thread_id = thread_id
+
+
 class ThreadBusy(Exception):
-    def __init__(self, running_run_id: str | None) -> None:
-        """Names the run already running on the thread"""
+    def __init__(self, running_run_id: str | None, client_id: str | None) -> None:
+        """Names the run already running on the thread and the client that sent it"""
         super().__init__(f"run {running_run_id} is already running on this thread")
         self.running_run_id = running_run_id
+        self.client_id = client_id
 
 
 class RecordedEvent(BaseModel):
@@ -92,14 +121,24 @@ async def get_or_create_thread(
     user_id: UUID,
     kind: ThreadKind,
     subject: str | None,
+    parent_thread_id: UUID | None = None,
+    thread_id: UUID | None = None,
 ) -> ThreadView:
-    """The user's general thread with the agent, or their thread on subject, made on
-    first use; a new thread every time for any other kind"""
+    """The user's general or subject thread with the agent, made on first use; for any
+    other kind, the one with thread_id, made on first use, or else a new one, started
+    from parent_thread_id when given"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(
                 upsert(threads)
-                .values(agent=agent, user_id=user_id, kind=kind, subject=subject)
+                .values(
+                    id=thread_id or func.gen_random_uuid(),
+                    agent=agent,
+                    user_id=user_id,
+                    kind=kind,
+                    subject=subject,
+                    parent_thread_id=parent_thread_id,
+                )
                 .on_conflict_do_nothing()
                 .returning(*_THREAD_VIEW)
             )
@@ -110,6 +149,7 @@ async def get_or_create_thread(
                     threads.c.user_id == user_id,
                     threads.c.kind == kind,
                     threads.c.subject.is_not_distinct_from(subject),
+                    true() if thread_id is None else threads.c.id == thread_id,
                 )
             )
         ).one()
@@ -131,6 +171,184 @@ async def get_thread(
             )
         ).first()
     return None if thread is None else ThreadView.model_validate(thread._asdict())
+
+
+async def get_thread_user(engine: AsyncEngine, thread_id: UUID) -> UUID:
+    """The user the thread belongs to"""
+    async with engine.connect() as connection:
+        return await connection.scalar(
+            select(threads.c.user_id).where(threads.c.id == thread_id)
+        )
+
+
+_ANSWERED = and_(
+    messages.c.run_id == runs.c.id, messages.c.role == MessageRole.assistant
+)
+"""Joins a run to the agent's final answer, when it finished with one"""
+
+_LATEST_RUN = (
+    runs.c.id,
+    runs.c.status,
+    runs.c.error_code,
+    messages.c.content.label("answer"),
+    exists()
+    .where(
+        run_events.c.run_id == runs.c.id,
+        run_events.c.type == EventType.CUSTOM,
+        run_events.c.event["name"].astext == "deep_research_discarded",
+    )
+    .label("discarded"),
+)
+"""The columns a LatestRun reads, from runs joined to their answers"""
+
+
+async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
+    """The latest run of a thread that has one, but a refused resume, with the
+    agent's answer when it finished with one and whether it sent
+    deep_research_discarded"""
+    async with engine.connect() as connection:
+        row = (
+            await connection.execute(
+                select(*_LATEST_RUN)
+                .outerjoin(messages, _ANSWERED)
+                .where(
+                    runs.c.thread_id == thread_id,
+                    runs.c.error_code.is_distinct_from(RunErrorCode.invalid_resume),
+                )
+                .order_by(runs.c.created_at.desc())
+                .limit(1)
+            )
+        ).one()
+    return LatestRun.model_validate(row._asdict())
+
+
+async def list_owed_parents(
+    engine: AsyncEngine, agents: Collection[str], max_wake_attempts: int
+) -> list[ParentThread]:
+    """The threads with one of agents owed news no wake claimed, and fewer than
+    max_wake_attempts wakes failed with, of how a run of a thread they started ended,
+    the one owed longest first"""
+    task = threads.alias()
+    async with engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(threads.c.id, threads.c.agent, threads.c.user_id)
+                .select_from(task_notifications)
+                .join(runs, runs.c.id == task_notifications.c.run_id)
+                .join(task, task.c.id == runs.c.thread_id)
+                .join(threads, threads.c.id == task.c.parent_thread_id)
+                .where(
+                    threads.c.agent.in_(agents),
+                    task_notifications.c.claimed_by.is_(None),
+                    task_notifications.c.wake_attempts < max_wake_attempts,
+                )
+                .group_by(threads.c.id)
+                .order_by(func.min(runs.c.created_at))
+            )
+        ).all()
+    return [ParentThread.model_validate(row._asdict()) for row in rows]
+
+
+async def delete_task_notifications(
+    engine: AsyncEngine, run_ids: Collection[str]
+) -> None:
+    """Forgets the news of how the runs and the runs before them on their threads
+    ended, which their parent threads' agents heard"""
+    heard = runs.alias()
+    async with engine.begin() as connection:
+        await connection.execute(
+            delete(task_notifications).where(
+                task_notifications.c.run_id == runs.c.id,
+                runs.c.thread_id == heard.c.thread_id,
+                runs.c.created_at <= heard.c.created_at,
+                heard.c.id.in_(run_ids),
+            )
+        )
+
+
+async def list_deep_research_runs(
+    engine: AsyncEngine, agent: str, user_id: UUID
+) -> list[DeepResearchRun]:
+    """The user's deep research threads with the agent whose latest run waits for them
+    or is running, newest first, each with its latest question, asked by the latest
+    run with the user's text, and the progress the runs since sent last"""
+    latest = (
+        select(runs.c.id, runs.c.status)
+        .where(runs.c.thread_id == threads.c.id)
+        .order_by(runs.c.created_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    asked = (
+        select(messages.c.content, runs.c.created_at)
+        .select_from(messages)
+        .join(runs, runs.c.id == messages.c.run_id)
+        .where(
+            messages.c.thread_id == threads.c.id,
+            messages.c.role == MessageRole.user,
+        )
+        .order_by(messages.c.created_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    progress = (
+        select(run_events.c.event["value"])
+        .select_from(run_events)
+        .join(runs, runs.c.id == run_events.c.run_id)
+        .where(
+            runs.c.thread_id == threads.c.id,
+            runs.c.created_at >= asked.c.created_at,
+            run_events.c.type == EventType.CUSTOM,
+            run_events.c.event["name"].astext == "deep_research_progress",
+        )
+        .order_by(run_events.c.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    async with engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(
+                    threads.c.id,
+                    latest.c.id.label("run_id"),
+                    latest.c.status,
+                    asked.c.content.label("question"),
+                    func.extract("epoch", func.now() - asked.c.created_at).label(
+                        "elapsed_s"
+                    ),
+                    progress.label("progress"),
+                )
+                .select_from(threads)
+                .join(latest, true())
+                .join(asked, true())
+                .where(
+                    threads.c.agent == agent,
+                    threads.c.user_id == user_id,
+                    threads.c.kind == ThreadKind.deep_research,
+                    latest.c.status.in_([RunStatus.running, RunStatus.interrupted]),
+                )
+                .order_by(threads.c.created_at.desc())
+            )
+        ).all()
+    return [
+        DeepResearchRun(
+            thread_id=row.id,
+            run_id=row.run_id,
+            status="awaiting_approval"
+            if row.status == RunStatus.interrupted
+            else "running",
+            question=row.question,
+            elapsed_s=float(row.elapsed_s),
+            steps=None if row.progress is None else len(row.progress["steps"]),
+            steps_done=None
+            if row.progress is None
+            else sum(step["status"] != "open" for step in row.progress["steps"]),
+            round=None if row.progress is None else row.progress["round"],
+            max_rounds=None if row.progress is None else row.progress["maxRounds"],
+            note=None if row.progress is None else row.progress["note"],
+        )
+        for row in rows
+    ]
 
 
 async def list_threads(
@@ -182,13 +400,17 @@ async def create_run(
     thread: UUID,
     client_id: str,
     turn: RunAgentInput,
-    user_text: str,
+    user_text: str | None,
     owner: str,
     agent: str,
     started: RunStartedEvent,
+    max_wake_attempts: int | None = None,
 ) -> None:
-    """Records client_id's turn as a running run of owner with the user's text and the
-    first event; raises RunExists for a known run id, ThreadBusy for a busy thread"""
+    """Records client_id's turn as owner's running run with its first event and user
+    text, if any, claiming, when max_wake_attempts is given, the news owed to the
+    thread that no wake claimed and fewer than max_wake_attempts wakes failed with;
+    raises RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed
+    for a claim that finds no news"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
@@ -202,15 +424,32 @@ async def create_run(
                     heartbeat_at=func.now(),
                 )
             )
-            await connection.execute(
-                insert(messages).values(
-                    id=uuid4(),
-                    thread_id=thread,
-                    run_id=turn.run_id,
-                    role=MessageRole.user,
-                    content=user_text,
+            if max_wake_attempts is not None:
+                task = threads.alias()
+                claimed = await connection.scalar(
+                    update(task_notifications)
+                    .where(
+                        task_notifications.c.claimed_by.is_(None),
+                        task_notifications.c.wake_attempts < max_wake_attempts,
+                        task_notifications.c.run_id == runs.c.id,
+                        runs.c.thread_id == task.c.id,
+                        task.c.parent_thread_id == thread,
+                    )
+                    .values(claimed_by=turn.run_id)
+                    .returning(task_notifications.c.run_id)
                 )
-            )
+                if claimed is None:
+                    raise NothingOwed(thread)
+            if user_text is not None:
+                await connection.execute(
+                    insert(messages).values(
+                        id=uuid4(),
+                        thread_id=thread,
+                        run_id=turn.run_id,
+                        role=MessageRole.user,
+                        content=user_text,
+                    )
+                )
             await _insert_event(connection, turn.run_id, agent, started)
     except IntegrityError as error:
         async with engine.connect() as connection:
@@ -221,13 +460,17 @@ async def create_run(
                 raise RunExists(existing) from error
             if error.orig.diag.constraint_name != "ix_runs_running_thread_id":
                 raise
-            raise ThreadBusy(
-                await connection.scalar(
-                    select(runs.c.id).where(
+            running = (
+                await connection.execute(
+                    select(runs.c.id, runs.c.client_id).where(
                         runs.c.thread_id == thread,
                         runs.c.status == RunStatus.running,
                     )
                 )
+            ).first()
+            raise ThreadBusy(
+                None if running is None else running.id,
+                None if running is None else running.client_id,
             ) from error
 
 
@@ -269,7 +512,11 @@ async def update_run_end(
     connection: AsyncConnection, run_id: str, owner: str, agent: str, end: RunEnd
 ) -> bool:
     """Ends the run in one transaction with its terminal event, answer and usage, and
-    says whether it did: only while owner holds the run and it is running"""
+    the news its thread's parent thread is owed, if any and unless LangGraph refused
+    its resume, and says whether it did: only while owner holds the run and it is
+    running. The news a wake run claimed and its agent hasn't heard is dropped once it
+    finished, and is owed again otherwise, counting the wake as failed with it when it
+    ended as an error"""
     async with connection.begin():
         thread = await connection.scalar(
             update(runs)
@@ -289,6 +536,28 @@ async def update_run_end(
         )
         if thread is None:
             return False
+        claimed = task_notifications.c.claimed_by == run_id
+        if end.status == RunStatus.finished:
+            await connection.execute(delete(task_notifications).where(claimed))
+        else:
+            await connection.execute(
+                update(task_notifications)
+                .where(claimed)
+                .values(
+                    claimed_by=None,
+                    wake_attempts=task_notifications.c.wake_attempts
+                    + (1 if end.status == RunStatus.error else 0),
+                )
+            )
+        if end.error_code != RunErrorCode.invalid_resume:
+            await connection.execute(
+                insert(task_notifications).from_select(
+                    ["run_id"],
+                    select(literal(run_id, Text)).where(
+                        threads.c.id == thread, threads.c.parent_thread_id.is_not(None)
+                    ),
+                )
+            )
         if end.answer:
             await connection.execute(
                 insert(messages).values(
@@ -391,7 +660,11 @@ def _claimed(row: Row) -> StaleRun | UnreadableRun:
         return StaleRun.model_validate(row._asdict())
     except ValidationError as error:
         return UnreadableRun(
-            id=row.id, agent=row.agent, created_at=row.created_at, error=str(error)
+            id=row.id,
+            agent=row.agent,
+            client_id=row.client_id,
+            created_at=row.created_at,
+            error=str(error),
         )
 
 
@@ -401,10 +674,13 @@ async def claim_stale(
     agents: Collection[str],
     dead_after_s: float,
     resume_within_s: float,
+    deep_research_resume_within_s: float,
     limit: int,
 ) -> list[StaleRun | UnreadableRun]:
     """Makes owner the owner of up to limit running runs of agents not marked alive
-    for dead_after_s, locking each so only one of two racing processes gets it"""
+    for dead_after_s, locking each so only one of two racing processes gets it; one
+    resumes when it started within resume_within_s, or deep_research_resume_within_s
+    on a deep research thread"""
     stale = (
         select(runs.c.id)
         .join(threads, threads.c.id == runs.c.thread_id)
@@ -428,10 +704,19 @@ async def claim_stale(
                 runs.c.id,
                 threads.c.agent,
                 threads.c.user_id,
+                runs.c.client_id,
                 runs.c.input,
                 runs.c.created_at,
                 (
-                    runs.c.created_at >= func.now() - timedelta(seconds=resume_within_s)
+                    runs.c.created_at
+                    >= func.now()
+                    - case(
+                        (
+                            threads.c.kind == ThreadKind.deep_research,
+                            timedelta(seconds=deep_research_resume_within_s),
+                        ),
+                        else_=timedelta(seconds=resume_within_s),
+                    )
                 ).label("resumable"),
                 runs.c.cancel_requested_at.is_not(None).label("cancel_requested"),
                 runs.c.attempts,

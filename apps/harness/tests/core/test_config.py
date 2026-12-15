@@ -15,6 +15,15 @@ def test_a_run_lease_shorter_than_two_heartbeats_is_refused():
         RunSettings(heartbeat_s=10, dead_after_s=15)
 
 
+@pytest.mark.parametrize("field", ["wake_cancel_s", "cancel_wait_s"])
+def test_a_cancel_wait_no_longer_than_a_heartbeat_and_a_poll_is_refused(field: str):
+    with pytest.raises(
+        ValidationError,
+        match=f"runs.{field} must be longer than heartbeat_s and poll_s",
+    ):
+        RunSettings.model_validate({"heartbeat_s": 10, "poll_s": 5, field: 15})
+
+
 @pytest.mark.parametrize("field", ["sweep_s", "poll_s", "max_workers", "max_attempts"])
 def test_run_settings_below_their_least_are_refused(field: str):
     with pytest.raises(ValidationError, match=field):
@@ -89,4 +98,17 @@ def test_a_support_model_the_config_does_not_offer_is_refused(
     monkeypatch.setenv("ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL", "glm-9")
 
     with pytest.raises(ValidationError, match="support checks run glm glm-9"):
+        Settings()
+
+
+def test_a_report_cap_not_below_the_gate_answer_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_REPORT_CHARS", "40000")
+
+    with pytest.raises(
+        ValidationError,
+        match="deep_research.max_report_chars must be less than "
+        "completion_gate.max_answer_chars",
+    ):
         Settings()
