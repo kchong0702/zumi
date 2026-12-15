@@ -802,6 +802,31 @@ async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_l
     assert _outcomes(state) == ["passed"]
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+async def test_a_value_the_gate_never_writes_is_not_removed_and_fails_its_sentence(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, value: str
+):
+    answer = f"Accuracy was \u2066{value}\u2069 [run_1:accuracy]."
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert "bidirectional controls are written in or around it: U+2066, U+2069;" in (
+        _sent_back(model.requests[1])
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+
+
 @pytest.mark.parametrize(
     ("control", "shown"), [("\u202e", "U+202E"), ("&rlm;", "U+200F")]
 )
