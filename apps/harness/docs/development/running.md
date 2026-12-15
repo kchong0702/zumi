@@ -9,7 +9,7 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
 
-Sothoth's browser needs Node 22 or newer for `npx`, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
+Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node` and `mathjax/node_modules`, which `pnpm run bootstrap` installs, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
 
 ### The wiki
 
@@ -107,7 +107,7 @@ The Docling Serve image has no formula model, so its test reads with `pdf_formul
 
 ### Maths and plots
 
-The research agent checks every equation it adds to a note with KaTeX in the harness's process, which needs nothing else. It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the egress proxy. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and MathJax in `mathjax/node_modules`: `pnpm run bootstrap`, or `pnpm exec nx run harness:bootstrap`, installs it from `mathjax/pnpm-lock.yaml`. Without them every save that adds maths fails. It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the egress proxy. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
 
 The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
 
@@ -140,7 +140,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 docker compose run --rm --no-deps harness alembic upgrade head
 ```
 
-The image has `git` and `git-lfs` for the wiki. It has no Node, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
+The image has `git` and `git-lfs` for the wiki, and Node with MathJax for the maths check, both copied from `node:24-bookworm-slim`, which is built for amd64 and arm64. It has no `npx`, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
 
 ## Migrations
 

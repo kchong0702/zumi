@@ -6,11 +6,12 @@ from collections.abc import Callable, Collection, Mapping
 from functools import cache
 from pathlib import Path
 
-import pykatex
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
+
+from src.infrastructure.maths import mathjax_errors
 
 PageCheck = Callable[[Path, Mapping[str, str], Collection[str]], dict[str, list[str]]]
 """Checks pages, given the wiki's root, each page's path from it with its text as last
@@ -195,24 +196,25 @@ def _maths(text: str) -> Counter[tuple[str, bool]]:
 def maths_renders(
     root: Path, pages: Mapping[str, str], removed: Collection[str]
 ) -> dict[str, list[str]]:
-    """Why each of pages adds maths that KaTeX, strict about LaTeX, can't render, with
-    KaTeX's reason, reading each byte that isn't UTF-8 as U+FFFD"""
-    failures: dict[str, list[str]] = {}
+    """Why each of pages adds maths that MathJax, as Obsidian renders it, can't render,
+    with MathJax's reason, reading each byte that isn't UTF-8 as U+FFFD"""
+    added: dict[str, list[tuple[str, bool]]] = {}
     for page, fetched in pages.items():
         text = (root / page).read_bytes().decode(errors="replace")
         before = fetched.encode(errors="surrogateescape").decode(errors="replace")
+        if before != text:
+            added[page] = list(_maths(text) - _maths(before))
+    equations = list(
+        dict.fromkeys(maths for found in added.values() for maths in found)
+    )
+    errors = dict(zip(equations, mathjax_errors(equations), strict=True))
+    failures: dict[str, list[str]] = {}
+    for page, found in added.items():
         reasons: list[str] = []
-        for latex, block in _maths(text) - _maths(before) if before != text else ():
-            try:
-                pykatex.renderToString(
-                    latex,
-                    displayMode=block,
-                    throwOnError=True,
-                    strict=pykatex.STRICT_ERROR,
-                )
-            except pykatex.ParseError as error:
+        for latex, block in found:
+            if (error := errors[latex, block]) is not None:
                 mark = "$$" if block else "$"
-                reasons.append(f"KaTeX can't render {mark}{latex}{mark}: {error}")
+                reasons.append(f"MathJax can't render {mark}{latex}{mark}: {error}")
         if reasons:
             failures[page] = reasons
     return failures

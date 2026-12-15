@@ -227,8 +227,8 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
     told = model.requests[6][-1]
     assert isinstance(told, HumanMessage)
     assert (
-        "maths/power-rule.md: KaTeX can't render $$\n\\frac{d}{dx} x^2 = 2x \\foo\n$$:"
-        " Undefined control sequence: \\foo" in told.text
+        "maths/power-rule.md: MathJax can't render $$\n\\frac{d}{dx} x^2 = 2x \\foo\n"
+        "$$: Undefined control sequence \\foo" in told.text
     )
     landed = _landed_with_lfs(wiki_repo, tmp_path)
     assert (landed / "maths/power-rule.md").read_text() == NOTE.replace(" \\foo", "")

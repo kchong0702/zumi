@@ -138,11 +138,11 @@ def test_an_object_outside_the_schema_fails(objects: list[dict[str, Any]]):
         ScenePlan.model_validate({"objects": objects, "steps": [{"action": "wait"}]})
 
 
-def test_maths_katex_cant_render_fails_with_katexs_reason():
+def test_maths_mathjax_cant_render_fails_with_mathjaxs_reason():
     with pytest.raises(
         ValidationError,
         match=re.escape(
-            "KaTeX can't render \\foo x: Undefined control sequence: \\foo"
+            "MathJax can't render \\foo x: Undefined control sequence \\foo"
         ),
     ):
         ScenePlan.model_validate(

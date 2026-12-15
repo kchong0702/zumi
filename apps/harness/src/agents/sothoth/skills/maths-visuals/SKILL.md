@@ -9,11 +9,11 @@ metadata:
 
 ## Equations
 
-Write each equation as LaTeX between `$` signs: `$x^2$` inside a sentence, or a `$$` block on lines of its own for an equation shown apart. Obsidian renders both. When the agent ends, the save renders each equation you added with KaTeX and sends the page back with KaTeX's reason for each one it can't render. So:
+Write each equation as LaTeX between `$` signs: `$x^2$` inside a sentence, or a `$$` block on lines of its own for an equation shown apart. Obsidian renders both. When the agent ends, the save renders each equation you added with MathJax, as Obsidian does, and sends the page back with MathJax's message for each one it can't render. So:
 
-- Use standard LaTeX maths, such as `\frac`, `\sum`, `\int`, `\sqrt` and `\begin{aligned}`. KaTeX's own extensions, such as `\htmlClass`, fail.
-- Write symbols as commands, such as `\times` and `\le`, not as Unicode characters, and words inside `\text{}`.
-- Put an environment that needs a block of its own, such as `\begin{align}`, in a `$$` block.
+- Use LaTeX maths MathJax knows, such as `\frac`, `\sum`, `\int`, `\sqrt` and `\begin{aligned}`. A command MathJax doesn't know fails, such as KaTeX's `\Reals` or `\darr`; write `\mathbb{R}` and `\downarrow`.
+- Each equation is checked on its own, so define a command with `\newcommand`, or load an extension with `\require`, in each equation that uses it.
+- Write words inside `\text{}`.
 - Inside a sentence, put no space just inside either `$`, and no digit just before the opening `$` or just after the closing one. Otherwise the `$` signs are text, not maths.
 
 Copy an equation from a source as its LaTeX, and cite the source's line as you would for any fact.
@@ -33,7 +33,7 @@ When the code fails, the answer names the line and the error. Fix the code and c
 
 A plan has `objects`, none showing at first, and `steps`, done in order:
 
-- Objects: `text` and `maths` are labels. A `maths` object's `latex` has no `$` signs and must render with KaTeX, as a note's equations must. `circle` and `rectangle` are solid shapes when `filled` is true, and a `dot` always is. `arrow`, `line`, `axes` (ticks without numbers) and `graph` (a function of x drawn on axes) are neither. Each has an `id`, and `at`, its centre, or `start` and `end`.
+- Objects: `text` and `maths` are labels. A `maths` object's `latex` has no `$` signs and must render with MathJax, as a note's equations must. Manim draws it with LaTeX, so use only standard LaTeX maths there, without `\require` or `\ce`. `circle` and `rectangle` are solid shapes when `filled` is true, and a `dot` always is. `arrow`, `line`, `axes` (ticks without numbers) and `graph` (a function of x drawn on axes) are neither. Each has an `id`, and `at`, its centre, or `start` and `end`.
 - Steps: `show` and `hide` take `ids`; `move` takes an `id` and where its centre goes, `to`; `transform` morphs `id` into the object `into`, which replaces it; `highlight` briefly enlarges `id` to 1.2 times its size; `wait` holds still. Each lasts `seconds`, 1 by default.
 
 A plan is refused before drawing when a step shows an object that is showing, or acts on one that isn't, or shows a graph before its axes. A scene longer than the limit is refused too, naming the limit. When the sandbox can't draw an object, such as a graph whose expression fails, the answer names the object and the error.
