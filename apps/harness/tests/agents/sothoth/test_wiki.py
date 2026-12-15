@@ -354,7 +354,7 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_back_to_write
 
     told = model.requests[3][-1]
     assert isinstance(told, HumanMessage)
-    assert "- The note k8s/pods.md" in told.text
+    assert "- The report is in the note k8s/pods.md" in told.text
     assert "Write the report into the plan's note at /wiki/k8s/pods.md" in (
         model.requests[1][0].text
     )
