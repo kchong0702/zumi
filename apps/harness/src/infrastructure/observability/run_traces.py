@@ -73,6 +73,23 @@ def traced_run(
         yield span
 
 
+def log_check(name: str, passed: bool, rationale: str, model: str | None) -> None:
+    """Logs whether the run passed a check, and why, as feedback on the run's trace,
+    from the model that judged it or else from code; nothing when untraced"""
+    trace_id = mlflow.get_active_trace_id()
+    if trace_id is None:
+        return
+    mlflow.log_feedback(
+        trace_id=trace_id,
+        name=name,
+        value=passed,
+        rationale=rationale,
+        source=AssessmentSource(source_type="CODE", source_id="harness")
+        if model is None
+        else AssessmentSource(source_type="LLM_JUDGE", source_id=model),
+    )
+
+
 def _review(queue: str, trace_id: str) -> None:
     """Adds the trace to the review queue named queue, made on first use"""
     try:

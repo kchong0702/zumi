@@ -18,6 +18,7 @@ from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.untrusted import untrusted
+from src.infrastructure import log_check
 from src.infrastructure.wiki import PagesFailedChecks, WikiFailed
 
 
@@ -123,12 +124,13 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
     ) -> dict[str, Any] | None:
         """Saves the run's wiki edits and records what it saved, or sends the model
         back with the pages that fail checks while it has repairs left, else raises
-        WikiFailed"""
+        WikiFailed; logs whether the save passed its checks on the run's trace"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
             repairs = state.get("wiki_save_repairs", 0)
             if repairs >= self._max_repairs:
+                log_check("wiki_checks", False, str(failed), None)
                 raise WikiFailed("The run's wiki edits kept failing checks") from failed
             return {
                 "wiki_save_repairs": repairs + 1,
@@ -142,4 +144,10 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
                 ],
                 "jump_to": "model",
             }
+        log_check(
+            "wiki_checks",
+            True,
+            f"Saved after {state.get('wiki_save_repairs', 0)} repairs",
+            None,
+        )
         return await self._saved(state)
