@@ -12,10 +12,13 @@ _MENTION = re.compile(r"[\[［]src_[^\]］\n]*[\]］]|\bsrc_[0-9a-f]{12}\b", re.
 """A source id, or anything in brackets, half-width or full-width, that starts like a
 citation of one"""
 
-_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?")
-"""Inline code, and each run of the characters a web address's scheme holds with the
-rest of the address when one follows, so a long run is read once; an address stops
-at a bracket, a parenthesis or an angle bracket"""
+_UNCHECKED = re.compile(
+    r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?"
+)
+"""Inline code, from a run of backticks to the next run of as many, and each run of
+the characters a web address's scheme holds with the rest of the address when one
+follows, so a long run is read once; an address stops at a bracket, a parenthesis
+or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
