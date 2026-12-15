@@ -128,6 +128,45 @@ async def test_a_drawing_with_an_overlapping_label_is_sent_back_and_repaired(
     )
 
 
+def _renders(*names: str) -> AIMessage:
+    """One turn that renders each fixture's XML, in order"""
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "render_diagram", "args": {"xml": _xml(name)}, "id": f"r{index}"}
+            for index, name in enumerate(names)
+        ],
+    )
+
+
+async def test_renders_in_one_turn_keep_the_last_one_s_drawing(tmp_path: Path):
+    drawer = ScriptedChatModel(
+        replies=[_renders("label", "good"), AIMessage("I guessed nothing.")]
+    )
+    sandbox = DrawSandbox({_xml("label"): "label", _xml("good"): "good"})
+
+    answer = await _draw(_tool(drawer, sandbox, tmp_path))
+
+    assert sorted(sandbox.drawn) == ["good", "label"]
+    assert answer.endswith("![[k8s/ingress.drawio.svg]].\n\nI guessed nothing.")
+    assert (tmp_path / "k8s" / "ingress.drawio.svg").read_text() == (
+        Rendered.model_validate_json((FIXTURES / "good.json").read_text()).svg
+    )
+
+
+async def test_renders_in_one_turn_stop_at_max_renders(tmp_path: Path):
+    drawer = ScriptedChatModel(
+        replies=[_renders("label", "label", "good"), AIMessage("I could not fix it.")]
+    )
+    sandbox = DrawSandbox({_xml("label"): "label", _xml("good"): "good"})
+
+    await _draw(_tool(drawer, sandbox, tmp_path, max_renders=2))
+
+    answered = [m for m in drawer.requests[1] if isinstance(m, ToolMessage)]
+    assert sandbox.drawn == ["label", "label"]
+    assert answered[2].text == "You rendered 2 times, the most allowed. Stop now."
+
+
 async def test_a_hopeless_drawing_falls_back_to_graphviz(tmp_path: Path):
     drawer = ScriptedChatModel(
         replies=[
