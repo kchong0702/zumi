@@ -1,9 +1,23 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.agents.learner import TopicLevel, get_levels
+from src.agents.learner.errors import (
+    QuizAlreadyMarked,
+    QuizAnswersInvalid,
+    QuizNotFound,
+)
+from src.agents.learner.quizzes import (
+    Answer,
+    ChoiceQuestion,
+    Mark,
+    answers_by_question,
+    get_quiz,
+    mark_choice,
+    record_marks,
+)
 from src.app.auth import verified_claims
 from src.app.types import Claims
 
@@ -23,3 +37,48 @@ async def topic_levels(
         request.app.state.learner,
         thread_id=None,
     )
+
+
+@router.post("/quizzes/{quiz_id}/answers")
+async def answer_quiz(
+    request: Request,
+    quiz_id: str,
+    answers: list[Answer],
+    claims: Annotated[Claims, Depends(verified_claims)],
+) -> list[Mark]:
+    """Marks the caller's answers to their quiz of choice questions, such as a check
+    question, and records the result"""
+    store = request.app.state.learner_store
+    try:
+        quiz = await get_quiz(store, claims.user_id, quiz_id)
+        if not all(isinstance(question, ChoiceQuestion) for question in quiz.questions):
+            raise QuizAnswersInvalid(
+                "This quiz has open questions, which only a run can mark: answer it "
+                "in the chat."
+            )
+        marks = [
+            mark_choice(number, question, answer)
+            for number, (question, answer) in enumerate(
+                zip(quiz.questions, answers_by_question(quiz, answers), strict=True), 1
+            )
+            if isinstance(question, ChoiceQuestion)
+        ]
+    except QuizNotFound as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except QuizAlreadyMarked as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except QuizAnswersInvalid as error:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)
+        ) from error
+    await record_marks(
+        store,
+        claims.user_id,
+        quiz,
+        marks,
+        datetime.now(UTC),
+        request.app.state.quiz.pass_share,
+        request.app.state.learner,
+        request.app.state.memory,
+    )
+    return marks

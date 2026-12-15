@@ -25,7 +25,7 @@ def health_check(request: Request) -> dict[str, str]:
 @asynccontextmanager
 async def _lifespan(app: FastAPI, container: Container) -> AsyncIterator[None]:
     """Opens Postgres with LangGraph's tables, gives app the learner model's store and
-    keeps runs going while the app runs, then hands this process's runs over, closes
+    the memory store, and keeps runs going while the app runs, then hands this process's runs over, closes
     Postgres and flushes telemetry"""
     await open_postgres(
         container.engine(),
@@ -35,6 +35,7 @@ async def _lifespan(app: FastAPI, container: Container) -> AsyncIterator[None]:
         container.learner_store(),
     )
     app.state.learner_store = container.learner_store()
+    app.state.memory = container.memory()
     async with container.runner().kept():
         yield
     await container.pool().close()
@@ -64,6 +65,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.agents = {served.name: served for served in container.agents()}
     app.state.runner = container.runner()
     app.state.learner = settings.learner
+    app.state.quiz = settings.quiz
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
     app.include_router(learner_router)
     app.include_router(router)
