@@ -1,5 +1,6 @@
 from src.infrastructure.sources.citations import (
     claims,
+    controls,
     decimal,
     fenced,
     numbers,
@@ -34,6 +35,7 @@ __all__ = [
     "canonical",
     "cited",
     "claims",
+    "controls",
     "decimal",
     "fenced",
     "holds_snapshot",

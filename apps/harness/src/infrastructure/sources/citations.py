@@ -1,3 +1,4 @@
+import html
 import re
 import unicodedata
 from collections import defaultdict, deque
@@ -122,6 +123,15 @@ def _unchecked(text: str) -> list[tuple[int, int]]:
                 at = later.popleft() + len(found[0])
                 spans.append((found.start(), at))
     return spans
+
+
+def controls(text: str) -> list[tuple[int, int, str]]:
+    """Where each bidirectional control of text starts and ends, with its code point
+    written as visible text, such as U+202E"""
+    return [
+        (match.start(), match.end(), f"U+{ord(html.unescape(match[0])):04X}")
+        for match in _DIRECTION.finditer(text)
+    ]
 
 
 def numbers(text: str) -> list[str]:
