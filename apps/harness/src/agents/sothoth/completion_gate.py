@@ -36,6 +36,9 @@ that failed it, listing each of them"""
 _MARKER = re.compile(rf"[ \t]*{re.escape(UNVERIFIED)}")
 """UNVERIFIED in an answer, with the spaces and tabs before it"""
 
+_NOTICE = re.compile(rf"\A{re.escape(NOTICE)}.*\n*")
+"""An answer's first line when it starts with NOTICE, with the line breaks after it"""
+
 GateCheck = Literal[
     "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"
 ]
@@ -138,7 +141,9 @@ def _code_failures(
 
 
 def _unmarked(answer: str) -> str:
-    """answer with every UNVERIFIED removed but those in fenced code"""
+    """answer with a first line starting with NOTICE removed, and every UNVERIFIED but
+    those in fenced code"""
+    answer = _NOTICE.sub("", answer)
     kept = ""
     end = 0
     for first, last in fenced(answer):
