@@ -1558,6 +1558,57 @@ def test_a_run_the_zumi_api_wont_register_asks_for_no_run_token_and_may_not_brow
     )
 
 
+def test_a_queued_run_another_process_starts_keeps_its_failed_registration(
+    database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub
+):
+    api.registration_refused = True
+    opened: list[str] = []
+
+    for url in _serve(_navigating_browser(opened)):
+        browser = BrowserServer(transport="streamable_http", url=url)
+        with _app(
+            UncallableChatModel(replies=[]),
+            ScriptedChatModel(replies=[AIMessage("Hi!")]),
+            browser,
+        ) as client:
+            _run(client, realm, "Open example.org", RUN_ID, mode="research")
+        with database.begin() as connection:
+            for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                connection.execute(text(f"DELETE FROM {table}"))
+            connection.execute(
+                text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'")
+            )
+            connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+            connection.execute(
+                text(
+                    "UPDATE runs SET status = 'pending', finished_at = NULL,"
+                    " owner = NULL, heartbeat_at = NULL, started_at = NULL"
+                )
+            )
+        research = ScriptedChatModel(
+            replies=[
+                _call("browser_navigate", url="https://example.org"),
+                AIMessage("The page couldn't be opened."),
+            ]
+        )
+        with _app(UncallableChatModel(replies=[]), research, browser) as other:
+            events = [
+                event
+                for _, event in _events(
+                    other.get(f"/zumi/runs/{RUN_ID}/events", headers=realm.headers())
+                )
+            ]
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert "CUSTOM" not in [e["type"] for e in events]
+    assert (api.registered, api.asked, hub.seen, opened) == ([], [], [], [])
+    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
+    assert result.text == (
+        "This run may not use browser_navigate: This run could not be registered to"
+        " act for the user"
+    )
+
+
 def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
     database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub
 ):
@@ -1584,7 +1635,7 @@ def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
             connection.execute(
                 text(
                     "UPDATE runs SET status = 'running', finished_at = NULL,"
-                    " heartbeat_at = NULL"
+                    " heartbeat_at = NULL, registered = true"
                 )
             )
         api.ended.clear()

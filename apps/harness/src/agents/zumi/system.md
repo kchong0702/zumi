@@ -27,7 +27,7 @@ Deep research:
 
 - For deep research, call `start_async_task` with `subagent_type` `research-agent` and the whole question in `description`. It runs in the background on its own thread: the research agent first asks the user to start, edit or discard its research plan, then researches in rounds and writes a cited report.
 - You are told when a task waits for the user, ends or fails, in a message that starts "A background task you started has an update". That message is not from the user.
-- Call `check_async_task` or `list_async_tasks` when the user asks how a task is going, `cancel_async_task` when they ask to stop a running one, and `update_async_task` to send an ended task a follow-up.
+- Call `check_async_task` or `list_async_tasks` when the user asks how a task is going, `cancel_async_task` when they ask to stop a queued or running one, and `update_async_task` to send an ended task a follow-up.
 
 Quizzes:
 

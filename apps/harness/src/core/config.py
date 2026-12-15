@@ -207,8 +207,9 @@ class RunSettings(BaseModel):
     max_attempts: int = Field(default=3, ge=1)
     """Most times a run is taken over and resumed before it ends as a timeout"""
 
-    retry_after_s: int = Field(default=5, gt=0)
-    """The Retry-After a run refused by a process at max_workers gets"""
+    pending_timeout_s: float = Field(default=600, gt=0)
+    """A run that waits this long for a free worker on any process ends as a
+    timeout"""
 
     wake_cancel_s: float = Field(default=20, gt=0)
     """Longest a user's new run waits for the wake run on its thread it cancels to

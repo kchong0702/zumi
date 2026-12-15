@@ -92,8 +92,8 @@ class Container(containers.DeclarativeContainer):
     serves"""
 
     cancel_run = providers.Callable(
-        lambda container, run_id: container.runner().cancel_and_wait(
-            run_id, container.settings().runs.cancel_wait_s
+        lambda container, *run: container.runner().cancel_and_wait(
+            *run, container.settings().runs.cancel_wait_s
         ),
         __self__,
     )

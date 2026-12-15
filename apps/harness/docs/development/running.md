@@ -132,7 +132,7 @@ The gate's tests use a stand-in support check. The gate's tests use a stand-in C
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.
 
-Each process works on at most `[runs] max_workers` runs at once. A run past that gets 503 with `Retry-After`, and a sweep takes over no more runs than the process has free workers for. A process holds up to 23 Postgres connections with the default settings, so size `max_connections` for that many per process (see [connections and limits](../architecture/overview.md#connections-and-limits)).
+Each process works on at most `[runs] max_workers` runs at once. A run that finds every process full waits as `pending` until a worker frees up, or ends as a timeout after `[runs] pending_timeout_s`, and a sweep takes over no more runs than the process has free workers for. A process holds up to 23 Postgres connections with the default settings, so size `max_connections` for that many per process (see [connections and limits](../architecture/overview.md#connections-and-limits)).
 
 While clients are reading a run, uvicorn waits for their connections before it shuts the app down, so a process with readers hands its runs over only once they leave or uvicorn stops waiting.
 
