@@ -746,6 +746,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "langchain-protocol" },
     { name = "markdown-it-py", extra = ["linkify"] },
     { name = "pyright" },
     { name = "pytest" },
@@ -795,6 +796,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "langchain-protocol", specifier = ">=0.0.22" },
     { name = "markdown-it-py", extras = ["linkify"], specifier = ">=4.3.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.1.1" },
