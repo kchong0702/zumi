@@ -1,4 +1,5 @@
 from src.agents.sothoth.tools.browser import BROWSER_TOOLS, open_browser
+from src.agents.sothoth.tools.draw_diagram import draw_diagram_tool
 from src.agents.sothoth.tools.experiments import (
     EXPERIMENT_TOOLS,
     declare_experiment_tool,
@@ -18,6 +19,7 @@ __all__ = [
     "EXPERIMENT_TOOLS",
     "SOURCE_TOOLS",
     "declare_experiment_tool",
+    "draw_diagram_tool",
     "experiment_error",
     "fetch_source_tool",
     "find_images_tool",

@@ -39,6 +39,7 @@ from src.agents.sothoth.tools import (
     EXPERIMENT_TOOLS,
     SOURCE_TOOLS,
     declare_experiment_tool,
+    draw_diagram_tool,
     experiment_error,
     fetch_source_tool,
     find_images_tool,
@@ -70,6 +71,7 @@ from src.core.config import (
     CompletionGateSettings,
     CrossrefSettings,
     DeepResearchSettings,
+    DiagramSettings,
     E2BBrowser,
     ExperimentSettings,
     JudgeSettings,
@@ -132,15 +134,19 @@ async def open_sothoth(
     grader_model: Callable[[], BaseChatModel],
     experiments: ExperimentSettings,
     slots: ExperimentSlots,
+    drawer: Agent,
+    drawer_model: Callable[[], BaseChatModel],
+    diagrams: DiagramSettings,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     and the experiment tools offered by skill, a checkout of the user's wiki that is
-    saved when it ends, deep research, the completion gate, whose answer the client
-    gets whole once it ends, and, when there is a grader, the grading of deep research
-    reports, and the user's memories that match the question, kept from the turn only
-    when it retains, and how well they know the question's topics, whose claims it
-    records only then, and the quiz skill's tools"""
+    saved when it ends, the drawer, offered by skill with a wiki and E2B, deep
+    research, the completion gate, whose answer the client gets whole once it ends,
+    and, when there is a grader, the grading of deep research reports, and the user's
+    memories that match the question, kept from the turn only when it retains, and
+    how well they know the question's topics, whose claims it records only then, and
+    the quiz skill's tools"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -186,6 +192,13 @@ async def open_sothoth(
                     engine, experiments, sandbox, e2b_api_key, slots, run_id
                 ),
             ]
+        )
+        drawing = (
+            None
+            if e2b_api_key is None or checkout is None
+            else await stack.enter_async_context(
+                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id)
+            )
         )
         reader = SourceReader(
             engine,
@@ -241,6 +254,20 @@ async def open_sothoth(
                     []
                     if checkout is None
                     else [find_images_tool(reader), save_image_tool(reader)]
+                ),
+                *(
+                    []
+                    if drawing is None or checkout is None
+                    else [
+                        draw_diagram_tool(
+                            drawer,
+                            drawer_model,
+                            recursion_limit,
+                            drawing.backend,
+                            checkout.path,
+                            diagrams,
+                        )
+                    ]
                 ),
                 write_quiz_tool(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
@@ -431,6 +458,17 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model of the judge that grades deep research reports"""
 
+    drawer_model = providers.Factory(
+        llm_provider,
+        registry.provided["drawer"].family,
+        registry.provided["drawer"].model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model for the drawer, which draws the research agent's diagrams"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -465,6 +503,9 @@ class SothothContainer(containers.DeclarativeContainer):
             grader_model=grader_model.provider,
             experiments=settings.provided.experiments,
             slots=experiment_slots,
+            drawer=registry.provided["drawer"],
+            drawer_model=drawer_model.provider,
+            diagrams=settings.provided.diagrams,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                                                                                                                                                                                                                         |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, the AG-UI routes in `agui/`, the learner model's route in `learner/` and the experiment routes in `experiments/`                                                                                                                                          |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                                                                         |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent`, `read_prompt` the memory middleware in `memory/` and the learner model in `learner/`                                                                                                                                    |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, E2B sandboxes and their templates, and Hindsight                                                                                                                                                         |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and splitting answers into cited claims in `sources/`, and running and filing experiments in `experiments/` |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                                                                   |
+| Folder               | Holds                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, the AG-UI routes in `agui/`, the learner model's route in `learner/` and the experiment routes in `experiments/`                                                                                                                                                                                                                 |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                                                                                                                                                |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent`, `read_prompt` the memory middleware in `memory/` and the learner model in `learner/`                                                                                                                                                                                                           |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, E2B sandboxes and their templates, and Hindsight                                                                                                                                                                                                                                |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and splitting answers into cited claims in `sources/`, running and filing experiments in `experiments/`, and drawing diagrams in the draw sandbox and checking them in `diagrams/` |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Agents
 
@@ -23,9 +23,9 @@ An agent is a folder under `src/agents/<name>/` with:
 - other modules the agent's tools share, such as Sothoth's `untrusted.py`.
 - `tools/<tool>.py`, optional, one file per tool. A tool that needs settings is a `<tool>_tool` function that takes them and returns a `BaseTool`, built with `StructuredTool.from_function` and an `args_schema` that forbids extra arguments. The agent's container passes the settings, so a tool never reads them itself. Tools that come from an MCP server, such as Sothoth's browser tools, are opened for each run instead (see [Browser](#browser)).
 
-`config.toml` registers each agent, `zumi` and `sothoth`, under `[[agents]]` with its `name`, the `path` of its `profile.yaml`, and the `family` and `model` it runs on. `[models]` lists the models each family offers, and a settings error refuses an agent on a model `[models]` does not offer. `load_agents` reads every registered agent into an `Agent`, and the container keeps one registry. An `Agent`'s `model_provider` names the provider its family runs on, which its usage reports: `openai`, `anthropic` for `claude`, and `gateway` for `glm`.
+`config.toml` registers each agent, `zumi`, `sothoth` and `drawer`, under `[[agents]]` with its `name`, the `path` of its `profile.yaml`, and the `family` and `model` it runs on. `[models]` lists the models each family offers, and a settings error refuses an agent on a model `[models]` does not offer. `load_agents` reads every registered agent into an `Agent`, and the container keeps one registry. An `Agent`'s `model_provider` names the provider its family runs on, which its usage reports: `openai`, `anthropic` for `claude`, and `gateway` for `glm`.
 
-`build_agent` builds an `Agent` on the chat model it is given with deepagents' `create_deep_agent`, and sets the graph's `recursion_limit` to the one it is given. The agent's filesystem is read-only and rooted at its `skills/` folder, so it can read its skills and cannot change them. Given a `wiki` folder, it also routes `/wiki/` to that folder with deepagents' `FilesystemBackend` and offers `write_file` and `edit_file`, which `FilesystemPermission` rules let write only under `/wiki/`; the rules also refuse reading or writing any file or folder in the wiki whose name starts with a dot, which `search_wiki` leaves out too, so `ls`, `glob` and `grep` never show them, and the agent can't touch the `.git` folder in any case, such as `.GIT` on macOS's case-insensitive disk, or change which files git keeps in Git LFS (`.gitattributes`), where Git LFS sends the run's token (`.lfsconfig`) or the plugins the user's Obsidian runs (`.obsidian`). deepagents matches the rules' globs with `*` and `**` taking names that start with a dot too (it needs 0.7.45 or newer for that), so a path such as `/.evil/SKILL.md` or `/wiki/.git/.x` is refused like any other. `SkillsMiddleware` reads skills from the `skills/` folder's own backend, so a `SKILL.md` in the wiki never becomes a skill. It is offered the `tools` it is built with, and each `skill_tools` tool once it reads a skill that lists the tool. An agent without a `skills/` folder has no skills middleware. A `middleware` whose name matches one of deepagents' own, such as `SummarizationMiddleware`, replaces it. `build_agent` gives deepagents the general-purpose `task` subagent itself, with the same filesystem and skills middleware and the `subagent_middleware` it is given, because the one deepagents adds on its own carries over only middleware named like one of its defaults, so a tool call wrapper of the main agent's would not reach it. Sothoth is built with `build_agent`. Zumi is not, because a deep agent always adds tools Zumi must not have (see [Zumi](#zumi)).
+`build_agent` builds an `Agent` on the chat model it is given with deepagents' `create_deep_agent`, and sets the graph's `recursion_limit` to the one it is given. The agent's filesystem is read-only and rooted at its `skills/` folder, so it can read its skills and cannot change them. Given a `wiki` folder, it also routes `/wiki/` to that folder with deepagents' `FilesystemBackend` and offers `write_file` and `edit_file`, which `FilesystemPermission` rules let write only under `/wiki/`; the rules also refuse reading or writing any file or folder in the wiki whose name starts with a dot, which `search_wiki` leaves out too, so `ls`, `glob` and `grep` never show them, and the agent can't touch the `.git` folder in any case, such as `.GIT` on macOS's case-insensitive disk, or change which files git keeps in Git LFS (`.gitattributes`), where Git LFS sends the run's token (`.lfsconfig`) or the plugins the user's Obsidian runs (`.obsidian`). They also refuse writing or editing any `.svg` file in the wiki, in any letter case, so the only picture a note embeds is a drawing `draw_diagram` checked (see [Diagrams](#diagrams)). deepagents matches the rules' globs with `*` and `**` taking names that start with a dot too (it needs 0.7.45 or newer for that), so a path such as `/.evil/SKILL.md` or `/wiki/.git/.x` is refused like any other. `SkillsMiddleware` reads skills from the `skills/` folder's own backend, so a `SKILL.md` in the wiki never becomes a skill. It is offered the `tools` it is built with, and each `skill_tools` tool once it reads a skill that lists the tool. An agent without a `skills/` folder has no skills middleware. A `middleware` whose name matches one of deepagents' own, such as `SummarizationMiddleware`, replaces it. `build_agent` gives deepagents the general-purpose `task` subagent itself, with the same filesystem and skills middleware and the `subagent_middleware` it is given, because the one deepagents adds on its own carries over only middleware named like one of its defaults, so a tool call wrapper of the main agent's would not reach it. Sothoth is built with `build_agent`. Zumi is not, because a deep agent always adds tools Zumi must not have (see [Zumi](#zumi)).
 
 `llm_provider` makes the chat model of a family: `claude` on Anthropic, `openai` on OpenAI's Responses API, both reasoning at `reasoning_effort`, and `glm` on an OpenAI-compatible gateway set by `AIGW_BASE_URL` and `AIGW_API_KEY`. Each is asked to write at most the `max_tokens` the container passes a call, its reasoning included, sent as Anthropic's `max_tokens`, the Responses API's `max_output_tokens` and the gateway's `max_completion_tokens`, so no answer is longer than that, the research agent's, which the completion gate reads, included. The container passes the top-level `max_tokens`, 32,000 by default, to every model but the support model, which gets `[completion_gate] support_max_tokens`, 4,000 by default, since it writes only a verdict. A model that reaches it stops there: its message is cut, and LangChain sets its `normalized_finish_reason` to `length`. It takes those settings as arguments from the container, so neither it nor `build_agent` reads the settings itself.
 
@@ -178,6 +178,7 @@ Sothoth is the research agent, served at `/sothoth` and registered in `config.to
 | `quiz`                     | Skill      |            | Says how to write a quiz or check question from the sources read, and mark the user's answers (see [Quizzes](#quizzes))              |
 | `write_quiz`               | Skill tool |            | Keeps a quiz once it is sound and shows its questions without the answers (see [Quizzes](#quizzes))                                  |
 | `mark_quiz`                | Skill tool |            | Marks the user's answers and records the result in the learner model (see [Quizzes](#quizzes))                                       |
+| `draw_diagram`             | Skill tool |            | Has the drawer subagent draw a diagram spec as an editable draw.io file in the wiki (see [Diagrams](#diagrams))                      |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -846,7 +847,7 @@ What the wiki doesn't cover yet:
 
 The research agent writes notes in the user's style, explains a new idea through pages the user already has, links them, and shows each note to the client as a document while it writes (#51).
 
-`write-notes` (`src/agents/sothoth/skills/write-notes/SKILL.md`) says how to write a note. The user's style is a preference in the prompt, never a check: the style the user asked for in the conversation, else that of the lines they wrote on their own pages, which `read_file` lists, else the research agent's own, the point first. Before writing, it searches the wiki for the topics the new idea is like or builds on, explains the idea through a page that fits, as in "Kamal is to Docker hosts what [[argocd]] is to Kubernetes.", and links related pages. It chooses the diagram: a Mermaid code block, which Obsidian draws, for a flow, steps or how parts connect, a table for a comparison, or none. `revise` says how to write a revision page from the user's notes, `<topic> revision.md` in the topic's folder: a question for each idea with its answer, citing the lines the note cites and linking the note, and a study plan, the notes in the order to study them, each after those it builds on. Both are skills, listed in the system prompt by name and description, so the model reads one only when its description fits.
+`write-notes` (`src/agents/sothoth/skills/write-notes/SKILL.md`) says how to write a note. The user's style is a preference in the prompt, never a check: the style the user asked for in the conversation, else that of the lines they wrote on their own pages, which `read_file` lists, else the research agent's own, the point first. Before writing, it searches the wiki for the topics the new idea is like or builds on, explains the idea through a page that fits, as in "Kamal is to Docker hosts what [[argocd]] is to Kubernetes.", and links related pages. It chooses the diagram: a draw.io drawing, which `draw_diagram` draws (see [Diagrams](#diagrams)), for how the parts of a system connect, a Mermaid code block, which Obsidian draws, for a flow or steps, a table for a comparison, or none. `revise` says how to write a revision page from the user's notes, `<topic> revision.md` in the topic's folder: a question for each idea with its answer, citing the lines the note cites and linking the note, and a study plan, the notes in the order to study them, each after those it builds on. Both are skills, listed in the system prompt by name and description, so the model reads one only when its description fits.
 
 #### Links work
 
@@ -930,6 +931,82 @@ What notes don't cover yet:
 - **Captions from cloud servers.** YouTube often refuses captions to a cloud server's address, and a video part needs the captions `fetch_source` read. youtube-transcript-api can go through a proxy, which the harness doesn't set up yet.
 - **The skill's embed address.** `write-notes` shows the default `[sources] embed_url`. Changing it leaves the skill's example behind, though each failure names the configured one.
 - **A saved image's embed in code.** A line that shows a saved image is found in a paragraph's source, so one written in inline code is checked like one shown, and fails unless it is the embed with its Source line under it.
+
+### Diagrams
+
+The research agent draws the diagrams of a note, such as an architecture, as draw.io files the user can open and edit, through a drawer subagent that draws, checks and repairs each one in its own context and hands back only the file (#52).
+
+#### The spec
+
+`draw_diagram` (`src/agents/sothoth/tools/draw_diagram.py`) is a skill tool of `write-notes`, so the research agent is offered it only once it reads that skill, and only in a run with a wiki and `E2B_API_KEY`. A quick answer in the chat reads no skill and so never draws. It takes a `path`, a new `.drawio.svg` file in `/wiki/`, and a `DiagramSpec` (`src/infrastructure/diagrams/types.py`): a title, and each box and arrow with an id, the label it shows and the source lines it rests on, as `[src_7f3a9c2e81b4:12]`. A box may sit `inside` another. The spec is refused, and the model told why, when an id repeats or isn't a letter followed by letters, digits and underscores, an item cites no lines, an arrow or box names a box the spec lacks, or a box sits inside itself.
+
+`write-notes` says to write the note's text from the spec, citing the same lines, and to call `draw_diagram` and `write_file` in the same turn, the note embedding the drawing as `![[k8s/ingress.drawio.svg]]`. LangChain runs one turn's tool calls together, so the note's text is written while the drawer draws, and the embed stands in for the drawing until it exists. The text never says where a part sits.
+
+#### The drawer
+
+The drawer is an agent of its own, `src/agents/drawer/`, registered in `config.toml` as `drawer`. `draw_diagram` builds it for each call with LangChain's `create_agent`, on a new chat model, the spec as JSON as its only message, and two tools:
+
+- `render_diagram`, which takes draw.io XML, an `mxGraphModel` the model writes with its own coordinates, draws it in the draw sandbox, and answers with the picture and every check it fails. It keeps the drawing in the drawer's state as `drawing` when it passes every check, else none, and counts its renders; after `[diagrams] max_renders` it draws no more. When the sandbox can't draw the XML, such as when it takes longer than `[diagrams] render_timeout_s` or the drawing is bigger than `[diagrams] max_bytes`, `render_diagram` answers with why and says to fix the XML and render again; the render counts, so the drawer's run goes on to repair it within `max_renders`. Both are LangGraph reducers, so the drawer may render several in one turn: `drawing` keeps the last call's, in the order the model made the calls, `renders` adds them up, and each call counts the turn's calls before it, so a turn never renders past `max_renders`.
+- `ask_about_spec`, which ends the drawer's run with a question about one item and the readings it sees. It is offered only while the drawer has asked fewer than `[diagrams] max_questions` (2) questions about that path in this run. Without it, the prompt says to draw its best reading and say in one line what it guessed, which `draw_diagram` passes on, and `write-notes` says to put under the drawing.
+
+The research agent answers a question by changing the spec and calling `draw_diagram` again with the whole spec, so the spec stays the only source of truth. When a spec for that path came before in the run, `draw_diagram` lists the sentences of the pages that embed the drawing which cite the lines of an item the spec added, removed or changed, and says to rewrite only those. Each such rewrite reaches the client as one sentence `replace` (see [The note document](#the-note-document)).
+
+#### Drawing and checks
+
+`render_drawio` (`src/infrastructure/diagrams/render.py`) uploads the XML, `sandbox/drawio_render.py` and `sandbox/drawio_measure.js` to the draw sandbox, a `zumi-draw` sandbox the run starts on first use (see [Templates](#templates)). The script serves draw.io's own web app on the sandbox's loopback, opens its `export3.html` in Playwright's headless Chromium with draw.io's bundled stencils, and draws the XML with draw.io's `Graph`. From the drawing as Chromium laid it out it reads each box's bounds and parent, each arrow's ends and the path draw.io routed it along, each label's text and the rectangle of each line of it, and each shape and icon a cell names that draw.io's stencil registry doesn't hold. It exports the drawing with draw.io's `getSvg`, with the diagram's XML embedded as the `content` attribute draw.io reads back, and takes a PNG of it for the drawer to look at.
+
+`diagram_failures` (`src/infrastructure/diagrams/checks.py`) checks that reading exactly, with no thresholds, and each failure names the cells to fix:
+
+- **Builds.** draw.io parsed and drew the XML.
+- **Matches the spec.** The drawing has exactly the spec's boxes and arrows by id, each label shows the spec's text with its spaces collapsed, each box sits inside the box the spec says, and each arrow runs between the spec's boxes.
+- **Layout.** No two boxes with the same parent partly overlap; one may hold the other. No arrow's path runs through the inside of a box other than its ends and the boxes holding them. Every shape, and every icon named in full, such as AWS's `resIcon=mxgraph.aws4.lambda`, is one draw.io knows. No label overlaps another cell's label or a box other than its own cell and the boxes holding it, and no arrow runs through another cell's label.
+
+Each check can always be met: boxes can be moved apart, arrows given waypoints around boxes and labels, and any shape drawn as a plain rectangle.
+
+#### Fallbacks
+
+When the drawer ends without a drawing that passes, its run fails, or the sandbox can't draw, `draw_diagram` falls back in order, and never fails the research call:
+
+1. **Graphviz.** For a spec with no box inside another, `dot_source` writes it as a Graphviz graph, Graphviz's `dot` lays it out in the draw sandbox, and `drawio_from_layout` writes draw.io XML with the spec's ids, each box where Graphviz put its node and each arrow along its edge's path. It is saved only when it passes the same checks.
+2. **Mermaid.** `mermaid_block` writes the spec as a Mermaid flowchart, a box that holds others as a subgraph, and `draw_diagram` hands it back to go in the note in place of the embed. It saves no file.
+3. **Diagram failed.** Any other error, such as a file that can't be written, answers "The diagram failed" and says to take the embed out.
+
+A redraw first deletes the path's drawing of the earlier spec. So when it falls back to Mermaid or fails, or the drawer asks a question instead, the note's embed names no file, `links_work` fails the save, and the research agent must take the embed out or draw again: a drawing of an old spec never stands in for the new one. Saving the fallback in its place wouldn't do, since a Mermaid block is no file.
+
+A path outside `/wiki/`, in `sources/` or a hidden folder, or not ending in `.drawio.svg`, is refused, and so is a file the run didn't draw, so a drawing never overwrites the user's. `draw_diagram` is the only way the research agent saves a drawing: the builder's filesystem rules refuse its `write_file` and `edit_file` on any `.svg` file in the wiki, so it can't write or change one past the checks. The saved file is a plain file in the checkout, which the wiki's save commits with the note.
+
+```mermaid
+sequenceDiagram
+  participant R as Research agent
+  participant D as draw_diagram
+  participant W as Drawer
+  participant S as Draw sandbox
+  R->>D: spec, path (with write_file of the note)
+  D->>W: spec as JSON
+  W->>D: ask_about_spec (at most 2 per path)
+  D->>R: the question
+  R->>D: changed spec, same path
+  D->>R: sentences citing changed items
+  D->>W: spec as JSON
+  W->>S: render_diagram XML
+  S->>W: picture and failures
+  W->>S: render_diagram repaired XML
+  S->>W: passes every check
+  D->>R: saved, embed ![[path]]
+```
+
+#### Async subagents
+
+The ticket asked whether deepagents' async subagents keep the drawer's thread after an answer. They do: deepagents 0.7's `AsyncSubAgentMiddleware` makes one thread per task, its `task_id` is the `thread_id`, and `update_async_task` starts a new run on that thread. They run only on an Agent Protocol server, such as LangGraph's, which the harness isn't, so the drawer runs in the tool call instead, and needs no thread of its own: each call carries the whole spec.
+
+What diagrams don't cover yet:
+
+- **Short icon names.** An icon a shape names without its package, such as Kubernetes' `prIcon=pod`, which the shape resolves itself, isn't checked.
+- **Curves.** A curved arrow is checked along the points draw.io routes it through, not the curve drawn between them.
+- **A box over another without holding it.** A box placed wholly over another that isn't its parent passes the overlap check; an arrow from it into the box under it fails the crossing check.
+- **Graphviz with boxes inside boxes.** The Graphviz fallback draws only specs without `inside`; others go straight to Mermaid.
+- **Edits after the run.** A drawing can't be redrawn by a later run, which may only draw new files, and a run's specs and questions are kept in memory, so a resumed run starts their count again.
+- **Not run on E2B.** The draw template, a real model drawing and the drawer looking at its picture haven't run on E2B; the render script has run against the same steps in Docker.
 
 ## Sources
 
@@ -1330,17 +1407,18 @@ Code a run executes, and a browser on E2B, run in [E2B](https://e2b.dev) sandbox
 - **No secrets inside.** A sandbox gets no environment but the HTTP egress proxy's address (below). The E2B key goes to E2B's API only, and the SOCKS5 proxy's password goes to E2B with the network rules, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
 - **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`. The code sandbox also has `expose_localhost_ports` off, so nothing listening on its loopback is served at its URLs. Both are set on each sandbox rather than left to the E2B project's defaults.
 
-Sothoth uses the extraction sandbox (see [Sources](#sources)) and a code sandbox of its own for each `run_experiment` call (see [Experiments](#experiments)).
+Sothoth uses the extraction sandbox (see [Sources](#sources)), the draw sandbox (see [Diagrams](#diagrams)) and a code sandbox of its own for each `run_experiment` call (see [Experiments](#experiments)).
 
 ### Templates
 
 `src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template`, `browser_template` and `extract_template`:
 
-| Template       | Holds                                                                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                                                                     |
-| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost                                            |
-| `zumi-extract` | Python 3.13 with Docling 2.158.0 on CPU torch and its layout, table, formula, picture and OCR models, and Debian's `chromium-headless-shell`, for [Sources](#sources) |
+| Template       | Holds                                                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                                                                      |
+| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost                                             |
+| `zumi-extract` | Python 3.13 with Docling 2.158.0 on CPU torch and its layout, table, formula, picture and OCR models, and Debian's `chromium-headless-shell`, for [Sources](#sources)  |
+| `zumi-draw`    | Python 3.13 with Playwright 1.66.0 and its headless Chromium, draw.io 32.8.8's web app from its release's `draw.war`, and Debian's Graphviz, for [Diagrams](#diagrams) |
 
 ### Egress
 

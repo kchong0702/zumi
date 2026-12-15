@@ -63,6 +63,7 @@ domain = "e2b.app"
 template = "zumi-code"
 browser_template = "zumi-browser"
 extract_template = "zumi-extract"
+draw_template = "zumi-draw"
 timeout_s = 1800
 command_timeout_s = 300
 
@@ -140,6 +141,12 @@ max_running_per_user = 2
 max_running_per_call = 3
 retry_after_s = 5
 
+[diagrams]
+render_timeout_s = 120
+max_bytes = 5000000
+max_renders = 4
+max_questions = 2
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
@@ -189,3 +196,9 @@ name = "deep-research-grader"
 agent = "sothoth"
 family = "glm"
 model = "glm-5.3"
+
+[[agents]]
+name = "drawer"
+path = "src/agents/drawer/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"

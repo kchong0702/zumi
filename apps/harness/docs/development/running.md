@@ -72,7 +72,7 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
 Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
-2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser` and `zumi-extract` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser`, `zumi-extract` and `zumi-draw` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
 3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
    1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
    2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
@@ -117,6 +117,12 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 ```
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
+
+### Diagrams
+
+The research agent draws a note's diagrams with its drawer (see [diagrams](../architecture/overview.md#diagrams)), which runs on the `drawer` agent's model in `config.toml`, `openai` `gpt-6-luna` by default, and draws in the `zumi-draw` sandbox, so it needs `E2B_API_KEY` and that template. Without the key the research agent isn't offered `draw_diagram`, and draws Mermaid diagrams instead. `[diagrams]` in `config.toml` sets how long one drawing or Graphviz layout may take in the sandbox (`render_timeout_s`), the largest drawing it may hand back (`max_bytes`), how many drawings the drawer may render for one diagram before the fallbacks take over (`max_renders`), and how many questions it may ask about one diagram's spec in a run (`max_questions`).
+
+The tests draw with a stand-in sandbox that answers with drawings draw.io made, kept in `tests/infrastructure/diagrams/fixtures/`. To make one again, or check the render script against draw.io, run `sandbox/drawio_render.py` with Playwright, on draw.io's web app unpacked from its release's `draw.war`: `uv run --with playwright python sandbox/drawio_render.py <draw.io folder> <diagram.xml> <rendered.json>`.
 
 ### The completion gate
 
