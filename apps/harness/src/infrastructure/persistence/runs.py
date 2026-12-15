@@ -93,8 +93,8 @@ async def get_or_create_thread(
     kind: ThreadKind,
     subject: str | None,
 ) -> ThreadView:
-    """The user's general thread with the agent, or their thread on subject, made on
-    first use; a new thread every time for any other kind"""
+    """The user's general or source refresh thread with the agent, or their thread on
+    subject, made on first use; a new thread every time for any other kind"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(

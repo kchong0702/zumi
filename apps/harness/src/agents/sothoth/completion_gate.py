@@ -90,6 +90,10 @@ class GateState(SourcesState):
     completion_gate: NotRequired[list[GateRound]]
     """The gate's rounds on this research call's answers, in order"""
 
+    answered_in_code: NotRequired[bool]
+    """Whether code, not the model, wrote the research call's answer, which the gate
+    then doesn't check"""
+
 
 @cache
 def _gate_prompt() -> Template:
@@ -254,8 +258,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def abefore_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts the research call with no rounds of the gate"""
-        return {"completion_gate": []}
+        """Starts the research call with no rounds of the gate and no answer written in
+        code"""
+        return {"completion_gate": [], "answered_in_code": False}
 
     async def _checked(
         self,
@@ -310,7 +315,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         sending the model back to fix the ones that fail, or to write again an answer
         that is empty or cut off or shorten one over the limits without checking it,
         while it has repairs left, else marking them unverified and listing them first,
-        or raising AnswerUnfinished for an answer still empty or cut off"""
+        or raising AnswerUnfinished for an answer still empty or cut off; leaves an
+        answer code wrote as it is"""
+        if state.get("answered_in_code"):
+            return None
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(

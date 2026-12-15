@@ -105,6 +105,23 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
 
+### Refreshing sources
+
+The Zumi API's scheduled job (#27) will ask `GET /sources/due` for each user's cited snapshots that are due, check each with `POST /sources/<id>/check`, and have the channel service (#25) start a refresh run for each whose status is `changed` (see [refreshing sources](../architecture/overview.md#refreshing-sources)). Neither is built yet, so call them yourself with a user's token, the same one the agents take:
+
+```bash
+curl http://127.0.0.1:8300/sources/due -H "Authorization: Bearer $TOKEN"
+curl -X POST http://127.0.0.1:8300/sources/src_7f3a9c2e81b4/check -H "Authorization: Bearer $TOKEN"
+THREAD_ID=$(curl -s http://127.0.0.1:8300/sothoth/threads \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind": "source_refresh"}' | jq -r .id)
+curl -N http://127.0.0.1:8300/sothoth \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen | tr A-Z a-z)"'", "forwardedProps": {"refresh": "src_7f3a9c2e81b4"}, "messages": [{"id": "1", "role": "user", "content": "Refresh the notes"}]}'
+```
+
+`[source_refresh]` in `config.toml` sets the days until a cited snapshot's first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), and how many times a refresh run sends the model back to fix claims still citing the old snapshot before it highlights them (`max_repairs`). A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing. `harness:migrate` adds the `source_checks` table and the ledger's `etag`, `last_modified` and `raw_sha256`; reads from before it have none of them, so their first check reads the source again and compares its text.
+
 ### The completion gate
 
 The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_family` and `support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.

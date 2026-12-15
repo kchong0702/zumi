@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from src.infrastructure.persistence import SourceKind
+from src.infrastructure.sources.enums import CheckMethod
 
 
 class Downloaded(BaseModel):
@@ -18,7 +19,13 @@ class Downloaded(BaseModel):
     """The file's media type, such as text/html, without its parameters"""
 
     content: bytes
-    """The file as the server sent it"""
+    """The file as the server sent it, empty when it answered 304 Not Modified"""
+
+    etag: str | None = None
+    """The ETag the server sent, none when it sent none"""
+
+    last_modified: str | None = None
+    """The Last-Modified the server sent, none when it sent none"""
 
 
 class Extracted(BaseModel):
@@ -79,3 +86,15 @@ class Claim(BaseModel):
     stray_ids: tuple[str, ...]
     """The source ids, and the brackets written like a citation of one, it writes
     outside such a citation, inline code and web addresses"""
+
+
+class Freshness(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    decided_by: CheckMethod
+    """How the check told whether the source changed"""
+
+    changed_to: str | None
+    """The id the source's text has now, none when it is the cited snapshot's text"""
