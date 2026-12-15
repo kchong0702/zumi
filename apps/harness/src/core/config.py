@@ -546,6 +546,10 @@ class CompletionGateSettings(BaseModel):
     max_concurrent_checks: int = Field(default=4, gt=0)
     """Most support checks one answer runs at once"""
 
+    max_claims: int = Field(default=200, gt=0)
+    """Most claims an answer may hold to be checked; a longer one is sent back to
+    shorten, or else shown with every claim marked unverified"""
+
     support_family: Family = "glm"
     """Model family of the model that checks whether the lines a claim cites support
     it"""
