@@ -59,6 +59,7 @@ from src.infrastructure.persistence.runs import (
 from src.infrastructure.persistence.sources import (
     create_source_read,
     get_scope_source,
+    get_user_image,
     get_user_latest_read,
     get_user_source,
     list_scope_hashes,
@@ -143,6 +144,7 @@ __all__ = [
     "get_scope_source",
     "get_thread",
     "get_thread_user",
+    "get_user_image",
     "get_user_latest_read",
     "get_user_source",
     "list_deep_research_runs",

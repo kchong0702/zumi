@@ -44,6 +44,8 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
         "mark_quiz",
         "declare_experiment",
         "run_experiment",
+        "find_images",
+        "save_image",
     }
 
 

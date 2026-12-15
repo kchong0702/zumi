@@ -37,15 +37,18 @@ from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
     EXPERIMENT_TOOLS,
+    SOURCE_TOOLS,
     declare_experiment_tool,
     experiment_error,
-    fetch_source_error,
     fetch_source_tool,
+    find_images_tool,
     mark_quiz_tool,
     open_browser,
     reuse_source_tool,
     run_experiment_tool,
+    save_image_tool,
     search_wiki_tool,
+    source_tool_error,
     write_quiz_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
@@ -80,7 +83,12 @@ from src.core.config import (
 )
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import list_scope_results
-from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
+from src.infrastructure.sources import (
+    PublicTransport,
+    SourceReader,
+    visuals_traced,
+    youtube_transcript,
+)
 from src.infrastructure.wiki import (
     PAGE_CHECKS,
     Checkout,
@@ -136,7 +144,14 @@ async def open_sothoth(
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
-        {*BROWSER_TOOLS, *EXPERIMENT_TOOLS, "fetch_source", "reuse_source"},
+        {
+            *BROWSER_TOOLS,
+            *EXPERIMENT_TOOLS,
+            "fetch_source",
+            "reuse_source",
+            "find_images",
+            "save_image",
+        },
         [untrusted_results],
     )
     async with AsyncExitStack() as stack:
@@ -158,6 +173,7 @@ async def open_sothoth(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
             )
         )
+        transport = PublicTransport()
         crossref_api = await stack.enter_async_context(
             crossref_client(crossref, sources.user_agent)
         )
@@ -175,7 +191,7 @@ async def open_sothoth(
             engine,
             run_id,
             sources,
-            PublicTransport(),
+            transport,
             youtube_transcript,
             None if extraction is None else extraction.backend,
             None if run_tokens is None else run_tokens.store_source,
@@ -184,10 +200,10 @@ async def open_sothoth(
         tool_calls = [
             ToolErrorMiddleware(
                 lambda error, request: {
-                    "fetch_source": fetch_source_error,
+                    **dict.fromkeys(SOURCE_TOOLS, source_tool_error),
                     **dict.fromkeys(EXPERIMENT_TOOLS, experiment_error),
                 }.get(request.tool_call["name"], hub_tool_error)(error, request),
-                tools=[*hub_tools, *experiment_tools, "fetch_source"],
+                tools=[*hub_tools, *experiment_tools, *SOURCE_TOOLS],
             ),
             *(
                 []
@@ -221,6 +237,11 @@ async def open_sothoth(
             skill_tools=[
                 *hub_tools,
                 *experiment_tools,
+                *(
+                    []
+                    if checkout is None
+                    else [find_images_tool(reader), save_image_tool(reader)]
+                ),
                 write_quiz_tool(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
                 ),
@@ -255,7 +276,16 @@ async def open_sothoth(
                                 wiki,
                                 run_tokens.wiki_access,
                                 partial(redo_edit, merge_model, checkout.path),
-                                PAGE_CHECKS,
+                                (
+                                    *PAGE_CHECKS,
+                                    partial(
+                                        visuals_traced,
+                                        engine,
+                                        run_id,
+                                        sources,
+                                        transport,
+                                    ),
+                                ),
                                 wiki.commit_message,
                             ),
                             wiki.max_save_repairs,
