@@ -29,6 +29,10 @@ from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 UNVERIFIED = "[unverified]"
 """What follows each claim of the answer the user sees that failed the gate"""
 
+NOTICE = "Couldn't verify:"
+"""What starts the paragraph the gate puts first in an answer it shows with claims
+that failed it, listing each of them"""
+
 _MARKER = re.compile(rf"[ \t]*{re.escape(UNVERIFIED)}")
 """UNVERIFIED in an answer, with the spaces and tabs before it"""
 
@@ -145,11 +149,19 @@ def _unmarked(answer: str) -> str:
 
 def _marked(answer: str, failing: Sequence[Claim]) -> str:
     """answer with UNVERIFIED after each failing claim, on a line of its own after a
-    fenced code block"""
+    fenced code block, and when any fails, a first paragraph listing each one as
+    inline code on one line"""
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         after = "\n" if claim.text.endswith(("```", "~~~")) else " "
         answer = f"{answer[: claim.end]}{after}{UNVERIFIED}{answer[claim.end :]}"
-    return answer
+    if not failing:
+        return answer
+    codes: list[str] = []
+    for claim in failing:
+        line = " ".join(claim.text.splitlines())
+        fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
+        codes.append(f"{fence} {line} {fence}")
+    return f"{NOTICE} {', '.join(codes)}\n\n{answer}"
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):

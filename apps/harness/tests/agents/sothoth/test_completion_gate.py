@@ -168,6 +168,7 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
     )
 
     assert state["messages"][-1].text == (
+        f"Couldn't verify: ` The first pod ran on Mars [{PODS}:3]. `\n\n"
         f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]. [unverified]\n\n"
         "That is all."
     )
@@ -249,7 +250,10 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
     )
 
     assert support.asked == [("Kubernetes came out in 2014.", [])]
-    assert state["messages"][-1].text == "Kubernetes came out in 2014. [unverified]"
+    assert state["messages"][-1].text == (
+        "Couldn't verify: ` Kubernetes came out in 2014. `\n\n"
+        "Kubernetes came out in 2014. [unverified]"
+    )
 
 
 async def test_only_the_gate_writes_the_unverified_marker(
@@ -284,6 +288,7 @@ async def test_only_the_gate_writes_the_unverified_marker(
         "That is all.",
     ]
     assert state["messages"][-1].text == (
+        "Couldn't verify: ` Kubernetes came out in 2014. `\n\n"
         f"{CONTAINERS}\n\nKubernetes came out in 2014. [unverified]\n\nThat is all."
     )
 
@@ -318,7 +323,9 @@ async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair
     )
 
     assert len(model.requests) == 2
-    assert state["messages"][-1].text == f"{CONTAINERS} [unverified]"
+    assert state["messages"][-1].text == (
+        f"Couldn't verify: ` {CONTAINERS} `\n\n{CONTAINERS} [unverified]"
+    )
     assert state["completion_gate"][-1]["claims"][0]["failures"] == [
         {"check": "support_unchecked", "reason": "The support check could not run"}
     ]
