@@ -26,7 +26,7 @@ from src.infrastructure.diagrams.render import graphviz_layout, render_drawio
 from src.infrastructure.sources import Sandbox, claims
 
 
-def _wiki_file(wiki: Path, path: str) -> PurePosixPath:
+def _wiki_file(path: str) -> PurePosixPath:
     """path's place in the wiki, from its root; raises ToolException for a path outside
     it, in a hidden folder or sources/, or not ending in .drawio.svg"""
     parts = PurePosixPath(path).parts
@@ -105,12 +105,14 @@ async def _draw(
 ) -> str:
     """Has the drawer draw spec at path, or ask about it first; falls back to Graphviz,
     then to a Mermaid block"""
-    file = _wiki_file(wiki, path)
+    file = _wiki_file(path)
     target = wiki / file
     if target.exists() and file not in specs:
         raise ToolException(f"{path} already exists. Draw to a new file.")
     changed = (
-        [] if file not in specs else _changed_sentences(wiki, file, specs[file], spec)
+        []
+        if file not in specs
+        else await asyncio.to_thread(_changed_sentences, wiki, file, specs[file], spec)
     )
     specs[file] = spec
     rewrite = (
@@ -119,7 +121,6 @@ async def _draw(
         if changed
         else ""
     )
-    embed = f"Embed it in the note where it belongs as ![[{file}]]."
     log = structlog.stdlib.get_logger().bind(path=path)
     graph = create_agent(
         model(),
@@ -174,7 +175,11 @@ async def _draw(
         )
     target.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(target.write_text, drawing)
-    return f"Drew {path}. {embed}" + (f"\n\n{note}" if note else "") + rewrite
+    return (
+        f"Drew {path}. Embed it in the note where it belongs as ![[{file}]]."
+        + (f"\n\n{note}" if note else "")
+        + rewrite
+    )
 
 
 async def _draw_diagram(
