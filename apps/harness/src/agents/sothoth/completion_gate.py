@@ -39,9 +39,15 @@ _MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
 first of them, so a long run of them is read once"""
 
 GateCheck = Literal[
-    "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"
+    "answer_length",
+    "citation_format",
+    "source_read",
+    "quote_exists",
+    "supported",
+    "support_unchecked",
 ]
-"""A check of the gate; support_unchecked is the support check failing to run"""
+"""A check of the gate; answer_length is the answer holding more claims than the gate
+checks, and support_unchecked is the support check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
@@ -87,6 +93,12 @@ def _gate_prompt() -> Template:
 def _repair_prompt() -> Template:
     """What the model is told when it is sent back to fix failing claims"""
     return Template(read_prompt(Path(__file__).with_name("completion_gate_repair.md")))
+
+
+@cache
+def _shorten_prompt() -> Template:
+    """What the model is told when its answer is too long to check"""
+    return Template(read_prompt(Path(__file__).with_name("completion_gate_shorten.md")))
 
 
 def _code_failures(
@@ -205,7 +217,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     ) -> ModelResponse:
         """Adds the gate's prompt to the system prompt"""
         prompt = _gate_prompt().substitute(
-            max_cited_lines=self._settings.max_cited_lines
+            max_cited_lines=self._settings.max_cited_lines,
+            max_claims=self._settings.max_claims,
         )
         return await handler(
             request.override(
@@ -289,50 +302,81 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         )
         text = _unmarked(answer.text, _notice(listed))
         found = await asyncio.to_thread(claims, text)
-        snapshots = await self._reader.snapshots(state["scope_id"])
-        judged = {
-            claim["claim"]: claim["failures"]
-            for round_ in rounds
-            for claim in round_["claims"]
-            if all(failure["check"] == "supported" for failure in claim["failures"])
-        }
-        slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
-        checked = await asyncio.gather(
-            *(self._checked(claim, snapshots, slots, judged) for claim in found)
-        )
-        fixable = [
-            claim
-            for claim in checked
-            if any(
-                failure["check"] != "support_unchecked" for failure in claim["failures"]
-            )
-        ]
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
-        if fixable and repairs < self._settings.max_repairs:
-            return {
-                "completion_gate": [
-                    *rounds,
-                    {"outcome": "sent_back", "claims": list(checked)},
-                ],
-                "messages": [
-                    HumanMessage(
-                        _repair_prompt().substitute(
-                            failures="\n".join(
-                                f"- {claim['claim']}\n  "
-                                + "; ".join(
-                                    untrusted("reason", failure["reason"])
-                                    if failure["check"] == "supported"
-                                    else failure["reason"]
-                                    for failure in claim["failures"]
-                                )
-                                for claim in fixable
-                            ),
-                            max_cited_lines=self._settings.max_cited_lines,
+        if len(found) > self._settings.max_claims:
+            checked: list[CheckedClaim] = [
+                {
+                    "claim": claim.text,
+                    "failures": [
+                        {
+                            "check": "answer_length",
+                            "reason": "The answer has more than "
+                            f"{self._settings.max_claims} claims",
+                        }
+                    ],
+                }
+                for claim in found
+            ]
+            if repairs < self._settings.max_repairs:
+                return {
+                    "completion_gate": [
+                        *rounds,
+                        {"outcome": "sent_back", "claims": checked},
+                    ],
+                    "messages": [
+                        HumanMessage(
+                            _shorten_prompt().substitute(
+                                max_claims=self._settings.max_claims
+                            )
                         )
-                    )
-                ],
-                "jump_to": "model",
+                    ],
+                    "jump_to": "model",
+                }
+        else:
+            snapshots = await self._reader.snapshots(state["scope_id"])
+            judged = {
+                claim["claim"]: claim["failures"]
+                for round_ in rounds
+                for claim in round_["claims"]
+                if all(failure["check"] == "supported" for failure in claim["failures"])
             }
+            slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
+            checked = await asyncio.gather(
+                *(self._checked(claim, snapshots, slots, judged) for claim in found)
+            )
+            fixable = [
+                claim
+                for claim in checked
+                if any(
+                    failure["check"] != "support_unchecked"
+                    for failure in claim["failures"]
+                )
+            ]
+            if fixable and repairs < self._settings.max_repairs:
+                return {
+                    "completion_gate": [
+                        *rounds,
+                        {"outcome": "sent_back", "claims": list(checked)},
+                    ],
+                    "messages": [
+                        HumanMessage(
+                            _repair_prompt().substitute(
+                                failures="\n".join(
+                                    f"- {claim['claim']}\n  "
+                                    + "; ".join(
+                                        untrusted("reason", failure["reason"])
+                                        if failure["check"] == "supported"
+                                        else failure["reason"]
+                                        for failure in claim["failures"]
+                                    )
+                                    for claim in fixable
+                                ),
+                                max_cited_lines=self._settings.max_cited_lines,
+                            )
+                        )
+                    ],
+                    "jump_to": "model",
+                }
         failing = [
             claim
             for claim, result in zip(found, checked, strict=True)
