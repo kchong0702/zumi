@@ -111,6 +111,8 @@ commons_url = "https://commons.wikimedia.org/w/api.php"
 openverse_url = "https://api.openverse.org/v1/images/"
 image_results = 10
 max_video_parts = 5
+upload_max_bytes = 20000000
+upload_max_pages = 300
 
 [visuals]
 render_timeout_s = 300

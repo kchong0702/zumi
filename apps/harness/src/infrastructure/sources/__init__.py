@@ -11,7 +11,12 @@ from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.images import source_line
-from src.infrastructure.sources.reader import Captions, SourceReader, StoreRaw
+from src.infrastructure.sources.reader import (
+    Captions,
+    ReadUpload,
+    SourceReader,
+    StoreRaw,
+)
 from src.infrastructure.sources.refresh import (
     OUTDATED,
     SourceChecker,
@@ -28,7 +33,7 @@ from src.infrastructure.sources.snapshots import (
 )
 from src.infrastructure.sources.transcripts import youtube_transcript
 from src.infrastructure.sources.types import Citation, Claim, ResultCitation
-from src.infrastructure.sources.urls import canonical, links
+from src.infrastructure.sources.urls import canonical, links, upload_sha256
 from src.infrastructure.sources.visuals import visuals_traced
 
 __all__ = [
@@ -40,6 +45,7 @@ __all__ = [
     "Citation",
     "Claim",
     "PublicTransport",
+    "ReadUpload",
     "ResultCitation",
     "Sandbox",
     "SourceChecker",
@@ -61,6 +67,7 @@ __all__ = [
     "outdated_claims",
     "result_values",
     "source_line",
+    "upload_sha256",
     "visuals_traced",
     "youtube_transcript",
 ]

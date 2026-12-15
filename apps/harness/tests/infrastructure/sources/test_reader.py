@@ -11,6 +11,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from youtube_transcript_api import FetchedTranscript, FetchedTranscriptSnippet
 
+from src.clients.errors import UploadUnreadable
 from src.core.config import SourcesSettings
 from src.infrastructure.sources import (
     PublicTransport,
@@ -19,7 +20,7 @@ from src.infrastructure.sources import (
 )
 from src.infrastructure.sources.fetch import download
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.sources.sandboxed import rendered_page
+from src.infrastructure.sources.sandboxed import pdf_lines, rendered_page
 from tests.conftest import DATABASE_URL
 from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, started
 
@@ -73,6 +74,7 @@ CODE = "import os\n\n\ndef main():\n    return os.sep\n"
 
 BLOCKS = {
     "extractor": "docling 2.158.0",
+    "pages": 1,
     "blocks": [
         {"kind": "text", "text": "Attention is all you need. It says so."},
         {"kind": "formula", "text": "\\mathrm{softmax}(QK^T)V"},
@@ -90,6 +92,18 @@ class Kept:
     ) -> str:
         self.files.append((sha256, media_type, content, from_user))
         return f"https://zumi.test/api/sources/{sha256}"
+
+
+class Uploads:
+    def __init__(self, files: dict[str, tuple[str, bytes]]) -> None:
+        self.files = files
+        self.asked: list[tuple[str, int]] = []
+
+    async def __call__(self, sha256: str, max_bytes: int) -> tuple[str, bytes]:
+        self.asked.append((sha256, max_bytes))
+        if sha256 not in self.files:
+            raise UploadUnreadable(f"asset:{sha256} isn't a file this user uploaded")
+        return self.files[sha256]
 
 
 def _site(pages: dict[str, tuple[int, str, bytes]], asked: list[str]):
@@ -130,6 +144,7 @@ def _reader(
     sandbox: FakeSandbox | DockerSandbox | None = None,
     kept: Kept | None = None,
     settings: SourcesSettings | None = None,
+    uploads: Uploads | None = None,
 ) -> SourceReader:
     return SourceReader(
         engine,
@@ -139,6 +154,7 @@ def _reader(
         _captions,
         None if sandbox is None else started(sandbox),
         kept,
+        uploads,
         wiki,
     )
 
@@ -312,6 +328,133 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
     assert str(front["extractor"]).endswith(", split_chars 10000")
     assert b"%PDF-1.4 paper" in sandbox.uploaded.values()
     assert "blocks.json formulas" in sandbox.commands[0]
+
+
+async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pdf = b"%PDF-1.4 slides"
+    sha256 = hashlib.sha256(pdf).hexdigest()
+    sandbox = FakeSandbox({"blocks.json": json.dumps(BLOCKS).encode()})
+    uploads = Uploads({sha256: ("application/pdf", pdf)})
+    kept = Kept()
+    reader = _reader(
+        engine,
+        run_id,
+        tmp_path,
+        {},
+        sandbox=sandbox,
+        kept=kept,
+        settings=SourcesSettings(upload_max_bytes=1000, upload_max_pages=30),
+        uploads=uploads,
+    )
+
+    read = await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+
+    assert str(read.text).split("\n")[:2] == [
+        "Attention is all you need.",
+        "It says so.",
+    ]
+    assert _snapshot(tmp_path, str(read.source_id))[0]["kind"] == "pdf"
+    assert uploads.asked == [(sha256, 1000)]
+    assert pdf in sandbox.uploaded.values()
+    assert sandbox.commands[0].endswith("blocks.json formulas 30) > /dev/null 2>&1")
+    assert not kept.files
+    assert _ledger(database) == [
+        {
+            "tool_call_id": "call-1",
+            "kind": "pdf",
+            "url": f"asset:{sha256}",
+            "final_url": None,
+            "canonical_url": f"asset:{sha256}",
+            "status": None,
+            "source_id": read.source_id,
+            "sha256": read.sha256,
+            "from_user": True,
+            "raw_url": None,
+            "kept": True,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("media_type", "content", "lines"),
+    [
+        ("text/html", ARTICLE, ARTICLE_LINES),
+        ("text/x-python", CODE.encode(), CODE.rstrip("\n").split("\n")),
+    ],
+)
+async def test_an_uploaded_page_or_text_file_is_read_by_its_kind(
+    engine: AsyncEngine,
+    run_id: str,
+    tmp_path: Path,
+    media_type: str,
+    content: bytes,
+    lines: list[str],
+):
+    sha256 = hashlib.sha256(content).hexdigest()
+    reader = _reader(
+        engine, run_id, tmp_path, {}, uploads=Uploads({sha256: (media_type, content)})
+    )
+
+    read = await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+
+    assert str(read.text).split("\n") == lines
+
+
+async def test_an_upload_with_more_pages_than_an_upload_may_have_is_refused(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pdf = b"%PDF-1.4 a long book"
+    sha256 = hashlib.sha256(pdf).hexdigest()
+    reader = _reader(
+        engine,
+        run_id,
+        tmp_path,
+        {},
+        sandbox=FakeSandbox(
+            {"blocks.json": json.dumps({**BLOCKS, "pages": 31, "blocks": []}).encode()}
+        ),
+        settings=SourcesSettings(upload_max_pages=30),
+        uploads=Uploads({sha256: ("application/pdf", pdf)}),
+    )
+
+    with pytest.raises(SourceUnreadable, match="has 31 pages, more than the 30"):
+        await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+    assert _ledger(database) == []
+
+
+@pytest.mark.parametrize(
+    ("uploads", "refusal"),
+    [
+        (Uploads({}), "isn't a file this user uploaded"),
+        (None, "can't reach the Zumi API"),
+    ],
+)
+async def test_an_upload_the_run_cannot_fetch_is_unreadable(
+    engine: AsyncEngine,
+    run_id: str,
+    tmp_path: Path,
+    uploads: Uploads | None,
+    refusal: str,
+):
+    reader = _reader(engine, run_id, tmp_path, {}, uploads=uploads)
+
+    with pytest.raises((SourceUnreadable, UploadUnreadable), match=refusal):
+        await reader.read(f"asset:{'a' * 64}", SCOPE, "call-1", True)
+
+
+async def test_an_upload_of_a_kind_fetch_source_does_not_read_is_refused(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    png = b"\x89PNG a photo"
+    sha256 = hashlib.sha256(png).hexdigest()
+    reader = _reader(
+        engine, run_id, tmp_path, {}, uploads=Uploads({sha256: ("image/png", png)})
+    )
+
+    with pytest.raises(SourceUnreadable, match="is image/png, which can't be read"):
+        await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
 
 
 async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
@@ -867,6 +1010,22 @@ async def test_docling_in_a_sandbox_reads_a_real_pdf(
     )
     assert str(read.extractor).startswith("docling 2.")
     assert not any("Loading weights" in output for output in sandbox.outputs)
+
+
+@pytest.mark.skipif(
+    not DOCLING_CONTAINER,
+    reason="ZUMI_HARNESS_TEST_DOCLING_CONTAINER names no container with Docling",
+)
+async def test_docling_in_a_sandbox_refuses_a_real_pdf_with_more_pages_than_allowed():
+    sandbox = DockerSandbox(DOCLING_CONTAINER)
+
+    with pytest.raises(SourceUnreadable, match="has 1 pages, more than the 0"):
+        await pdf_lines(
+            started(sandbox),
+            _pdf(["Pods run containers."]),
+            SourcesSettings(pdf_formulas=False),
+            0,
+        )
 
 
 @pytest.mark.skipif(

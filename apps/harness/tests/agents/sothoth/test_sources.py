@@ -77,6 +77,7 @@ def _reader(engine: AsyncEngine, run_id: str, wiki: Path) -> SourceReader:
         lambda video, languages: pytest.fail("no video is read"),
         None,
         None,
+        None,
         wiki,
     )
 

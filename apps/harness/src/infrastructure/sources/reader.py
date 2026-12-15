@@ -60,12 +60,17 @@ from src.infrastructure.sources.urls import (
     canonical,
     github_raw,
     pinned,
+    upload_sha256,
     youtube_video,
 )
 
 StoreRaw = Callable[[str, str, bytes, bool], Awaitable[str | None]]
 """Keeps a raw file by its SHA-256, given its media type and whether the user gave it,
 and returns its link, none when it could not be kept"""
+
+ReadUpload = Callable[[str, int], Awaitable[tuple[str, bytes]]]
+"""The media type and bytes of the file with a SHA-256 that the run's user uploaded,
+at most a number of bytes"""
 
 Captions = Callable[[str, Sequence[str]], FetchedTranscript]
 """A YouTube video's captions in the first of the languages it has"""
@@ -115,11 +120,12 @@ class SourceReader:
         captions: Captions,
         sandbox: Sandbox | None,
         store_raw: StoreRaw | None,
+        read_upload: ReadUpload | None,
         wiki: Path | None,
     ) -> None:
-        """Reads run_id's sources into snapshots in wiki, recording each read in the
-        ledger under the research call that made it and keeping raw files with
-        store_raw"""
+        """Reads run_id's sources, links and files its user uploaded with read_upload,
+        into snapshots in wiki, recording each read in the ledger under the research
+        call that made it and keeping raw files with store_raw"""
         self._engine = engine
         """The harness's database, which holds the ledger"""
 
@@ -140,6 +146,10 @@ class SourceReader:
 
         self._store_raw = store_raw
         """Keeps raw files, none for a run that can't reach the Zumi API"""
+
+        self._read_upload = read_upload
+        """Fetches the files the user uploaded, none for a run that can't reach the
+        Zumi API"""
 
         self._wiki = wiki
         """The run's checkout of the user's wiki, none without one"""
@@ -168,14 +178,17 @@ class SourceReader:
             page_lines, rendered, url, self._settings.split_chars
         ), rendered
 
-    async def _file(self, url: str, media_type: str, content: bytes) -> Extracted:
-        """The text of a file of media_type from url, read by its kind"""
+    async def _file(
+        self, url: str, media_type: str, content: bytes, max_pages: int | None
+    ) -> Extracted:
+        """The text of a file of media_type from url, read by its kind, a PDF only
+        when it has at most max_pages pages"""
         if media_type == "application/pdf":
             if self._sandbox is None:
                 raise SourceUnreadable(
                     f"{url} is a PDF, and this run has no sandbox to read it in"
                 )
-            return await pdf_lines(self._sandbox, content, self._settings)
+            return await pdf_lines(self._sandbox, content, self._settings, max_pages)
         if media_type.startswith("text/") or media_type in _TEXT:
             return Extracted(
                 kind=SourceKind.code,
@@ -183,11 +196,37 @@ class SourceReader:
                 extractor="lines",
             )
         raise SourceUnreadable(
-            f"{url} is {media_type or 'of no media type'}, which can't be read"
+            f"{url} is {media_type or 'of no media type'}, which can't be read: only "
+            "web pages, PDFs, code and plain text can"
         )
+
+    async def _upload(self, url: str, sha256: str) -> _Fetched:
+        """Fetches the file the user uploaded with sha256 and reads its text, by its
+        kind, within the limits on uploads"""
+        if self._read_upload is None:
+            raise SourceUnreadable(
+                f"{url} is a file the user uploaded, and this run can't reach the Zumi "
+                "API that keeps it"
+            )
+        media_type, content = await self._read_upload(
+            sha256, self._settings.upload_max_bytes
+        )
+        extracted = (
+            await asyncio.to_thread(
+                page_lines, content, url, self._settings.split_chars
+            )
+            if media_type in _HTML
+            else await self._file(
+                url, media_type, content, self._settings.upload_max_pages
+            )
+        )
+        return _Fetched(extracted=extracted, raw=content, media_type=media_type)
 
     async def _fetch(self, url: str) -> _Fetched:
         """Fetches url and reads its text, by the kind of source it is"""
+        sha256 = upload_sha256(url)
+        if sha256 is not None:
+            return await self._upload(url, sha256)
         video = youtube_video(url)
         if video is not None:
             try:
@@ -214,7 +253,9 @@ class SourceReader:
                 downloaded = await download(
                     f"https://arxiv.org/pdf/{paper}", self._settings, self._transport
                 )
-                extracted = await self._file(url, "application/pdf", downloaded.content)
+                extracted = await self._file(
+                    url, "application/pdf", downloaded.content, None
+                )
                 raw = downloaded.content
             return _Fetched(
                 extracted=extracted,
@@ -234,7 +275,7 @@ class SourceReader:
             extracted, raw = await self._page(downloaded.final_url, downloaded.content)
         else:
             extracted = await self._file(
-                downloaded.final_url, downloaded.media_type, downloaded.content
+                downloaded.final_url, downloaded.media_type, downloaded.content, None
             )
             raw = downloaded.content
         if github_raw(url) is not None:
@@ -296,7 +337,7 @@ class SourceReader:
             licence=None,
             from_user=from_user,
             raw_url=None
-            if self._store_raw is None
+            if self._store_raw is None or upload_sha256(url) is not None
             else await self._store_raw(
                 hashlib.sha256(fetched.raw).hexdigest(),
                 fetched.media_type,
@@ -468,6 +509,7 @@ class SourceReader:
             raw_url=None,
             text=None,
             machine_read=(),
+            doi=None,
             fetched_at=datetime.now(UTC),
             reused=False,
         )

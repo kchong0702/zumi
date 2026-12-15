@@ -24,6 +24,7 @@ from src.agents.zumi.tools import (
     run_research_agent,
     written_quizzes,
 )
+from src.infrastructure.sources import links
 
 
 @cache
@@ -35,6 +36,10 @@ def deep_research_started() -> str:
 class ModeState(AsyncSubAgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
+
+    pasted_links: NotRequired[list[str]]
+    """The canonical addresses of the links and uploaded files' references in the
+    thread's messages from the user"""
 
     notes: NotRequired[dict[str, list[str] | None]]
     """The wiki pages the last research mode turn's research call wrote, sentence by
@@ -68,21 +73,23 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Outside normal mode, ends the turn before Zumi's model sees it: in deep
-        research mode once the deep research task started; in research mode after
-        adding each quiz the research agent wrote and its answer to the turn's message
-        to the thread, the answer under the id it was sent with and last, sending and
-        keeping the research call's notes and saved notes as they change, none when it
-        has no wiki, and when the call fails keeping the last saved notes it sent as
-        both and ending the turn without an answer"""
-        mode = state.get("mode", Mode.normal)
-        if mode == Mode.normal:
-            return None
+        """Notes the links in the turn's message, which the user gave, with those of the
+        thread's earlier ones; outside normal mode, ends the turn before Zumi's model
+        sees it: in deep research mode once the deep research task started; in research
+        mode after adding each quiz the research agent wrote and its answer to the turn's
+        message, given those links, to the thread, the answer under the id it was sent
+        with and last, sending and keeping the research call's notes and saved notes as
+        they change, none when it has no wiki, and when the call fails keeping the last
+        saved notes it sent as both and ending the turn without an answer"""
         message = next(
             message
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
+        pasted = sorted({*state.get("pasted_links", ()), *links(message.text)})
+        mode = state.get("mode", Mode.normal)
+        if mode == Mode.normal:
+            return {"pasted_links": pasted}
         if mode == Mode.deep_research:
             task = await start_research_task(
                 self._engine,
@@ -99,6 +106,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             return {
                 "async_tasks": {task["task_id"]: task},
                 "messages": [answer],
+                "pasted_links": pasted,
                 "jump_to": "end",
             }
         shared: dict[str, Any] = {}
@@ -108,6 +116,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             async for research in run_research_agent(
                 self._open_research_agent,
                 message.text,
+                pasted_links=pasted,
             ):
                 latest = {
                     key: research[key]
@@ -130,6 +139,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                     for key in ("notes", "saved_notes")
                     if "saved_notes" in shared
                 },
+                "pasted_links": pasted,
                 "research_error": error,
                 "jump_to": "end",
             }
@@ -140,6 +150,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             ],
             "notes": shared.get("notes", {}),
             "saved_notes": shared.get("saved_notes", {}),
+            "pasted_links": pasted,
             "jump_to": "end",
         }
 
