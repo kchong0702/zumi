@@ -43,6 +43,9 @@ class Extracted(BaseModel):
     """The lines, counted from 1, whose maths a model read from the original's
     picture"""
 
+    doi: str | None = None
+    """The DOI the source names for itself, such as a page's citation_doi"""
+
 
 class Citation(BaseModel):
     model_config = ConfigDict(

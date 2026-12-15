@@ -1,0 +1,498 @@
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
+from functools import cache
+from pathlib import Path
+from string import Template
+from typing import Any, Literal, override
+from uuid import UUID, uuid4, uuid5
+
+from ag_ui.core import RunAgentInput, UserMessage
+from deepagents.middleware.async_subagents import (
+    AsyncSubAgentState,
+    AsyncTask,
+    CancelAsyncTaskSchema,
+    CheckAsyncTaskSchema,
+    ListAsyncTasksSchema,
+    StartAsyncTaskSchema,
+    UpdateAsyncTaskSchema,
+)
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.tools import ToolRuntime
+from langchain_core.messages import (
+    HumanMessage,
+    ToolMessage,
+    add_notification_metadata,
+)
+from langchain_core.tools import StructuredTool
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.agents.prompt import read_prompt
+from src.agents.sothoth.untrusted import untrusted
+from src.core.config import DeepResearchSettings
+from src.infrastructure.persistence import (
+    LatestRun,
+    RunErrorCode,
+    RunExists,
+    RunStatus,
+    ThreadKind,
+    delete_task_notifications,
+    get_latest_run,
+    get_or_create_thread,
+    get_run,
+    get_thread_user,
+)
+
+RESEARCH_AGENT = "research-agent"
+"""The research agent's name as Zumi knows it, the only subagent_type a task takes"""
+
+StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[bool]]
+"""Starts a run of the named agent on one of the user's threads as the harness, with
+the user's text for the transcript; false when the harness has no free worker"""
+
+CancelRun = Callable[[str], Awaitable[bool]]
+"""Asks a run to cancel and waits up to [runs] cancel_wait_s for it to end; whether it
+ended"""
+
+
+def task_status(run: LatestRun) -> str:
+    """The status of a task whose thread's latest run is run, as deepagents names it;
+    cancelled once the user discarded its plan"""
+    if run.status == RunStatus.error:
+        return "timeout" if run.error_code == RunErrorCode.timeout else "error"
+    if run.status == RunStatus.finished and run.discarded:
+        return "cancelled"
+    return {
+        RunStatus.running: "running",
+        RunStatus.interrupted: "waiting",
+        RunStatus.finished: "success",
+        RunStatus.cancelled: "cancelled",
+    }[run.status]
+
+
+@cache
+def _cut_prompt() -> Template:
+    """What Zumi is told after a report cut to fit"""
+    return Template(read_prompt(Path(__file__).with_name("report_cut.md")))
+
+
+def _report(answer: str, max_chars: int) -> str:
+    """answer inside <result untrusted>, cut to max_chars characters with a note
+    saying so when longer"""
+    shown = untrusted("result", answer[:max_chars])
+    if len(answer) <= max_chars:
+        return shown
+    return f"{shown}\n{_cut_prompt().substitute(max_report_chars=max_chars)}"
+
+
+@cache
+def _notification_prompt() -> Template:
+    """What Zumi is told when a task's run ends"""
+    return Template(read_prompt(Path(__file__).with_name("task_notification.md")))
+
+
+def task_notification(
+    task_id: str, run: LatestRun, max_report_chars: int
+) -> HumanMessage | None:
+    """What Zumi is told of how the task's latest run ended, with up to
+    max_report_chars of its report; none while it runs"""
+    status = task_status(run)
+    if status == "running":
+        return None
+    event = {
+        "task_id": task_id,
+        "agent_name": RESEARCH_AGENT,
+        "status": status,
+        "run_id": run.id,
+    }
+    return add_notification_metadata(
+        HumanMessage(
+            _notification_prompt().substitute(
+                task_id=task_id,
+                agent_name=RESEARCH_AGENT,
+                status=status,
+                result=f"{_report(run.answer, max_report_chars)}\n"
+                if status == "success" and run.answer
+                else "",
+            )
+        ),
+        source="async_subagent",
+        data=event,
+    )
+
+
+def _now() -> str:
+    """The time now, as deepagents writes a task's times"""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _turn(thread_id: UUID, text: str, run_id: str) -> RunAgentInput:
+    """A new deep research run, run_id, on the thread with text as its message"""
+    return RunAgentInput(
+        thread_id=str(thread_id),
+        run_id=run_id,
+        state={},
+        messages=[UserMessage(id=run_id, content=text)],
+        tools=[],
+        context=[],
+        forwarded_props={"deep_research": True},
+    )
+
+
+async def start_research_task(
+    engine: AsyncEngine,
+    start_run: StartRun,
+    parent_thread_id: UUID,
+    description: str,
+    key: str,
+) -> AsyncTask | None:
+    """Starts the research agent on description in a deep research thread of the user
+    of parent_thread_id, as a task of that thread, once for each key; none when the
+    harness is busy"""
+    user_id = await get_thread_user(engine, parent_thread_id)
+    thread = await get_or_create_thread(
+        engine,
+        "sothoth",
+        user_id,
+        ThreadKind.deep_research,
+        None,
+        parent_thread_id,
+        uuid5(parent_thread_id, key),
+    )
+    turn = _turn(thread.id, description, str(thread.id))
+    if await get_run(engine, "sothoth", user_id, turn.run_id) is None:
+        try:
+            if not await start_run("sothoth", thread.id, user_id, turn, description):
+                return None
+        except RunExists as error:
+            if error.thread_id != thread.id:
+                raise
+    now = _now()
+    return AsyncTask(
+        task_id=str(thread.id),
+        agent_name=RESEARCH_AGENT,
+        thread_id=str(thread.id),
+        run_id=turn.run_id,
+        status="running",
+        created_at=now,
+        last_checked_at=now,
+        last_updated_at=now,
+    )
+
+
+def _seen(task: AsyncTask, run: LatestRun) -> AsyncTask:
+    """task as its thread's latest run, run, shows it now"""
+    status = task_status(run)
+    now = _now()
+    changed = status != task["status"] or run.id != task["run_id"]
+    return {
+        **task,
+        "run_id": run.id,
+        "status": status,
+        "last_checked_at": now,
+        "last_updated_at": now if changed else task["last_updated_at"],
+    }
+
+
+async def moved_on(
+    engine: AsyncEngine, tasks: Mapping[str, AsyncTask]
+) -> dict[str, LatestRun]:
+    """The latest run of each of tasks that was running or waiting when last seen and
+    whose thread's latest run moved on since, by task id"""
+    moved: dict[str, LatestRun] = {}
+    for task_id, task in tasks.items():
+        if task["status"] not in ("running", "waiting"):
+            continue
+        run = await get_latest_run(engine, UUID(task["thread_id"]))
+        if task_status(run) != task["status"] or run.id != task["run_id"]:
+            moved[task_id] = run
+    return moved
+
+
+def _with_report(text: str, status: str, run: LatestRun, max_chars: int) -> str:
+    """text, followed on a new line by up to max_chars of the run's report once the
+    task succeeded with one"""
+    if status != "success" or not run.answer:
+        return text
+    return f"{text}\n{_report(run.answer, max_chars)}"
+
+
+def _told(runtime: ToolRuntime, text: str, tasks: Mapping[str, AsyncTask]) -> Command:
+    """The tool's answer text, with the tasks it saw or changed recorded"""
+    return Command(
+        update={
+            "messages": [ToolMessage(text, tool_call_id=runtime.tool_call_id)],
+            "async_tasks": dict(tasks),
+        }
+    )
+
+
+class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
+    state_schema = AsyncSubAgentState
+
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        start_run: StartRun,
+        cancel_run: CancelRun,
+        settings: DeepResearchSettings,
+    ) -> None:
+        """Gives Zumi deepagents' async task tools over the research agent's deep
+        research threads, and tells it when a task's run ends"""
+        super().__init__()
+        self._engine = engine
+        """The engine on the harness's tables, which hold each task's runs"""
+
+        self._start_run = start_run
+        """Starts a task's runs"""
+
+        self._cancel_run = cancel_run
+        """Cancels a task's run"""
+
+        self._settings = settings
+        """How much of a report Zumi is shown"""
+
+        self.tools = [
+            StructuredTool.from_function(
+                coroutine=self._start,
+                name="start_async_task",
+                description="Starts the research agent on a deep research task in "
+                "the background and returns its task_id at once. The research agent "
+                "first asks the user to approve its research plan, then researches "
+                "in rounds and writes a cited report. You are told when the task "
+                "waits for the user, ends or fails, so don't check it to see.",
+                infer_schema=False,
+                args_schema=StartAsyncTaskSchema,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._check,
+                name="check_async_task",
+                description="Reads a task's status now and, once it succeeded, its "
+                "report.",
+                infer_schema=False,
+                args_schema=CheckAsyncTaskSchema,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._update,
+                name="update_async_task",
+                description="Sends an ended task a follow-up, which the research "
+                "agent researches on the same thread, asking the user to approve a "
+                "new plan first. A task that is running or waiting takes none.",
+                infer_schema=False,
+                args_schema=UpdateAsyncTaskSchema,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._cancel,
+                name="cancel_async_task",
+                description="Cancels a running task. A task waiting for the user "
+                "ends when they discard its plan.",
+                infer_schema=False,
+                args_schema=CancelAsyncTaskSchema,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._list,
+                name="list_async_tasks",
+                description="Lists the tasks you started with their statuses now, "
+                "only those of status_filter when given.",
+                infer_schema=False,
+                args_schema=ListAsyncTasksSchema,
+            ),
+        ]
+
+    async def _start(
+        self, description: str, subagent_type: str, runtime: ToolRuntime
+    ) -> str | Command:
+        """start_async_task"""
+        if subagent_type != RESEARCH_AGENT:
+            return f"There is no {subagent_type}: the only subagent_type is {RESEARCH_AGENT}"
+        task = await start_research_task(
+            self._engine,
+            self._start_run,
+            UUID(runtime.config["configurable"]["thread_id"]),
+            description,
+            f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
+        )
+        if task is None:
+            return "The harness is busy, so the task didn't start. Try again later."
+        return _told(
+            runtime,
+            f"Started the task. task_id: {task['task_id']}",
+            {task["task_id"]: task},
+        )
+
+    async def _known(self, task: AsyncTask) -> LatestRun:
+        """The latest run of the task's thread, which Zumi now knows of, so it isn't
+        woken for how the run ended"""
+        run = await get_latest_run(self._engine, UUID(task["thread_id"]))
+        await delete_task_notifications(self._engine, [run.id])
+        return run
+
+    async def _latest(
+        self, task_id: str, runtime: ToolRuntime
+    ) -> tuple[AsyncTask, LatestRun] | str:
+        """The tracked task and its thread's latest run, or why there is none"""
+        task = (runtime.state.get("async_tasks") or {}).get(task_id)
+        if task is None:
+            return f"No task {task_id}: pass the task_id start_async_task returned"
+        return task, await self._known(task)
+
+    async def _check(self, task_id: str, runtime: ToolRuntime) -> str | Command:
+        """check_async_task"""
+        found = await self._latest(task_id, runtime)
+        if isinstance(found, str):
+            return found
+        task, run = found
+        seen = _seen(task, run)
+        return _told(
+            runtime,
+            _with_report(
+                f"Status: {seen['status']}",
+                seen["status"],
+                run,
+                self._settings.max_report_chars,
+            ),
+            {task_id: seen},
+        )
+
+    async def _update(
+        self, task_id: str, message: str, runtime: ToolRuntime
+    ) -> str | Command:
+        """update_async_task"""
+        found = await self._latest(task_id, runtime)
+        if isinstance(found, str):
+            return found
+        task, run = found
+        seen = _seen(task, run)
+        if seen["status"] in ("running", "waiting"):
+            return _told(
+                runtime,
+                f"The task is {seen['status']}, so it takes no follow-up yet.",
+                {task_id: seen},
+            )
+        thread_id = UUID(task["thread_id"])
+        turn = _turn(thread_id, message, str(uuid4()))
+        if not await self._start_run(
+            "sothoth",
+            thread_id,
+            await get_thread_user(self._engine, thread_id),
+            turn,
+            message,
+        ):
+            return (
+                "The harness is busy, so the follow-up didn't start. Try again later."
+            )
+        now = _now()
+        return _told(
+            runtime,
+            "Sent the follow-up.",
+            {
+                task_id: {
+                    **seen,
+                    "run_id": turn.run_id,
+                    "status": "running",
+                    "last_updated_at": now,
+                }
+            },
+        )
+
+    async def _cancel(self, task_id: str, runtime: ToolRuntime) -> str | Command:
+        """cancel_async_task, which waits a while for the task's run to end, with the
+        report of a run that succeeded meanwhile"""
+        found = await self._latest(task_id, runtime)
+        if isinstance(found, str):
+            return found
+        task, run = found
+        asked = task_status(run) == "running"
+        if asked:
+            await self._cancel_run(run.id)
+            run = await self._known(task)
+        status = task_status(run)
+        if asked and status == "cancelled":
+            answer = "Cancelled the task."
+        elif status == "running":
+            answer = "Asked the task to cancel. You are told when it ends."
+        else:
+            answer = _with_report(
+                f"The task is {status}, so there is nothing to cancel.",
+                status,
+                run,
+                self._settings.max_report_chars,
+            )
+        return _told(runtime, answer, {task_id: _seen(task, run)})
+
+    async def _list(
+        self,
+        runtime: ToolRuntime,
+        status_filter: Literal[
+            "running", "pending", "waiting", "success", "error", "cancelled", "all"
+        ]
+        | None = None,
+    ) -> str | Command:
+        """list_async_tasks"""
+        seen = {
+            task_id: _seen(task, await self._known(task))
+            for task_id, task in (runtime.state.get("async_tasks") or {}).items()
+        }
+        shown = [
+            task
+            for task in seen.values()
+            if status_filter in (None, "all") or task["status"] == status_filter
+        ]
+        if not shown:
+            return _told(runtime, "No tasks.", seen)
+        return _told(
+            runtime,
+            "\n".join(
+                f"- task_id: {task['task_id']}  agent: {task['agent_name']}  "
+                f"status: {task['status']}"
+                for task in shown
+            ),
+            seen,
+        )
+
+    async def _pulled(self, state: AsyncSubAgentState) -> dict[str, Any] | None:
+        """Records the tasks whose runs moved on, with a notification for each run
+        that ended, and drops their owed news, so Zumi isn't woken for them"""
+        tasks = state.get("async_tasks") or {}
+        moved = await moved_on(self._engine, tasks)
+        if not moved:
+            return None
+        await delete_task_notifications(
+            self._engine, [run.id for run in moved.values()]
+        )
+        return {
+            "async_tasks": {
+                task_id: _seen(tasks[task_id], run) for task_id, run in moved.items()
+            },
+            "messages": [
+                message
+                for task_id, run in moved.items()
+                if (
+                    message := task_notification(
+                        task_id, run, self._settings.max_report_chars
+                    )
+                )
+                is not None
+            ],
+        }
+
+    @override
+    @hook_config(can_jump_to=["end"])
+    async def abefore_agent(
+        self, state: AsyncSubAgentState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Tells Zumi of the tasks whose runs ended since it last looked, and ends
+        before the model a run that adds no message and whose last message isn't a
+        human one, such as a wake with no news"""
+        pulled = await self._pulled(state) or {}
+        if pulled.get("messages") or isinstance(state["messages"][-1], HumanMessage):
+            return pulled
+        return {**pulled, "jump_to": "end"}
+
+    @override
+    async def abefore_model(
+        self, state: AsyncSubAgentState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Tells Zumi of the tasks whose runs ended while it works"""
+        return await self._pulled(state)

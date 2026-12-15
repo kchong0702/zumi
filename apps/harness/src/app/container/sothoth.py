@@ -5,7 +5,7 @@ from uuid import UUID
 
 import structlog
 from dependency_injector import containers, providers
-from langchain.agents.middleware import ToolErrorMiddleware
+from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -22,10 +22,11 @@ from src.agents.memory import (
 )
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.deep_research import DeepResearchMiddleware
+from src.agents.sothoth.grader import GraderMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
-from src.agents.sothoth.require_deep_research import require_deep_research
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
     SourceListMiddleware,
@@ -50,6 +51,7 @@ from src.agents.sothoth.wiki_middleware import (
     WikiMiddleware,
 )
 from src.app.agui import ServedAgent
+from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
@@ -59,7 +61,10 @@ from src.core.config import (
     BrowserCommand,
     BrowserServer,
     CompletionGateSettings,
+    CrossrefSettings,
+    DeepResearchSettings,
     E2BBrowser,
+    JudgeSettings,
     LearnerSettings,
     McpHubSettings,
     QuizSettings,
@@ -75,7 +80,9 @@ from src.infrastructure.wiki import (
     WikiFailed,
     open_checkout,
     save_checkout,
+    unsaved_page,
     user_lines,
+    written_pages,
 )
 
 
@@ -104,11 +111,16 @@ async def open_sothoth(
     learner: LearnerSettings,
     mark_model: Callable[[], BaseChatModel],
     quiz: QuizSettings,
+    crossref: CrossrefSettings,
+    deep_research: DeepResearchSettings,
+    grader: JudgeSettings | None,
+    grader_model: Callable[[], BaseChatModel],
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends, and the user's
+    offered by skill, a checkout of the user's wiki that is saved when it ends, deep
+    research, the completion gate, whose answer the client gets whole once it ends,
+    and, when there is a grader, the grading of deep research reports, and the user's
     memories that match the question, kept from the turn only when it retains, and how
     well they know the question's topics, whose claims it records only then, and the
     quiz skill's tools"""
@@ -136,6 +148,9 @@ async def open_sothoth(
             else await stack.enter_async_context(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
             )
+        )
+        crossref_api = await stack.enter_async_context(
+            crossref_client(crossref, sources.user_agent)
         )
         reader = SourceReader(
             engine,
@@ -198,7 +213,16 @@ async def open_sothoth(
                 release_answer,
                 SourceListMiddleware(reader),
                 UncitedReadsMiddleware(reader),
-                require_deep_research,
+                HumanInTheLoopMiddleware(
+                    {
+                        "write_research_plan": {
+                            "allowed_decisions": ["approve", "edit", "reject"],
+                            "description": "Start the research with this plan, edit "
+                            "it first, or discard it",
+                        }
+                    },
+                    interrupt_mode="per_call",
+                ),
                 *tool_calls,
                 *(
                     []
@@ -221,8 +245,36 @@ async def open_sothoth(
                     ]
                 ),
                 SourcesMiddleware(reader),
+                *(
+                    []
+                    if grader is None
+                    else [
+                        GraderMiddleware(
+                            reader,
+                            grader_model,
+                            grader.name,
+                            deep_research.max_grades,
+                            gate.max_answer_chars,
+                        )
+                    ]
+                ),
                 CompletionGateMiddleware(
-                    reader, partial(check_support, support_model), gate
+                    reader,
+                    partial(check_support, support_model),
+                    partial(
+                        crossref_retracted,
+                        crossref_api,
+                        crossref.retraction_types,
+                        crossref.timeout_s,
+                    ),
+                    gate,
+                    None
+                    if checkout is None
+                    else partial(written_pages, checkout, wiki),
+                ),
+                DeepResearchMiddleware(
+                    deep_research,
+                    None if checkout is None else partial(unsaved_page, checkout, wiki),
                 ),
                 *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
                 *(
@@ -313,6 +365,19 @@ class SothothContainer(containers.DeclarativeContainer):
     """A new chat model that checks whether the source lines a claim cites support
     it"""
 
+    grader_model = providers.Factory(
+        llm_provider,
+        settings.provided.grader.family,
+        settings.provided.grader.model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=providers.Callable(
+            lambda settings: settings.grader.base_url or settings.gateway_url, settings
+        ),
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model of the judge that grades deep research reports"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -341,6 +406,10 @@ class SothothContainer(containers.DeclarativeContainer):
             learner=settings.provided.learner,
             mark_model=mark_model.provider,
             quiz=settings.provided.quiz,
+            crossref=settings.provided.crossref,
+            deep_research=settings.provided.deep_research,
+            grader=settings.provided.grader,
+            grader_model=grader_model.provider,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

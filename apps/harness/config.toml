@@ -41,6 +41,9 @@ poll_s = 5
 max_workers = 4
 max_attempts = 3
 retry_after_s = 5
+wake_cancel_s = 20
+cancel_wait_s = 20
+max_wake_attempts = 3
 
 [auth]
 issuer = "http://localhost:8180/realms/zumi"
@@ -104,6 +107,20 @@ support_family = "glm"
 support_model = "glm-5.3"
 support_max_tokens = 4000
 
+[crossref]
+url = "https://api.crossref.org/"
+timeout_s = 10
+max_connections = 4
+retraction_types = ["retraction", "partial_retraction", "withdrawal", "removal"]
+
+[deep_research]
+max_rounds = 3
+max_plan_refusals = 3
+resume_within_s = 14400
+max_report_chars = 20000
+grader = "deep-research-grader"
+max_grades = 3
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
@@ -147,3 +164,9 @@ name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[judges]]
+name = "deep-research-grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"

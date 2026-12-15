@@ -40,6 +40,7 @@ from src.infrastructure.sources.snapshots import (
 from src.infrastructure.sources.transcripts import caption_lines
 from src.infrastructure.sources.types import Extracted
 from src.infrastructure.sources.urls import (
+    address_doi,
     arxiv_paper,
     canonical,
     github_raw,
@@ -271,6 +272,9 @@ class SourceReader:
             ),
             text=text,
             machine_read=fetched.extracted.machine_read,
+            doi=address_doi(url)
+            or address_doi(fetched.final_url or url)
+            or fetched.extracted.doi,
             fetched_at=datetime.now(UTC),
             reused=False,
         )
@@ -336,6 +340,7 @@ class SourceReader:
                 raw_url=None,
                 text=text,
                 machine_read=(),
+                doi=None,
                 fetched_at=datetime.now(UTC),
                 reused=False,
             ),

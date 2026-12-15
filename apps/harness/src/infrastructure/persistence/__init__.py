@@ -15,6 +15,7 @@ from src.infrastructure.persistence.postgres import (
 from src.infrastructure.persistence.quizzes import create_quiz_answer
 from src.infrastructure.persistence.runs import (
     Heartbeat,
+    NothingOwed,
     RecordedEvent,
     RunExists,
     RunLost,
@@ -22,9 +23,14 @@ from src.infrastructure.persistence.runs import (
     claim_stale,
     create_run,
     create_run_event,
+    delete_task_notifications,
+    get_latest_run,
     get_or_create_thread,
     get_run,
     get_thread,
+    get_thread_user,
+    list_deep_research_runs,
+    list_owed_parents,
     list_run_events,
     list_thread_messages,
     list_threads,
@@ -44,7 +50,10 @@ from src.infrastructure.persistence.sources import (
 )
 from src.infrastructure.persistence.tables import metadata
 from src.infrastructure.persistence.types import (
+    DeepResearchRun,
+    LatestRun,
     ModelUsage,
+    ParentThread,
     RunEnd,
     RunView,
     SourceRead,
@@ -56,9 +65,13 @@ from src.infrastructure.persistence.types import (
 )
 
 __all__ = [
+    "DeepResearchRun",
     "Heartbeat",
+    "LatestRun",
     "MessageRole",
     "ModelUsage",
+    "NothingOwed",
+    "ParentThread",
     "RecordedEvent",
     "RunChannel",
     "RunEnd",
@@ -83,12 +96,17 @@ __all__ = [
     "create_run",
     "create_run_event",
     "create_source_read",
+    "delete_task_notifications",
+    "get_latest_run",
     "get_or_create_thread",
     "get_run",
     "get_scope_source",
     "get_thread",
+    "get_thread_user",
     "get_user_latest_read",
     "get_user_source",
+    "list_deep_research_runs",
+    "list_owed_parents",
     "list_run_events",
     "list_scope_hashes",
     "list_scope_sources",

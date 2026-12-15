@@ -13,8 +13,14 @@ from langgraph.runtime import Runtime
 from markdown_it import MarkdownIt
 
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
+from src.agents.sothoth.completion_gate import (
+    TOO_LONG,
+    CompletionGateMiddleware,
+    GateRound,
+)
+from src.agents.sothoth.deep_research import ResearchPlan
 from src.core.config import CompletionGateSettings
+from src.infrastructure.persistence import SourceRead
 from src.infrastructure.sources.reader import SourceReader
 
 SOURCE = "src_0123456789ab"
@@ -24,6 +30,7 @@ TABLE = (
     f"| Pods [{SOURCE}:1] | run containers | yes |\n"
     f"| A \\| B | C | D [{SOURCE}:3] |"
 )
+PLAN: ResearchPlan = {"sub_questions": ["What does a pod run?"], "note": "pods.md"}
 
 
 class _NothingRead(SourceReader):
@@ -32,8 +39,13 @@ class _NothingRead(SourceReader):
         """Stands in for the reader of a research call that read no source"""
 
     @override
-    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
-        return {}
+    async def ledger(self, scope_id: str) -> list[SourceRead]:
+        return []
+
+
+async def _no_record(doi: str) -> bool | None:
+    """Stands in for Crossref holding no record of any DOI"""
+    return None
 
 
 async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
@@ -67,11 +79,25 @@ class _Codes(HTMLParser):
             self.codes[-1] = (within, text + data)
 
 
-async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str, Any]:
-    """The gate's update to the state of a research call that read nothing, had the
-    gate's rounds and ended with answer, with no support check and no repairs"""
+async def _nothing_written() -> frozenset[str]:
+    """Stands in for a run that wrote no file in its wiki"""
+    return frozenset()
+
+
+async def _gated(
+    answer: str,
+    rounds: list[GateRound] | None = None,
+    plan: ResearchPlan | None = None,
+) -> dict[str, Any]:
+    """The gate's update to the state of a research call that read nothing, marked
+    no sub-question of plan, wrote no file, had the gate's rounds and ended with
+    answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
+        _NothingRead(),
+        _down,
+        _no_record,
+        CompletionGateSettings(max_repairs=0),
+        _nothing_written,
     ).aafter_agent(
         {
             "messages": [
@@ -81,6 +107,11 @@ async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str
             ],
             "scope_id": "scope",
             "completion_gate": rounds or [],
+            **(
+                {}
+                if plan is None
+                else {"deep_research": True, "research_plan": plan, "plan_marks": {}}
+            ),
         },
         Runtime(),
     )
@@ -132,6 +163,28 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
 
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"]
+    )
+
+
+async def test_a_report_the_gate_showed_with_its_plan_undone_is_left_as_it_is_when_checked_again():
+    shown = await _gated(TABLE, plan=PLAN)
+
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"], PLAN
+    )
+
+
+async def test_a_report_too_long_to_check_still_lists_its_undone_plan_parts():
+    report = "Pods run. " * 5000
+
+    shown = await _gated(report, plan=PLAN)
+
+    assert shown["messages"][0].text == (
+        f"{TOO_LONG}\n\nCouldn't verify: ` Sub-question 1: What does a pod run? `, "
+        f"` The report is in the note pods.md `\n\n{report.rstrip()} [unverified] "
+    )
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"], PLAN
     )
 
 

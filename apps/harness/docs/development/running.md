@@ -42,6 +42,19 @@ Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 
+In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /sothoth/deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds, and `[deep_research] max_plan_refusals` (3) the plans the research agent may propose that fail their checks before the research ends with no plan, as an error with code `plan_refused`. A research run with your wiki writes its report into the plan's note; one without it writes no note:
+
+```sh
+INTERRUPT_ID=$(curl -s http://127.0.0.1:8300/sothoth/runs/$RUN_ID/events -H "Authorization: Bearer $TOKEN" \
+  | sed -n 's/^data: //p' | jq -r 'select(.type == "RUN_FINISHED") | .outcome.interrupts[0].id')
+curl -N http://127.0.0.1:8300/sothoth \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen)"'", "messages": [],
+       "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
+```
+
+Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (20) seconds, and runs in its place; Zumi's `cancel_async_task` waits up to `[runs] cancel_wait_s` (20) seconds for the task's run to end. A wake the harness couldn't start, because it was full or stopping, is started by the next sweep, every `[runs] sweep_s` (15) seconds. After `[runs] max_wake_attempts` (3) wakes failed with a piece of news, no wake tries it again, and Zumi hears it at your next message in normal mode, not research or deep research mode. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
+
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
 The run goes on when `curl` stops. To pick it up again, send the same body with the id of the last event you got, or ask for its events:
@@ -109,7 +122,11 @@ The Docling Serve image has no formula model, so its test reads with `pdf_formul
 
 The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_family` and `support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
 
-The gate's tests use a stand-in support check. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
+A deep research report the gate let through is then graded against a rubric (see [grading](../architecture/overview.md#grading)) by the judge `[deep_research] grader` names among the `[[judges]]` tables, `deep-research-grader` on `glm` `glm-5.3`, at most `[deep_research] max_grades` times. It runs through the gateway too, or a judge's own `base_url`; without either it can't run, the harness logs "RubricMiddleware grader failed", and the report is shown as the gate left it, with any item an earlier grade found missing listed under "Couldn't verify:". A judge of the research agent's family is refused when the settings load. Remove `grader` to leave reports ungraded.
+
+The gate also asks Crossref's public REST API whether each cited DOI is retracted (see [retractions](../architecture/overview.md#retractions)). `[crossref]` sets its address (`url`), how long one lookup may take (`timeout_s`), how many run at once (`max_connections`) and which update types count as a retraction (`retraction_types`). It needs no key and sends the `[sources] user_agent`. Without a network to reach it, the harness logs "the retraction lookup failed", and each claim citing a source with a DOI is listed under "Couldn't verify:".
+
+The gate's tests use a stand-in support check. The gate's tests use a stand-in Crossref too, and `tests/clients/test_crossref.py` checks `crossref_retracted` against a local stand-in of its API. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
 
 ## Several processes
 

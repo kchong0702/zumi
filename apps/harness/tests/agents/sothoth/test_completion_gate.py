@@ -41,6 +41,8 @@ pytestmark = [
 
 PODS = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 FETCH_PODS = _call("fetch_source", "call-1", url="https://example.org/pods")
+OLD_PODS = source_id(text_sha256("\n".join(["Old pods", *ARTICLE_LINES[1:]])))
+FETCH_OLD_PODS = _call("fetch_source", "call-old", url="https://example.org/old-pods")
 CONTAINERS = f"A pod runs one or more containers [{PODS}:2]."
 NODES = source_id(text_sha256("\n".join(["Nodes", *ARTICLE_LINES[1:]])))
 ONE_REPAIR = CompletionGateSettings(max_repairs=1)
@@ -70,6 +72,21 @@ class Support:
         return SupportVerdict(reason="The lines say so.", verdict="supported")
 
 
+@dataclass
+class Crossref:
+    retracted: tuple[str, ...] = ()
+    down: type[Exception] | None = None
+    asked: list[str] = field(default_factory=list)
+
+    async def __call__(self, doi: str) -> bool | None:
+        """Stands in for Crossref: whether it records doi retracted, failing to answer
+        with down when there is one"""
+        self.asked.append(doi)
+        if self.down is not None:
+            raise self.down("Crossref is down")
+        return doi in self.retracted
+
+
 def _graph(
     engine: AsyncEngine,
     run_id: str,
@@ -79,6 +96,7 @@ def _graph(
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
     listed: bool = False,
+    crossref: Crossref | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -92,7 +110,9 @@ def _graph(
             UncitedReadsMiddleware(reader),
             *([] if save is None else [WikiMiddleware(save, 2, _saved_nothing)]),
             SourcesMiddleware(reader),
-            CompletionGateMiddleware(reader, support, gate),
+            CompletionGateMiddleware(
+                reader, support, crossref or Crossref(), gate, None
+            ),
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -517,3 +537,96 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
 
     assert len(support.asked) == 3
     assert support.most_running == 2
+
+
+async def test_a_claim_citing_a_retracted_doi_is_sent_back_and_repaired(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    retracted = f"A pod runs one or more containers [{OLD_PODS}:2]."
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_OLD_PODS,
+            AIMessage(retracted),
+            FETCH_PODS,
+            AIMessage(CONTAINERS),
+        ]
+    )
+    support = Support()
+    crossref = Crossref(retracted=("10.1000/old-pods",))
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, support, crossref=crossref),
+        "What is a pod?",
+    )
+
+    told = _sent_back(model.requests[2])
+    assert f"- {retracted}\n  {OLD_PODS} is retracted" in told
+    assert state["messages"][-1].text == CONTAINERS
+    assert _outcomes(state) == ["sent_back", "passed"]
+    assert [round_["retractions"] for round_ in state["completion_gate"]] == [
+        {OLD_PODS: "retracted"},
+        {PODS: "not_applicable"},
+    ]
+    assert crossref.asked == ["10.1000/old-pods"]
+    assert [claim for claim, _ in support.asked] == [CONTAINERS]
+
+
+@pytest.mark.parametrize("down", [httpx.ConnectError, TimeoutError])
+async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, down: type[Exception]
+):
+    cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
+    model = ScriptedChatModel(replies=[FETCH_OLD_PODS, AIMessage(cited)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            crossref=Crossref(down=down),
+        ),
+        "What is a pod?",
+    )
+
+    assert len(model.requests) == 2
+    assert state["messages"][-1].text == (
+        f"Couldn't verify: ` {cited} `\n\n{cited} [unverified]"
+    )
+    assert state["completion_gate"][-1]["claims"][0]["failures"] == [
+        {
+            "check": "retraction_unchecked",
+            "reason": f"Crossref couldn't be asked whether {OLD_PODS} is retracted",
+        }
+    ]
+    assert state["completion_gate"][-1]["retractions"] == {OLD_PODS: "unchecked"}
+
+
+async def test_crossref_is_asked_about_a_doi_once_a_run(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
+    model = ScriptedChatModel(
+        replies=[FETCH_OLD_PODS, AIMessage(cited), AIMessage(cited)]
+    )
+    crossref = Crossref()
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(unsupported=("pod",)),
+            crossref=crossref,
+        ),
+        "What is a pod?",
+    )
+
+    assert _outcomes(state) == ["sent_back", "unverified"]
+    assert [round_["retractions"] for round_ in state["completion_gate"]] == [
+        {OLD_PODS: "not_retracted"},
+        {OLD_PODS: "not_retracted"},
+    ]
+    assert crossref.asked == ["10.1000/old-pods"]

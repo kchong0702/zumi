@@ -7,9 +7,11 @@ from src.infrastructure.wiki.repo import (
     Redo,
     open_checkout,
     save_checkout,
+    unsaved_page,
     user_lines,
+    written_pages,
 )
-from src.infrastructure.wiki.types import Checkout, Conflict, PageHit
+from src.infrastructure.wiki.types import Checkout, Conflict, PageHit, Unsaved
 
 __all__ = [
     "PAGE_CHECKS",
@@ -20,10 +22,13 @@ __all__ = [
     "PageHit",
     "PagesFailedChecks",
     "Redo",
+    "Unsaved",
     "WikiFailed",
     "escaped",
     "open_checkout",
     "save_checkout",
     "search",
+    "unsaved_page",
     "user_lines",
+    "written_pages",
 ]
