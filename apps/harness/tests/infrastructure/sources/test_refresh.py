@@ -16,6 +16,7 @@ from src.infrastructure.sources import (
     SourceChecker,
     SourceReader,
     moved_citations,
+    outdated_claims,
 )
 from tests.conftest import DATABASE_URL, USER
 
@@ -272,4 +273,20 @@ def test_a_citation_moves_only_when_its_lines_are_still_there_word_for_word():
         "Pods hold containers [src_cccccccccccc:3]. They share one network "
         "[src_cccccccccccc:3-4]. They say bye [src_aaaaaaaaaaaa:4]. "
         "Elsewhere [src_bbbbbbbbbbbb:2] and past the end [src_aaaaaaaaaaaa:4-5]."
+    )
+
+
+def test_a_claim_left_on_the_old_snapshot_is_highlighted_once_after_its_list_mark():
+    page = (
+        "- Pods run containers [src_aaaaaaaaaaaa:1]. "
+        "They share a network [src_bbbbbbbbbbbb:2].\n"
+    )
+
+    marked = outdated_claims(
+        outdated_claims(page, "src_aaaaaaaaaaaa"), "src_aaaaaaaaaaaa"
+    )
+
+    assert marked == (
+        "- ==[outdated] Pods run containers [src_aaaaaaaaaaaa:1].== "
+        "They share a network [src_bbbbbbbbbbbb:2].\n"
     )

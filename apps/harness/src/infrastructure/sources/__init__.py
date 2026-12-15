@@ -4,9 +4,11 @@ from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.reader import Captions, SourceReader, StoreRaw
 from src.infrastructure.sources.refresh import (
+    OUTDATED,
     SourceChecker,
     moved_citations,
     next_check,
+    outdated_claims,
 )
 from src.infrastructure.sources.sandboxed import Sandbox
 from src.infrastructure.sources.snapshots import (
@@ -21,6 +23,7 @@ from src.infrastructure.sources.urls import canonical, links
 
 __all__ = [
     "CITATION",
+    "OUTDATED",
     "SOURCES",
     "Captions",
     "CheckMethod",
@@ -41,5 +44,6 @@ __all__ = [
     "moved_citations",
     "next_check",
     "open_fence",
+    "outdated_claims",
     "youtube_transcript",
 ]

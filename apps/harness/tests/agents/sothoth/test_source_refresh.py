@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings
+from src.infrastructure.persistence import list_due_sources
 from src.infrastructure.sources.lines import snapshot_text, source_id, text_sha256
 from src.infrastructure.sources.pages import page_lines
 from src.infrastructure.wiki import open_checkout, save_checkout
@@ -37,6 +38,9 @@ NEW_ID = source_id(
     )
 )
 """The id NEW's text gets"""
+
+LATER = datetime.now(UTC) + timedelta(days=3650)
+"""A time every check recorded now is due by"""
 
 pytestmark = [
     pytest.mark.postgres,
@@ -266,3 +270,81 @@ async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them
 
     assert state["source_refresh"]["outcome"] == "moved"
     assert "lines you wrote" not in state["messages"][-1].text
+
+
+def _tomorrow() -> datetime:
+    return datetime.combine(datetime.now(UTC).date() + timedelta(days=1), time(), UTC)
+
+
+async def _due(engine: AsyncEngine) -> list[str]:
+    due = await list_due_sources(engine, UUID(USER), timedelta(days=7), LATER, 100)
+    return [source.source_id for source in due]
+
+
+async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_stays_due(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    _serve(monkeypatch, NEW)
+    sent_back = get_settings().source_refresh.max_repairs
+    model = ScriptedChatModel(
+        replies=[AIMessage("Nothing to change.") for _ in range(sent_back + 2)]
+    )
+
+    state = await _refresh(run_id, model, browser, wiki, old)
+
+    new = NEW_ID
+    assert len(model.requests) == 1 + sent_back
+    assert all(
+        f"k8s/pods.md: They share a network [{old}:2]." in request[-1].text
+        for request in model.requests[1:]
+    )
+    landed = (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
+    assert landed == (
+        f"# Pods\n\nPods run containers [{new}:1]. "
+        f"==[outdated] They share a network [{old}:2].==\n"
+    )
+    assert _check(database, old) == ("changed", new, _tomorrow())
+    assert old in await _due(engine)
+    assert "".join(state["saved_notes"]["k8s/pods.md"]) == landed
+
+
+async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    _serve(monkeypatch, NEW)
+    new = NEW_ID
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("Nothing to change."),
+            _call(
+                "edit_file",
+                "call-1",
+                file_path="/wiki/k8s/pods.md",
+                old_string=f"They share a network [{old}:2].",
+                new_string=f"Each has one IP address [{new}:2].",
+            ),
+            AIMessage(f"On k8s/pods.md, a pod has one IP address [{new}:2]."),
+        ]
+    )
+
+    await _refresh(run_id, model, browser, wiki, old)
+
+    assert len(model.requests) == 3
+    assert _check(database, old)[:2] == ("refreshed", new)
+    assert old not in await _due(engine)

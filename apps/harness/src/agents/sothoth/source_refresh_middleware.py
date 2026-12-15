@@ -14,7 +14,7 @@ from langchain.agents.middleware import (
     ModelResponse,
     hook_config,
 )
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -30,12 +30,14 @@ from src.infrastructure.persistence import (
     get_source_check,
 )
 from src.infrastructure.sources import (
+    OUTDATED,
     SOURCES,
     SourceReader,
     SourceUnreadable,
     claims,
     moved_citations,
     next_check,
+    outdated_claims,
 )
 from src.infrastructure.wiki import user_lines
 
@@ -89,6 +91,10 @@ class SourceRefresh(TypedDict):
     user_pages: list[str]
     """The pages citing the snapshot with lines the user wrote, where nothing moves"""
 
+    repairs: int
+    """How many times the model was sent back to fix the claims still citing the
+    snapshot on pages the run may change"""
+
 
 class SourceRefreshState(AgentState):
     refresh: NotRequired[str | None]
@@ -102,6 +108,14 @@ class SourceRefreshState(AgentState):
 def _repair_prompt() -> Template:
     """What the model is told about the claims a changed source left"""
     return Template(read_prompt(Path(__file__).with_suffix(".md")))
+
+
+@cache
+def _resend_prompt() -> Template:
+    """What the model is told when it ends with claims still citing the old snapshot"""
+    return Template(
+        read_prompt(Path(__file__).with_name("source_refresh_middleware_resend.md"))
+    )
 
 
 def _citing_pages(wiki: Path, source_id: str) -> list[str]:
@@ -188,8 +202,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         self._settings = settings
         """How often sources are checked and the daily repair budget"""
 
-    async def _record(self, refreshed: SourceRefresh) -> None:
-        """Records what the refresh found as the last check of its snapshot"""
+    async def _record(
+        self, refreshed: SourceRefresh, status: SourceCheckStatus
+    ) -> None:
+        """Records status as the last check of the refreshed snapshot, due again at the
+        next midnight UTC when it is changed"""
         user_id = await get_run_user_id(self._engine, self._run_id)
         if user_id is None:
             return
@@ -197,15 +214,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             await get_source_check(self._engine, user_id, refreshed["old"]),
             user_id,
             refreshed["old"],
-            {
-                RefreshOutcome.unreadable: SourceCheckStatus.unreadable,
-                RefreshOutcome.unchanged: SourceCheckStatus.unchanged,
-                RefreshOutcome.over_budget: SourceCheckStatus.changed,
-            }.get(refreshed["outcome"], SourceCheckStatus.refreshed),
+            status,
             refreshed["new"],
             self._settings,
         )
-        if refreshed["outcome"] == RefreshOutcome.over_budget:
+        if status == SourceCheckStatus.changed:
             check = check.model_copy(
                 update={
                     "next_check_at": datetime.combine(
@@ -214,6 +227,40 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
                 }
             )
         await create_or_update_source_check(self._engine, check)
+
+    async def _citing(self, old_id: str) -> tuple[list[Leftover], list[Leftover]]:
+        """The claims of the wiki's pages that cite old_id, on the pages the run may
+        change and on the pages with lines the user wrote"""
+        own: list[Leftover] = []
+        users: list[Leftover] = []
+        if self._wiki is None:
+            return own, users
+        for page in await asyncio.to_thread(_citing_pages, self._wiki, old_id):
+            text = (self._wiki / page).read_bytes().decode(errors="replace")
+            found = [
+                Leftover(page=page, claim=claim.text)
+                for claim in await asyncio.to_thread(claims, text)
+                if any(cited.source_id == old_id for cited in claim.citations)
+            ]
+            if await user_lines(self._wiki_settings, self._wiki, page):
+                users.extend(found)
+            else:
+                own.extend(found)
+        return own, users
+
+    async def _mark(self, old_id: str, leftovers: list[Leftover]) -> None:
+        """Highlights as outdated each claim citing old_id on the pages of
+        leftovers"""
+        if self._wiki is None:
+            return
+        for page in dict.fromkeys(leftover["page"] for leftover in leftovers):
+            path = self._wiki / page
+            text = path.read_bytes().decode(errors="surrogateescape")
+            path.write_bytes(
+                (await asyncio.to_thread(outdated_claims, text, old_id)).encode(
+                    errors="surrogateescape"
+                )
+            )
 
     async def _refresh(
         self, state: SourceRefreshState, old_id: str
@@ -226,6 +273,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             new=None,
             leftovers=[],
             user_pages=[],
+            repairs=0,
         )
         user_id = await get_run_user_id(self._engine, self._run_id)
         old = (
@@ -294,11 +342,10 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         if old_id is None or state.get("source_refresh") is not None:
             return None
         refreshed, notes, reason = await self._refresh(state, old_id)
-        if refreshed["outcome"] in (
-            RefreshOutcome.unreadable,
-            RefreshOutcome.unchanged,
-        ):
-            await self._record(refreshed)
+        if refreshed["outcome"] == RefreshOutcome.unreadable:
+            await self._record(refreshed, SourceCheckStatus.unreadable)
+        if refreshed["outcome"] == RefreshOutcome.unchanged:
+            await self._record(refreshed, SourceCheckStatus.unchanged)
         if refreshed["outcome"] == RefreshOutcome.repairing:
             return {"source_refresh": refreshed, **notes}
         return {
@@ -322,6 +369,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         prompt = _repair_prompt().substitute(
             old=refreshed["old"],
             new=refreshed["new"],
+            outdated=OUTDATED,
             leftovers=untrusted(
                 "leftovers",
                 "\n".join(
@@ -342,16 +390,67 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         )
 
     @override
+    @hook_config(can_jump_to=["model"])
+    async def aafter_model(
+        self, state: SourceRefreshState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """When the model ends a refresh run it works on with claims still citing the
+        old snapshot on pages the run may change, sends it back with them at most
+        max_repairs times, then highlights them as outdated"""
+        refreshed = state.get("source_refresh")
+        last = state["messages"][-1]
+        if (
+            refreshed is None
+            or refreshed["outcome"] != RefreshOutcome.repairing
+            or (isinstance(last, AIMessage) and last.tool_calls)
+        ):
+            return None
+        own, _ = await self._citing(refreshed["old"])
+        if not own:
+            return None
+        if refreshed["repairs"] >= self._settings.max_repairs:
+            await self._mark(refreshed["old"], own)
+            return None
+        return {
+            "source_refresh": {**refreshed, "repairs": refreshed["repairs"] + 1},
+            "messages": [
+                HumanMessage(
+                    _resend_prompt().substitute(
+                        old=refreshed["old"],
+                        new=refreshed["new"],
+                        max_repairs=self._settings.max_repairs,
+                        outdated=OUTDATED,
+                        remaining=untrusted(
+                            "remaining",
+                            "\n".join(
+                                f"- {leftover['page']}: {leftover['claim']}"
+                                for leftover in own
+                            ),
+                        ),
+                    )
+                )
+            ],
+            "jump_to": "model",
+        }
+
+    @override
     async def aafter_agent(
         self, state: SourceRefreshState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Once the wiki is saved, records that the snapshot was refreshed, or that the
-        claims it left wait for tomorrow's budget"""
+        """Once the wiki is saved, records the snapshot as refreshed when no page cites
+        it any more, else as changed and due again at the next midnight UTC"""
         refreshed = state.get("source_refresh")
-        if refreshed is not None and refreshed["outcome"] in (
+        if refreshed is None or refreshed["outcome"] not in (
             RefreshOutcome.moved,
             RefreshOutcome.over_budget,
             RefreshOutcome.repairing,
         ):
-            await self._record(refreshed)
+            return None
+        own, _ = await self._citing(refreshed["old"])
+        await self._record(
+            refreshed,
+            SourceCheckStatus.changed
+            if refreshed["outcome"] == RefreshOutcome.over_budget or own
+            else SourceCheckStatus.refreshed,
+        )
         return None
