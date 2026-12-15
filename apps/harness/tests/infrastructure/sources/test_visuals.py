@@ -123,6 +123,52 @@ async def test_a_video_part_playing_the_lines_it_quotes_passes(
     ]
 
 
+async def test_a_video_part_is_read_as_a_browser_reads_its_html(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    snapshot = await _transcript(engine, run_id, tmp_path)
+    part = _part(0, 9, CAPTIONS[:2], f"[{snapshot}:1-2]")
+
+    failures = await _check(
+        engine,
+        run_id,
+        tmp_path,
+        part.replace("&end=", "&amp;end=").replace("<iframe src", "<IFRAME SRC"),
+        _youtube([]),
+    )
+
+    assert failures == {}
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        ' srcdoc="&lt;img src=https://example.org/pod.png&gt;"',
+        ' style="background: url(https://example.org/pod.png)"',
+        " title=Pods",
+        ' allowfullscreen onload="this.src=1"',
+    ],
+)
+async def test_a_video_part_with_another_attribute_fails(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, attributes: str
+):
+    snapshot = await _transcript(engine, run_id, tmp_path)
+    part = _part(0, 9, CAPTIONS[:2], f"[{snapshot}:1-2]")
+
+    failures = await _check(
+        engine,
+        run_id,
+        tmp_path,
+        part.replace(" allowfullscreen>", f"{attributes}>"),
+        _youtube([]),
+    )
+
+    assert len(failures["pods.md"]) == 1
+    assert failures["pods.md"][0].startswith(
+        "it has HTML that shows media and isn't a video part: <iframe src="
+    )
+
+
 async def test_a_video_part_may_quote_some_of_the_lines_it_plays(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
