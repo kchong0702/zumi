@@ -1,19 +1,11 @@
 from functools import partial, update_wrapper
 
-import structlog
-from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
 from src.agents.sothoth.numbered_lines import numbered_lines
 from src.infrastructure.sources import SourceReader, SourceUnreadable, canonical
-
-
-def fetch_source_error(error: Exception, request: ToolCallRequest) -> str:
-    """Logs an unexpected fetch_source failure and answers with only its type"""
-    structlog.stdlib.get_logger().warning("fetch_source failed", exc_info=error)
-    return f"fetch_source could not read the source: {type(error).__name__}"
 
 
 async def _fetch_source(
