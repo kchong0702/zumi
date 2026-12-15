@@ -375,6 +375,9 @@ class SandboxSettings(BaseModel):
     extract_template: str = "zumi-extract"
     """The E2B template a run reads PDFs and renders pages that need JavaScript in"""
 
+    visuals_template: str = "zumi-visuals"
+    """The E2B template a run draws plots and maths animations in"""
+
     timeout_s: int = Field(default=1800, gt=0)
     """E2B kills a sandbox this long after it starts, in case the harness never
     does"""
@@ -539,6 +542,21 @@ class SourcesSettings(BaseModel):
     when none of them exists"""
 
 
+class VisualsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    render_timeout_s: int = Field(default=300, gt=0)
+    """Longest the sandbox may take to draw one plot or scene"""
+
+    max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest plot or animation the research agent may save to the wiki"""
+
+    max_scene_s: float = Field(default=60, gt=0)
+    """Longest a maths animation may last"""
+
+
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -662,6 +680,9 @@ class Settings(BaseSettings):
 
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     """How the research agent fetches and reads its sources"""
+
+    visuals: VisualsSettings = Field(default_factory=VisualsSettings)
+    """How the research agent draws plots and maths animations"""
 
     completion_gate: CompletionGateSettings = Field(
         default_factory=CompletionGateSettings
