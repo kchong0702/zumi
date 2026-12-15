@@ -11,8 +11,10 @@ from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddle
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.store.base import BaseStore
 
 from src.agents import Agent, described
+from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
     MemoryRetainMiddleware,
@@ -25,7 +27,12 @@ from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
 from src.clients.zumi_api import RunTokenAuth
-from src.core.config import McpHubSettings, Settings, SummarizationSettings
+from src.core.config import (
+    LearnerSettings,
+    McpHubSettings,
+    Settings,
+    SummarizationSettings,
+)
 
 
 class OpenSothoth(Protocol):
@@ -55,6 +62,9 @@ async def open_zumi(
     summarization: SummarizationSettings,
     hub: McpHubSettings,
     memory: MemoryStore | None,
+    learner_store: Callable[[], BaseStore],
+    topic_model: Callable[[], BaseChatModel],
+    learner: LearnerSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the hub's read-only tools but web_search, both with the
@@ -87,6 +97,14 @@ async def open_zumi(
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
+            LearnerMiddleware(
+                learner_store(),
+                user_id,
+                topic_model,
+                learner,
+                claims=True,
+                explains=False,
+            ),
             ResearchModeMiddleware(open_research),
             *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
         ],
@@ -107,6 +125,12 @@ class ZumiContainer(containers.DeclarativeContainer):
 
     memory = providers.Dependency()
     """Where the agent recalls and keeps what the user says about themselves"""
+
+    learner_store = providers.Dependency()
+    """Where the learner model keeps what each user knows"""
+
+    topic_model = providers.Dependency()
+    """Makes the chat model that names a message's topics"""
 
     open_research_agent = providers.Dependency()
     """Opens the research agent's graph"""
@@ -138,6 +162,9 @@ class ZumiContainer(containers.DeclarativeContainer):
             summarization=settings.provided.summarization,
             hub=settings.provided.mcp_hub,
             memory=memory,
+            learner_store=learner_store.provider,
+            topic_model=topic_model,
+            learner=settings.provided.learner,
         ),
     )
     """zumi served over AG-UI, built for each run"""

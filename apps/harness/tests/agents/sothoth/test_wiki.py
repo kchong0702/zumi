@@ -20,6 +20,7 @@ from langchain_core.outputs import ChatResult
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine, text
 
@@ -48,6 +49,7 @@ from tests.conftest import (
     Realm,
     ScriptedChatModel,
     support_verdict,
+    topic_tags,
 )
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -260,6 +262,9 @@ def _open(
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         memory=None,
+        learner_store=InMemoryStore,
+        topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
+        learner=settings.learner,
     )
 
 
