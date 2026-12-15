@@ -3,6 +3,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, override
 
+import structlog
 from deepagents.backends.utils import validate_path
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -18,7 +19,12 @@ from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.untrusted import untrusted
-from src.infrastructure.wiki import PagesFailedChecks
+from src.clients.errors import WikiAccessUnavailable
+from src.infrastructure.wiki import PagesFailedChecks, WikiFailed
+
+NOTES_UNSAVED = "Your notes from this answer weren't saved:"
+"""What heads the line the answer ends with when the run's wiki edits couldn't be
+saved"""
 
 
 @cache
@@ -97,9 +103,27 @@ class WikiMiddleware(AgentMiddleware):
         self, state: AgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Saves the run's wiki edits, or tells the model which pages fail which
-        checks and sends it back to fix them"""
+        checks and sends it back to fix them, or, when saving fails, keeps the answer
+        and ends it with NOTES_UNSAVED and why"""
         try:
             await self._save()
+        except (WikiFailed, WikiAccessUnavailable) as failed:
+            structlog.stdlib.get_logger().warning(
+                "the run's wiki edits were not saved", exc_info=True
+            )
+            answer = state["messages"][-1]
+            line = f"\n\n{NOTES_UNSAVED} {failed}"
+            return {
+                "messages": [
+                    answer.model_copy(
+                        update={
+                            "content": answer.content + line
+                            if isinstance(answer.content, str)
+                            else [*answer.content, {"type": "text", "text": line}]
+                        }
+                    )
+                ]
+            }
         except PagesFailedChecks as failed:
             return {
                 "messages": [
