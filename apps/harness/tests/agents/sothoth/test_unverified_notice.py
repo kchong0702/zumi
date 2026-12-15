@@ -1,0 +1,106 @@
+from collections.abc import Sequence
+from html.parser import HTMLParser
+from typing import Any, override
+
+import httpx
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.runtime import Runtime
+from markdown_it import MarkdownIt
+
+from src.agents.sothoth.check_support import SupportVerdict
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.core.config import CompletionGateSettings
+from src.infrastructure.sources.reader import SourceReader
+
+SOURCE = "src_0123456789ab"
+TABLE = (
+    "| Part | Job | Note |\n"
+    "| --- | --- | --- |\n"
+    f"| Pods [{SOURCE}:1] | run containers | yes |\n"
+    f"| A \\| B | C | D [{SOURCE}:3] |"
+)
+
+
+class _NothingRead(SourceReader):
+    @override
+    def __init__(self) -> None:
+        """Stands in for the reader of a research call that read no source"""
+
+    @override
+    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
+        return {}
+
+
+async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
+    """Stands in for a support check that cannot run"""
+    raise httpx.ConnectError("The gateway is down")
+
+
+class _Codes(HTMLParser):
+    @override
+    def __init__(self) -> None:
+        """Collects the text of each code element in HTML with the tags it is in"""
+        super().__init__()
+        self.codes: list[tuple[list[str], str]] = []
+        self._open: list[str] = []
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._open.append(tag)
+        if tag == "code":
+            self.codes.append((self._open[:-1], ""))
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._open:
+            del self._open[len(self._open) - self._open[::-1].index(tag) - 1 :]
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if self._open[-1:] == ["code"]:
+            within, text = self.codes[-1]
+            self.codes[-1] = (within, text + data)
+
+
+async def _gated(answer: str) -> dict[str, Any]:
+    """The gate's update to the state of a research call that read nothing and
+    ended with answer, with no support check and no repairs"""
+    update = await CompletionGateMiddleware(
+        _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
+    ).aafter_agent({"messages": [AIMessage(answer)], "scope_id": "scope"}, Runtime())
+    assert update
+    return update
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        TABLE,
+        "| Part | Note |\n| --- | --- |\n"
+        + "\n".join(f"| Pod {row} | runs [{SOURCE}:{row}] |" for row in range(1, 101)),
+        f"~~Pods run containers [{SOURCE}:1]. They share an IP [{SOURCE}:2].~~ Done.",
+        f"<del>Pods run containers [{SOURCE}:1].</del> They share an IP.",
+        f"- Start one [{SOURCE}:1].\n  ```sh\n  kubectl run\n- Then check it [{SOURCE}:2].",
+        f"Start one [{SOURCE}:1].\n\n<!--\nRun it [{SOURCE}:2].",
+        f"Start one [{SOURCE}:1].\n\n<pre>\nRun it [{SOURCE}:2].",
+        f"Run ``kubectl `run` `` to start one [{SOURCE}:1].",
+        f"`kubectl run` starts one.\n\n```sh\nkubectl run\n```\n[{SOURCE}:1]",
+        f"Pods run\ncontainers [{SOURCE}:1].",
+    ],
+)
+async def test_every_claim_that_failed_is_listed_as_code_in_the_answers_first_paragraph(
+    answer: str,
+):
+    update = await _gated(answer)
+    shown = _Codes()
+    shown.feed(MarkdownIt("gfm-like2").render(update["messages"][0].text))
+
+    failed = [
+        " ".join(claim["claim"].splitlines())
+        for claim in update["completion_gate"][-1]["claims"]
+        if claim["failures"]
+    ]
+    assert failed
+    assert [text for within, text in shown.codes[: len(failed)]] == failed
+    assert all(within == ["p"] for within, _ in shown.codes[: len(failed)])
