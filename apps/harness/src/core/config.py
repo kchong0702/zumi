@@ -557,6 +557,9 @@ class SourcesSettings(BaseModel):
     image_results: int = Field(default=10, gt=0)
     """Most images one search of an image library lists"""
 
+    max_video_parts: int = Field(default=5, gt=0)
+    """Most video parts one page may add in a run"""
+
 
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(

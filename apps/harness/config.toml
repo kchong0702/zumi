@@ -99,6 +99,7 @@ oembed_url = "https://www.youtube.com/oembed"
 commons_url = "https://commons.wikimedia.org/w/api.php"
 openverse_url = "https://api.openverse.org/v1/images/"
 image_results = 10
+max_video_parts = 5
 
 [completion_gate]
 max_cited_lines = 3

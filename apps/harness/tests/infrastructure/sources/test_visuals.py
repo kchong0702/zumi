@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
@@ -93,11 +94,12 @@ async def _check(
     page: str,
     transport: httpx.AsyncBaseTransport,
     before: str = "",
+    settings: SourcesSettings | None = None,
 ) -> dict[str, list[str]]:
     (wiki / "pods.md").write_text(page)
-    return await partial(visuals_traced, engine, run_id, SourcesSettings(), transport)(
-        wiki, {"pods.md": before}, ()
-    )
+    return await partial(
+        visuals_traced, engine, run_id, settings or SourcesSettings(), transport
+    )(wiki, {"pods.md": before}, ())
 
 
 async def test_a_video_part_playing_the_lines_it_quotes_passes(
@@ -359,3 +361,50 @@ async def test_media_the_page_had_before_the_run_is_not_checked(
 
     assert failures == {}
     assert asked == []
+
+
+async def test_a_page_adding_more_video_parts_than_allowed_fails_without_asking_youtube(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    snapshot = await _transcript(engine, run_id, tmp_path)
+    part = _part(0, 9, CAPTIONS[:2], f"[{snapshot}:1-2]")
+    asked: list[str] = []
+
+    failures = await _check(
+        engine,
+        run_id,
+        tmp_path,
+        f"{part}\n{part.removeprefix('# Pods')}",
+        _youtube(asked),
+        settings=SourcesSettings(max_video_parts=1),
+    )
+
+    assert failures == {
+        "pods.md": [
+            (
+                "it adds 2 video parts, more than the 1 a page may add. Keep the ones "
+                "that explain the most"
+            )
+        ]
+    }
+    assert asked == []
+
+
+async def test_pages_are_read_off_the_event_loop(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    read_text = Path.read_text
+    read_on_the_loop: list[str] = []
+
+    def reading(path: Path, *args, **kwargs) -> str:
+        try:
+            asyncio.get_running_loop()
+            read_on_the_loop.append(path.name)
+        except RuntimeError:
+            pass
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", reading)
+
+    assert await _check(engine, run_id, tmp_path, "# Pods\n", _youtube([])) == {}
+    assert read_on_the_loop == []

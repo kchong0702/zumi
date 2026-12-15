@@ -279,6 +279,16 @@ async def _saved_image_fails(
     return None
 
 
+def _added(
+    root: Path, page: str, before: str
+) -> Counter[MediaBlock | WebMedia | SavedImage]:
+    """The media page under root shows that it didn't as before"""
+    text = (root / page).read_text(encoding="utf-8", errors="surrogateescape")
+    if text == before:
+        return Counter()
+    return Counter(_visuals(text)) - Counter(_visuals(before))
+
+
 async def visuals_traced(
     engine: AsyncEngine,
     run_id: str,
@@ -288,17 +298,25 @@ async def visuals_traced(
     pages: Mapping[str, str],
     removed: Collection[str],
 ) -> dict[str, list[str]]:
-    """Why each of pages under root adds media no source traces: HTML media that isn't
-    a video part playing the lines it quotes of a video the user read, an image from
-    the web, or a saved image without its Source line"""
+    """Why each of pages under root fails: it adds more than settings.max_video_parts
+    video parts, or media no source traces, such as HTML media that isn't a video part
+    playing the lines it quotes of a video the user read, an image from the web, or a
+    saved image without its Source line"""
     failures: dict[str, list[str]] = {}
     for page, before in pages.items():
-        text = (root / page).read_text(encoding="utf-8", errors="surrogateescape")
-        if text == before:
-            continue
-        added = Counter(await asyncio.to_thread(_visuals, text)) - Counter(
-            await asyncio.to_thread(_visuals, before)
+        added = await asyncio.to_thread(_added, root, page, before)
+        parts = sum(
+            count for visual, count in added.items() if isinstance(visual, MediaBlock)
         )
+        if parts > settings.max_video_parts:
+            failures[page] = [
+                (
+                    f"it adds {parts} video parts, more than the "
+                    f"{settings.max_video_parts} a page may add. Keep the ones that "
+                    "explain the most"
+                )
+            ]
+            continue
         reasons = []
         for visual in added:
             match visual:
