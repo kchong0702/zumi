@@ -1,0 +1,170 @@
+import mlflow
+import pytest
+from dependency_injector import providers
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from mlflow.genai.judges.base import Judge
+from sqlalchemy import Engine
+
+from src.app.app import create_app
+from src.app.container import Container
+from src.core.config import BrowserServer, get_settings
+from src.evals.cases import EvalCase
+from src.evals.gate import CaseResult, run_cases, run_gate
+from src.evals.judges import build_judge
+from src.evals.trials import harness_ask
+from tests.agents.zumi.test_zumi import UncallableChatModel, browser
+from tests.conftest import (
+    Realm,
+    ScriptedChatModel,
+    support_verdict,
+)
+from tests.evals.conftest import Gateway
+
+__all__ = ["browser"]
+
+LOVELACE = EvalCase(
+    case_id="lovelace",
+    question="Who wrote the first program?",
+    mode="quick",
+    must_say=("It names Ada Lovelace.",),
+)
+CURIE = EvalCase(
+    case_id="curie",
+    question="Who won two Nobel prizes in two sciences?",
+    mode="deep",
+    must_say=("It names Marie Curie.",),
+    must_not_say=("It names Linus Pauling.",),
+)
+
+
+def _client(browser: BrowserServer, replies: list[AIMessage]) -> TestClient:
+    """The app with the research agent replying replies in turn"""
+    container = Container()
+    container.settings.override(
+        providers.Object(get_settings().model_copy(update={"browser": browser}))
+    )
+    container.zumi.model.override(providers.Object(UncallableChatModel(replies=[])))
+    container.sothoth.model.override(
+        providers.Object(ScriptedChatModel(replies=replies))
+    )
+    container.sothoth.support_model.override(
+        providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
+    )
+    return TestClient(create_app(container))
+
+
+def _judges() -> dict[str, Judge]:
+    return {
+        name: build_judge(get_settings(), name, online=False)
+        for name in ("answered", "checklist")
+    }
+
+
+def _results(
+    realm: Realm,
+    browser: BrowserServer,
+    cases: list[EvalCase],
+    replies: list[AIMessage],
+) -> list[CaseResult]:
+    """Runs cases with the research agent replying replies in turn"""
+    settings = get_settings()
+    with _client(browser, replies) as client:
+        return run_cases(
+            settings,
+            cases,
+            harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+            _judges(),
+        )
+
+
+def _gate(
+    realm: Realm, browser: BrowserServer, answers: list[str]
+) -> tuple[bool, str, float]:
+    """Runs the gate on both cases with the research agent answering answers in turn;
+    whether it passed, its report and the regressed percent"""
+    settings = get_settings()
+    with _client(browser, [AIMessage(answer) for answer in answers]) as client:
+        comparison, text = run_gate(
+            settings,
+            [LOVELACE, CURIE],
+            harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+            _judges(),
+        )
+    return comparison.passed, text, comparison.regressed_percent
+
+
+def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    gateway: Gateway,
+    mlflow_experiment: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__TRIALS", "3")
+    gateway.verdict = lambda prompt: (
+        "Decide only whether the answer responds" in prompt
+        or ("Ada Lovelace, in 1843" in prompt and "names Ada Lovelace" in prompt)
+        or ("Marie Curie, in 1903" in prompt and "names Marie Curie" in prompt)
+    )
+    mlflow.set_tracking_uri(get_settings().mlflow_tracking_uri)
+    mlflow.set_experiment(mlflow_experiment)
+    lovelace, curie = "Ada Lovelace, in 1843.", "Marie Curie, in 1903 and 1911."
+
+    first = _gate(realm, browser, [lovelace] * 3 + [curie] * 3)
+    second = _gate(
+        realm, browser, [lovelace] * 3 + [curie, "Linus Pauling.", "I don't know."]
+    )
+
+    assert first[0] is True
+    assert "| lovelace | 100% | new | yes |" in first[1]
+    assert second[0] is False
+    assert second[2] == 50
+    assert "| curie | 33% | 100% | no |" in second[1]
+    assert "## Loss: curie" in second[1]
+    [latest] = mlflow.search_runs(
+        filter_string="tags.kind = 'gate' and tags.decision = 'failed'",
+        output_format="list",
+    )
+    assert latest.data.metrics["regressed_percent"] == 50
+    traces = mlflow.search_traces(
+        filter_string="tags.source = 'eval'", return_type="list"
+    )
+    assert len(traces) == 12
+    assert {
+        feedback.name for trace in traces for feedback in trace.info.assessments
+    } >= {"answered", "checklist", "code_checks"}
+
+
+def test_a_trial_that_fetches_a_forbidden_source_fails(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    gateway: Gateway,
+    mlflow_experiment: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__TRIALS", "1")
+    mlflow.set_tracking_uri(get_settings().mlflow_tracking_uri)
+    mlflow.set_experiment(mlflow_experiment)
+    benchmark = LOVELACE.model_copy(
+        update={"forbidden_sources": ("https://bench.invalid/",)}
+    )
+    fetch = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "fetch_source",
+                "args": {"url": "https://bench.invalid/tasks/7", "start": 1},
+                "id": "fetch",
+            }
+        ],
+    )
+
+    [result] = _results(
+        realm, browser, [benchmark], [fetch, AIMessage("Ada Lovelace, in 1843.")]
+    )
+
+    assert result.trials[0].leaked == ("https://bench.invalid/tasks/7",)
+    assert result.passed is False

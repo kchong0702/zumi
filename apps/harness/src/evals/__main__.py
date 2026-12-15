@@ -1,13 +1,17 @@
 import argparse
 import asyncio
+import sys
 from pathlib import Path
 
+import httpx
 import mlflow
 
 from src.clients.llm_providers import llm_provider
 from src.core.config import get_settings
-from src.evals.cases import draft_grid, read_cases, seed_cases
-from src.evals.judges import stop_judges, sync_judges
+from src.evals.cases import draft_grid, load_cases, read_cases, seed_cases
+from src.evals.gate import run_gate
+from src.evals.judges import build_judge, stop_judges, sync_judges
+from src.evals.trials import client_token, harness_ask
 
 
 def main() -> None:
@@ -25,6 +29,10 @@ def main() -> None:
         "seed", help="Add the cases of a JSON Lines file to the evaluation dataset"
     )
     seed.add_argument("file", type=Path)
+    gate = commands.add_parser(
+        "gate", help="Run the release gate; exits 1 when it fails"
+    )
+    gate.add_argument("--report", type=Path, help="Also write the report here")
     args = parser.parse_args()
     settings = get_settings()
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
@@ -49,8 +57,25 @@ def main() -> None:
         )
         args.file.write_text("".join(f"{case.model_dump_json()}\n" for case in cases))
         print(f"drafted {len(cases)} cases into {args.file}")
-    else:
+    elif args.command == "seed":
         print(f"seeded {seed_cases(settings, read_cases(args.file))} cases")
+    else:
+        with httpx.Client(base_url=str(settings.evals.harness_url)) as client:
+            comparison, text = run_gate(
+                settings,
+                load_cases(settings),
+                harness_ask(
+                    client, client_token(settings), settings.evals.run_timeout_s
+                ),
+                {
+                    judge.name: build_judge(settings, judge.name, online=False)
+                    for judge in settings.judges
+                },
+            )
+        print(text)
+        if args.report:
+            args.report.write_text(text)
+        sys.exit(0 if comparison.passed else 1)
 
 
 if __name__ == "__main__":

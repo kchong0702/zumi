@@ -17,13 +17,9 @@ Verdict = Callable[[str], bool]
 class Gateway:
     url: str
     verdict: Verdict = lambda prompt: True
-    requests: list[tuple[str, str | None, dict[str, object]]] = field(
-        default_factory=list
-    )
-
-    def prompts(self) -> list[str]:
-        """The last message of each chat completion the gateway was sent"""
-        return [str(body["messages"][-1]["content"]) for _, _, body in self.requests]  # type: ignore[index]
+    requests: list[tuple[str, str | None, str, str]] = field(default_factory=list)
+    """Each chat completion the gateway was sent: its path, Authorization header,
+    model and every message's text, joined"""
 
 
 class _GatewayHandler(BaseHTTPRequestHandler):
@@ -32,10 +28,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         """Answers a chat completion with the verdict as the judge's JSON"""
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = "\n".join(str(message["content"]) for message in body["messages"])
         self.gateway.requests.append(
-            (self.path, self.headers.get("Authorization"), body)
+            (self.path, self.headers.get("Authorization"), body["model"], prompt)
         )
-        prompt = str(body["messages"][-1]["content"])
         content = json.dumps(
             {
                 "rationale": "The stand-in judged it.",

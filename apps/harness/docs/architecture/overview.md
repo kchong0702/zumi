@@ -900,6 +900,22 @@ The test cases live only in the MLflow evaluation dataset `[evals] dataset`, whe
 
 The grid is output (answer, wiki note, diagram, quiz, experiment) by mode (quick, deep) by what the user knows (new, known), 20 cells. `python -m src.evals draft <file>` asks `[evals] draft_model` for one question and a first checklist per cell, with the prompt in `src/evals/prompts/draft_case.md`, and writes them as JSON Lines for the developer to read. `python -m src.evals seed <file>` adds a JSON Lines file of cases to the dataset, replacing the expectations and tags of a case with the same question. Borrowed benchmark tasks go in the same way, from a file the developer writes with each task's rubric points as `must_say` and the benchmark's own pages as `forbidden_sources`. No benchmark is run as a benchmark. A "known" case only says in its question that the user knows the topic; the eval user's wiki and memory start empty.
 
+### Release gate
+
+`python -m src.evals gate` (`src/evals/gate.py`) runs every case of the dataset `[evals] trials` times, 3 by default, and decides the gate. Each trial asks the harness at `[evals] harness_url` as Zumi, on a new `deep_research` thread so no trial sees another's history, with `forwardedProps` `{"mode": "research" | "deep_research", "source": "eval"}`. The eval commands sign in as the realm client `EVALS_CLIENT_ID` by the client credentials grant at `[evals] token_url`, with a new token for each trial. A `source` of `eval` tags the run's trace `source = eval`, which keeps it out of the online judges and the review queue; any user may mark their own runs so.
+
+Once the trace reaches MLflow, within `[evals] trace_wait_s`, the trial is judged in order:
+
+1. The `answered` judge; an answer that doesn't respond fails the trial and skips the checklist.
+2. The `checklist` judge, once per item: each `must_say` item must be said and each `must_not_say` item must not be.
+3. An exact leak check: the trial fails when the research agent's `fetch_source` fetched an address that starts with one of the case's `forbidden_sources`.
+
+Every verdict is logged as feedback on the trial's trace, a checklist verdict with its item in the metadata. A case passes when at least `[evals] case_pass_percent` of its trials pass, 66 by default, so 2 of 3. The gate compares with the last finished gate run in the experiment: it fails when more than `[evals] gate_max_regressed_percent`, 0 by default, of the cases that passed then fail now. New cases and cases that failed before can't fail the gate. The thresholds are percentages so the test set can grow without changing them.
+
+The gate is recorded as an MLflow run tagged `kind = gate` and `decision`, with the per-case results in `cases.json`, which the next gate compares with, and the report in `report.md`. The report gives the decision and a side by side with the last gate: each case's share of passing trials now and then, counted as wins, losses and ties, with both answers of every loss for the developer to read. The side by side is only a report and never decides the gate. The command exits 1 when the gate fails.
+
+`.github/workflows/evals-gate.yml` runs it only when started by hand (`workflow_dispatch`), through `reusable-evals.yml`, against the harness at the repository variable `EVALS_HARNESS_URL`, which must run the version being released.
+
 ## Search
 
 The harness holds no search code or keys. `web_search` is a tool of the Zumi API's MCP hub (see [MCP hub](#mcp-hub)), which asks Exa, Brave, the self-hosted SearXNG and then the keyless site APIs (OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow) in turn, with the Exa and Brave keys in its own environment. Its text answer names the provider and marks SearXNG's results as fallback quality, and its structured content names the provider for the run's usage. When every provider fails, it answers "Search failed." as the tool's error. See the Zumi API's architecture overview for the order and the answer's shape.

@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, override
 from urllib.parse import parse_qs
 from uuid import uuid4
@@ -19,6 +20,7 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from mlflow import MlflowClient
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -56,10 +58,15 @@ def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 
 @pytest.fixture
-def mlflow_experiment(mlflow_store: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """An MLflow experiment of the test's own in mlflow_store, which the app's settings
-    trace runs to"""
+def mlflow_experiment(
+    mlflow_store: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> str:
+    """An MLflow experiment of the test's own in mlflow_store, keeping its artifacts in
+    tmp_path, which the app's settings trace runs to"""
     experiment = f"test-{uuid4().hex[:8]}"
+    MlflowClient(mlflow_store).create_experiment(
+        experiment, artifact_location=tmp_path.as_uri()
+    )
     monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_store)
     monkeypatch.setenv("ZUMI_HARNESS_EVALS__EXPERIMENT", experiment)
     get_settings.cache_clear()
