@@ -1,4 +1,6 @@
 import json
+import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +13,7 @@ from src.infrastructure.visuals import (
     render_plot,
     render_scene,
 )
-from tests.infrastructure.sources.conftest import FakeSandbox, started
+from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, started
 
 SANDBOX = Path(__file__).parents[3] / "sandbox"
 SETTINGS = VisualsSettings()
@@ -145,3 +147,131 @@ async def test_a_plot_whose_code_fails_fails_with_the_error():
     assert str(failed.value) == (
         "The plot's code failed: line 2: NameError: name 'y' is not defined"
     )
+
+
+VISUALS_CONTAINER = os.environ.get("ZUMI_HARNESS_TEST_VISUALS_CONTAINER", "")
+"""A running container with Manim and matplotlib, standing in for the visuals
+sandbox"""
+
+needs_visuals = pytest.mark.skipif(
+    not VISUALS_CONTAINER,
+    reason="ZUMI_HARNESS_TEST_VISUALS_CONTAINER names no container with Manim",
+)
+
+
+@needs_visuals
+async def test_manim_finds_a_real_label_overlap_and_draws_the_plan_once_moved_apart():
+    sandbox = DockerSandbox(VISUALS_CONTAINER)
+    labels: list[dict[str, Any]] = [
+        {"kind": "maths", "id": "rule", "latex": "(x^2)' = 2x", "at": (0, 0)},
+        {"kind": "text", "id": "label", "text": "power rule", "at": (0, 2)},
+    ]
+    moving = ScenePlan.model_validate(
+        {
+            "objects": labels,
+            "steps": [
+                {"action": "show", "ids": ["rule", "label"]},
+                {"action": "move", "id": "label", "to": (0, 0)},
+            ],
+        }
+    )
+
+    with pytest.raises(VisualFailed) as failed:
+        await render_scene(started(sandbox), moving, ".gif", SETTINGS)
+
+    assert re.search(
+        r"^- In step 2 \(move\), 0\.\d+ s in, label label \(x -\d.*\) overlaps "
+        r"label rule \(x -\d.*\)$",
+        str(failed.value),
+        re.MULTILINE,
+    )
+    apart = moving.model_copy(update={"steps": moving.steps[:1]})
+    drawn = await render_scene(started(sandbox), apart, ".gif", SETTINGS)
+    assert drawn.startswith(b"GIF89a")
+
+
+@needs_visuals
+async def test_manim_names_an_object_it_cant_draw():
+    plan = ScenePlan.model_validate(
+        {
+            "objects": [
+                {
+                    "kind": "axes",
+                    "id": "axes",
+                    "at": (0, 0),
+                    "x_range": (-1, 1, 1),
+                    "y_range": (-1, 1, 1),
+                    "width": 4,
+                    "height": 4,
+                },
+                {
+                    "kind": "graph",
+                    "id": "curve",
+                    "axes": "axes",
+                    "expression": "cot(x)",
+                    "x_range": (-1, 1),
+                },
+            ],
+            "steps": [{"action": "show", "ids": ["axes", "curve"]}],
+        }
+    )
+
+    with pytest.raises(VisualFailed) as failed:
+        await render_scene(
+            started(DockerSandbox(VISUALS_CONTAINER)), plan, ".gif", SETTINGS
+        )
+
+    assert str(failed.value) == (
+        "`curve` could not be drawn: NameError: name 'cot' is not defined"
+    )
+
+
+@needs_visuals
+@pytest.mark.parametrize(
+    ("code", "suffix", "start"),
+    [
+        ("x = np.linspace(-2, 2)\nplt.plot(x, x**2)", ".png", b"\x89PNG"),
+        (
+            (
+                "from matplotlib.animation import FuncAnimation\n"
+                "figure, axes = plt.subplots()\n"
+                "(line,) = axes.plot([], [])\n"
+                "axes.set_xlim(0, 1)\naxes.set_ylim(0, 1)\n"
+                "animation = FuncAnimation(figure, lambda n: line.set_data([0, n / 4], "
+                "[0, n / 4]), frames=5)"
+            ),
+            ".gif",
+            b"GIF89a",
+        ),
+    ],
+)
+async def test_matplotlib_draws_a_still_plot_and_a_moving_one(
+    code: str, suffix: str, start: bytes
+):
+    drawn = await render_plot(
+        started(DockerSandbox(VISUALS_CONTAINER)), code, suffix, SETTINGS
+    )
+
+    assert drawn.startswith(start)
+
+
+@needs_visuals
+@pytest.mark.parametrize(
+    ("code", "suffix", "error"),
+    [
+        ("x = 1\nplt.plot(y)", ".png", "line 2: NameError: name 'y' is not defined"),
+        (
+            "plt.plot([1, 2])",
+            ".gif",
+            "A .gif needs a matplotlib animation assigned to `animation`",
+        ),
+        ("x = 1", ".png", "The code drew no plot"),
+    ],
+)
+async def test_matplotlib_says_why_a_plot_failed(code: str, suffix: str, error: str):
+    with pytest.raises(VisualFailed) as failed:
+        await render_plot(
+            started(DockerSandbox(VISUALS_CONTAINER)), code, suffix, SETTINGS
+        )
+
+    assert str(failed.value) == f"The plot's code failed: {error}"

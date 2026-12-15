@@ -59,7 +59,7 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
 Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
-2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser` and `zumi-extract` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser`, `zumi-extract` and `zumi-visuals` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
 3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
    1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
    2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
@@ -104,6 +104,19 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 ```
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
+
+### Maths and plots
+
+The research agent checks every equation it adds to a note with KaTeX in the harness's process, which needs nothing else. It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the egress proxy. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+
+The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
+
+```bash
+printf 'FROM manimcommunity/manim:v0.22.1\nUSER root\nRUN /opt/venv/bin/python -m pip install --no-cache-dir matplotlib==3.11.2\nUSER manimuser\n' \
+  | docker build -t zumi-visuals -
+docker run -d --name visuals --entrypoint sleep zumi-visuals infinity
+ZUMI_HARNESS_TEST_VISUALS_CONTAINER=visuals uv run pytest tests/infrastructure/visuals
+```
 
 ### The completion gate
 

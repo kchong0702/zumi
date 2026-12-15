@@ -1,4 +1,6 @@
 import re
+from pathlib import Path
+from typing import Any
 
 import yaml
 from fastapi.testclient import TestClient
@@ -7,18 +9,53 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 
 from src.agents import build_agent, load_agents
-from src.agents.sothoth.tools import BROWSER_TOOLS
+from src.agents.sothoth.tools import (
+    BROWSER_TOOLS,
+    animate_maths_tool,
+    draw_plot_tool,
+)
 from src.app.app import create_app
 from src.clients.mcp_hub import hub_tool_error
-from src.core.config import get_settings
+from src.core.config import VisualsSettings, get_settings
 from tests.conftest import Realm, ScriptedChatModel
 
 WIKI_TOOLS = {"search_wiki", "read_file", "write_file", "edit_file"}
+
+PLOT_NAMES = {"plt", "np", "animation"}
+"""The names draw_plot's code runs with or sets"""
+
+
+async def _unused() -> Any:
+    raise AssertionError("the sandbox started")
+
+
+def _schema_names(schema: Any) -> set[str]:
+    """Every property name and constant in a JSON schema"""
+    if isinstance(schema, list):
+        return set().union(*map(_schema_names, schema))
+    if not isinstance(schema, dict):
+        return set()
+    return (
+        set(schema.get("properties", {}))
+        | {
+            value
+            for value in [schema.get("const"), *schema.get("enum", [])]
+            if isinstance(value, str)
+        }
+        | set().union(*map(_schema_names, schema.values()))
+    )
 
 
 def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     agent = load_agents(get_settings().agents)["sothoth"]
     included = set()
+    drawing = {
+        tool.name: tool
+        for tool in (
+            draw_plot_tool(_unused, Path(), VisualsSettings()),
+            animate_maths_tool(_unused, Path(), VisualsSettings()),
+        )
+    }
 
     for skill in agent.skills.glob("*/SKILL.md"):
         _, frontmatter, body = skill.read_text().split("---", 2)
@@ -32,13 +69,24 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
             "fetch_source",
             "reuse_source",
             *WIKI_TOOLS,
+            *(PLOT_NAMES if "draw_plot" in listed else set()),
+            *_schema_names(
+                [
+                    drawing[name].tool_call_schema.model_json_schema()
+                    for name in listed & set(drawing)
+                ]
+            ),
         }
         included |= listed
 
     assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= (
         BROWSER_TOOLS | {"fetch_source", "reuse_source"}
     )
-    assert included == {"web_search"}
+    assert included == {"web_search", *drawing}
+    plotting = (
+        Path(__file__).parents[3] / "sandbox" / "matplotlib_plot.py"
+    ).read_text()
+    assert all(f'"{name}"' in plotting for name in PLOT_NAMES)
 
 
 def test_find_sources_quotes_the_error_a_hub_call_that_fails_gives():
