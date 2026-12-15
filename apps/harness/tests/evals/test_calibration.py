@@ -30,7 +30,9 @@ def test_a_judge_is_calibrated_only_when_it_agrees_with_enough_of_the_users_labe
     monkeypatch.setenv("ZUMI_HARNESS_EVALS__CALIBRATION_MIN_LABELS", "4")
     monkeypatch.setenv("ZUMI_HARNESS_EVALS__CALIBRATION_AGREEMENT_PERCENT", "75")
     settings = get_settings()
-    configure_run_traces(settings)
+    connecting = configure_run_traces(settings)
+    assert connecting is not None
+    connecting.join()
     gateway.verdict = lambda prompt: "Ada Lovelace" in prompt
     for answer, answered in [
         ("Ada Lovelace.", True),

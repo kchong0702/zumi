@@ -527,7 +527,9 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
 async def _traced_ask(graph: CompiledStateGraph, question: str) -> str:
     """Asks question inside a real traced run, then stops tracing once the trace went
     to review if it failed; the trace's id"""
-    configure_run_traces(get_settings())
+    connecting = configure_run_traces(get_settings())
+    assert connecting is not None
+    connecting.join()
     with traced_run(
         "sothoth", "user", "t", "run", "research", "real", question
     ) as span:

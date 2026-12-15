@@ -1,10 +1,11 @@
 import json
+import socket
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import override
+from typing import ClassVar, override
 from uuid import uuid4
 
 import mlflow
@@ -35,11 +36,16 @@ pytestmark = [
 ]
 
 
-class _DownMlflow(BaseHTTPRequestHandler):
-    """An MLflow that went down once the app found its experiment: 503 to the rest"""
+class _FakeMlflow(BaseHTTPRequestHandler):
+    """An MLflow that finds the experiment while finds_experiment is set and answers
+    503 to the rest, as one that is down does, recording each request's path"""
+
+    finds_experiment = True
+    paths: ClassVar[list[str]] = []
 
     def _answer(self) -> None:
-        if "/experiments/get-by-name" in self.path:
+        self.paths.append(self.path)
+        if self.finds_experiment and "/experiments/get-by-name" in self.path:
             body = json.dumps(
                 {
                     "experiment": {
@@ -67,13 +73,15 @@ class _DownMlflow(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def down_mlflow(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Traces the app's runs to an MLflow that answers 503 once the app started"""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _DownMlflow)
+def fake_mlflow(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_FakeMlflow]]:
+    """Traces the app's runs to a _FakeMlflow that finds the experiment"""
+    _FakeMlflow.finds_experiment = True
+    _FakeMlflow.paths = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeMlflow)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"http://127.0.0.1:{server.server_port}")
     get_settings.cache_clear()
-    yield
+    yield _FakeMlflow
     server.shutdown()
     server.server_close()
 
@@ -292,7 +300,10 @@ def test_a_rating_while_runs_are_not_traced_is_refused(database: Engine, realm: 
 
 
 def test_a_run_that_failed_a_check_ends_and_the_app_stops_promptly_while_mlflow_is_down(
-    database: Engine, realm: Realm, down_mlflow: None
+    database: Engine,
+    realm: Realm,
+    fake_mlflow: type[_FakeMlflow],
+    traced_at_once: None,
 ):
     model = ScriptedChatModel(
         replies=[
@@ -312,3 +323,48 @@ def test_a_run_that_failed_a_check_ends_and_the_app_stops_promptly_while_mlflow_
     assert events[-1]["type"] == "RUN_FINISHED"
     assert ended - started < 10
     assert time.monotonic() - ended < 10
+
+
+def test_the_app_starts_and_runs_promptly_while_mlflow_does_not_answer(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        monkeypatch.setenv(
+            "MLFLOW_TRACKING_URI", f"http://127.0.0.1:{silent.getsockname()[1]}"
+        )
+        get_settings.cache_clear()
+        started = time.monotonic()
+        with TestClient(_app(model)) as client:
+            events = _run(client, realm, "Hi, I'm Ada")
+            ran = time.monotonic() - started
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert ran < 3
+
+
+def test_runs_are_traced_once_mlflow_answers(
+    database: Engine,
+    realm: Realm,
+    fake_mlflow: type[_FakeMlflow],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__RECONNECT_S", "0.1")
+    fake_mlflow.finds_experiment = False
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    def traced() -> bool:
+        mlflow.flush_trace_async_logging()
+        return any("/mlflow/traces" in path for path in fake_mlflow.paths)
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada")
+        traced_while_down = traced()
+        fake_mlflow.finds_experiment = True
+        deadline = time.monotonic() + 10
+        while not traced() and time.monotonic() < deadline:
+            _run(client, realm, "Hi, I'm Ada")
+
+    assert traced_while_down is False
+    assert traced()

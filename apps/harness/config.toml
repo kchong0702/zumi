@@ -112,6 +112,7 @@ mlflow_timeout_s = 5
 mlflow_retries = 0
 mlflow_workers = 2
 shutdown_grace_s = 5
+reconnect_s = 30
 dataset = "research-cases"
 draft_family = "glm"
 draft_model = "glm-5.3"
