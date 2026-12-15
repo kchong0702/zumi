@@ -270,17 +270,25 @@ class SourceRead(BaseModel):
     """The HTTP status the source's server answered, none when no HTTP fetch read it"""
 
     source_id: str | None
-    """The snapshot's id, src_ and the first 12 hex digits of sha256, none for a
-    snippet or a fetch that read no text"""
+    """The snapshot's id, src_ and the first 12 hex digits of sha256, or an image's,
+    img_ and those digits; none for a snippet"""
 
     sha256: str | None
-    """The SHA-256 of text, in hex"""
+    """The SHA-256 of text, or of an image's file, in hex"""
 
     extractor: str | None
     """The libraries and their versions that read the text"""
 
     title: str | None
     """The source's title, when it has one"""
+
+    author: str | None
+    """Who made an image, as its library names them, none when it names no one and
+    for every other source"""
+
+    licence: str | None
+    """An image's licence, as its library names it, none when it names none and for
+    every other source"""
 
     from_user: bool
     """Whether the user gave the source, by pasting its link or uploading it"""

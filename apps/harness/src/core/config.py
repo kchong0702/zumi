@@ -538,6 +538,28 @@ class SourcesSettings(BaseModel):
     """The caption languages to prefer for a video, best first; another is taken
     when none of them exists"""
 
+    video_url: str = "https://www.youtube.com/watch?v="
+    """The address of a YouTube video, without its id"""
+
+    embed_url: str = "https://www.youtube-nocookie.com/embed/"
+    """The address a note's video part plays a YouTube video from, without its id"""
+
+    oembed_url: str = "https://www.youtube.com/oembed"
+    """YouTube's oEmbed endpoint, which answers only for a video that exists and may
+    be embedded"""
+
+    commons_url: str = "https://commons.wikimedia.org/w/api.php"
+    """Wikimedia Commons' API, which finds and describes its files"""
+
+    openverse_url: str = "https://api.openverse.org/v1/images/"
+    """Openverse's image API, which finds and describes openly licensed images"""
+
+    image_results: int = Field(default=10, gt=0)
+    """Most images one search of an image library lists"""
+
+    max_video_parts: int = Field(default=5, gt=0)
+    """Most video parts one page may add in a run"""
+
 
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(

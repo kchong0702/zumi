@@ -3,6 +3,7 @@ import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -23,6 +24,13 @@ from src.infrastructure.persistence import (
 )
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import download
+from src.infrastructure.sources.images import (
+    IMAGE_ID,
+    IMAGE_TYPES,
+    MEDIA,
+    describe_image,
+    find_images,
+)
 from src.infrastructure.sources.lines import (
     file_lines,
     snapshot_text,
@@ -38,7 +46,7 @@ from src.infrastructure.sources.snapshots import (
     write_snapshot,
 )
 from src.infrastructure.sources.transcripts import caption_lines
-from src.infrastructure.sources.types import Extracted
+from src.infrastructure.sources.types import Extracted, FoundImage
 from src.infrastructure.sources.urls import (
     arxiv_paper,
     canonical,
@@ -123,6 +131,9 @@ class SourceReader:
 
         self._written: set[str] = set()
         """The ids of the snapshots this reader wrote into the wiki as new files"""
+
+        self._images: set[Path] = set()
+        """The images this reader saved into the wiki as new files"""
 
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
@@ -260,6 +271,8 @@ class SourceReader:
             sha256=sha256,
             extractor=fetched.extracted.extractor,
             title=fetched.extracted.title,
+            author=None,
+            licence=None,
             from_user=from_user,
             raw_url=None
             if self._store_raw is None
@@ -332,6 +345,8 @@ class SourceReader:
                 sha256=None,
                 extractor=None,
                 title=title,
+                author=None,
+                licence=None,
                 from_user=False,
                 raw_url=None,
                 text=text,
@@ -340,6 +355,65 @@ class SourceReader:
                 reused=False,
             ),
         )
+
+    async def find_images(
+        self, library: Literal["commons", "openverse"], query: str, gif: bool
+    ) -> list[FoundImage]:
+        """The images library finds for query, only GIFs when gif; raises
+        SourceUnreadable when it can't be searched"""
+        return await find_images(library, query, gif, self._settings, self._transport)
+
+    async def save_image(
+        self,
+        library: Literal["commons", "openverse"],
+        image: str,
+        scope_id: str,
+        tool_call_id: str,
+    ) -> tuple[SourceRead, Path]:
+        """Saves the image whose id in library is image into the wiki, named by its
+        file's hash, recording it with its author and licence as library describes
+        it, and returns the record and the file; raises SourceUnreadable when it
+        can't"""
+        if self._wiki is None:
+            raise SourceUnreadable("This run has no wiki to save an image in")
+        found = await describe_image(library, image, self._settings, self._transport)
+        downloaded = await download(found.file_url, self._settings, self._transport)
+        extension = IMAGE_TYPES.get(downloaded.media_type)
+        if extension is None:
+            raise SourceUnreadable(
+                f"{found.file_url} is {downloaded.media_type or 'of no media type'}, "
+                "which isn't an image a note can show"
+            )
+        sha256 = hashlib.sha256(downloaded.content).hexdigest()
+        read = SourceRead(
+            run_id=self._run_id,
+            scope_id=scope_id,
+            tool_call_id=tool_call_id,
+            kind=SourceKind.image,
+            url=found.page_url,
+            final_url=downloaded.final_url,
+            canonical_url=canonical(found.page_url),
+            status=downloaded.status,
+            source_id=f"img_{sha256[:12]}",
+            sha256=sha256,
+            extractor=None,
+            title=found.title,
+            author=found.author,
+            licence=found.licence,
+            from_user=False,
+            raw_url=None,
+            text=None,
+            machine_read=(),
+            fetched_at=datetime.now(UTC),
+            reused=False,
+        )
+        path = self._wiki / MEDIA / f"{read.source_id}.{extension}"
+        if not path.exists():
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(downloaded.content)
+            self._images.add(path)
+        await create_source_read(self._engine, read)
+        return read, path
 
     async def reads(self, scope_id: str) -> list[SourceRead]:
         """The reads of snapshots by the research call scope_id whose text the ledger
@@ -356,9 +430,9 @@ class SourceReader:
         }
 
     async def keep_cited_snapshots(self, scope_id: str, answer: str) -> None:
-        """Leaves in the wiki only the snapshots this reader wrote that answer or a wiki
-        page cites, and writes each one the research call scope_id read that one cites
-        from the ledger when the wiki lacks it"""
+        """Leaves in the wiki only the snapshots and images this reader wrote that
+        answer or a wiki page names, and writes each snapshot the research call
+        scope_id read that one cites from the ledger when the wiki lacks it"""
         if self._wiki is None:
             return
         kept = cited(self._wiki, answer)
@@ -367,6 +441,10 @@ class SourceReader:
                 self._write(read)
         for written_id in self._written - kept:
             snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
+        shown = cited(self._wiki, answer, IMAGE_ID)
+        for path in self._images:
+            if path.stem not in shown:
+                path.unlink(missing_ok=True)
 
     async def drop_uncited(self, scope_id: str, answer: str) -> None:
         """Drops the text of the research call scope_id's reads that neither answer nor

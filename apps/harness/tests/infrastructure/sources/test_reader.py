@@ -766,6 +766,12 @@ async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
     assert str(read.extractor).endswith(", split_chars 100")
 
 
+@pytest.mark.parametrize("url", ["http://[::1", "http://[::1/#part", "http://a:b:c/"])
+async def test_an_address_that_isnt_a_url_cannot_be_read(url: str):
+    with pytest.raises(SourceUnreadable, match="isn't a valid address"):
+        await download(url, SourcesSettings(), PublicTransport())
+
+
 async def test_fetching_a_host_that_does_not_resolve_cannot_be_read():
     with pytest.raises(SourceUnreadable, match="could not be resolved"):
         await download(

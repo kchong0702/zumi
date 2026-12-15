@@ -3,7 +3,6 @@ import socket
 from collections.abc import Iterable
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from typing import override
-from urllib.parse import urldefrag
 
 import anyio
 import httpcore
@@ -81,8 +80,9 @@ class PublicTransport(httpx.AsyncHTTPTransport):
 async def download(
     url: str, settings: SourcesSettings, transport: httpx.AsyncBaseTransport
 ) -> Downloaded:
-    """The file at url without its fragment, after redirects; raises SourceUnreadable when it can't be
-    fetched, answers an HTTP error or is bigger than settings.max_bytes"""
+    """The file at url without its fragment, after redirects; raises SourceUnreadable
+    when url isn't a valid address, can't be fetched, answers an HTTP error or is
+    bigger than settings.max_bytes"""
     try:
         async with (
             asyncio.timeout(settings.fetch_timeout_s),
@@ -93,7 +93,7 @@ async def download(
                 headers={"User-Agent": settings.user_agent},
                 trust_env=False,
             ) as client,
-            client.stream("GET", urldefrag(url).url) as response,
+            client.stream("GET", httpx.URL(url).copy_with(fragment=None)) as response,
         ):
             if response.is_error:
                 raise SourceUnreadable(f"{url} answered HTTP {response.status_code}")
@@ -117,6 +117,8 @@ async def download(
         raise SourceUnreadable(
             f"{url} took longer than {settings.fetch_timeout_s} seconds"
         ) from None
+    except httpx.InvalidURL as error:
+        raise SourceUnreadable(f"{url} isn't a valid address: {error}") from error
     except httpx.HTTPError as error:
         raise SourceUnreadable(
             f"{url} could not be fetched: {error or type(error).__name__}"

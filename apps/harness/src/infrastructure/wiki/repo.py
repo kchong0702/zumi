@@ -668,9 +668,7 @@ async def save_checkout(
                         errors="surrogateescape",
                     )
         for check in checks:
-            for page, reasons in (
-                await asyncio.to_thread(check, path, fetched, removed)
-            ).items():
+            for page, reasons in (await check(path, fetched, removed)).items():
                 failures[page] = [*failures.get(page, []), *reasons]
         if failures:
             if has_upstream:

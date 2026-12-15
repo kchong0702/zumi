@@ -3,6 +3,7 @@ import os
 import subprocess
 import threading
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -325,7 +326,7 @@ async def test_a_save_that_deletes_a_page_walks_the_wiki_once_off_the_event_loop
                 settings,
                 _access(remote),
                 _no_redo,
-                [*PAGE_CHECKS, waits_for_the_ticker],
+                [*PAGE_CHECKS, partial(asyncio.to_thread, waits_for_the_ticker)],
                 "delete",
             )
         await ticking
