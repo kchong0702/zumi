@@ -24,6 +24,8 @@ from ag_ui.core import (
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
+    ToolCallArgsEvent,
+    ToolCallStartEvent,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
@@ -33,6 +35,7 @@ from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.agents.learner.quizzes import WRITE_QUIZ
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, ZumiApi
@@ -105,8 +108,8 @@ async def _agent_events(
     the saved one, as the thread's latest checkpoint holds it, when resumed or the
     thread's last run stopped partway, not at an interrupt, else once it differs from
     the saved one, as one snapshot then JSON Patch deltas,
-    without other snapshots or the custom event that repeats a message sent whole,
-    run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; keeps the
+    without other snapshots, the custom event that repeats a message sent whole or the
+    arguments of write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; keeps the
     saved shared state, as the run's state events update it, and the last sent one in
     shared; registers a new run first"""
     finished = False
@@ -175,8 +178,19 @@ async def _agent_events(
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
+            quizzes: set[str] = set()
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
+                    if (
+                        isinstance(event, ToolCallStartEvent)
+                        and event.tool_call_name == WRITE_QUIZ
+                    ):
+                        quizzes.add(event.tool_call_id)
+                    if (
+                        isinstance(event, ToolCallArgsEvent)
+                        and event.tool_call_id in quizzes
+                    ):
+                        continue
                     if isinstance(event, StateSnapshotEvent) and served.shared_state:
                         state = {
                             key: event.snapshot[key]

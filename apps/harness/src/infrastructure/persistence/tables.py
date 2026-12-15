@@ -191,3 +191,18 @@ source_reads = Table(
 )
 """The ledger: every source a run read, with the snapshot its text became, or a search
 snippet it saw, which counts as read but partial and has no snapshot"""
+
+quiz_answers = Table(
+    "quiz_answers",
+    metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("quiz_id", Text, primary_key=True),
+    Column("marks", JSONB, nullable=False),
+    Column(
+        "answered_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)
+"""Each quiz's answers as marked, at most once per quiz"""

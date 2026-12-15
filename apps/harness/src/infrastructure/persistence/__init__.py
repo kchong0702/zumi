@@ -12,6 +12,7 @@ from src.infrastructure.persistence.postgres import (
     listen_run_notifications,
     open_postgres,
 )
+from src.infrastructure.persistence.quizzes import create_quiz_answer
 from src.infrastructure.persistence.runs import (
     Heartbeat,
     RecordedEvent,
@@ -78,6 +79,7 @@ __all__ = [
     "claim_stale",
     "create_engine",
     "create_pool",
+    "create_quiz_answer",
     "create_run",
     "create_run_event",
     "create_source_read",

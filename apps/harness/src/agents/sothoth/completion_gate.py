@@ -115,7 +115,7 @@ def _shorten_prompt() -> Template:
     return Template(read_prompt(Path(__file__).with_name("completion_gate_shorten.md")))
 
 
-def _code_failures(
+def code_failures(
     claim: Claim, snapshots: Mapping[str, Sequence[str]], max_lines: int
 ) -> list[ClaimFailure]:
     """Why claim fails the code checks: each source id written as a citation naming
@@ -266,7 +266,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     ) -> CheckedClaim:
         """claim with the code checks' failures, or else the support check's: the one
         judged holds for the same text, or one run once slots has room"""
-        failures = _code_failures(claim, snapshots, self._settings.max_cited_lines)
+        failures = code_failures(claim, snapshots, self._settings.max_cited_lines)
         if failures:
             return {"claim": claim.text, "failures": failures}
         if claim.text in judged:

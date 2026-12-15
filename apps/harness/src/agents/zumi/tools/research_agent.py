@@ -3,11 +3,16 @@ from contextlib import AbstractAsyncContextManager
 from functools import partial, update_wrapper
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ConfigDict, Field, create_model
+
+from src.agents.learner.quizzes import WRITE_QUIZ
+
+QUIZ_WRITTEN = "The research agent wrote this quiz, which the user sees:"
+"""What starts each quiz the research agent wrote, after its answer to Zumi"""
 
 OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]]
 """Opens the research agent's graph for one task as the caller"""
@@ -27,14 +32,29 @@ async def run_research_agent(
             yield state
 
 
+def written_quizzes(messages: list[BaseMessage]) -> list[str]:
+    """What Zumi is told of each quiz write_quiz saved in messages: its id and
+    numbered questions, without the answers"""
+    return [
+        f"{QUIZ_WRITTEN} {message.text}"
+        for message in messages
+        if isinstance(message, ToolMessage)
+        and message.name == WRITE_QUIZ
+        and message.status == "success"
+    ]
+
+
 async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str) -> str:
     """Hands a question to the research agent, which researches it and answers with
-    the sources it cites. It sees only task, nothing else of this conversation"""
+    the sources it cites, and each quiz it wrote. It sees only task, nothing else of
+    this conversation"""
     try:
         answer = "The research agent gave no answer."
+        quizzes: list[str] = []
         async for state in run_research_agent(open_research_agent, task, deep=False):
             answer = state["messages"][-1].text
-        return answer
+            quizzes = written_quizzes(state["messages"])
+        return "\n\n".join([answer, *quizzes])
     except GraphBubbleUp:
         raise
     except Exception as error:
