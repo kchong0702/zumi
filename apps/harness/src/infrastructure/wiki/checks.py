@@ -99,8 +99,9 @@ def links_work(
     root: Path, pages: Mapping[str, str], removed: Collection[str]
 ) -> dict[str, list[str]]:
     """Why each of pages adds wikilinks to files that don't exist under root, found by
-    path from root or by file name anywhere, in any case, with .md optional, keeps links
-    that named a file in removed, or adds links whose target isn't plain text"""
+    path from root or by file name anywhere outside symlinked folders, in any case, with
+    .md optional, keeps links that named a file in removed, or adds links whose target
+    isn't plain text"""
     found: list[str] = []
     for folder, folders, names in os.walk(root):
         folders[:] = [name for name in folders if not name.startswith(".")]

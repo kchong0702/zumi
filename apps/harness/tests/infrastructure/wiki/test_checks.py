@@ -377,3 +377,12 @@ async def test_a_save_that_deletes_a_page_skips_a_submodule_named_like_a_page(
         "kamal.md",
         "module.md",
     ]
+
+
+def test_a_link_to_a_file_under_a_symlinked_folder_fails(tmp_path: Path):
+    root = _wiki(tmp_path, "# Notes\n\n[[linked/Pods]] and [[nodes]]\n")
+    (root / "linked").symlink_to(root / "k8s")
+
+    assert links_work(root, {"notes.md": ""}, ()) == {
+        "notes.md": [_broken("[[linked/pods]]")]
+    }
