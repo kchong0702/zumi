@@ -382,5 +382,9 @@ class SourceRead(BaseModel):
     """The lines, counted from 1, whose maths a model read from the original's
     picture"""
 
+    doi: str | None
+    """The DOI its doi.org address or the source itself names, none when neither
+    names one"""
+
     fetched_at: datetime
     """When the source was read"""

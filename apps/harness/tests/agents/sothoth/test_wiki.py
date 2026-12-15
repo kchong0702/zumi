@@ -252,6 +252,9 @@ def _open(
         sandbox=settings.sandbox,
         e2b_api_key=None,
         gate=settings.completion_gate,
+        crossref=settings.crossref,
+        grader=None,
+        grader_model=lambda: ScriptedChatModel(replies=[]),
         deep_research=settings.deep_research,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
     )
@@ -355,14 +358,17 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_back_to_write
     told = model.requests[3][-1]
     assert isinstance(told, HumanMessage)
     assert "- The report is in the note k8s/pods.md" in told.text
+    assert "Sub-question 1" not in told.text
     assert "Write the report into the plan's note at /wiki/k8s/pods.md" in (
         model.requests[1][0].text
     )
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
         "sent_back",
-        "passed",
+        "unverified",
     ]
-    assert state["messages"][-1].text == report
+    assert state["messages"][-1].text == (
+        f"Couldn't verify: ` Sub-question 1: What does a pod run? `\n\n{report}"
+    )
     assert report in (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
 
 

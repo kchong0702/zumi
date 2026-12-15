@@ -20,6 +20,7 @@ from src.agents.sothoth.completion_gate import (
 )
 from src.agents.sothoth.deep_research import ResearchPlan
 from src.core.config import CompletionGateSettings
+from src.infrastructure.persistence import SourceRead
 from src.infrastructure.sources.reader import SourceReader
 
 SOURCE = "src_0123456789ab"
@@ -38,8 +39,13 @@ class _NothingRead(SourceReader):
         """Stands in for the reader of a research call that read no source"""
 
     @override
-    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
-        return {}
+    async def ledger(self, scope_id: str) -> list[SourceRead]:
+        return []
+
+
+async def _no_record(doi: str) -> bool | None:
+    """Stands in for Crossref holding no record of any DOI"""
+    return None
 
 
 async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
@@ -87,7 +93,11 @@ async def _gated(
     no sub-question of plan, wrote no file, had the gate's rounds and ended with
     answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, CompletionGateSettings(max_repairs=0), _nothing_written
+        _NothingRead(),
+        _down,
+        _no_record,
+        CompletionGateSettings(max_repairs=0),
+        _nothing_written,
     ).aafter_agent(
         {
             "messages": [

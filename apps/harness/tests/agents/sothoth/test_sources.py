@@ -40,6 +40,9 @@ PAGES: dict[str, bytes] = {
     "https://example.org/nodes": ARTICLE.replace(b"Pods", b"Nodes").replace(
         b'href="/pods"', b""
     ),
+    "https://example.org/old-pods": ARTICLE.replace(b"Pods", b"Old pods").replace(
+        b"<title>", b'<meta name="citation_doi" content="10.1000/old-pods"><title>'
+    ),
 }
 
 

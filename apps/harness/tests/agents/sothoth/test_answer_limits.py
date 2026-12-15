@@ -10,7 +10,7 @@ from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
 from src.agents.sothoth.errors import AnswerUnfinished
 from src.core.config import CompletionGateSettings
-from tests.agents.sothoth.test_unverified_notice import _NothingRead
+from tests.agents.sothoth.test_unverified_notice import _no_record, _NothingRead
 
 FOUR = "Pods run. They share an IP. They restart. They stop."
 LONG = f"Pods run {'and run ' * 12}until they stop."
@@ -49,6 +49,7 @@ async def _gated(
     update = await CompletionGateMiddleware(
         _NothingRead(),
         support,
+        _no_record,
         CompletionGateSettings(max_claims=3, max_answer_chars=100, max_repairs=1),
         None,
     ).aafter_agent(
