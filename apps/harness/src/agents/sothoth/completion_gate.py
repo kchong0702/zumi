@@ -52,8 +52,8 @@ TOO_LONG = "This answer was too long to check; none of it is verified."
 it checks, in place of listing the whole answer"""
 
 _WRITTEN = re.compile(
-    rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}|\u2066-?(?:[0-9]+(?:\.[0-9]+)?"
-    r"(?:e[-+][0-9]+)?|nan|inf)\u2069 (?=\[run_[0-9]+:)"
+    rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}|\u2066-?[0-9]+(?:\.[0-9]+)?"
+    r"(?:e[-+][0-9]+)?\u2069 (?=\[run_[0-9]+:)"
 )
 """What the gate writes in an answer: UNVERIFIED, with the spaces and tabs before it,
 matched only from the first of them, so a long run of them is read once, and a cited
