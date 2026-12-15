@@ -344,6 +344,10 @@ class BrowserSandbox(BaseModel):
     """Playwright MCP's arguments; the sandbox's CDP endpoint and token reach it
     through its environment"""
 
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
 
 class SocksEgress(BaseModel):
     model_config = ConfigDict(

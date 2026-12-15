@@ -137,7 +137,14 @@ async def open_browser(
             for tool in await load_mcp_tools(
                 session,
                 tool_interceptors=[
-                    partial(_as_page, retry_s=browser.navigation_retry_s)
+                    partial(
+                        _as_page,
+                        retry_s=(
+                            browser.browser
+                            if isinstance(browser, E2BBrowser)
+                            else browser
+                        ).navigation_retry_s,
+                    )
                 ],
             )
             if tool.name in BROWSER_TOOLS
