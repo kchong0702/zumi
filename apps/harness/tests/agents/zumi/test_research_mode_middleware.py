@@ -136,3 +136,36 @@ async def test_a_failed_research_call_taken_over_after_keeping_its_notes_fails()
         "type": "RUN_ERROR",
         "message": "The research agent failed",
     }
+
+
+async def test_a_failed_research_call_taken_over_never_raises_another_runs_error():
+    graph = create_agent(
+        UncallableChatModel(replies=[]),
+        middleware=[ResearchModeMiddleware(_failing_after_save)],
+        checkpointer=InMemorySaver(),
+    )
+
+    @asynccontextmanager
+    async def open_graph(*_: object) -> AsyncIterator[CompiledStateGraph]:
+        yield graph
+
+    served = ServedAgent(
+        name="zumi",
+        model_provider="openai",
+        shared_state={"notes": "saved_notes"},
+        open_graph=open_graph,
+    )
+    thread = str(uuid4())
+    run_id = str(uuid4())
+
+    await _run(served, thread, "Kamal?", run_id, props={"mode": Mode.research})
+    await _run(served, str(uuid4()), "Pods?", props={"mode": Mode.research})
+    events = await _run(
+        served, thread, "Kamal?", run_id, resumed=True, props={"mode": Mode.research}
+    )
+
+    assert events[-1] == {
+        **events[-1],
+        "type": "RUN_ERROR",
+        "message": "The research agent failed",
+    }
