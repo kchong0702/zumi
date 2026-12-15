@@ -17,7 +17,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.infrastructure.wiki import PagesFailedChecks, WikiFailed
 
 

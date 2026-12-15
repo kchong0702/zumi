@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from uuid import UUID
 
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,7 +24,8 @@ class ServedAgent(BaseModel):
     notes, each with the key that holds its value as last saved, such as saved_notes"""
 
     open_graph: Callable[
-        [str, RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
+        [str, RunTokenAuth | None, UUID],
+        AbstractAsyncContextManager[CompiledStateGraph],
     ]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the run's id and its tokens, none without an MCP hub"""
+    browser, given the run's id, its tokens, none without an MCP hub, and its user"""

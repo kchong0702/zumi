@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict
 
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 
 
 class SupportVerdict(BaseModel):

@@ -13,7 +13,7 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.clients.sandbox import open_sandbox
 from src.clients.sandbox_templates import CDP_PORT, DEVTOOLS_ACTIVE_PORT
 from src.core.config import BrowserCommand, BrowserServer, E2BBrowser

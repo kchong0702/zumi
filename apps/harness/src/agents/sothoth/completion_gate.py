@@ -23,7 +23,7 @@ from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.sources_middleware import SourcesState, without_source_list
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
