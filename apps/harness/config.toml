@@ -1,4 +1,5 @@
 reasoning_effort = "low"
+max_tokens = 32000
 recursion_limit = 100
 
 [app]

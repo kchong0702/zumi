@@ -656,6 +656,10 @@ class Settings(BaseSettings):
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
 
+    max_tokens: int = Field(default=32_000, gt=0)
+    """Most tokens one model call may write, its reasoning included; an answer that
+    reaches it is cut there"""
+
     recursion_limit: int = Field(default=100, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
     tool call is a step"""
