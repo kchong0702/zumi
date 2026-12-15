@@ -1,9 +1,10 @@
+import asyncio
 import os
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
-from functools import cache
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from functools import cache, partial
 from pathlib import Path
 
 from markdown_it import MarkdownIt
@@ -11,7 +12,9 @@ from markdown_it.rules_inline import StateInline
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
 
-PageCheck = Callable[[Path, Mapping[str, str], Collection[str]], dict[str, list[str]]]
+PageCheck = Callable[
+    [Path, Mapping[str, str], Collection[str]], Awaitable[dict[str, list[str]]]
+]
 """Checks pages, given the wiki's root, each page's path from it with its text as last
 fetched, empty when it is new, and the paths from the root of the files the run deleted
 or moved away, and returns why each page that fails does"""
@@ -178,5 +181,5 @@ def links_work(
     return failures
 
 
-PAGE_CHECKS: tuple[PageCheck, ...] = (links_work,)
+PAGE_CHECKS: tuple[PageCheck, ...] = (partial(asyncio.to_thread, links_work),)
 """The checks every page a run changed must pass before its edits land"""
