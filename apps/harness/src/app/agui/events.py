@@ -83,11 +83,20 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+class _SharedState:
+    def __init__(self) -> None:
+        """The agent's shared state as the thread saved it and as the run's latest
+        state event holds it"""
+        self.saved: dict[str, object] = {}
+        self.sent: dict[str, object] | None = None
+
+
 async def _agent_events(
     served: ServedAgent,
     turn: RunAgentInput,
     user_id: UUID,
     usage: RunUsage,
+    shared: _SharedState,
     resumed: bool,
     access_token: str | None,
     zumi_api: ZumiApi | None,
@@ -97,8 +106,8 @@ async def _agent_events(
     resumed or the thread's last run stopped partway, not at an interrupt, else once it
     differs from the saved one, as one snapshot then JSON Patch deltas,
     without other snapshots or the custom event that repeats a message sent whole,
-    run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a
-    new run first"""
+    run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; keeps the
+    saved and the last sent shared state in shared; registers a new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -165,17 +174,16 @@ async def _agent_events(
                     )
                 ]
                 ended = earlier[0] if earlier else None
-            saved = {
+            shared.saved = {
                 key: value
                 for key, value in ({} if ended is None else ended.values).items()
                 if key in served.shared_state
             }
-            shared: dict[str, object] | None = None
             if thread is not None and (
                 resumed or (thread.next and not thread.interrupts)
             ):
-                yield StateSnapshotEvent(snapshot=saved)
-                shared = saved
+                shared.sent = shared.saved
+                yield StateSnapshotEvent(snapshot=shared.saved)
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
                     if isinstance(event, StateSnapshotEvent) and served.shared_state:
@@ -184,14 +192,14 @@ async def _agent_events(
                             for key in served.shared_state
                             if key in event.snapshot
                         }
-                        if shared is None and state and state != saved:
+                        if shared.sent is None and state and state != shared.saved:
+                            shared.sent = state
                             yield StateSnapshotEvent(snapshot=state)
-                            shared = state
-                        elif shared is not None and (
-                            delta := jsonpatch.make_patch(shared, state).patch
+                        elif shared.sent is not None and (
+                            delta := jsonpatch.make_patch(shared.sent, state).patch
                         ):
+                            shared.sent = state
                             yield StateDeltaEvent(delta=delta)
-                            shared = state
                         continue
                     if event.type in (
                         EventType.RUN_STARTED,
@@ -235,6 +243,7 @@ class _RunTally:
         streams and uses"""
         self.agent = agent
         self.usage = RunUsage(agent, provider)
+        self.shared = _SharedState()
         self._started_at = started_at
         self._first_token_at: datetime | None = None
         self._subagents: dict[str, str] = {}
@@ -319,21 +328,42 @@ async def _end(
     tally: _RunTally,
     event: RunFinishedEvent | RunErrorEvent,
 ) -> bool:
-    """Ends the run with event, stamped, while owner holds it, logs whether it ended or
-    another process has it, and says whether it ended"""
-    agent, stamped = tally.stamped(event)
-    end = tally.end(stamped)
-    if await update_run_end(connection, run_id, owner, agent, end):
-        structlog.stdlib.get_logger().info(
-            "run ended",
-            agent=agent,
-            run_id=run_id,
-            status=end.status,
-            error_code=end.error_code,
-        )
-        return True
+    """Ends the run with event, stamped, while owner holds it, first sending the
+    thread's saved shared state again when the run failed or was cancelled after
+    sending other state; logs whether it ended or another process has it, and says
+    whether it ended"""
+    shared = tally.shared
+    try:
+        if (
+            shared.sent is not None
+            and shared.sent != shared.saved
+            and (
+                isinstance(event, RunErrorEvent)
+                or isinstance(event.outcome, RunFinishedCancelledOutcome)
+            )
+        ):
+            await create_run_event(
+                connection,
+                run_id,
+                owner,
+                *tally.stamped(StateSnapshotEvent(snapshot=shared.saved)),
+            )
+    except RunLost:
+        pass
+    else:
+        agent, stamped = tally.stamped(event)
+        end = tally.end(stamped)
+        if await update_run_end(connection, run_id, owner, agent, end):
+            structlog.stdlib.get_logger().info(
+                "run ended",
+                agent=agent,
+                run_id=run_id,
+                status=end.status,
+                error_code=end.error_code,
+            )
+            return True
     structlog.stdlib.get_logger().warning(
-        "run lost to another process", agent=agent, run_id=run_id
+        "run lost to another process", agent=tally.agent, run_id=run_id
     )
     return False
 
@@ -418,7 +448,14 @@ async def record_run(
     try:
         async with aclosing(
             _agent_events(
-                served, turn, user_id, tally.usage, resumed, access_token, zumi_api
+                served,
+                turn,
+                user_id,
+                tally.usage,
+                tally.shared,
+                resumed,
+                access_token,
+                zumi_api,
             )
         ) as events:
             async for event in events:

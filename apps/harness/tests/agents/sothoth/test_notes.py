@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, override
 from uuid import uuid4
 
-import httpx
 import jsonpatch
 import pytest
 from fastapi import Request, Response
@@ -281,9 +280,10 @@ class _StuckChatModel(ScriptedChatModel):
             yield chunk
 
 
-def _shown(state: dict[str, object], response: httpx.Response) -> dict[str, object]:
-    """state after the response's STATE_SNAPSHOT and STATE_DELTA events"""
-    for _, event in _events(response):
+def _shown(events: list[Event]) -> dict[str, object]:
+    """The shared state the client shows after events"""
+    state: dict[str, object] = {}
+    for event in events:
         if event["type"] == "STATE_SNAPSHOT":
             state = event["snapshot"]
         elif event["type"] == "STATE_DELTA":
@@ -295,9 +295,17 @@ def _shown(state: dict[str, object], response: httpx.Response) -> dict[str, obje
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
+@pytest.mark.parametrize(
+    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+)
 @pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
-def test_a_research_turn_that_keeps_no_notes_leaves_the_next_turn_showing_none(
-    database: Engine, api: WikiApiStandIn, browser: BrowserServer, cancelled: bool
+def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    agent: str,
+    thread: tuple[str, ...],
+    cancelled: bool,
 ):
     replies: list[AIMessage] = [
         _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
@@ -309,46 +317,51 @@ def test_a_research_turn_that_keeps_no_notes_leaves_the_next_turn_showing_none(
         if cancelled
         else ScriptedChatModel(replies=replies)
     )
-    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Kamal.")])
 
-    with _app(zumi, research, browser) as client, ThreadPoolExecutor(1) as pool:
-        thread = _thread(client, api.realm, "zumi")
-        shown: list[dict[str, object]] = [{}]
-        ends: list[Event] = []
-        for mode in ("research", "normal"):
-            run_id = str(uuid4())
-            streamed = pool.submit(
-                client.post,
-                "/zumi",
-                headers=api.realm.headers(),
-                json={
-                    "threadId": thread,
-                    "runId": run_id,
-                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
-                    "forwardedProps": {"mode": mode},
-                },
+    with (
+        _app(UncallableChatModel(replies=[]), research, browser) as client,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        run_id = str(uuid4())
+        streamed = pool.submit(
+            client.post,
+            f"/{agent}",
+            headers=api.realm.headers(),
+            json={
+                "threadId": _thread(client, api.realm, agent, *thread),
+                "runId": run_id,
+                "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                "forwardedProps": {"mode": "research"},
+            },
+        )
+        if cancelled:
+            assert stuck.wait(10)
+            deadline = time.monotonic() + 10
+            while not _rows(
+                database,
+                "SELECT 1 FROM run_events WHERE run_id = :run AND type = :type",
+                run=run_id,
+                type="STATE_DELTA",
+            ):
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            client.post(f"/{agent}/runs/{run_id}/cancel", headers=api.realm.headers())
+        events = [event for _, event in _events(streamed.result(30))]
+        replayed = [
+            event
+            for _, event in _events(
+                client.get(
+                    f"/{agent}/runs/{run_id}/events", headers=api.realm.headers()
+                )
             )
-            if mode == "research" and cancelled:
-                assert stuck.wait(10)
-                deadline = time.monotonic() + 10
-                while not _rows(
-                    database,
-                    "SELECT 1 FROM run_events WHERE run_id = :run AND type = :type",
-                    run=run_id,
-                    type="STATE_DELTA",
-                ):
-                    assert time.monotonic() < deadline
-                    time.sleep(0.05)
-                client.post(f"/zumi/runs/{run_id}/cancel", headers=api.realm.headers())
-            response = streamed.result(30)
-            shown.append(_shown(shown[-1], response))
-            ends.append(_events(response)[-1][1])
+        ]
 
-    assert ends[0]["type"] == ("RUN_FINISHED" if cancelled else "RUN_ERROR")
-    assert ends[0].get("outcome") == ({"type": "cancelled"} if cancelled else None)
-    assert ends[1]["type"] == "RUN_FINISHED"
-    assert list(shown[1]["notes"]) == ["kamal.md"]
-    assert shown[2] == {}
+    assert events[-1]["type"] == ("RUN_FINISHED" if cancelled else "RUN_ERROR")
+    assert events[-1].get("outcome") == ({"type": "cancelled"} if cancelled else None)
+    assert list(_shown(events[:-2])["notes"]) == ["kamal.md"]
+    assert events[-2]["type"] == "STATE_SNAPSHOT"
+    assert _shown(events) == {}
+    assert replayed == events
 
 
 async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_sentence(
