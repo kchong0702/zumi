@@ -506,6 +506,49 @@ async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it
         assert landed.read_text() == _snapshot_file("Pods run containers.")
 
 
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_merge_the_model_cut_at_max_tokens_is_never_pushed(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_repo, wiki)
+    merger = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "# Pods\n\nA pod runs",
+                response_metadata={"normalized_finish_reason": "length"},
+            )
+        ]
+    )
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with (
+        open_checkout(wiki, access) as first,
+        open_checkout(wiki, access) as second,
+    ):
+        for checkout, name in ((first, "first"), (second, "second")):
+            (checkout.path / "k8s/pods.md").write_text(
+                PODS.replace("containers.", f"containers. ({name} run)")
+            )
+        await save_checkout(first, wiki, access, _no_redo, (), "first")
+        with pytest.raises(WikiFailed):
+            await save_checkout(
+                second,
+                wiki,
+                access,
+                partial(redo_edit, lambda: merger, second.path),
+                (),
+                "second",
+            )
+
+    assert len(merger.requests) == 1
+    assert (_landed(wiki_repo, tmp_path) / "k8s/pods.md").read_text() == (
+        PODS.replace("containers.", "containers. (first run)")
+    )
+
+
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
 async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     wiki_repo: WikiAccess, tmp_path: Path
