@@ -142,7 +142,7 @@ uv run python -m src.evals seed grid.jsonl
 
 Each line of a cases file is one case, such as `{"case_id": "drb-1", "question": "…", "mode": "deep", "must_say": ["…"], "forbidden_sources": ["https://…"], "origin": "deepresearch-bench"}`. Edit cases afterwards in MLflow's dataset view.
 
-The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
+The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `EVALS_CLIENT_ID` on the harness being asked too: it runs a run marked as an eval only for that client. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
 
 ```bash
 uv run python -m src.evals gate --report report.md

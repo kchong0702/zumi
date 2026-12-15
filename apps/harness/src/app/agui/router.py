@@ -112,7 +112,7 @@ class ForwardedProps(BaseModel):
 
     source: Literal["real", "eval"] = "real"
     """Whether a user asked, or an eval command, whose run's trace stays out of the
-    online judges and the review queue"""
+    online judges and the review queue; eval only from the eval commands' client"""
 
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
@@ -151,10 +151,15 @@ def user_message(run: RunAgentInput) -> UserMessage:
     return message
 
 
-def forwarded_props(run: RunAgentInput) -> ForwardedProps:
-    """The run's forwardedProps; 422 for anything but a known mode"""
+def forwarded_props(
+    run: RunAgentInput,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    request: Request,
+) -> ForwardedProps:
+    """The run's forwardedProps; 422 for anything but a known mode and source, 403
+    for an eval source from any client but EVALS_CLIENT_ID"""
     try:
-        return ForwardedProps.model_validate(run.forwarded_props or {})
+        props = ForwardedProps.model_validate(run.forwarded_props or {})
     except ValidationError as error:
         raise RequestValidationError(
             [
@@ -162,6 +167,11 @@ def forwarded_props(run: RunAgentInput) -> ForwardedProps:
                 for detail in error.errors()
             ]
         ) from error
+    if props.source == "eval" and claims.client_id != request.app.state.evals_client_id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the eval commands may run an eval"
+        )
+    return props
 
 
 async def callers_thread(
