@@ -90,7 +90,8 @@ class SourceCheckStatus(StrEnum):
     """The last check couldn't read the source; the next waits as long as the last"""
 
     refreshed = "refreshed"
-    """A refresh run moved the wiki to a newer snapshot, which is checked instead"""
+    """A refresh run moved the wiki to a newer snapshot, which is checked instead, and
+    no page cites this one any more"""
 
     outdated = "outdated"
     """Only pages with lines the user wrote still cite it after a refresh run to
