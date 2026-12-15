@@ -261,8 +261,8 @@ def test_only_a_result_citation_standing_alone_gets_its_value():
     )
 
     assert result_values(answer, {12: {"accuracy": "0.9"}}) == [
-        (answer.index("[run_12"), "0.9"),
-        (answer.rindex("[run_12"), "0.9"),
+        (answer.index("[run_12"), "\u20660.9\u2069"),
+        (answer.rindex("[run_12"), "\u20660.9\u2069"),
     ]
 
 

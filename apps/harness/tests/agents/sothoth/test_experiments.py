@@ -120,7 +120,8 @@ async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
         )
     ]
     assert final["messages"][-1].text == (
-        "Nine in ten numbers aren't multiples of ten, a share of 0.9 [run_1:accuracy]."
+        "Nine in ten numbers aren't multiples of ten, a share of \u20660.9\u2069 "
+        "[run_1:accuracy]."
     )
     assert _outcomes(final) == ["passed"]
     assert support.asked == [(answer, ["[run_1:accuracy] accuracy = 0.9"])]
@@ -149,7 +150,8 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
     assert "0.90 is the value [run_1:accuracy] logged" in told
     assert "200 is the value [run_1:trials] logged" in told
     assert final["messages"][-1].text == (
-        "Accuracy was 0.9 [run_1:accuracy] over 200 [run_1:trials] trials."
+        "Accuracy was \u20660.9\u2069 [run_1:accuracy] over \u2066200\u2069 "
+        "[run_1:trials] trials."
     )
     assert _outcomes(final) == ["sent_back", "passed"]
 

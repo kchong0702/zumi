@@ -143,10 +143,11 @@ def result_values(
     text: str, values: Mapping[int, Mapping[str, str]]
 ) -> list[tuple[int, str]]:
     """Where text starts each result citation outside code and web addresses that
-    stands alone, with the value values gives it"""
+    stands alone, with the value values gives it inside a left-to-right isolate, so no
+    direction control around it can reorder its digits"""
     free = _free(text)
     return [
-        (match.start(), value)
+        (match.start(), f"\u2066{value}\u2069")
         for match in _RESULT.finditer(text)
         if (value := values.get(int(match[1]), {}).get(match[2])) is not None
         and not any(first <= match.start() < last for first, last in free)
