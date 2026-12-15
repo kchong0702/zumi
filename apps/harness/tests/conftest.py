@@ -165,6 +165,20 @@ def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessag
     )
 
 
+def topic_tags(topics: Sequence[str] = (), claimed: Sequence[str] = ()) -> AIMessage:
+    """A topic model's reply naming topics and those the user claims"""
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "TopicTags",
+                "args": {"topics": list(topics), "claimed": list(claimed)},
+                "id": "tags",
+            }
+        ],
+    )
+
+
 @dataclass
 class RememberingStore:
     memories: dict[UUID, list[str]] = field(default_factory=dict)

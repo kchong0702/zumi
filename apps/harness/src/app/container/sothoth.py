@@ -9,10 +9,12 @@ from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.store.base import BaseStore
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, build_agent
+from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
     MemoryRetainMiddleware,
@@ -56,6 +58,7 @@ from src.core.config import (
     BrowserServer,
     CompletionGateSettings,
     E2BBrowser,
+    LearnerSettings,
     McpHubSettings,
     SandboxSettings,
     Settings,
@@ -93,12 +96,16 @@ async def open_sothoth(
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
     memory: MemoryStore | None,
+    learner_store: Callable[[], BaseStore],
+    topic_model: Callable[[], BaseChatModel],
+    learner: LearnerSettings,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
     completion gate, whose answer the client gets whole once it ends, and the user's
-    memories that match the question, kept from the turn only when it retains"""
+    memories that match the question, kept from the turn only when it retains, and how
+    well they know the question's topics, whose claims it records only then"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -209,6 +216,14 @@ async def open_sothoth(
                     if memory is not None and retains
                     else []
                 ),
+                LearnerMiddleware(
+                    learner_store(),
+                    user_id,
+                    topic_model,
+                    learner,
+                    claims=retains,
+                    explains=True,
+                ),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
@@ -228,8 +243,15 @@ class SothothContainer(containers.DeclarativeContainer):
 
     engine = providers.Dependency(instance_of=AsyncEngine)
     """The engine on the harness's own tables, which hold the sources ledger"""
+
     memory = providers.Dependency()
     """Where the agent recalls and keeps what the user says about themselves"""
+
+    learner_store = providers.Dependency()
+    """Where the learner model keeps what each user knows"""
+
+    topic_model = providers.Dependency()
+    """Makes the chat model that names a message's topics"""
 
     model = providers.Factory(
         llm_provider,
@@ -289,6 +311,9 @@ class SothothContainer(containers.DeclarativeContainer):
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
             memory=memory,
+            learner_store=learner_store.provider,
+            topic_model=topic_model,
+            learner=settings.provided.learner,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

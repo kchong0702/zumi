@@ -588,6 +588,38 @@ class SummarizationSettings(BaseModel):
     """The latest messages a summary leaves as they are"""
 
 
+class LearnerSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    tag_family: Family = "glm"
+    """Model family of the model that names a message's topics"""
+
+    tag_model: str = "glm-5.3"
+    """The model that names a message's topics; one [models] offers"""
+
+    tag_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the topic model may write for one message"""
+
+    max_topics: int = Field(default=5, gt=0)
+    """Most topics one message is tagged with"""
+
+    max_listed_topics: int = Field(default=500, gt=0)
+    """Most of the user's topics the topic model is shown and the levels endpoint
+    lists"""
+
+    known_retrievability: float = Field(default=0.9, gt=0, lt=1)
+    """FSRS's chance the user still recalls a topic below which a known topic is
+    fading, and the retention its schedule aims for"""
+
+    repeat_gap_days: float = Field(default=14, gt=0)
+    """Days since a topic was last seen after which asking it again gets a recap"""
+
+    max_log: int = Field(default=20, gt=0)
+    """Most seen entries and repeats kept per topic, the latest"""
+
+
 class MemorySettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -693,6 +725,9 @@ class Settings(BaseSettings):
 
     memory: MemorySettings = Field(default_factory=MemorySettings)
     """Hindsight, which keeps what the user says about themselves across chats"""
+
+    learner: LearnerSettings = Field(default_factory=LearnerSettings)
+    """What the user knows, per topic, which shapes the research agent's answers"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
