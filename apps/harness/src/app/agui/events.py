@@ -93,8 +93,9 @@ async def _agent_events(
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
-    when the thread's last run stopped partway, else once it differs from the thread's
-    at the start, as one snapshot then JSON Patch deltas,
+    the thread's saved one, as its latest checkpoint with no step left holds it, when
+    resumed or the thread's last run stopped partway, else once it differs from the
+    saved one, as one snapshot then JSON Patch deltas,
     without other snapshots or the custom event that repeats a message sent whole,
     run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a
     new run first"""
@@ -149,21 +150,30 @@ async def _agent_events(
                 subagent_visibility="attributed",
             )
             thread = (
-                None
-                if resumed or not served.shared_state
-                else await graph.aget_state(
-                    {"configurable": {"thread_id": turn.thread_id}}
-                )
+                await graph.aget_state({"configurable": {"thread_id": turn.thread_id}})
+                if served.shared_state
+                else None
             )
-            started = {
+            ended = thread
+            while ended is not None and ended.next:
+                earlier = [
+                    state
+                    async for state in graph.aget_state_history(
+                        {"configurable": {"thread_id": turn.thread_id}},
+                        before=ended.config,
+                        limit=1,
+                    )
+                ]
+                ended = earlier[0] if earlier else None
+            saved = {
                 key: value
-                for key, value in ({} if thread is None else thread.values).items()
+                for key, value in ({} if ended is None else ended.values).items()
                 if key in served.shared_state
             }
             shared: dict[str, object] | None = None
-            if thread is not None and thread.next:
-                yield StateSnapshotEvent(snapshot=started)
-                shared = started
+            if thread is not None and (resumed or thread.next):
+                yield StateSnapshotEvent(snapshot=saved)
+                shared = saved
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
                     if isinstance(event, StateSnapshotEvent) and served.shared_state:
@@ -172,7 +182,7 @@ async def _agent_events(
                             for key in served.shared_state
                             if key in event.snapshot
                         }
-                        if shared is None and state and state != started:
+                        if shared is None and state and state != saved:
                             yield StateSnapshotEvent(snapshot=state)
                             shared = state
                         elif shared is not None and (
