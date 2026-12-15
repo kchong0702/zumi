@@ -48,7 +48,7 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
-    shutdown_run_traces()
+    shutdown_run_traces(0)
 
 
 @pytest.fixture(scope="session")

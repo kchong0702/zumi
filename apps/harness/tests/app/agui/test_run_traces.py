@@ -1,15 +1,30 @@
 import json
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import override
 from uuid import uuid4
 
 import mlflow
 import pytest
+from dependency_injector import providers
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
 from mlflow.entities import Feedback
 from mlflow.genai import review_queues
 from sqlalchemy import Engine
 
-from tests.app.agui.test_router import _app, _run
+from src.agents import Agent, build_agent
+from src.app.agui import ServedAgent
+from src.app.app import create_app
+from src.app.container import Container
+from src.core.config import get_settings
+from src.infrastructure import log_check
+from tests.app.agui.test_router import GREETER, _app, _run
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
@@ -18,6 +33,81 @@ pytestmark = [
         not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
     ),
 ]
+
+
+class _DownMlflow(BaseHTTPRequestHandler):
+    """An MLflow that went down once the app found its experiment: 503 to the rest"""
+
+    def _answer(self) -> None:
+        if "/experiments/get-by-name" in self.path:
+            body = json.dumps(
+                {
+                    "experiment": {
+                        "experiment_id": "1",
+                        "name": "zumi",
+                        "artifact_location": "mlflow-artifacts:/1",
+                        "lifecycle_stage": "active",
+                    }
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+        else:
+            body = b""
+            self.send_response(503)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = _answer
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+@pytest.fixture
+def down_mlflow(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Traces the app's runs to an MLflow that answers 503 once the app started"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _DownMlflow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"http://127.0.0.1:{server.server_port}")
+    get_settings.cache_clear()
+    yield
+    server.shutdown()
+    server.server_close()
+
+
+@tool
+async def fail_a_check() -> str:
+    """Fails one of the run's checks"""
+    log_check("code_checks", False, "A claim cites no source", None)
+    return "Checked"
+
+
+def _checking_app(model: ScriptedChatModel) -> FastAPI:
+    """The greeter app with a tool that fails one of the run's checks"""
+    container = Container()
+    container.agents.override(
+        providers.List(
+            providers.Object(
+                ServedAgent(
+                    name="greeter",
+                    model_provider="openai",
+                    open_graph=lambda _, __: nullcontext(
+                        build_agent(
+                            Agent.load(GREETER),
+                            model=model,
+                            recursion_limit=15,
+                            tools=(fail_a_check,),
+                            checkpointer=container.checkpointer(),
+                        )
+                    ),
+                )
+            )
+        )
+    )
+    return create_app(container)
 
 
 def _trace(run_id: str) -> mlflow.entities.Trace:
@@ -168,3 +258,26 @@ def test_a_rating_while_runs_are_not_traced_is_refused(database: Engine, realm: 
         )
 
     assert response.status_code == 503
+
+
+def test_a_run_that_failed_a_check_ends_and_the_app_stops_promptly_while_mlflow_is_down(
+    database: Engine, realm: Realm, down_mlflow: None
+):
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "fail_a_check", "args": {}, "id": "check"}],
+            ),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+    started = time.monotonic()
+
+    with TestClient(_checking_app(model)) as client:
+        events = _run(client, realm, "Hi, I'm Ada")
+        ended = time.monotonic()
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert ended - started < 10
+    assert time.monotonic() - ended < 10
