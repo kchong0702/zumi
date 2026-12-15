@@ -93,6 +93,8 @@ render_budget_s = 10
 pdf_timeout_s = 900
 pdf_formulas = true
 transcript_languages = ["en"]
+upload_max_bytes = 20000000
+upload_max_pages = 300
 
 [completion_gate]
 max_cited_lines = 3

@@ -22,7 +22,15 @@ def test_canonical_keeps_parameters_that_only_look_like_tracking_ones():
 
 
 @pytest.mark.parametrize(
-    "url", ["ftp://example.org/x", "http://[server-ip]:8080/api", "http:///x", "pods"]
+    "url",
+    [
+        "ftp://example.org/x",
+        "http://[server-ip]:8080/api",
+        "http:///x",
+        "pods",
+        f"asset:{'A' * 64}",
+        f"asset:{'a' * 63}",
+    ],
 )
 def test_canonical_refuses_addresses_that_are_not_valid_http(url: str):
     with pytest.raises(SourceUnreadable):
@@ -33,3 +41,14 @@ def test_links_skips_placeholders_it_cannot_read():
     assert links(
         "How do I call http://[server-ip]:8080/api? See https://example.org/a?utm_id=1."
     ) == {"https://example.org/a"}
+
+
+def test_an_asset_reference_is_its_own_canonical_form_and_counts_as_a_link():
+    asset = f"asset:{'a1' * 32}"
+
+    assert canonical(f" {asset} ") == asset
+    assert links(f"Summarise {asset}, then https://example.org/pods.") == {
+        asset,
+        "https://example.org/pods",
+    }
+    assert links(f"asset:{'a1' * 33} and xasset:{'b' * 64}") == set()

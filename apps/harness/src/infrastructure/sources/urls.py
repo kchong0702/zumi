@@ -6,6 +6,9 @@ from src.infrastructure.sources.errors import SourceUnreadable
 _LINK = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 """A link written in text"""
 
+_ASSET = re.compile(r"(?<![\w.-])asset:([0-9a-f]{64})(?!\w)")
+"""A reference to a file the user uploaded, holding its SHA-256"""
+
 _ARXIV = re.compile(
     r"^/(?:abs|pdf|html)/(?P<id>(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})(?:v\d+)?)(?:\.pdf)?/?$",
     re.IGNORECASE,
@@ -25,9 +28,19 @@ _GITHUB_BLOB = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/blob/(?P<path>.+)$")
 """The path of a file's page on GitHub"""
 
 
+def upload_sha256(url: str) -> str | None:
+    """The SHA-256 of the uploaded file url refers to as asset:<sha256>, none for
+    another address"""
+    found = _ASSET.fullmatch(url.strip())
+    return found.group(1) if found else None
+
+
 def canonical(url: str) -> str:
     """url without its fragment, user, default port and tracking parameters, its query
-    sorted; raises SourceUnreadable for one that isn't a valid http(s) address"""
+    sorted, or an uploaded file's reference as it is; raises SourceUnreadable for one
+    that is neither a valid http(s) address nor such a reference"""
+    if upload_sha256(url) is not None:
+        return url.strip()
     try:
         parts = urlsplit(url.strip())
         port = parts.port
@@ -54,8 +67,9 @@ def canonical(url: str) -> str:
 
 
 def links(text: str) -> set[str]:
-    """The canonical addresses of the links written in text"""
-    found = set()
+    """The canonical addresses of the links and the references to uploaded files
+    written in text"""
+    found = {f"asset:{sha256}" for sha256 in _ASSET.findall(text)}
     for link in _LINK.findall(text):
         try:
             found.add(canonical(link.rstrip(".,;:!?)]}")))

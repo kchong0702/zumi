@@ -538,6 +538,12 @@ class SourcesSettings(BaseModel):
     """The caption languages to prefer for a video, best first; another is taken
     when none of them exists"""
 
+    upload_max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest file the user may upload for the research agent to read"""
+
+    upload_max_pages: int = Field(default=300, gt=0)
+    """Most pages a PDF the user uploads may have"""
+
 
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(

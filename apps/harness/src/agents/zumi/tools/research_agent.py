@@ -14,13 +14,21 @@ OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]
 
 
 async def run_research_agent(
-    open_research_agent: OpenResearchAgent, task: str, deep: bool
+    open_research_agent: OpenResearchAgent,
+    task: str,
+    deep: bool,
+    pasted_links: list[str],
 ) -> AsyncIterator[dict[str, Any]]:
     """The research agent's state after each step as it answers task, given task as its
-    only message and told to research deeply when deep"""
+    only message, the links the user gave as pasted_links, and told to research deeply
+    when deep"""
     async with open_research_agent() as graph:
         async for state in graph.astream(
-            {"messages": [HumanMessage(task)], "deep_research": deep},
+            {
+                "messages": [HumanMessage(task)],
+                "deep_research": deep,
+                "pasted_links": pasted_links,
+            },
             {"metadata": {"lc_agent_name": "research-agent"}},
             stream_mode="values",
         ):
@@ -32,7 +40,9 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
     the sources it cites. It sees only task, nothing else of this conversation"""
     try:
         answer = "The research agent gave no answer."
-        async for state in run_research_agent(open_research_agent, task, deep=False):
+        async for state in run_research_agent(
+            open_research_agent, task, deep=False, pasted_links=[]
+        ):
             answer = state["messages"][-1].text
         return answer
     except GraphBubbleUp:
