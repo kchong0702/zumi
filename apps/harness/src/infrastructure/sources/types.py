@@ -80,6 +80,10 @@ class ResultCitation(BaseModel):
     """Whether it stands alone, with nothing typed next to it that its value, written
     before it, could be read with"""
 
+    plain: bool
+    """Whether it stands alone and markdown shows its value as plain text of a
+    paragraph or a table cell, where nothing can strike, hide or redraw it"""
+
 
 class Claim(BaseModel):
     model_config = ConfigDict(

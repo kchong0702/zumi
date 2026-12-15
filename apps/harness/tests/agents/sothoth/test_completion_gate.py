@@ -586,6 +586,36 @@ async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+async def test_a_result_whose_value_markdown_would_strike_fails_and_shows_no_value(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    answer = "Accuracy was [run_1:accuracy] ~~then~~."
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert (
+        "[run_1:accuracy]'s value wouldn't show as plain text: write it in a "
+        "paragraph, a list item, a quote or a table cell"
+        in _sent_back(model.requests[1])
+    )
+    assert (
+        state["messages"][-1].text
+        == f"Couldn't verify: ` {answer} `\n\n{answer} [unverified]"
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+
+
 async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_value(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
