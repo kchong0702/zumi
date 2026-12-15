@@ -5,6 +5,7 @@ from uuid import UUID
 
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.learner.errors import (
     QuizAlreadyMarked,
@@ -14,6 +15,7 @@ from src.agents.learner.errors import (
 from src.agents.learner.learner_model import record_quiz
 from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
+from src.infrastructure.persistence import create_quiz_answer
 
 
 class Option(BaseModel):
@@ -114,9 +116,6 @@ class Quiz(BaseModel):
     questions: tuple[Question, ...]
     """Its questions, numbered from 1"""
 
-    marks: tuple[Mark, ...] | None = None
-    """How its answers were marked, none before they were"""
-
 
 def sound_failures(questions: Sequence[Question], check: bool) -> list[str]:
     """Why questions don't make a sound quiz: a choice question needs exactly one
@@ -150,14 +149,11 @@ async def save_quiz(store: BaseStore, user_id: UUID, quiz: Quiz) -> None:
 
 
 async def get_quiz(store: BaseStore, user_id: UUID, quiz_id: str) -> Quiz:
-    """The user's quiz quiz_id, unmarked; raises when there is none or it was marked"""
+    """The user's quiz quiz_id; raises when there is none"""
     item = await store.aget(_namespace(user_id), quiz_id)
     if item is None:
         raise QuizNotFound(quiz_id)
-    quiz = Quiz.model_validate(item.value)
-    if quiz.marks is not None:
-        raise QuizAlreadyMarked(quiz_id)
-    return quiz
+    return Quiz.model_validate(item.value)
 
 
 def mark_choice(number: int, question: ChoiceQuestion, answer: Answer) -> Mark:
@@ -191,6 +187,7 @@ def answers_by_question(quiz: Quiz, answers: Sequence[Answer]) -> list[Answer]:
 
 
 async def record_marks(
+    engine: AsyncEngine,
     store: BaseStore,
     user_id: UUID,
     quiz: Quiz,
@@ -201,8 +198,12 @@ async def record_marks(
     memory: MemoryStore | None,
 ) -> bool:
     """Keeps the quiz's marks and records it in the learner model as passed when at
-    least pass_share of its answers were right; whether it passed"""
+    least pass_share of its answers were right; whether it passed. Raises when its
+    answers were marked before"""
+    if not await create_quiz_answer(
+        engine, user_id, quiz.id, [mark.model_dump(mode="json") for mark in marks]
+    ):
+        raise QuizAlreadyMarked(quiz.id)
     passed = sum(mark.right for mark in marks) >= pass_share * len(marks)
-    await save_quiz(store, user_id, quiz.model_copy(update={"marks": tuple(marks)}))
     await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
     return passed

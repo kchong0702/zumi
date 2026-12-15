@@ -191,7 +191,7 @@ async def open_sothoth(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
                 ),
                 mark_quiz_tool(
-                    learner_store, user_id, mark_model, quiz, learner, memory
+                    engine, learner_store, user_id, mark_model, quiz, learner, memory
                 ),
             ],
             middleware=[

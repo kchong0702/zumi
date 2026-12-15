@@ -1,5 +1,7 @@
+import asyncio
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
@@ -13,7 +15,7 @@ from src.agents.learner.quizzes import (
 )
 from src.app.app import create_app
 from src.app.container import Container
-from tests.conftest import DATABASE_URL, USER, Realm
+from tests.conftest import DATABASE_URL, USER, Realm, RememberingStore
 
 pytestmark = [
     pytest.mark.postgres,
@@ -96,3 +98,34 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
     assert opened.status_code == 422
     assert "only a run can mark" in opened.json()["detail"]
     assert unanswered.status_code in (401, 403)
+
+
+def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Realm):
+    memory = RememberingStore()
+    container = Container()
+    container.memory.override(memory)
+
+    async def answer_twice(app: object) -> list[int]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://harness"
+        ) as client:
+            responses = await asyncio.gather(
+                *(
+                    client.post(
+                        "/learner/quizzes/check/answers",
+                        headers=realm.headers(),
+                        json=[{"question": 1, "choice": choice}],
+                    )
+                    for choice in (1, 2)
+                )
+            )
+        return sorted(response.status_code for response in responses)
+
+    with TestClient(create_app(container)) as client:
+        client.portal.call(
+            save_quiz, client.app.state.learner_store, UUID(USER), _check("check")
+        )
+        statuses = client.portal.call(answer_twice, client.app)
+
+    assert statuses == [200, 409]
+    assert len(memory.retained) == 1
