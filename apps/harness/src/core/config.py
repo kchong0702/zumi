@@ -613,7 +613,8 @@ class DeepResearchSettings(BaseModel):
 
     max_report_chars: int = Field(default=20000, ge=1)
     """Most characters of a deep research report Zumi is shown when told of it or
-    checking it; a longer one is cut there"""
+    checking it; a longer one is cut there; less than [completion_gate]
+    max_answer_chars"""
 
 
 class SummarizationSettings(BaseModel):
@@ -792,6 +793,17 @@ class Settings(BaseSettings):
         """Refuses a browser on E2B without the key that starts it"""
         if isinstance(self.browser, BrowserSandbox) and self.e2b_api_key is None:
             raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+        return self
+
+    @model_validator(mode="after")
+    def _report_cut_under_gate_limit(self) -> Self:
+        """Refuses a deep research report cap that isn't below the completion gate's
+        answer limit"""
+        if self.deep_research.max_report_chars >= self.completion_gate.max_answer_chars:
+            raise ValueError(
+                "deep_research.max_report_chars must be less than "
+                "completion_gate.max_answer_chars"
+            )
         return self
 
     @property
