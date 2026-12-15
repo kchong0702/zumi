@@ -1385,6 +1385,8 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             e2b_api_key=None,
             gate=settings.completion_gate,
             crossref=settings.crossref,
+            grader=None,
+            grader_model=lambda: ScriptedChatModel(replies=[]),
             deep_research=settings.deep_research,
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
@@ -1445,6 +1447,8 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             e2b_api_key=None,
             gate=settings.completion_gate,
             crossref=settings.crossref,
+            grader=None,
+            grader_model=lambda: ScriptedChatModel(replies=[]),
             deep_research=settings.deep_research,
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
