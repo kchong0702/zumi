@@ -1,3 +1,4 @@
+from src.infrastructure.observability.errors import RunsNotTraced, TraceNotFound
 from src.infrastructure.observability.instrumentation import instrument, uninstrument
 from src.infrastructure.observability.logging import configure_logging
 from src.infrastructure.observability.metrics import (
@@ -6,6 +7,8 @@ from src.infrastructure.observability.metrics import (
 )
 from src.infrastructure.observability.run_traces import (
     configure_run_traces,
+    rate_run,
+    review_failures,
     shutdown_run_traces,
     traced_run,
 )
@@ -15,11 +18,15 @@ from src.infrastructure.observability.tracing import (
 )
 
 __all__ = [
+    "RunsNotTraced",
+    "TraceNotFound",
     "configure_logging",
     "configure_metrics",
     "configure_run_traces",
     "configure_tracing",
     "instrument",
+    "rate_run",
+    "review_failures",
     "shutdown_metrics",
     "shutdown_run_traces",
     "shutdown_tracing",

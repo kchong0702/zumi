@@ -4,19 +4,27 @@ from typing import Literal
 
 import mlflow
 import structlog
-from mlflow.entities import LiveSpan, SpanType
+from mlflow.entities import AssessmentSource, Feedback, LiveSpan, SpanType
 from mlflow.exceptions import MlflowException
+from mlflow.genai import review_queues
+from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, ErrorCode
 from requests import RequestException
 
 from src.core.config import Settings
+from src.infrastructure.observability.errors import RunsNotTraced, TraceNotFound
 
 RunSource = Literal["real", "eval"]
 """Whether a run answered a user or a test case"""
+
+_review_queue: str | None = None
+"""The review queue that failing traces go to, none while runs aren't traced"""
 
 
 def configure_run_traces(settings: Settings) -> None:
     """Traces runs and their LangChain and LangGraph calls to the MLflow experiment
     when a tracking URI is set and MLflow answers, else traces nothing"""
+    global _review_queue
+    _review_queue = None
     mlflow.tracing.disable()
     if settings.mlflow_tracking_uri is None:
         return
@@ -30,10 +38,13 @@ def configure_run_traces(settings: Settings) -> None:
         return
     mlflow.langchain.autolog(silent=True, run_tracer_inline=True)
     mlflow.tracing.enable()
+    _review_queue = settings.evals.review_queue
 
 
 def shutdown_run_traces() -> None:
     """Sends the traces still queued and stops tracing"""
+    global _review_queue
+    _review_queue = None
     mlflow.flush_trace_async_logging()
     mlflow.langchain.autolog(disable=True, silent=True)
     mlflow.tracing.disable()
@@ -60,3 +71,65 @@ def traced_run(
         )
         span.set_inputs({"question": question, "mode": mode})
         yield span
+
+
+def _review(queue: str, trace_id: str) -> None:
+    """Adds the trace to the review queue named queue, made on first use"""
+    try:
+        found = review_queues.get_review_queue(name=queue)
+    except MlflowException:
+        try:
+            found = review_queues.create_review_queue(queue, queue_type="custom")
+        except MlflowException as error:
+            if error.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
+                raise
+            found = review_queues.get_review_queue(name=queue)
+    review_queues.add_items_to_review_queue(found.queue_id, item_ids=[trace_id])
+
+
+def review_failures(trace_id: str) -> None:
+    """Sends the ended trace to the review queue when any of its feedback is false;
+    logs MLflow failing instead of raising"""
+    queue = _review_queue
+    if queue is None:
+        return
+    try:
+        mlflow.flush_trace_async_logging()
+        trace = mlflow.get_trace(trace_id)
+        if trace is not None and any(
+            isinstance(assessment, Feedback) and assessment.value is False
+            for assessment in trace.info.assessments
+        ):
+            _review(queue, trace_id)
+    except (MlflowException, RequestException):
+        structlog.stdlib.get_logger().exception(
+            "the trace could not be sent to review", trace_id=trace_id
+        )
+
+
+def rate_run(run_id: str, user_id: str, helpful: bool, comment: str | None) -> None:
+    """Records the user's rating of the run's answer, with their comment, as feedback
+    on its latest trace, sending an unhelpful one to the review queue; raises
+    RunsNotTraced or TraceNotFound"""
+    queue = _review_queue
+    if queue is None:
+        raise RunsNotTraced
+    mlflow.flush_trace_async_logging()
+    traces = mlflow.search_traces(
+        filter_string=f"trace.client_request_id = '{run_id}'",
+        order_by=["timestamp_ms DESC"],
+        max_results=1,
+        return_type="list",
+    )
+    if not traces:
+        raise TraceNotFound(run_id)
+    trace_id = traces[0].info.trace_id
+    mlflow.log_feedback(
+        trace_id=trace_id,
+        name="user_rating",
+        value=helpful,
+        rationale=comment,
+        source=AssessmentSource(source_type="HUMAN", source_id=user_id),
+    )
+    if not helpful:
+        _review(queue, trace_id)

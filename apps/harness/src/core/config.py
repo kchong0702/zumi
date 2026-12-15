@@ -596,6 +596,13 @@ class EvalsSettings(BaseModel):
     experiment: str = "zumi"
     """The MLflow experiment that holds every run's trace, real and eval"""
 
+    review_queue: str = "failures"
+    """The MLflow review queue that gets each trace with false feedback, such as a
+    thumbs-down or a failed check"""
+
+    max_comment_chars: int = Field(default=2_000, gt=0)
+    """Most characters a user's comment on an answer may hold"""
+
 
 class AgentSettings(BaseModel):
     model_config = ConfigDict(

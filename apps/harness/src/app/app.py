@@ -62,6 +62,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.engine = container.engine()
     app.state.jwks = container.jwks()
     app.state.auth = settings.auth
+    app.state.evals = settings.evals
     app.state.agents = {served.name: served for served in container.agents()}
     app.state.runner = container.runner()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])

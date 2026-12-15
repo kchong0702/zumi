@@ -863,6 +863,12 @@ With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/obse
 
 Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops.
 
+### Feedback and the review queue
+
+`POST /<agent>/runs/<run id>/feedback` records the user's thumbs up or down on one of their runs' answer, with an optional comment of at most `[evals] max_comment_chars` characters, 2,000 by default, as MLflow feedback named `user_rating` on the run's latest trace: `true` for up, `false` for down, the comment as its rationale and the user's id as its `HUMAN` source. Like every other route it takes only the run's own user, so another user's run gets 404. It answers 204, or 409 while the run is running, 404 when MLflow holds no trace of the run and 503 while runs aren't traced. A rating is added, not replaced, so a user who changes their mind leaves both; the latest counts.
+
+A trace whose feedback holds a `false`, such as a thumbs-down or a failed check, goes to the MLflow review queue `[evals] review_queue`, `failures` by default, which is made on first use. A thumbs-down goes there at once. When a run ends, `record_run` sends its trace once MLflow has it, if any feedback logged during the run is `false`. Failing to reach MLflow is logged as "the trace could not be sent to review" and doesn't touch the run. Feedback the MLflow server's online judges log later doesn't send a trace to the queue; read it in MLflow.
+
 ## Search
 
 The harness holds no search code or keys. `web_search` is a tool of the Zumi API's MCP hub (see [MCP hub](#mcp-hub)), which asks Exa, Brave, the self-hosted SearXNG and then the keyless site APIs (OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow) in turn, with the Exa and Brave keys in its own environment. Its text answer names the provider and marks SearXNG's results as fallback quality, and its structured content names the provider for the run's usage. When every provider fails, it answers "Search failed." as the tool's error. See the Zumi API's architecture overview for the order and the answer's shape.
