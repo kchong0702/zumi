@@ -194,9 +194,10 @@ def _honesty_failures(
             )
     quoted = {decimal(number) for line in cited for number in numbers(line)}
     for number in claim.numbers:
-        if decimal(number) in quoted:
+        typed = decimal(number)
+        if typed is None or typed in quoted:
             continue
-        cites = by_value.get(abs(decimal(number)), [])
+        cites = by_value.get(typed.copy_abs(), [])
         if cites:
             failures.append(
                 {
@@ -297,7 +298,10 @@ def _code_checks(
     by_value: defaultdict[Decimal, list[str]] = defaultdict(list)
     for run, metrics in logged.items():
         for metric, value in metrics.items():
-            for written in {abs(decimal(repr(value))), abs(decimal(rendered(value)))}:
+            for written in {
+                Decimal(repr(value)).copy_abs(),
+                Decimal(rendered(value)).copy_abs(),
+            }:
                 by_value[written].append(f"[run_{run}:{metric}]")
     return [
         _code_failures(claim, snapshots, logged, by_value, max_lines) for claim in found

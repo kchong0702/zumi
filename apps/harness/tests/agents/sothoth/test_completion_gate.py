@@ -483,6 +483,57 @@ async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
     assert _outcomes(state) == ["sent_back", "passed"]
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The bound is 1e1000000.",
+        "The bound is 1e99999999999999999999.",
+        "It was 0.10000000000000000000000000001.",
+    ],
+)
+async def test_a_typed_number_no_logged_value_equals_passes(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, answer: str
+):
+    model = ScriptedChatModel(replies=[AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.1}),
+        ),
+        "How big is it?",
+    )
+
+    assert state["messages"][-1].text == answer
+    assert _outcomes(state) == ["passed"]
+
+
+async def test_a_cited_line_writing_a_number_too_large_for_a_decimal_passes(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    page = b'{"bound": 1e99999999999999999999}'
+    monkeypatch.setitem(PAGES, "https://example.org/bound.json", page)
+    bound = source_id(text_sha256(page.decode()))
+    answer = f"The page gives a bound [{bound}:1]."
+    model = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url="https://example.org/bound.json"),
+            AIMessage(answer),
+        ]
+    )
+
+    state = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support()), "What bound?"
+    )
+
+    assert state["messages"][-1].text == answer
+    assert _outcomes(state) == ["passed"]
+
+
 async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fails(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
