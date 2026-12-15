@@ -247,14 +247,14 @@ sequenceDiagram
 
 The learner model (#55) records, per user and topic, what the user knows, so the research agent's answers fit it. It lives in `src/agents/learner/` and keeps its records in LangGraph's `AsyncPostgresStore`, on the checkpointer's pool and in the harness schema, whose `store` tables `open_postgres` creates with LangGraph's own. Each user has the namespace `("learner", <user id>)` and each topic one item, keyed by its name trimmed and casefolded, holding a `TopicRecord`:
 
-| Field        | Holds                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------- |
-| `card`       | The topic's [FSRS](https://github.com/open-spaced-repetition/py-fsrs) card, from quiz answers |
-| `last_quiz`  | The latest quiz or check answer, and whether it passed                                        |
-| `claimed_at` | When the user last said they know the topic                                                   |
-| `seen`       | The latest `[learner] max_log` times the user asked about it, read a page on it or has one    |
-| `explained`  | The level and repeat the research agent was last told to explain it at                        |
-| `repeats`    | The latest questions that were repeats, each with whether a quiz passed after it              |
+| Field        | Holds                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `card`       | The topic's [FSRS](https://github.com/open-spaced-repetition/py-fsrs) card, from quiz answers             |
+| `last_quiz`  | The latest quiz or check answer, and whether it passed                                                    |
+| `claimed_at` | When the user last said they know the topic                                                               |
+| `seen`       | The latest `[learner] max_log` times the user asked about it, in which chat, read a page on it or has one |
+| `explained`  | The level and repeat the research agent was last told to explain it at                                    |
+| `repeats`    | The latest questions that were repeats, each with whether a quiz passed after it                          |
 
 Its module API is `record_quiz`, `record_seen`, `record_claim` and `get_levels`. Code works out each level, by a fixed rule:
 
@@ -265,7 +265,7 @@ Its module API is `record_quiz`, `record_seen`, `record_claim` and `get_levels`.
 | `known`   | The last quiz answer passed and FSRS's retrievability now is at least `[learner] known_retrievability`, 0.9 | A short answer that says it is short because they passed a quiz, and offers more |
 | `fading`  | The last quiz answer passed but the retrievability fell below it                                            | A quick recap first                                                              |
 
-Only `record_quiz` moves a topic to `known`: it reviews the card with FSRS's `Good` on a pass and `Again` on a fail, with a scheduler whose desired retention is `known_retrievability`, so the card falls due when the topic turns `fading`. A claim makes a topic `claimed`, and asking or reading only logs it as seen. A question is a repeat when the topic was seen before: `recap` when that was `[learner] repeat_gap_days`, 14, or more ago, and `rephrase` when sooner with no quiz passed since, which tells the research agent to explain it another way, name the likely misconception and offer a check question. Each repeat is logged, and `record_quiz` marks the earlier ones passed after on a pass, so the rule can be checked on real use. `record_quiz` also retains a one-line copy in the memory store, "Quiz result: the user passed a question on FSRS on 2026-12-01.", under the document id `quiz:<topic>:<time>`; `memory_store.md` tells Hindsight to keep it.
+Only `record_quiz` moves a topic to `known`: it reviews the card with FSRS's `Good` on a pass and `Again` on a fail, with a scheduler whose desired retention is `known_retrievability`, so the card falls due when the topic turns `fading`. A claim makes a topic `claimed`, and asking or reading only logs it as seen. A question is a repeat when the topic was seen before: `recap` when that was `[learner] repeat_gap_days`, 14, or more ago, and `rephrase` when sooner, in another chat, with no quiz passed since, which tells the research agent to explain it another way, name the likely misconception and offer a check question. A question in the same chat as the topic's last sighting, the LangGraph `thread_id`, is a follow-up, not a repeat, unless `repeat_gap_days` have passed. The research agent Zumi runs is checkpointed under Zumi's thread, so it shares Zumi's chat. Zumi's `general` thread is lifelong, so a question in it is a `rephrase` only when the topic was last asked about in another chat, such as a subject chat. Each repeat is logged, and `record_quiz` marks the earlier ones passed after on a pass, so the rule can be checked on real use. `record_quiz` also retains a one-line copy in the memory store, "Quiz result: the user passed a question on FSRS on 2026-12-01.", under the document id `quiz:<topic>:<time>`; `memory_store.md` tells Hindsight to keep it.
 
 `LearnerMiddleware` does the agents' part. Its `before_agent` hook asks a new chat model of `[learner] tag_family` and `tag_model`, `glm` `glm-5.3`, through `tag_topics` and `tag_topics.md`, for the turn's message's topics, at most `[learner] max_topics`, and those the user says they know, as a `TopicTags` with structured output. The model sees the user's topic names, up to `[learner] max_listed_topics`, and reuses a name for the same topic, inside untrusted tags. Then:
 
@@ -284,7 +284,7 @@ The research agent Zumi runs gets Zumi's task, not the user's words, so it recor
 
 `GET /learner/topics` (`src/app/learner/router.py`) returns the caller's topics, each with its level, repeat and last explanation, for the app (#76). It takes the same bearer token as the agents' routes.
 
-`tests/agents/learner/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, the memory copy, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
+`tests/agents/learner/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, that a follow-up in the same chat is no repeat but the same question in another chat is, the memory copy, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
 
 What the learner model doesn't cover yet:
 

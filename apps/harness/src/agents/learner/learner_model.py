@@ -40,6 +40,9 @@ class Seen(BaseModel):
     how: SeenHow
     """Whether they asked about it, read a page on it or have a page on it"""
 
+    thread_id: str | None = None
+    """The chat they asked about it in, none outside a chat"""
+
 
 class QuizResult(BaseModel):
     model_config = ConfigDict(
@@ -178,15 +181,21 @@ def _level(record: TopicRecord, now: datetime, settings: LearnerSettings) -> Lev
 
 
 def _repeat(
-    record: TopicRecord, now: datetime, settings: LearnerSettings
+    record: TopicRecord,
+    now: datetime,
+    settings: LearnerSettings,
+    thread_id: str | None,
 ) -> RepeatKind | None:
     """recap when the topic was last seen repeat_gap_days or more ago, rephrase when
-    sooner with no quiz passed since, none when never seen"""
+    sooner in another chat than thread_id with no quiz passed since, none when never
+    seen"""
     if not record.seen:
         return None
     last = record.seen[-1].at
     if now - last >= timedelta(days=settings.repeat_gap_days):
         return RepeatKind.recap
+    if thread_id is not None and record.seen[-1].thread_id == thread_id:
+        return None
     if (
         record.last_quiz is None
         or not record.last_quiz.passed
@@ -245,15 +254,19 @@ async def record_seen(
     how: SeenHow,
     at: datetime,
     settings: LearnerSettings,
+    *,
+    thread_id: str | None,
 ) -> None:
-    """Logs that the user met the topic; a question also logs how it is explained and
-    whether it is a repeat"""
+    """Logs that the user met the topic, in the chat thread_id; a question also logs
+    how it is explained and whether it is a repeat"""
     record = await _record(store, user_id, topic)
     update: dict[str, object] = {
-        "seen": (*record.seen, Seen(at=at, how=how))[-settings.max_log :]
+        "seen": (*record.seen, Seen(at=at, how=how, thread_id=thread_id))[
+            -settings.max_log :
+        ]
     }
     if how == SeenHow.asked:
-        repeat = _repeat(record, at, settings)
+        repeat = _repeat(record, at, settings, thread_id)
         update["explained"] = Explained(
             at=at, level=_level(record, at, settings), repeat=repeat
         )
@@ -278,9 +291,12 @@ async def get_levels(
     topics: Sequence[str] | None,
     now: datetime,
     settings: LearnerSettings,
+    *,
+    thread_id: str | None,
 ) -> list[TopicLevel]:
-    """Each of topics' level now, whether asking it now is a repeat, and how it was
-    last explained; every topic the user has, up to max_listed_topics, for none"""
+    """Each of topics' level now, whether asking it now in the chat thread_id is a
+    repeat, and how it was last explained; every topic the user has, up to
+    max_listed_topics, for none"""
     records = (
         [
             TopicRecord.model_validate(item.value)
@@ -295,7 +311,7 @@ async def get_levels(
         TopicLevel(
             topic=record.topic,
             level=_level(record, now, settings),
-            repeat=_repeat(record, now, settings),
+            repeat=_repeat(record, now, settings, thread_id),
             explained=record.explained,
         )
         for record in records

@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from openai import OpenAIError
@@ -95,6 +96,7 @@ class LearnerMiddleware(AgentMiddleware[LearnerState]):
             if isinstance(message, HumanMessage)
         )
         now = datetime.now(UTC)
+        thread_id = get_config()["configurable"].get("thread_id")
         try:
             tags = await tag_topics(
                 self._tag_model,
@@ -102,7 +104,12 @@ class LearnerMiddleware(AgentMiddleware[LearnerState]):
                 [
                     level.topic
                     for level in await get_levels(
-                        self._store, self._user_id, None, now, self._settings
+                        self._store,
+                        self._user_id,
+                        None,
+                        now,
+                        self._settings,
+                        thread_id=thread_id,
                     )
                 ],
                 self._settings.max_topics,
@@ -119,11 +126,22 @@ class LearnerMiddleware(AgentMiddleware[LearnerState]):
         if not self._explains:
             return {"topic_lines": []}
         levels = await get_levels(
-            self._store, self._user_id, tags.topics, now, self._settings
+            self._store,
+            self._user_id,
+            tags.topics,
+            now,
+            self._settings,
+            thread_id=thread_id,
         )
         for topic in tags.topics:
             await record_seen(
-                self._store, self._user_id, topic, SeenHow.asked, now, self._settings
+                self._store,
+                self._user_id,
+                topic,
+                SeenHow.asked,
+                now,
+                self._settings,
+                thread_id=thread_id,
             )
         return {"topic_lines": [_line(level) for level in levels]}
 
