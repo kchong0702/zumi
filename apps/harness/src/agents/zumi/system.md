@@ -1,5 +1,5 @@
 ---
-version: "1.6"
+version: "1.7"
 description: "System prompt for Zumi, the assistant every general chat message goes through, which hands research to the research agent"
 author: "kchong0702"
 date: "2026-12-15"

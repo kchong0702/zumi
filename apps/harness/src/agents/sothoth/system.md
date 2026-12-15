@@ -1,5 +1,5 @@
 ---
-version: "1.5"
+version: "1.6"
 description: "System prompt for Sothoth, the research agent, which answers from the sources it reads and cites their lines"
 author: "kchong0702"
 date: "2026-12-15"

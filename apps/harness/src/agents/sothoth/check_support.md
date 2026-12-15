@@ -1,8 +1,8 @@
 ---
-version: "1.1"
+version: "1.2"
 description: "Asks a small model whether the source lines a research agent's sentence cites support it"
 author: "kchong0702"
-date: "2026-12-12"
+date: "2026-12-15"
 status: "active"
 ---
 
