@@ -5,6 +5,7 @@ from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.repo import (
     Access,
     Redo,
+    last_author,
     open_checkout,
     save_checkout,
     unsaved_page,
@@ -25,6 +26,7 @@ __all__ = [
     "Unsaved",
     "WikiFailed",
     "escaped",
+    "last_author",
     "open_checkout",
     "save_checkout",
     "search",

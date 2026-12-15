@@ -36,11 +36,15 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
+    EXPERIMENT_TOOLS,
+    declare_experiment_tool,
+    experiment_error,
     fetch_source_error,
     fetch_source_tool,
     mark_quiz_tool,
     open_browser,
     reuse_source_tool,
+    run_experiment_tool,
     search_wiki_tool,
     write_quiz_tool,
 )
@@ -64,6 +68,7 @@ from src.core.config import (
     CrossrefSettings,
     DeepResearchSettings,
     E2BBrowser,
+    ExperimentSettings,
     JudgeSettings,
     LearnerSettings,
     McpHubSettings,
@@ -73,6 +78,8 @@ from src.core.config import (
     SourcesSettings,
     WikiSettings,
 )
+from src.infrastructure.experiments import ExperimentSlots
+from src.infrastructure.persistence import list_scope_results
 from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
     PAGE_CHECKS,
@@ -115,19 +122,21 @@ async def open_sothoth(
     deep_research: DeepResearchSettings,
     grader: JudgeSettings | None,
     grader_model: Callable[[], BaseChatModel],
+    experiments: ExperimentSettings,
+    slots: ExperimentSlots,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, deep
-    research, the completion gate, whose answer the client gets whole once it ends,
-    and, when there is a grader, the grading of deep research reports, and the user's
-    memories that match the question, kept from the turn only when it retains, and how
-    well they know the question's topics, whose claims it records only then, and the
-    quiz skill's tools"""
+    and the experiment tools offered by skill, a checkout of the user's wiki that is
+    saved when it ends, deep research, the completion gate, whose answer the client
+    gets whole once it ends, and, when there is a grader, the grading of deep research
+    reports, and the user's memories that match the question, kept from the turn only
+    when it retains, and how well they know the question's topics, whose claims it
+    records only then, and the quiz skill's tools"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
-        {*BROWSER_TOOLS, "fetch_source", "reuse_source"},
+        {*BROWSER_TOOLS, *EXPERIMENT_TOOLS, "fetch_source", "reuse_source"},
         [untrusted_results],
     )
     async with AsyncExitStack() as stack:
@@ -152,6 +161,16 @@ async def open_sothoth(
         crossref_api = await stack.enter_async_context(
             crossref_client(crossref, sources.user_agent)
         )
+        experiment_tools = (
+            []
+            if e2b_api_key is None
+            else [
+                declare_experiment_tool(engine, experiments, wiki, checkout, run_id),
+                run_experiment_tool(
+                    engine, experiments, sandbox, e2b_api_key, slots, run_id
+                ),
+            ]
+        )
         reader = SourceReader(
             engine,
             run_id,
@@ -164,12 +183,11 @@ async def open_sothoth(
         )
         tool_calls = [
             ToolErrorMiddleware(
-                lambda error, request: (
-                    fetch_source_error
-                    if request.tool_call["name"] == "fetch_source"
-                    else hub_tool_error
-                )(error, request),
-                tools=[*hub_tools, "fetch_source"],
+                lambda error, request: {
+                    "fetch_source": fetch_source_error,
+                    **dict.fromkeys(EXPERIMENT_TOOLS, experiment_error),
+                }.get(request.tool_call["name"], hub_tool_error)(error, request),
+                tools=[*hub_tools, *experiment_tools, "fetch_source"],
             ),
             *(
                 []
@@ -202,6 +220,7 @@ async def open_sothoth(
             ],
             skill_tools=[
                 *hub_tools,
+                *experiment_tools,
                 write_quiz_tool(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
                 ),
@@ -267,6 +286,7 @@ async def open_sothoth(
                         crossref.retraction_types,
                         crossref.timeout_s,
                     ),
+                    partial(list_scope_results, engine),
                     gate,
                     None
                     if checkout is None
@@ -329,6 +349,9 @@ class SothothContainer(containers.DeclarativeContainer):
         gateway_key=settings.provided.gateway_key,
     )
     """A new chat model that marks an open quiz answer against its reference"""
+
+    experiment_slots = providers.Dependency(instance_of=ExperimentSlots)
+    """The experiments this process runs, by who runs them"""
 
     model = providers.Factory(
         llm_provider,
@@ -410,6 +433,8 @@ class SothothContainer(containers.DeclarativeContainer):
             deep_research=settings.provided.deep_research,
             grader=settings.provided.grader,
             grader_model=grader_model.provider,
+            experiments=settings.provided.experiments,
+            slots=experiment_slots,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

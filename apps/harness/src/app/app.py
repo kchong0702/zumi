@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 
 from src.app.agui import router
 from src.app.container import Container
+from src.app.experiments import router as experiments_router
 from src.app.learner import router as learner_router
 from src.infrastructure import (
     configure_logging,
@@ -66,7 +67,9 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.runner = container.runner()
     app.state.learner = settings.learner
     app.state.quiz = settings.quiz
+    app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
     app.include_router(learner_router)
+    app.include_router(experiments_router)
     app.include_router(router)
     return app

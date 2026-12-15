@@ -72,6 +72,7 @@ markers = [
 "src/clients/mcp_hub.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/app/agui/runner.py" = ["BLE001"]
+"src/infrastructure/experiments/run.py" = ["BLE001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]

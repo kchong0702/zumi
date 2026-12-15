@@ -12,6 +12,7 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import anyio
 import structlog
 from markdown_it import MarkdownIt
 
@@ -152,6 +153,19 @@ async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
         check=False,
     )
     return code == 0
+
+
+async def last_author(
+    settings: WikiSettings, checkout: Checkout, path: str
+) -> str | None:
+    """The email of the author of the last commit that changed path in the checkout,
+    none when no commit did"""
+    if not await _exists(settings, checkout.path, "HEAD"):
+        return None
+    _, email = await _git(
+        settings, checkout.path, "log", "-1", "--format=%ae", "HEAD", "--", path
+    )
+    return email.strip() or None
 
 
 async def _stage(
@@ -448,7 +462,8 @@ async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
     """Clones the user's wiki, byte for byte but for Git LFS, into a folder of the run's
-    own removed when it closes; a new repo gets a .gitattributes for lfs_patterns"""
+    own removed when it closes, even when cancelled; a new repo gets a .gitattributes
+    for lfs_patterns"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite", base=None)
@@ -489,7 +504,8 @@ async def open_checkout(
             )
         yield checkout
     finally:
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        with anyio.CancelScope(shield=True):
+            await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
 async def unsaved_page(

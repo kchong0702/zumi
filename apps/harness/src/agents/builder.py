@@ -35,10 +35,18 @@ WIKI_PERMISSIONS = [
         ],
         mode="deny",
     ),
+    FilesystemPermission(
+        operations=["write"],
+        paths=[
+            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]",
+            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]/**",
+        ],
+        mode="deny",
+    ),
     FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
 ]
 """What an agent may do in the wiki checkout at /wiki/: read and write no dot path,
-write nothing in sources/ in any case, and write the rest"""
+write nothing in sources/ or experiments/ in any case, and write the rest"""
 
 
 def wiki_writable(page: str) -> bool:

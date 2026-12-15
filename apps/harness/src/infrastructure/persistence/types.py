@@ -7,11 +7,14 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from src.infrastructure.persistence.enums import (
+    Comparison,
+    ExperimentAuthor,
     MessageRole,
     RunErrorCode,
     RunStatus,
     SourceKind,
     ThreadKind,
+    Verdict,
 )
 
 
@@ -420,3 +423,114 @@ class SourceRead(BaseModel):
     reused: bool
     """Whether the read repeats an earlier read's snapshot from the ledger instead of
     fetching the source"""
+
+
+class NewDeclaration(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    user_id: UUID
+    """The user whose experiment it is"""
+
+    name: str
+    """The experiment's name, its folder under experiments/ in the user's wiki"""
+
+    hypothesis: str
+    """The claim the experiment tests, in plain words"""
+
+    metric: str
+    """The metric in metrics.json that decides the verdict"""
+
+    comparison: Comparison
+    """How the metric must compare with threshold for the hypothesis to hold"""
+
+    threshold: float
+    """The number the metric is compared with"""
+
+    script: str
+    """The Python file that runs the experiment and writes metrics.json"""
+
+    files: dict[str, str]
+    """The experiment's code, by path from its folder"""
+
+    code_sha256: str
+    """The SHA-256 of script and files, so a changed script is a new declaration"""
+
+    declared_by: ExperimentAuthor
+    """Who declared it: the research agent, or the user by running edited code"""
+
+    run_id: str | None
+    """The research agent's run that declared it, none for the user's"""
+
+    scope_id: str | None
+    """The research call that declared it, none for the user's"""
+
+
+class Declaration(NewDeclaration):
+    id: int
+    """The declaration's id, which run_experiment takes"""
+
+    created_at: datetime
+    """When it was declared"""
+
+
+class NewExperimentRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    declaration_id: int
+    """The declaration whose code ran"""
+
+    run_id: str | None
+    """The research agent's run that ran it, none when the user ran it"""
+
+    scope_id: str | None
+    """The research call that ran it, none when the user ran it"""
+
+    started_by: ExperimentAuthor
+    """Who ran it"""
+
+    started_at: datetime
+    """When its script started"""
+
+    finished_at: datetime
+    """When its script ended"""
+
+    exit_code: int
+    """The script's exit code"""
+
+    output: str
+    """What the script printed, stdout and stderr together, its last characters when
+    it printed more than the log keeps"""
+
+    metrics: dict[str, float]
+    """The numbers the script wrote to metrics.json, empty when it wrote none it could
+    log"""
+
+    verdict: Verdict
+    """Whether the metric met the prediction, or the run failed"""
+
+    error: str | None
+    """Why the run failed, none unless the verdict is failed"""
+
+
+class ExperimentRun(NewExperimentRun):
+    id: int
+    """The run's id, cited as run_<id>"""
+
+    declaration: Declaration
+    """The declaration whose code ran"""
+
+
+class ExperimentNote(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    note: str
+    """The note's path from the wiki's root"""
+
+    experiment_run_id: int
+    """The run whose result the note shows"""

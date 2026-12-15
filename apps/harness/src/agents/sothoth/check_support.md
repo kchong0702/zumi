@@ -2,7 +2,7 @@
 version: "1.1"
 description: "Asks a small model whether the source lines a research agent's sentence cites support it"
 author: "kchong0702"
-date: "2026-12-11"
+date: "2026-12-12"
 status: "active"
 ---
 
@@ -10,7 +10,7 @@ A research agent wrote the sentence below in its answer, citing the numbered sou
 
 $sentence
 
-The lines it cites, each after its citation, empty when it cites none:
+The lines it cites, each after its citation, empty when it cites none. A line after a citation such as [run_12:accuracy] is a metric that an experiment logged when it ran code, and supports what that value shows:
 
 $lines
 

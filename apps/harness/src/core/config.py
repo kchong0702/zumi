@@ -659,6 +659,45 @@ class DeepResearchSettings(BaseModel):
     grade but the last that finds a rubric item missing"""
 
 
+class ExperimentSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: int = Field(default=300, gt=0)
+    """Most seconds an experiment's script may run"""
+
+    max_code_bytes: int = Field(default=200_000, gt=0)
+    """Most bytes of code one experiment may hold, its files together"""
+
+    max_output_chars: int = Field(default=20_000, gt=0)
+    """Most characters of what a run printed that its log keeps, its last ones, and
+    that the editor's stream of it holds unsent"""
+
+    max_metrics_bytes: int = Field(default=10_000, gt=0)
+    """Most bytes of metrics.json a run reads"""
+
+    metrics_timeout_s: int = Field(default=30, gt=0)
+    """Most seconds reading a run's metrics.json may take"""
+
+    folder: str = "/tmp/zumi-experiments"
+    """The sandbox folder that holds each run's code, in a folder of the run's own"""
+
+    max_running: int = Field(default=8, gt=0)
+    """Most experiments this process runs at once, each in a sandbox of its own"""
+
+    max_running_per_user: int = Field(default=2, gt=0)
+    """Most experiments one user runs at once in this process, from the editor and
+    research calls together"""
+
+    max_running_per_call: int = Field(default=3, gt=0)
+    """Most experiments one research call runs at once"""
+
+    retry_after_s: int = Field(default=5, gt=0)
+    """The Retry-After an editor run refused at max_running or max_running_per_user
+    gets"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -864,6 +903,10 @@ class Settings(BaseSettings):
 
     crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
     """Where the completion gate looks up whether a cited DOI is retracted"""
+
+    experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
+    """How long the research agent's experiments may run and how much of them is
+    logged"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
