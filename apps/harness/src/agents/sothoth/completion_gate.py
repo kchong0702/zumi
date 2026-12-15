@@ -21,6 +21,7 @@ from openai import OpenAIError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
+from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
@@ -39,6 +40,7 @@ _MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
 first of them, so a long run of them is read once"""
 
 GateCheck = Literal[
+    "answer_unfinished",
     "answer_length",
     "citation_format",
     "source_read",
@@ -46,8 +48,9 @@ GateCheck = Literal[
     "supported",
     "support_unchecked",
 ]
-"""A check of the gate; answer_length is the answer holding more claims or characters
-than the gate checks, and support_unchecked is the support check failing to run"""
+"""A check of the gate; answer_unfinished is the answer being empty or cut at
+max_tokens, answer_length is it holding more claims or characters than the gate
+checks, and support_unchecked is the support check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
@@ -93,6 +96,12 @@ def _gate_prompt() -> Template:
 def _repair_prompt() -> Template:
     """What the model is told when it is sent back to fix failing claims"""
     return Template(read_prompt(Path(__file__).with_name("completion_gate_repair.md")))
+
+
+@cache
+def _unfinished_prompt() -> str:
+    """What the model is told when its answer is empty or cut at max_tokens"""
+    return read_prompt(Path(__file__).with_name("completion_gate_unfinished.md"))
 
 
 @cache
@@ -289,9 +298,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with the list of failing claims the gate last
         put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail, or to shorten an answer over the limits
-        without checking it, while it has repairs left, else marking them unverified
-        and listing them first"""
+        model back to fix the ones that fail, or to write again an answer that is empty
+        or cut at max_tokens or shorten one over the limits without checking it, while
+        it has repairs left, else marking them unverified and listing them first, or
+        raising AnswerUnfinished for an answer still empty or cut"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -303,6 +313,35 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             [],
         )
         text = _unmarked(answer.text, _notice(listed))
+        repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
+        if (
+            not text.strip()
+            or answer.response_metadata.get("normalized_finish_reason") == "length"
+        ):
+            if repairs >= self._settings.max_repairs:
+                raise AnswerUnfinished
+            return {
+                "completion_gate": [
+                    *rounds,
+                    {
+                        "outcome": "sent_back",
+                        "claims": [
+                            {
+                                "claim": text.strip(),
+                                "failures": [
+                                    {
+                                        "check": "answer_unfinished",
+                                        "reason": "The answer is empty or was cut off "
+                                        "at max_tokens",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+                "messages": [HumanMessage(_unfinished_prompt())],
+                "jump_to": "model",
+            }
         found = (
             [
                 Claim(
@@ -315,7 +354,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             if len(text) > self._settings.max_answer_chars
             else await asyncio.to_thread(claims, text)
         )
-        repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if (
             len(text) > self._settings.max_answer_chars
             or len(found) > self._settings.max_claims

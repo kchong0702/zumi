@@ -1,20 +1,34 @@
 from collections.abc import Sequence
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
+from src.agents.sothoth.errors import AnswerUnfinished
 from src.core.config import CompletionGateSettings
 from tests.agents.sothoth.test_unverified_notice import _NothingRead
 
 FOUR = "Pods run. They share an IP. They restart. They stop."
 LONG = f"Pods run {'and run ' * 12}until they stop."
+UNFINISHED = [
+    AIMessage(
+        "Pods run. They share",
+        response_metadata={"normalized_finish_reason": "length"},
+    ),
+    AIMessage(
+        f"Pods run. {LONG}",
+        response_metadata={"normalized_finish_reason": "length"},
+    ),
+    AIMessage(""),
+    AIMessage(" \n"),
+]
 
 
 async def _gated(
-    answer: str, rounds: list[GateRound] | None = None
+    answer: str | AIMessage, rounds: list[GateRound] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
     """The update of a gate allowing 3 claims, 100 characters and one repair to a
     research call that read nothing and ended with answer, and each claim the support
@@ -31,7 +45,9 @@ async def _gated(
         CompletionGateSettings(max_claims=3, max_answer_chars=100, max_repairs=1),
     ).aafter_agent(
         {
-            "messages": [AIMessage(answer)],
+            "messages": [
+                answer if isinstance(answer, AIMessage) else AIMessage(answer)
+            ],
             "scope_id": "scope",
             "completion_gate": rounds or [],
         },
@@ -104,3 +120,27 @@ async def test_an_answer_at_both_limits_is_checked_claim_by_claim():
         "They restart after a crash, as the kubelet sees fit, with a set backoff.",
     ]
     assert update["completion_gate"][-1]["outcome"] == "passed"
+
+
+@pytest.mark.parametrize("answer", UNFINISHED)
+async def test_an_answer_cut_at_max_tokens_or_empty_is_sent_back_unchecked(
+    answer: AIMessage,
+):
+    update, asked = await _gated(answer)
+
+    told = update["messages"][0]
+    assert isinstance(told, HumanMessage)
+    assert "empty or cut off" in told.text
+    assert update["jump_to"] == "model"
+    assert [round_["outcome"] for round_ in update["completion_gate"]] == ["sent_back"]
+    assert asked == []
+
+
+@pytest.mark.parametrize("answer", UNFINISHED)
+async def test_an_answer_cut_or_empty_after_its_repairs_fails_the_run(
+    answer: AIMessage,
+):
+    sent_back, _ = await _gated(answer)
+
+    with pytest.raises(AnswerUnfinished, match="empty or cut off"):
+        await _gated(answer, sent_back["completion_gate"])
