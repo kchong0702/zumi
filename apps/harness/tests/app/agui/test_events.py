@@ -11,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from src.app.agui import ServedAgent
-from src.app.agui.events import _agent_events
+from src.app.agui.events import _agent_events, _SharedState
 from src.app.agui.usage import RunUsage
 
 Event = dict[str, object]
@@ -82,7 +82,14 @@ async def _run(
     return [
         event.model_dump(mode="json", by_alias=True, exclude_none=True)
         async for event in _agent_events(
-            served, turn, uuid4(), RunUsage("notes", "openai"), resumed, None, None
+            served,
+            turn,
+            uuid4(),
+            RunUsage("notes", "openai"),
+            _SharedState(),
+            resumed,
+            None,
+            None,
         )
     ]
 
