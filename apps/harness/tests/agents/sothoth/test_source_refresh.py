@@ -1,3 +1,4 @@
+import subprocess
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -74,6 +75,25 @@ async def _cited(
         f"# Pods\n\nPods run containers [{old}:1]. They share a network [{old}:2].\n",
     )
     return old
+
+
+def _push_as_user(repo: str, clone: Path, note: str) -> None:
+    subprocess.run(["git", "clone", "--quiet", repo, str(clone)], check=True)
+    (clone / "pods.md").write_text(note)
+    for args in (
+        ("add", "pods.md"),
+        (
+            "-c",
+            "user.name=Ada",
+            "-c",
+            "user.email=ada@zumi.invalid",
+            "commit",
+            "-qm",
+            ".",
+        ),
+        ("push", "--quiet", "origin", "HEAD:main"),
+    ):
+        subprocess.run(["git", "-C", str(clone), *args], check=True)
 
 
 def _check(database: Engine, source_id: str) -> tuple[str, str | None, datetime]:
@@ -199,3 +219,28 @@ async def test_an_unchanged_source_doubles_its_wait_without_a_model(
     status, _, next_check_at = _check(database, old)
     assert status == "unchanged"
     assert next_check_at - datetime.now(UTC) > timedelta(days=13)
+
+
+async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_are_left(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "0")
+    get_settings.cache_clear()
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cite(engine, run_id, Site(OLD))
+    note = f"# Pods\n\nPods run containers [{old}:1]. They share a network [{old}:2].\n"
+    _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+
+    assert state["source_refresh"]["leftovers"] == [
+        {"page": "pods.md", "claim": f"They share a network [{old}:2]."}
+    ]
+    assert (_landed(wiki_api.access, tmp_path) / "pods.md").read_text() == note

@@ -129,12 +129,13 @@ def _answer(refreshed: SourceRefresh, reason: str) -> str:
         case RefreshOutcome.moved:
             return (
                 f"The source of {old} changed to {new}. Every claim the notes cite it "
-                f"for is still in it word for word, so each now cites {new}."
+                f"for is still in it word for word, so each now cites {new}, but on "
+                "pages with lines you wrote, which stay as they are."
             )
         case _:
             return (
                 f"The source of {old} changed to {new}. Claims it still holds word for "
-                f"word now cite {new}. Today's model budget for refreshing notes is "
+                f"word now cite {new}, but on pages with lines you wrote. Today's model budget for refreshing notes is "
                 "used up, so these claims still cite the old text and are fixed in "
                 "tomorrow's refresh:\n"
                 + "".join(
@@ -238,16 +239,12 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         for page in pages:
             path = self._wiki / page
             text = path.read_bytes().decode(errors="surrogateescape")
+            moved = moved_citations(
+                text, old_id, old.text.split("\n"), new.source_id, new.text.split("\n")
+            )
             if not await user_lines(self._wiki_settings, self._wiki, page):
-                text = moved_citations(
-                    text,
-                    old_id,
-                    old.text.split("\n"),
-                    new.source_id,
-                    new.text.split("\n"),
-                )
-                path.write_bytes(text.encode(errors="surrogateescape"))
-            shown = text.encode(errors="surrogateescape").decode(errors="replace")
+                path.write_bytes(moved.encode(errors="surrogateescape"))
+            shown = moved.encode(errors="surrogateescape").decode(errors="replace")
             refreshed["leftovers"].extend(
                 Leftover(page=page, claim=claim.text)
                 for claim in await asyncio.to_thread(claims, shown)
