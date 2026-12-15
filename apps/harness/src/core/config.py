@@ -595,6 +595,30 @@ class CompletionGateSettings(BaseModel):
     there fails support_unchecked"""
 
 
+class CrossrefSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: HttpUrl = HttpUrl("https://api.crossref.org/")
+    """Crossref's REST API, which the completion gate asks whether a cited DOI is
+    retracted"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Most seconds one lookup of a DOI may take"""
+
+    max_connections: int = Field(default=4, gt=0)
+    """Most lookups that run at once; the rest wait"""
+
+    retraction_types: tuple[str, ...] = (
+        "retraction",
+        "partial_retraction",
+        "withdrawal",
+        "removal",
+    )
+    """The types of update, in a work's updated-by, that make it retracted"""
+
+
 class DeepResearchSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -711,6 +735,9 @@ class Settings(BaseSettings):
 
     deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
     """How deep research runs its plan"""
+
+    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
+    """Where the completion gate looks up whether a cited DOI is retracted"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""

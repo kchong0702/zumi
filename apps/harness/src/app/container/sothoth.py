@@ -36,6 +36,7 @@ from src.agents.sothoth.wiki_middleware import (
     WikiMiddleware,
 )
 from src.app.agui import ServedAgent
+from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
@@ -45,6 +46,7 @@ from src.core.config import (
     BrowserCommand,
     BrowserServer,
     CompletionGateSettings,
+    CrossrefSettings,
     DeepResearchSettings,
     E2BBrowser,
     McpHubSettings,
@@ -83,6 +85,7 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    crossref: CrossrefSettings,
     deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run with a browser, sources, the hub's tools by skill, a
@@ -108,6 +111,9 @@ async def open_sothoth(
             else await stack.enter_async_context(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
             )
+        )
+        crossref_api = await stack.enter_async_context(
+            crossref_client(crossref, sources.user_agent)
         )
         reader = SourceReader(
             engine,
@@ -185,6 +191,9 @@ async def open_sothoth(
                 CompletionGateMiddleware(
                     reader,
                     partial(check_support, support_model),
+                    partial(
+                        crossref_retracted, crossref_api, crossref.retraction_types
+                    ),
                     gate,
                     None
                     if checkout is None
@@ -270,6 +279,7 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            crossref=settings.provided.crossref,
             deep_research=settings.provided.deep_research,
         ),
     )

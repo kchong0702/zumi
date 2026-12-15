@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from openai import OpenAIError
+from pydantic import ValidationError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
@@ -56,17 +57,28 @@ GateCheck = Literal[
     "quote_exists",
     "supported",
     "support_unchecked",
+    "not_retracted",
+    "retraction_unchecked",
     "plan_covered",
     "note_written",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
 no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
 more claims or characters than the gate checks, support_unchecked is the support
-check failing to run, plan_covered checks each sub-question of a deep research plan
-is marked and note_written that the run wrote the plan's note in the wiki"""
+check failing to run, not_retracted checks that Crossref records no cited DOI
+retracted and retraction_unchecked is Crossref failing to answer, plan_covered checks
+each sub-question of a deep research plan is marked and note_written that the run
+wrote the plan's note in the wiki"""
+
+Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
+"""What Crossref says of a cited source's DOI: not_applicable for a source with no
+DOI or one Crossref holds no record of, unchecked when Crossref failed to answer"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
+
+Retracted = Callable[[str], Awaitable[bool | None]]
+"""Whether Crossref records a DOI retracted, none when it holds no record of it"""
 
 WrittenPages = Callable[[], Awaitable[frozenset[str]]]
 """The files the run wrote in the wiki, by their paths from its root"""
@@ -95,6 +107,10 @@ class GateRound(TypedDict):
 
     claims: list[CheckedClaim]
     """Every claim of the answer, as checked"""
+
+    retractions: dict[str, Retraction]
+    """What Crossref says of each source the answer and the plan's marks cite, by
+    id"""
 
 
 class GateState(SourcesState, DeepResearchState):
@@ -127,10 +143,14 @@ def _shorten_prompt() -> Template:
 
 
 def _code_failures(
-    claim: Claim, snapshots: Mapping[str, Sequence[str]], max_lines: int
+    claim: Claim,
+    snapshots: Mapping[str, Sequence[str]],
+    max_lines: int,
+    retractions: Mapping[str, Retraction],
 ) -> list[ClaimFailure]:
     """Why claim fails the code checks: each source id written as a citation naming
-    at most max_lines lines, of a snapshot in snapshots, that has those lines"""
+    at most max_lines lines, of a snapshot in snapshots, that has those lines and that
+    retractions says neither is retracted nor went unchecked"""
     failures: list[ClaimFailure] = [
         {
             "check": "citation_format",
@@ -173,6 +193,22 @@ def _code_failures(
                     f"doesn't have: it has {len(lines)}",
                 }
             )
+        elif retractions.get(citation.source_id) == "retracted":
+            failures.append(
+                {
+                    "check": "not_retracted",
+                    "reason": f"{citation.source_id} is retracted, as Crossref "
+                    "records for its DOI",
+                }
+            )
+        elif retractions.get(citation.source_id) == "unchecked":
+            failures.append(
+                {
+                    "check": "retraction_unchecked",
+                    "reason": "Crossref couldn't be asked whether "
+                    f"{citation.source_id} is retracted",
+                }
+            )
     return failures
 
 
@@ -181,6 +217,7 @@ def _plan_failures(
     marks: Mapping[str, SubQuestionMark],
     snapshots: Mapping[str, Sequence[str]],
     max_lines: int,
+    retractions: Mapping[str, Retraction],
 ) -> list[CheckedClaim]:
     """Each sub-question of the plan with no mark, or marked answered with a citation
     that fails the code checks or names no line, with why"""
@@ -201,7 +238,7 @@ def _plan_failures(
             failures = [
                 failure
                 for claim in cited
-                for failure in _code_failures(claim, snapshots, max_lines)
+                for failure in _code_failures(claim, snapshots, max_lines, retractions)
             ]
             if not failures and not any(claim.citations for claim in cited):
                 failures = [
@@ -268,19 +305,23 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self,
         reader: SourceReader,
         check_support: CheckSupport,
+        retracted: Retracted,
         settings: CompletionGateSettings,
         written: WrittenPages | None,
     ) -> None:
-        """Checks each claim of the agent's answer when it ends, in code and then with
-        check_support, and in a run with the wiki that a deep research report is in
-        its plan's note, sends the agent back to fix what fails, and marks what still
-        fails unverified"""
+        """Checks each claim of the agent's answer when it ends, in code, with
+        retracted for each cited DOI, and then with check_support, and in a run with
+        the wiki that a deep research report is in its plan's note, sends the agent
+        back to fix what fails, and marks what still fails unverified"""
         super().__init__()
         self._reader = reader
         """Reads the research call's snapshots from the ledger"""
 
         self._check_support = check_support
         """The support check"""
+
+        self._retracted = retracted
+        """Asks Crossref whether a DOI is retracted"""
 
         self._settings = settings
         """How many lines a citation names, how often the agent is sent back, how
@@ -319,16 +360,32 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """Starts the research call with no rounds of the gate"""
         return {"completion_gate": []}
 
+    async def _retraction(self, doi: str | None) -> Retraction:
+        """What Crossref says of doi, not_applicable for none"""
+        if doi is None:
+            return "not_applicable"
+        try:
+            retracted = await self._retracted(doi)
+        except (httpx.HTTPError, ValidationError):
+            structlog.stdlib.get_logger().exception("the retraction lookup failed")
+            return "unchecked"
+        if retracted is None:
+            return "not_applicable"
+        return "retracted" if retracted else "not_retracted"
+
     async def _checked(
         self,
         claim: Claim,
         snapshots: Mapping[str, Sequence[str]],
+        retractions: Mapping[str, Retraction],
         slots: asyncio.Semaphore,
         judged: Mapping[str, list[ClaimFailure]],
     ) -> CheckedClaim:
         """claim with the code checks' failures, or else the support check's: the one
         judged holds for the same text, or one run once slots has room"""
-        failures = _code_failures(claim, snapshots, self._settings.max_cited_lines)
+        failures = _code_failures(
+            claim, snapshots, self._settings.max_cited_lines, retractions
+        )
         if failures:
             return {"claim": claim.text, "failures": failures}
         if claim.text in judged:
@@ -406,21 +463,71 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                                 ],
                             }
                         ],
+                        "retractions": {},
                     },
                 ],
                 "messages": [HumanMessage(_unfinished_prompt())],
                 "jump_to": "model",
             }
-        snapshots = await self._reader.snapshots(state["scope_id"])
+        reads = await self._reader.ledger(state["scope_id"])
+        snapshots = {
+            read.source_id: read.text.split("\n")
+            for read in reads
+            if read.source_id is not None and read.text is not None
+        }
         plan = state.get("research_plan")
+        marks = state.get("plan_marks", {})
+        found = (
+            [
+                Claim(
+                    text=text.strip(),
+                    end=len(text.rstrip()),
+                    citations=(),
+                    stray_ids=(),
+                )
+            ]
+            if len(text) > self._settings.max_answer_chars
+            else await asyncio.to_thread(claims, text)
+        )
+        too_long = (
+            len(text) > self._settings.max_answer_chars
+            or len(found) > self._settings.max_claims
+        )
+        cited = sorted(
+            {
+                citation.source_id
+                for claim in [
+                    *([] if too_long else found),
+                    *(
+                        claim
+                        for mark in marks.values()
+                        if mark["citation"] is not None
+                        for claim in claims(mark["citation"])
+                    ),
+                ]
+                for citation in claim.citations
+                if citation.source_id in snapshots
+            }
+        )
+        dois = {read.source_id: read.doi for read in reads if read.doi is not None}
+        retractions = dict(
+            zip(
+                cited,
+                await asyncio.gather(
+                    *(self._retraction(dois.get(source)) for source in cited)
+                ),
+                strict=True,
+            )
+        )
         uncovered = (
             []
             if plan is None
             else _plan_failures(
                 plan,
-                state.get("plan_marks", {}),
+                marks,
                 snapshots,
                 self._settings.max_cited_lines,
+                retractions,
             )
         )
         if (
@@ -441,22 +548,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     ],
                 }
             )
-        found = (
-            [
-                Claim(
-                    text=text.strip(),
-                    end=len(text.rstrip()),
-                    citations=(),
-                    stray_ids=(),
-                )
-            ]
-            if len(text) > self._settings.max_answer_chars
-            else await asyncio.to_thread(claims, text)
-        )
-        if (
-            len(text) > self._settings.max_answer_chars
-            or len(found) > self._settings.max_claims
-        ):
+        if too_long:
             checked: list[CheckedClaim] = [
                 {
                     "claim": claim.text,
@@ -475,7 +567,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 return {
                     "completion_gate": [
                         *rounds,
-                        {"outcome": "sent_back", "claims": [*checked, *uncovered]},
+                        {
+                            "outcome": "sent_back",
+                            "claims": [*checked, *uncovered],
+                            "retractions": retractions,
+                        },
                     ],
                     "messages": [
                         HumanMessage(
@@ -496,13 +592,17 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             }
             slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
             checked = await asyncio.gather(
-                *(self._checked(claim, snapshots, slots, judged) for claim in found)
+                *(
+                    self._checked(claim, snapshots, retractions, slots, judged)
+                    for claim in found
+                )
             )
             fixable = [
                 claim
                 for claim in [*checked, *uncovered]
                 if any(
-                    failure["check"] != "support_unchecked"
+                    failure["check"]
+                    not in ("support_unchecked", "retraction_unchecked")
                     for failure in claim["failures"]
                 )
             ]
@@ -510,7 +610,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 return {
                     "completion_gate": [
                         *rounds,
-                        {"outcome": "sent_back", "claims": [*checked, *uncovered]},
+                        {
+                            "outcome": "sent_back",
+                            "claims": [*checked, *uncovered],
+                            "retractions": retractions,
+                        },
                     ],
                     "messages": [
                         HumanMessage(
@@ -549,6 +653,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 {
                     "outcome": "unverified" if failing or uncovered else "passed",
                     "claims": [*checked, *uncovered],
+                    "retractions": retractions,
                 },
             ],
             **(

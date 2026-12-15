@@ -252,6 +252,7 @@ def _open(
         sandbox=settings.sandbox,
         e2b_api_key=None,
         gate=settings.completion_gate,
+        crossref=settings.crossref,
         deep_research=settings.deep_research,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
     )
