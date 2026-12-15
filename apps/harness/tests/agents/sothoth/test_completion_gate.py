@@ -720,6 +720,62 @@ async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_v
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+@pytest.mark.parametrize(
+    ("logged", "shown"),
+    [
+        (1234567.0, "1234567"),
+        (10**22, "1e+22"),
+        (0.123456789, "0.123456789"),
+        (1e22, "1e+22"),
+        (-2.5e-07, "-2.5e-07"),
+    ],
+)
+async def test_a_cited_result_shows_its_value_exactly_as_logged(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, logged: float, shown: str
+):
+    model = ScriptedChatModel(replies=[AIMessage("Count was [run_1:count].")])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"count": logged}),
+        ),
+        "How many?",
+    )
+
+    assert state["messages"][-1].text == f"Count was \u2066{shown}\u2069 [run_1:count]."
+    assert _outcomes(state) == ["passed"]
+
+
+@pytest.mark.parametrize("typed", ["1234567", "1,234,567", "1.234567e6"])
+async def test_a_logged_value_typed_in_another_form_still_fails(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, typed: str
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage(f"We ran {typed} trials."), AIMessage("We ran trials.")]
+    )
+
+    await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"trials": 1234567.0}),
+        ),
+        "How many trials?",
+    )
+
+    assert f"{typed} is the value [run_1:trials] logged" in (
+        _sent_back(model.requests[1])
+    )
+
+
 @pytest.mark.parametrize("value", ["0.912346", "0.5"])
 async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_log(
     engine: AsyncEngine, run_id: str, tmp_path: Path, value: str

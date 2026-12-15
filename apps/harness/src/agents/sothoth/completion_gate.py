@@ -294,15 +294,13 @@ def _code_checks(
     max_lines: int,
 ) -> list[list[ClaimFailure]]:
     """Why each claim of found fails the code checks, finding once the results in
-    logged that logged each value, sign aside, as the log or the user writes it"""
+    logged that logged each value, sign aside"""
     by_value: defaultdict[Decimal, list[str]] = defaultdict(list)
     for run, metrics in logged.items():
         for metric, value in metrics.items():
-            for written in {
-                Decimal(repr(value)).copy_abs(),
-                Decimal(rendered(value)).copy_abs(),
-            }:
-                by_value[written].append(f"[run_{run}:{metric}]")
+            by_value[Decimal(rendered(value)).copy_abs()].append(
+                f"[run_{run}:{metric}]"
+            )
     return [
         _code_failures(claim, snapshots, logged, by_value, max_lines) for claim in found
     ]

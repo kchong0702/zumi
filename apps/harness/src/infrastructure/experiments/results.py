@@ -6,8 +6,9 @@ from src.infrastructure.persistence import Declaration, ExperimentRun
 
 
 def rendered(value: float) -> str:
-    """A logged metric as the user sees it, to six significant digits"""
-    return f"{value:.6g}"
+    """A logged metric as the user sees it: Python's repr of it as a float, the
+    shortest form that reads back as the same float, without a whole number's .0"""
+    return repr(float(value)).removesuffix(".0")
 
 
 def _prediction(declaration: Declaration) -> str:
