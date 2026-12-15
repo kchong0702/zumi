@@ -165,6 +165,9 @@ Sothoth is the research agent, served at `/sothoth` and registered in `config.to
 | `revise`                   | Skill      |            | Says how to write a revision page from the user's notes: questions and answers, and a study plan (see [Notes](#notes))               |
 | `NotesMiddleware`          | Middleware |            | Keeps each page the research call writes in its state, sentence by sentence, which the client gets (see [Notes](#notes))             |
 | `LearnerMiddleware`        | Middleware |            | Tells the model how well the user knows each topic of the question (see [Learner model](#learner-model))                             |
+| `quiz`                     | Skill      |            | Says how to write a quiz or check question from the sources read, and mark the user's answers (see [Quizzes](#quizzes))              |
+| `write_quiz`               | Skill tool |            | Keeps a quiz once it is sound and shows its questions without the answers (see [Quizzes](#quizzes))                                  |
+| `mark_quiz`                | Skill tool |            | Marks the user's answers and records the result in the learner model (see [Quizzes](#quizzes))                                       |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -285,6 +288,31 @@ The research agent Zumi runs gets Zumi's task, not the user's words, so it recor
 `GET /learner/topics` (`src/app/learner/router.py`) returns the caller's topics, each with its level, repeat and last explanation, for the app (#76). It takes the same bearer token as the agents' routes.
 
 `tests/agents/learner/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, that a follow-up in the same chat is no repeat but the same question in another chat is, the memory copy, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
+
+### Quizzes
+
+Quizzes and check questions (#58) test a topic from the sources the research agent read, and their answers are the only thing that moves a topic to `known`. The `quiz` skill (`src/agents/sothoth/skills/quiz/SKILL.md`) lists `write_quiz` and `mark_quiz` in its `metadata.include_tools`, so the research agent is offered them only once it reads the skill, which its description says to do only when the user asks for a quiz, answers one, or a topic's level asks for a check question. The skill says never to offer a quiz the user didn't ask for. `learner_middleware.md` sends a `claimed` topic, and a `rephrase` repeat, to the skill for one optional check question.
+
+A quiz (`src/agents/learner/quizzes.py`) is a topic and its questions: a choice question, with options of which one is correct, or an open question, with a reference answer, each citing the source lines that answer it. A check is a quiz with `check` true. `write_quiz` (`src/agents/sothoth/tools/quiz.py`) takes them as its arguments, so the tool's schema checks their shape, and before keeping the quiz it checks that the quiz is sound, by code:
+
+- each choice question has exactly one correct option and no two options alike, trimmed and casefolded,
+- a check is one choice question,
+- each question cites at least one line, and each citation passes the completion gate's code checks, `citation_format`, `source_read` and `quote_exists` (see [Checks](#checks)), against the snapshots this research call read,
+- it holds at most `[quiz] max_questions` questions, 10.
+
+A quiz that fails reaches the model as the tool's error, listing each failure, and the model fixes it and calls again. A sound one is kept in the learner store under the namespace `("quizzes", <user id>)` with a new id, and the tool answers with the id and each question, numbered, with its options but not which is correct and without any reference answer. The client sees that result as the tool call's result; the skill tells the research agent not to repeat the questions in its answer, so options, which aren't claims, never reach the completion gate.
+
+`mark_quiz` takes the quiz's id and one answer per question: the option's number for a choice question, marked by code, and the user's words for an open one, marked by `mark_answer` (`src/agents/sothoth/mark_answer.py`) with `mark_answer.md` on a new chat model of `[quiz] mark_family` and `mark_model`, `glm` `glm-5.3`, as an `AnswerMark` with structured output, the question, reference and answer inside untrusted tags. It keeps the marks on the quiz, so a quiz is marked once, and `record_marks` records the quiz in the learner model with `record_quiz`, passed when at least `[quiz] pass_share`, 0.8, of the answers were right. It answers with each mark, the right option or the reference for a wrong one, and the result. A check's answer counts as a quiz answer.
+
+`POST /learner/quizzes/{quiz_id}/answers` records a check answered outside a run, such as on the note page, which the Zumi API serves to the app (#76). It takes the same bearer token as the agents' routes and a list of answers, marks a quiz whose questions are all choice questions by code, records the result and returns the marks. It answers 404 for a quiz the caller doesn't have, 409 for one already answered, and 422 for answers that don't fit or a quiz with open questions, which only a run can mark.
+
+`tests/agents/learner/test_quizzes.py` checks the soundness rules. `tests/agents/sothoth/test_quiz.py` checks that an unsound quiz is refused with each failure, a sound one is kept and shown without its answers, its answers are marked, choice by code and open by the model, and move the topic to `known` with a memory copy, that a quiz is marked once, and that a wrong check answer gives the right option and leaves the topic `new`. `tests/app/learner/test_learner_router.py` checks the endpoint on the real store: a check answered there moves the topic to `known`, and the 404, 409 and 422 answers.
+
+What quizzes don't cover yet:
+
+- **The answers in the call.** `write_quiz`'s arguments, which hold the correct options and reference answers, stream to the client like any tool call's; the app shows the tool's result, which leaves them out.
+- **Cited snapshots.** A snapshot only a quiz cites is dropped from the wiki when the research call ends, as any uncited snapshot is (see [Dropping uncited snapshots](#dropping-uncited-snapshots)); the quiz keeps its citations as written.
+- **Open questions outside a run.** The endpoint marks only choice questions, since an open answer needs a model.
 
 What the learner model doesn't cover yet:
 
