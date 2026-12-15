@@ -617,6 +617,30 @@ async def test_a_result_whose_value_markdown_would_strike_fails_and_shows_no_val
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+async def test_a_result_cited_in_an_answer_holding_the_value_stand_in_fails_naming_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    answer = "Accuracy was [run_1:accuracy]. \ue000"
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert "no U+E000, a private use character the check uses" in _sent_back(
+        model.requests[1]
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+
+
 async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_value(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
