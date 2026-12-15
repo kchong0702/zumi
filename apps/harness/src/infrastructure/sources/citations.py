@@ -9,6 +9,7 @@ from itertools import pairwise
 
 import pysbd
 from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 
 from src.infrastructure.sources.types import Citation, Claim, ResultCitation
 
@@ -188,13 +189,11 @@ def _plain(text: str, starts: Sequence[int]) -> set[int]:
             f"{marked[:start]}{_isolated(f'{_MARK}{index}{_MARK}')} {marked[start:]}"
         )
     tokens = _markdown().parse(marked)
-    inline = [child for token in tokens for child in token.children or ()]
+    nodes = list(SyntaxTreeNode(tokens).walk())
     if (
         _MARK in text
-        or any(
-            token.type in ("html_block", "html_inline") for token in [*tokens, *inline]
-        )
-        or any(child.type == "text" and "$" in child.content for child in inline)
+        or any(node.type in ("html_block", "html_inline") for node in nodes)
+        or any(node.type == "text" and "$" in node.content for node in nodes)
     ):
         return set()
     return {
