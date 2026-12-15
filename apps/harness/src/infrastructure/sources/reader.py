@@ -38,6 +38,7 @@ from src.infrastructure.sources.snapshots import (
 from src.infrastructure.sources.transcripts import caption_lines
 from src.infrastructure.sources.types import Extracted
 from src.infrastructure.sources.urls import (
+    address_doi,
     arxiv_paper,
     canonical,
     github_raw,
@@ -269,6 +270,9 @@ class SourceReader:
             ),
             text=text,
             machine_read=fetched.extracted.machine_read,
+            doi=address_doi(url)
+            or address_doi(fetched.final_url or url)
+            or fetched.extracted.doi,
             fetched_at=datetime.now(UTC),
         )
         await create_source_read(self._engine, read)
@@ -298,9 +302,15 @@ class SourceReader:
                 raw_url=None,
                 text=text,
                 machine_read=(),
+                doi=None,
                 fetched_at=datetime.now(UTC),
             ),
         )
+
+    async def ledger(self, scope_id: str) -> list[SourceRead]:
+        """The reads of the snapshots the research call scope_id read whose text the
+        ledger keeps, in the order it read them"""
+        return await list_scope_sources(self._engine, scope_id)
 
     async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
         """The lines of each snapshot the research call scope_id read, by id, from the

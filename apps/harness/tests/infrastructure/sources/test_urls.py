@@ -1,6 +1,7 @@
 import pytest
 
 from src.infrastructure.sources import SourceUnreadable, canonical, links
+from src.infrastructure.sources.urls import address_doi
 
 
 def test_canonical_drops_the_fragment_user_default_port_and_tracking_parameters():
@@ -33,3 +34,21 @@ def test_links_skips_placeholders_it_cannot_read():
     assert links(
         "How do I call http://[server-ip]:8080/api? See https://example.org/a?utm_id=1."
     ) == {"https://example.org/a"}
+
+
+@pytest.mark.parametrize(
+    ("url", "doi"),
+    [
+        (
+            "https://doi.org/10.1016/S0140-6736(97)11096-0",
+            "10.1016/S0140-6736(97)11096-0",
+        ),
+        ("http://dx.doi.org/10.1000%2Fpods?x=1#top", "10.1000/pods"),
+        ("https://www.doi.org/10.1000/pods", "10.1000/pods"),
+        ("https://doi.org/", None),
+        ("https://doi.org/abc/10.1000/pods", None),
+        ("https://example.org/doi/10.1000/pods", None),
+    ],
+)
+def test_address_doi_reads_the_doi_a_doi_org_address_names(url: str, doi: str | None):
+    assert address_doi(url) == doi

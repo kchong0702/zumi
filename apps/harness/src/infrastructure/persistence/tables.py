@@ -205,6 +205,7 @@ source_reads = Table(
     Column("raw_url", Text),
     Column("text", Text),
     Column("machine_read", ARRAY(Integer), nullable=False, server_default="{}"),
+    Column("doi", Text),
     Column(
         "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
