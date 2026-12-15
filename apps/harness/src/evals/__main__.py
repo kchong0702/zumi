@@ -12,7 +12,7 @@ from src.evals.calibration import calibrate, calibration
 from src.evals.cases import draft_grid, load_cases, read_cases, seed_cases
 from src.evals.gate import run_gate
 from src.evals.judges import build_judge, stop_judges, sync_judges
-from src.evals.trials import client_token, harness_ask
+from src.evals.trials import eval_token, harness_ask
 from src.evals.weekly import discord_alert, run_weekly
 
 
@@ -96,7 +96,7 @@ def main() -> None:
         if state != "calibrated"
     ]
     with httpx.Client(base_url=str(settings.evals.harness_url)) as client:
-        ask = harness_ask(client, client_token(settings), settings.evals.run_timeout_s)
+        ask = harness_ask(client, eval_token(settings), settings.evals.run_timeout_s)
         if args.command == "gate":
             comparison, text = run_gate(
                 settings, load_cases(settings), ask, judged, notes

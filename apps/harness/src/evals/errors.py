@@ -31,8 +31,7 @@ class EvalsSignedOut(Exception):
     def __init__(self) -> None:
         """Says the eval commands have no realm client to sign in to the harness as"""
         super().__init__(
-            "set [evals] token_url, EVALS_CLIENT_ID and EVALS_CLIENT_SECRET to ask "
-            "the harness"
+            "set EVALS_CLIENT_ID and EVALS_CLIENT_SECRET to ask the harness"
         )
 
 

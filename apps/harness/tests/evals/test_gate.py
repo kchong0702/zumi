@@ -10,12 +10,14 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import BrowserServer, get_settings
 from src.evals.cases import EvalCase
+from src.evals.errors import EvalsSignedOut
 from src.evals.gate import CaseResult, run_cases, run_gate
 from src.evals.judges import build_judge
-from src.evals.trials import harness_ask
+from src.evals.trials import eval_token, harness_ask
 from src.evals.weekly import run_weekly
 from tests.agents.zumi.test_zumi import UncallableChatModel, browser
 from tests.conftest import (
+    CLIENT_SECRET,
     Realm,
     ScriptedChatModel,
     support_verdict,
@@ -208,3 +210,17 @@ def test_the_weekly_rerun_alerts_on_a_weekly_case_that_went_from_passing_to_fail
     assert len(alerts) == 1
     assert alerts[0].startswith("Weekly eval rerun: lovelace passed at least 100%")
     assert len(mlflow.search_traces(return_type="list")) == 4
+
+
+def test_the_eval_commands_sign_in_as_their_realm_client(
+    realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    with pytest.raises(EvalsSignedOut):
+        eval_token(get_settings())
+    monkeypatch.setenv("EVALS_CLIENT_ID", "zumi-harness")
+    monkeypatch.setenv("EVALS_CLIENT_SECRET", CLIENT_SECRET)
+    get_settings.cache_clear()
+
+    headers = eval_token(get_settings())()
+
+    assert headers == {"Authorization": f"Bearer {realm.signed_in[-1]}"}

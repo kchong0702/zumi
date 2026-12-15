@@ -142,7 +142,7 @@ uv run python -m src.evals seed grid.jsonl
 
 Each line of a cases file is one case, such as `{"case_id": "drb-1", "question": "…", "mode": "deep", "must_say": ["…"], "forbidden_sources": ["https://…"], "origin": "deepresearch-bench"}`. Edit cases afterwards in MLflow's dataset view.
 
-The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `[evals] token_url` (`ZUMI_HARNESS_EVALS__TOKEN_URL`) to the realm's token endpoint and `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
+The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
 
 ```bash
 uv run python -m src.evals gate --report report.md
@@ -162,7 +162,7 @@ uv run python -m src.evals gate --report report.md
 | `EVALS_CLIENT_SECRET`       | Its secret                                                |
 | `EVALS_DISCORD_WEBHOOK_URL` | The Discord channel webhook the weekly rerun alerts       |
 
-And these repository variables: `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint), optionally `EVALS_JUDGES` (a JSON array that replaces `[[judges]]`, such as dated model snapshots) and `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn either workflow off with GitHub's Disable workflow or `gh workflow disable`.
+And these repository variables: `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint, for `[auth] token_url`), optionally `EVALS_JUDGES` (a JSON array that replaces `[[judges]]`, such as dated model snapshots) and `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn either workflow off with GitHub's Disable workflow or `gh workflow disable`.
 
 ## Several processes
 
