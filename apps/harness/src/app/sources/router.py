@@ -26,7 +26,7 @@ class CheckedSource(BaseModel):
     """The checked snapshot"""
 
     status: SourceCheckStatus
-    """What the check found: unchanged, changed or unreadable"""
+    """What the check found: unchanged, changed, unreadable or outdated"""
 
     decided_by: CheckMethod | None
     """How it told, none when the source couldn't be read"""

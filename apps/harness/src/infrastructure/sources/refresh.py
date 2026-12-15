@@ -149,11 +149,13 @@ class SourceChecker:
         self, user_id: UUID, source_id: str
     ) -> tuple[SourceCheck, CheckMethod | None] | None:
         """Checks whether the source of user_id's kept snapshot source_id still has its
-        text, records what it found and how it told, none when the source couldn't be
-        read; none when the ledger keeps no text of the snapshot"""
+        text, or for an outdated one the text it was refreshed to, records what it found
+        and how it told, none when the source couldn't be read; none when the ledger
+        keeps no text of the snapshot"""
         read = await get_kept_source(self._engine, user_id, source_id)
         if read is None:
             return None
+        previous = await get_source_check(self._engine, user_id, source_id)
         try:
             fresh = await SourceReader(
                 self._engine,
@@ -168,13 +170,17 @@ class SourceChecker:
         except SourceUnreadable:
             fresh = None
         check = next_check(
-            await get_source_check(self._engine, user_id, source_id),
+            previous,
             user_id,
             source_id,
             SourceCheckStatus.unreadable
             if fresh is None
             else SourceCheckStatus.unchanged
             if fresh.changed_to is None
+            else SourceCheckStatus.outdated
+            if previous is not None
+            and previous.status == SourceCheckStatus.outdated
+            and fresh.changed_to == previous.changed_to
             else SourceCheckStatus.changed,
             None if fresh is None else fresh.changed_to,
             self._settings,

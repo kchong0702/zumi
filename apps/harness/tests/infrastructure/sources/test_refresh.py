@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
-from src.infrastructure.persistence import SourceCheckStatus
+from src.infrastructure.persistence import (
+    SourceCheckStatus,
+    create_or_update_source_check,
+)
 from src.infrastructure.sources import (
     CheckMethod,
     SourceChecker,
@@ -290,3 +293,31 @@ def test_a_claim_left_on_the_old_snapshot_is_highlighted_once_after_its_list_mar
         "- ==[outdated] Pods run containers [src_aaaaaaaaaaaa:1].== "
         "They share a network [src_bbbbbbbbbbbb:2].\n"
     )
+
+
+async def test_an_outdated_snapshot_changes_only_when_its_source_leaves_the_text_it_was_refreshed_to(
+    engine: AsyncEngine, run_id: str
+):
+    site = Site(OLD)
+    source_id = await _cite(engine, run_id, site)
+    site.page = NEW
+    checker = _checker(engine, site)
+    changed = await checker.check(UUID(USER), source_id)
+    assert changed is not None
+    await create_or_update_source_check(
+        engine,
+        changed[0].model_copy(update={"status": SourceCheckStatus.outdated}),
+    )
+
+    still = await checker.check(UUID(USER), source_id)
+    site.page = NEW.replace(b"one IP address", b"two IP addresses")
+    again = await checker.check(UUID(USER), source_id)
+
+    assert still is not None and again is not None
+    assert (still[0].status, still[0].changed_to) == (
+        SourceCheckStatus.outdated,
+        changed[0].changed_to,
+    )
+    assert still[0].next_check_at > still[0].checked_at
+    assert again[0].status == SourceCheckStatus.changed
+    assert again[0].changed_to not in (None, source_id, changed[0].changed_to)

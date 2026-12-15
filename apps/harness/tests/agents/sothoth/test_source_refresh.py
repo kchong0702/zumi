@@ -348,3 +348,29 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
     assert len(model.requests) == 3
     assert _check(database, old)[:2] == ("refreshed", new)
     assert old not in await _due(engine)
+
+
+async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_listed(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cite(engine, run_id, Site(OLD))
+    note = f"# Pods\n\nPods run containers [{old}:1].\n"
+    _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert (_landed(wiki_api.access, tmp_path) / "pods.md").read_text() == note
+    assert f"- pods.md: Pods run containers [{old}:1]." in state["messages"][-1].text
+    status, changed_to, next_check_at = _check(database, old)
+    assert (status, changed_to) == ("outdated", NEW_ID)
+    assert next_check_at > datetime.now(UTC)
+    assert old in await _due(engine)

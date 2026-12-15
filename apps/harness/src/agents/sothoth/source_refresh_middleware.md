@@ -1,5 +1,5 @@
 ---
-version: "1.1"
+version: "1.2"
 description: "Added to the research agent's system prompt in a refresh run whose source changed under claims the notes make"
 author: "kchong0702"
 date: "2026-12-15"
@@ -17,6 +17,6 @@ Fix each claim on its page:
 3. When it no longer supports the claim, cite another source you read that does, or keep the sentence without its citation of $old and put ` [unsupported]` after it.
 4. When an earlier refresh highlighted the claim as `==$outdated …==`, take away the `==$outdated ` before it and the `==` after it as you fix it.
 
-On a page with lines the user wrote, change none of its lines. Add a block after the block that holds the claim instead, between blank lines, as an Obsidian callout citing what the source says now, such as `> [!warning] The source changed: … [src_7f3a9c2e81b4:12]`, or saying the source no longer supports it.
+On a page with lines the user wrote, change none of its lines. Add a block after the block that holds the claim instead, between blank lines, as an Obsidian callout citing what the source says now, such as `> [!warning] The source changed: … [src_7f3a9c2e81b4:12]`, or saying the source no longer supports it. When a callout an earlier refresh added there already says what the source says now, leave it as it is.
 
 Then end with an answer that says, page by page, what you changed, citing the lines of $new or of the other sources you relied on.

@@ -91,3 +91,7 @@ class SourceCheckStatus(StrEnum):
 
     refreshed = "refreshed"
     """A refresh run moved the wiki to a newer snapshot, which is checked instead"""
+
+    outdated = "outdated"
+    """Only pages with lines the user wrote still cite it after a refresh run to
+    changed_to; the next check looks for a change from changed_to"""

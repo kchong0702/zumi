@@ -438,7 +438,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         self, state: SourceRefreshState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Once the wiki is saved, records the snapshot as refreshed when no page cites
-        it any more, else as changed and due again at the next midnight UTC"""
+        it any more, as outdated when only pages with lines the user wrote do, listing
+        their claims after the answer, else as changed and due at the next midnight
+        UTC"""
         refreshed = state.get("source_refresh")
         if refreshed is None or refreshed["outcome"] not in (
             RefreshOutcome.moved,
@@ -446,11 +448,29 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             RefreshOutcome.repairing,
         ):
             return None
-        own, _ = await self._citing(refreshed["old"])
+        own, users = await self._citing(refreshed["old"])
         await self._record(
             refreshed,
             SourceCheckStatus.changed
             if refreshed["outcome"] == RefreshOutcome.over_budget or own
+            else SourceCheckStatus.outdated
+            if users
             else SourceCheckStatus.refreshed,
         )
-        return None
+        answer = state["messages"][-1]
+        if not users or not isinstance(answer, AIMessage):
+            return None
+        return {
+            "messages": [
+                answer.model_copy(
+                    update={
+                        "content": f"{answer.text}\n\nThese claims, on pages with "
+                        f"lines you wrote, still cite {refreshed['old']}, and stay as "
+                        "you wrote them:\n"
+                        + "".join(
+                            f"\n- {claim['page']}: {claim['claim']}" for claim in users
+                        )
+                    }
+                )
+            ]
+        }
