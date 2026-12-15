@@ -39,7 +39,8 @@ fenced code block"""
 
 NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
-that failed it, listing each of them"""
+that failed it, listing each of them, and each rubric item a deep research report's
+grade still failed when grading stopped"""
 
 TOO_LONG = "This answer was too long to check; none of it is verified."
 """The paragraph the gate puts first in an answer it shows with more characters than
@@ -280,6 +281,20 @@ def _notice(failing: Sequence[str], max_chars: int) -> str:
     )
 
 
+def _failing(round_: GateRound) -> list[str]:
+    """Each claim round_ checked that failed"""
+    return [claim["claim"] for claim in round_["claims"] if claim["failures"]]
+
+
+def relisted(answer: str, last: GateRound, more: Sequence[str], max_chars: int) -> str:
+    """answer, as the gate's round last left it, with more also listed in the first
+    paragraph"""
+    failing = _failing(last) if last["outcome"] == "unverified" else []
+    return _notice([*failing, *more], max_chars) + answer.removeprefix(
+        _notice(failing, max_chars)
+    )
+
+
 def _unmarked(answer: str, notice: str) -> str:
     """answer with notice removed from its start, and every UNVERIFIED but those in
     fenced code"""
@@ -441,7 +456,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         rounds = state.get("completion_gate", [])
         listed = next(
             (
-                [claim["claim"] for claim in round_["claims"] if claim["failures"]]
+                _failing(round_)
                 for round_ in reversed(rounds)
                 if round_["outcome"] == "unverified"
             ),
