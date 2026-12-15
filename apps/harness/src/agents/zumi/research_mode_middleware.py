@@ -4,9 +4,11 @@ from ag_ui_langgraph import CustomEventNames
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import Runtime
 
 from src.agents.enums import Mode
+from src.agents.zumi.errors import ResearchAgentFailed
 from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
 
 
@@ -30,6 +32,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         deep research modes"""
         super().__init__()
         self._open_research_agent = open_research_agent
+        self._failed: Exception | None = None
+        """The error this run's research call failed with"""
 
     @override
     @hook_config(can_jump_to=["end"])
@@ -39,7 +43,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         """Outside normal mode, adds the research agent's answer to the turn's message
         to the thread, under the id it was sent with, and ends the turn before Zumi's
         model sees it; sends and keeps the research call's notes and saved notes as
-        they change, none when it has no wiki"""
+        they change, none when it has no wiki, and when the call fails keeps the last
+        saved notes it sent as both and ends the turn without an answer"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None
@@ -50,21 +55,50 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         )
         shared: dict[str, Any] = {}
         answer = AIMessage("The research agent gave no answer.")
-        async for research in run_research_agent(
-            self._open_research_agent, message.text, deep=mode == Mode.deep_research
-        ):
-            latest = {
-                key: research[key]
-                for key in ("notes", "saved_notes")
-                if key in research
+        try:
+            async for research in run_research_agent(
+                self._open_research_agent,
+                message.text,
+                deep=mode == Mode.deep_research,
+            ):
+                latest = {
+                    key: research[key]
+                    for key in ("notes", "saved_notes")
+                    if key in research
+                }
+                if latest != shared:
+                    shared = latest
+                    await adispatch_custom_event(
+                        CustomEventNames.ManuallyEmitState, shared
+                    )
+                answer = research["messages"][-1]
+        except GraphBubbleUp:
+            raise
+        except Exception as error:
+            self._failed = error
+            return {
+                **{
+                    key: shared["saved_notes"]
+                    for key in ("notes", "saved_notes")
+                    if "saved_notes" in shared
+                },
+                "jump_to": "end",
             }
-            if latest != shared:
-                shared = latest
-                await adispatch_custom_event(CustomEventNames.ManuallyEmitState, shared)
-            answer = research["messages"][-1]
         return {
             "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
             "notes": shared.get("notes", {}),
             "saved_notes": shared.get("saved_notes", {}),
             "jump_to": "end",
         }
+
+    @override
+    async def aafter_agent(
+        self, state: ModeState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Raises the error a research mode turn's research call failed with, or
+        ResearchAgentFailed in a run taken over that no longer holds it"""
+        if state.get("mode", Mode.normal) != Mode.normal and isinstance(
+            state["messages"][-1], HumanMessage
+        ):
+            raise self._failed or ResearchAgentFailed()
+        return None
