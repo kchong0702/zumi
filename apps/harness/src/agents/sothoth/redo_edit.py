@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage
 
 from src.agents.prompt import read_prompt
 from src.infrastructure.sources import SOURCES, cited, holds_snapshot
-from src.infrastructure.wiki import Conflict, WikiFailed
+from src.infrastructure.wiki import Conflict, WikiFailed, escaped
 
 
 @cache
@@ -41,7 +41,7 @@ async def redo_edit(
         [
             HumanMessage(
                 _redo_prompt().substitute(
-                    path=conflict.path,
+                    path=escaped(conflict.path),
                     before=conflict.before,
                     edited=conflict.edited,
                     current=conflict.current,

@@ -22,7 +22,7 @@ from openai import OpenAIError
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.errors import AnswerUnfinished
-from src.agents.sothoth.sources_middleware import SourcesState
+from src.agents.sothoth.sources_middleware import SourcesState, without_source_list
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources import Claim, SourceReader, claims, fenced
@@ -305,12 +305,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with the list of failing claims the gate last
-        put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail, or to write again an answer that is empty
-        or cut off or shorten one over the limits without checking it, while it has
-        repairs left, else marking them unverified and listing them first, or
-        raising AnswerUnfinished for an answer still empty or cut off"""
+        """Checks the answer's claims, with its source list, the list of failing claims
+        the gate last put first in it and every UNVERIFIED outside fenced code removed,
+        sending the model back to fix the ones that fail, or to write again an answer
+        that is empty or cut off or shorten one over the limits without checking it,
+        while it has repairs left, else marking them unverified and listing them first,
+        or raising AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -321,7 +321,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             ),
             [],
         )
-        text = _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars))
+        text = _unmarked(
+            without_source_list(answer.text),
+            _notice(listed, self._settings.max_answer_chars),
+        )
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if not text.strip() or answer.response_metadata.get(
             "normalized_finish_reason"

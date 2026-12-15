@@ -1,19 +1,26 @@
 import asyncio
 import base64
+import json
 import os
+import re
 import shutil
 import signal
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import structlog
+from markdown_it import MarkdownIt
 
 from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
+from src.infrastructure.sources import SOURCES
 from src.infrastructure.wiki.checks import PageCheck
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
+from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.types import Checkout, Conflict
 
 Access = Callable[[], Awaitable[WikiAccess]]
@@ -26,12 +33,35 @@ is empty or deleted now as it is"""
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
 
+_NO_LFS = (
+    "-c",
+    "filter.lfs.process=",
+    "-c",
+    "filter.lfs.clean=",
+    "-c",
+    "filter.lfs.required=false",
+)
+"""git options that turn Git LFS off, so a file the repo keeps out of Git LFS though
+.gitattributes puts it there doesn't look changed in the checkout"""
+
+_BLAMED = re.compile(r"([0-9a-f]{40,64}) [0-9]+ [0-9]+")
+"""The line git blame --line-porcelain starts each line's details with, its commit
+first"""
+
+_MARKS = re.compile(
+    r"%%|\$\$|\[\^[^\]]+\]:|(?:^|\s)\^[A-Za-z0-9-]+[ \t]*$|\ufeff", re.MULTILINE
+)
+"""An Obsidian comment or maths delimiter, footnote definition or block ID, or a byte
+order mark, which can hide lines, change how they show or take the user's links"""
+
+_LINE_END = re.compile(r"(?<=\r)(?!\n)|\r?\n")
+"""A line end as Python and markdown read it: a line feed, a CRLF, or, matching empty
+after it so that it stays with its line, a carriage return alone"""
+
 
 def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
-    """git's environment: only the harness's PATH, HOME, LANG and the variables
-    settings.git_env names, no user or system config, the research agent as author and
-    committer, Git LFS files left as pointers, links checked out as plain files, and
-    token as the HTTP username if given"""
+    """git's environment, without the harness's other variables or git config,
+    committing as the research agent and sending token as the HTTP username if given"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -56,6 +86,7 @@ def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_LITERAL_PATHSPECS": "1",
         "GIT_AUTHOR_NAME": settings.author_name,
         "GIT_AUTHOR_EMAIL": settings.author_email,
         "GIT_COMMITTER_NAME": settings.author_name,
@@ -72,21 +103,24 @@ async def _git(
     *args: str,
     token: str | None = None,
     check: bool = True,
+    names: bool = False,
+    stdin: bytes | None = None,
 ) -> tuple[int, str]:
-    """git's exit code and output for args in cwd; raises WikiFailed when it times out,
-    killing every process it started, or fails while check is set"""
+    """git's exit code and output, as file names if names is set, for args in cwd fed
+    stdin; raises WikiFailed on a timeout, killing its processes, or checked failure"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
         cwd=cwd,
         env=_env(settings, token),
+        stdin=None if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
     try:
         stdout, stderr = await asyncio.wait_for(
-            process.communicate(), settings.git_timeout_s
+            process.communicate(stdin), settings.git_timeout_s
         )
     except TimeoutError:
         structlog.stdlib.get_logger().warning("git timed out", command=args[0])
@@ -101,7 +135,9 @@ async def _git(
             "git failed", command=args[0], stderr=stderr.decode(errors="replace")
         )
         raise WikiFailed(_FAILED)
-    return process.returncode or 0, stdout.decode(errors="replace")
+    return process.returncode or 0, (
+        os.fsdecode(stdout) if names else stdout.decode(errors="replace")
+    )
 
 
 async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
@@ -126,6 +162,231 @@ async def _stage(
     return text if code == 0 else None
 
 
+async def user_lines(
+    settings: WikiSettings, path: Path, page: str, ref: str | None = None
+) -> list[tuple[int, str]]:
+    """Each numbered line of page at ref, or in the working tree, that a commit by
+    anyone but the research agent wrote; raises WikiFailed if git can't read or blame it"""
+    missing, _ = await _git(
+        settings, path, "rev-parse", "--verify", "--quiet", ref or "HEAD", check=False
+    )
+    if missing or (ref is None and not (path / page).is_file()):
+        return []
+    _, entry = await _git(settings, path, "ls-tree", ref or "HEAD", "--", page)
+    if not entry:
+        return []
+    _, kind = await _git(settings, path, "cat-file", "-t", f"{ref or 'HEAD'}:{page}")
+    if kind != "blob\n":
+        return []
+    _, blamed = await _git(
+        settings,
+        path,
+        "blame",
+        "-w",
+        "--line-porcelain",
+        *([] if ref is None else [ref]),
+        "--",
+        page,
+    )
+    lines: list[tuple[str, str]] = []
+    commit = ""
+    for line in blamed.split("\n"):
+        if line.startswith("\t"):
+            lines.extend(
+                (commit, part) for part in _LINE_END.split(f"{line[1:]}\n")[:-1]
+            )
+        elif header := _BLAMED.match(line):
+            commit = header[1]
+    commits = {commit for commit, _ in lines if commit.strip("0")}
+    _, authors = (
+        await _git(
+            settings,
+            path,
+            "log",
+            "--no-walk",
+            "--format=%H%x00%an%x00%ae",
+            *commits,
+        )
+        if commits
+        else (0, "")
+    )
+    users = {
+        commit
+        for commit, author in (line.split("\0", 1) for line in authors.splitlines())
+        if author != f"{settings.author_name}\0{settings.author_email}"
+    }
+    return [
+        (number, line.removesuffix("\r"))
+        for number, (commit, line) in enumerate(lines, 1)
+        if commit in users
+    ]
+
+
+@cache
+def _markdown() -> MarkdownIt:
+    """A CommonMark parser with GitHub's tables"""
+    return MarkdownIt("commonmark").enable("table")
+
+
+def _units(lines: list[str]) -> list[tuple[str, ...]]:
+    """lines split into their front matter, each top-level markdown block or link
+    definition without its trailing blank lines, and each other line on its own"""
+    fences = [
+        index for index, line in enumerate(lines) if line.rstrip(" \t\r") == "---"
+    ]
+    matter = fences[1] + 1 if fences[:1] == [0] and len(fences) > 1 else 0
+    body = [""] * matter + lines[matter:]
+    env: dict[str, Any] = {}
+    tokens = _markdown().parse("\n".join(body), env)
+    spans = [(0, matter)] if matter else []
+    for first, last in sorted(
+        [
+            *(
+                token.map
+                for token in tokens
+                if token.level == 0 and token.map is not None
+            ),
+            *(
+                reference["map"]
+                for reference in [
+                    *env.get("references", {}).values(),
+                    *env.get("duplicate_refs", []),
+                ]
+            ),
+        ]
+    ):
+        start, end = first, last
+        while end > start + 1 and not lines[end - 1].strip(" \t\r"):
+            end -= 1
+        if spans and start < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
+    ends = dict(spans)
+    units: list[tuple[str, ...]] = []
+    index = 0
+    while index < len(lines):
+        end = ends.get(index, index + 1)
+        units.append(tuple(lines[index:end]))
+        index = end
+    return units
+
+
+def _marked(unit: tuple[str, ...]) -> bool:
+    """Whether unit is front matter or holds HTML, %%, $$, a footnote or link
+    definition, a Dataview block, a block ID, a byte order mark or a carriage return"""
+    text = "\n".join(unit)
+    env: dict[str, Any] = {}
+    tokens = _markdown().parse(text, env)
+    return (
+        (unit[0].rstrip(" \t") == "---" and len(unit) > 1)
+        or "\r" in text
+        or bool(_MARKS.search(text))
+        or bool(env.get("references"))
+        or any(
+            html.type in ("html_block", "html_inline")
+            for token in tokens
+            for html in [token, *(token.children or ())]
+        )
+        or any(
+            token.type == "fence"
+            and token.info.lower().split()[:1] in (["dataview"], ["dataviewjs"])
+            for token in tokens
+        )
+    )
+
+
+def _spans(text: str, units: list[tuple[str, ...]]) -> list[str]:
+    """The text of each of units, which split text, with the line end after each of its
+    lines"""
+    lines = iter(
+        map(
+            "".join,
+            zip(_LINE_END.split(text), [*_LINE_END.findall(text), ""], strict=True),
+        )
+    )
+    return ["".join(next(lines) for _ in unit) for unit in units]
+
+
+async def _check_user_lines(
+    settings: WikiSettings, path: Path, base: str, page: str
+) -> tuple[list[str], str | None]:
+    """Why HEAD's page does more than add allowed blocks to the user's page at base, or
+    else HEAD's page with base's units written back; ([], None) when nothing needs either"""
+    if not await user_lines(settings, path, page, base):
+        return [], None
+    _, before = await _git(settings, path, "show", f"{base}:{page}", names=True)
+    code, after = await _git(
+        settings, path, "show", f"HEAD:{page}", check=False, names=True
+    )
+    old = _units(_LINE_END.split(before))
+    new = _units(_LINE_END.split(after) if code == 0 else [])
+    fetched = _spans(before, old)
+    added: list[tuple[str, ...]] = []
+    split: list[tuple[str, ...]] = []
+    kept = 0
+    restored = ""
+    for unit, span in zip(new, _spans(after, new), strict=True):
+        piece = ""
+        if kept < len(old) and unit in {
+            form
+            for lines in (
+                old[kept],
+                tuple(line.removesuffix("\r") for line in old[kept]),
+            )
+            for form in (
+                lines,
+                tuple(os.fsencode(line).decode(errors="replace") for line in lines),
+            )
+        }:
+            piece = fetched[kept]
+            kept += 1
+        else:
+            added.append(unit)
+            if kept and any(fetched[kept:]) and not fetched[kept - 1].endswith("\n"):
+                split.append(unit)
+        if not piece:
+            piece = span
+            if span and restored and not restored.endswith("\n"):
+                restored += "\n"
+        restored += piece
+    if kept < len(old):
+        return [
+            "the user wrote lines on this page, so you may only add blocks to it; it "
+            "changes, deletes, moves or joins this block of the page as it was, which "
+            "must stay as it is, in order: "
+            + escaped(
+                json.dumps(
+                    "\n".join(old[kept]).replace("\r\n", "\r"), ensure_ascii=False
+                )
+            )
+        ], None
+    failures = [
+        *(
+            "the user wrote lines on this page, so a block you add to it may hold no "
+            "HTML, %%, $$, footnote or link definition, front matter, Dataview block, "
+            "block ID, byte order mark or carriage return without a line feed after "
+            "it, which could hide the user's lines or take their links: "
+            + escaped(
+                json.dumps("\n".join(unit).replace("\r\n", "\r"), ensure_ascii=False)
+            )
+            for unit in added
+            if _marked(unit)
+        ),
+        *(
+            "the user wrote lines on this page, so a block you add to it must go at "
+            "its start, at its end or after a line feed, and this one goes after a "
+            "line of theirs that a carriage return alone ends, which git doesn't "
+            "count as a line end; add it at the end of the page instead: "
+            + escaped(json.dumps("\n".join(unit), ensure_ascii=False))
+            for unit in split
+        ),
+    ][:1]
+    if failures:
+        return failures, None
+    return [], restored if restored != after else None
+
+
 async def _rebasing(settings: WikiSettings, path: Path) -> bool:
     """Whether a rebase stopped part way in the checkout at path"""
     _, state = await _git(settings, path, "rev-parse", "--git-path", "rebase-merge")
@@ -137,13 +398,17 @@ async def _rebase(
 ) -> None:
     """Rebases the run's commits on upstream, redoing each page they conflict on with
     redo"""
-    await _git(settings, path, "rebase", "--quiet", upstream, check=False)
+    code, _ = await _git(
+        settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False
+    )
+    if code and not await _rebasing(settings, path):
+        raise WikiFailed(_FAILED)
     while await _rebasing(settings, path):
         _, conflicted = await _git(
-            settings, path, "diff", "--name-only", "-z", "--diff-filter=U"
+            settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
         )
         if not conflicted:
-            await _git(settings, path, "rebase", "--abort")
+            await _git(settings, path, *_NO_LFS, "rebase", "--abort")
             raise WikiFailed(_FAILED)
         for page in conflicted.split("\0")[:-1]:
             current = await _stage(settings, path, 2, page)
@@ -161,7 +426,7 @@ async def _rebase(
             elif current is None:
                 await _git(settings, path, "rm", "--quiet", "--force", "--", page)
             else:
-                await _git(settings, path, "rebase", "--abort")
+                await _git(settings, path, *_NO_LFS, "rebase", "--abort")
                 raise WikiFailed("The merge model emptied a page that isn't empty now")
         unchanged, _ = await _git(
             settings, path, "diff", "--cached", "--quiet", check=False
@@ -169,6 +434,7 @@ async def _rebase(
         await _git(
             settings,
             path,
+            *_NO_LFS,
             "-c",
             "core.editor=true",
             "rebase",
@@ -181,8 +447,8 @@ async def _rebase(
 async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
-    """Clones the user's wiki into a folder of the run's own, removed when it closes; a
-    new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
+    """Clones the user's wiki, byte for byte but for Git LFS, into a folder of the run's
+    own removed when it closes; a new repo gets a .gitattributes for lfs_patterns"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
@@ -196,6 +462,10 @@ async def open_checkout(
             "--quiet",
             f"--initial-branch={settings.branch}",
             "wiki",
+        )
+        (checkout.path / ".git/info").mkdir(exist_ok=True)
+        (checkout.path / ".git/info/attributes").write_text(
+            "* -text -ident -working-tree-encoding\n"
         )
         await _git(settings, checkout.path, "remote", "add", "origin", granted.repo_url)
         await _git(
@@ -228,31 +498,68 @@ async def save_checkout(
     checks: Sequence[PageCheck],
     message: str,
 ) -> None:
-    """Commits the run's edits as the research agent and pushes them, after checking the
-    pages they change; a push rejected because other edits landed rebases them on those
-    and tries again. A new wiki's .gitattributes alone is no edit"""
+    """Commits the run's edits as the research agent and pushes them once they pass the
+    checks, else uncommits them, rebasing on other edits after each rejected push"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
-    changed, _ = await _git(
-        settings,
-        path,
-        "diff",
-        "--cached",
-        "--quiet",
-        "--",
-        ".",
-        ":(exclude).gitattributes",
-        check=False,
+    if await _exists(settings, path, "HEAD"):
+        _, changed = await _git(
+            settings, path, "diff-index", "--cached", "-z", "HEAD", names=True
+        )
+        fields = changed.split("\0")[:-1]
+        bases = {
+            page: entry.split()[2]
+            for entry, page in zip(fields[::2], fields[1::2], strict=True)
+            if (path / page).is_file()
+        }
+        if bases:
+            _, blobs = await _git(
+                settings,
+                path,
+                "hash-object",
+                "--no-filters",
+                "--stdin-paths",
+                stdin=b"".join(
+                    b'"'
+                    + b"".join(
+                        bytes([byte])
+                        if 32 <= byte < 127 and byte not in b'"\\'
+                        else b"\\%03o" % byte
+                        for byte in os.fsencode(page)
+                    )
+                    + b'"\n'
+                    for page in bases
+                ),
+            )
+            kept = [
+                page
+                for page, blob in zip(bases, blobs.split(), strict=True)
+                if blob == bases[page]
+            ]
+            if kept:
+                await _git(
+                    settings,
+                    path,
+                    "reset",
+                    "--quiet",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                    "HEAD",
+                    stdin=b"".join(os.fsencode(page) + b"\0" for page in kept),
+                )
+    _, staged = await _git(
+        settings, path, "diff", "--cached", "--name-only", "-z", names=True
     )
-    if changed:
+    if set(staged.split("\0")[:-1]) - {".gitattributes"}:
         await _git(settings, path, "commit", "--quiet", "--message", message)
     if not await _exists(settings, path, "HEAD"):
         return
     for attempt in range(settings.max_push_attempts):
         if attempt:
             await _rebase(settings, path, upstream, redo)
-        if await _exists(settings, path, upstream):
+        has_upstream = await _exists(settings, path, upstream)
+        if has_upstream:
             _, ahead = await _git(
                 settings, path, "rev-list", "--count", f"{upstream}..HEAD"
             )
@@ -263,25 +570,66 @@ async def save_checkout(
                 path,
                 "diff",
                 "--name-only",
+                "--no-renames",
                 "-z",
-                "--diff-filter=d",
                 upstream,
                 "HEAD",
+                names=True,
             )
         else:
             _, pages = await _git(
-                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD"
+                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
-        failures = {
-            page: reasons
-            for page in pages.split("\0")[:-1]
-            if page.endswith(".md")
-            and (
-                reasons := [reason for check in checks for reason in check(path, page)]
-            )
-        }
+        failures: dict[str, list[str]] = {}
+        restored: dict[str, str] = {}
+        for page in pages.split("\0")[:-1]:
+            reasons: list[str] = []
+            if has_upstream and page.split("/")[0] != SOURCES:
+                if page.endswith(".md"):
+                    reasons, text = await _check_user_lines(
+                        settings, path, upstream, page
+                    )
+                    if text is not None:
+                        restored[page] = text
+                else:
+                    _, author = await _git(
+                        settings,
+                        path,
+                        "log",
+                        "-1",
+                        "--format=%an%x00%ae",
+                        upstream,
+                        "--",
+                        page,
+                    )
+                    if author and author.rstrip("\n") != (
+                        f"{settings.author_name}\0{settings.author_email}"
+                    ):
+                        reasons = [
+                            (
+                                "it changes, moves or deletes a file the user last "
+                                "committed, which must stay as it is"
+                            )
+                        ]
+            if page.endswith(".md") and (path / page).is_file():
+                reasons += [reason for check in checks for reason in check(path, page)]
+            if reasons:
+                failures[page] = reasons
         if failures:
+            if has_upstream:
+                await _git(settings, path, "reset", "--quiet", "--soft", upstream)
             raise PagesFailedChecks(failures)
+        for page, text in restored.items():
+            (path / page).write_bytes(os.fsencode(text))
+            await _git(settings, path, "add", "--", page)
+        if restored:
+            unchanged, _ = await _git(
+                settings, path, "diff", "--cached", "--quiet", upstream, check=False
+            )
+            if unchanged == 0:
+                await _git(settings, path, "reset", "--quiet", "--soft", upstream)
+                return
+            await _git(settings, path, "commit", "--quiet", "--amend", "--no-edit")
         code, pushed = await _git(
             settings,
             path,

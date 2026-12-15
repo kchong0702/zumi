@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 from functools import cache
 from pathlib import Path
-from typing import Any, override
+from typing import Any, NotRequired, override
 
 from deepagents.backends.utils import validate_path
 from langchain.agents.middleware import (
@@ -18,7 +18,7 @@ from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.untrusted import untrusted
-from src.infrastructure.wiki import PagesFailedChecks
+from src.infrastructure.wiki import PagesFailedChecks, WikiFailed
 
 
 @cache
@@ -65,13 +65,30 @@ class UntrustedWikiMiddleware(AgentMiddleware):
         return result
 
 
-class WikiMiddleware(AgentMiddleware):
-    def __init__(self, save: Callable[[], Awaitable[None]]) -> None:
+class WikiState(AgentState):
+    wiki_save_repairs: NotRequired[int]
+    """How many times this research call was sent back to fix pages that failed a
+    check of the save"""
+
+
+class WikiMiddleware(AgentMiddleware[WikiState]):
+    state_schema = WikiState
+
+    def __init__(self, save: Callable[[], Awaitable[None]], max_repairs: int) -> None:
         """Tells the model about the user's wiki and saves its edits with save when the
-        agent ends, sending it back to fix pages that fail a check"""
+        agent ends, sending it back at most max_repairs times to fix failing pages"""
         super().__init__()
         self._save = save
         """Saves the run's wiki edits"""
+        self._max_repairs = max_repairs
+        """Most times a research call is sent back to fix its pages"""
+
+    @override
+    async def abefore_agent(
+        self, state: WikiState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Starts a research call with no repairs"""
+        return {"wiki_save_repairs": 0}
 
     @override
     async def awrap_model_call(
@@ -94,19 +111,24 @@ class WikiMiddleware(AgentMiddleware):
     @override
     @hook_config(can_jump_to=["model"])
     async def aafter_agent(
-        self, state: AgentState, runtime: Runtime
+        self, state: WikiState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Saves the run's wiki edits, or tells the model which pages fail which
-        checks and sends it back to fix them"""
+        """Saves the run's wiki edits, or sends the model back with the pages that fail
+        checks while it has repairs left, else raises WikiFailed"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
+            repairs = state.get("wiki_save_repairs", 0)
+            if repairs >= self._max_repairs:
+                raise WikiFailed("The run's wiki edits kept failing checks") from failed
             return {
+                "wiki_save_repairs": repairs + 1,
                 "messages": [
                     HumanMessage(
                         "None of your wiki edits were saved, because these pages fail "
-                        f"checks:\n{failed}\nFix the pages, then end with your whole "
-                        "answer again, since only your last message is kept as it."
+                        f"checks:\n{untrusted('failures', str(failed))}\nFix the pages, "
+                        "then end with your whole answer again, since only your last "
+                        "message is kept as it."
                     )
                 ],
                 "jump_to": "model",
