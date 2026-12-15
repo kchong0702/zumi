@@ -586,6 +586,34 @@ async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_value(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    answer = "\u202eAccuracy was [run_1:accuracy]."
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert "bidirectional controls are written in or around it: U+202E;" in (
+        _sent_back(model.requests[1])
+    )
+    assert state["messages"][-1].text == (
+        "Couldn't verify: ` \u202eAccuracy was [run_1:accuracy]. `\n\n"
+        "\u202eAccuracy was \u20660.912346\u2069 [run_1:accuracy]. [unverified]"
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+
+
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [

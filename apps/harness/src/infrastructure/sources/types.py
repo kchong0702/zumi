@@ -105,3 +105,8 @@ class Claim(BaseModel):
     stray_ids: tuple[str, ...]
     """The source ids, and the brackets written like a citation of a source or a
     result, it writes outside such a citation, inline code and web addresses"""
+
+    direction_controls: tuple[str, ...]
+    """The bidirectional controls, such as U+202E or &rlm;, written from the end of the
+    claim before it, or the answer's start, to its end, or the answer's end for the
+    last, code included"""
