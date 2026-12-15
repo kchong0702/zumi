@@ -8,9 +8,13 @@ from src.infrastructure.sources.types import Citation, Claim
 _CITED = re.compile(r"\[(src_[0-9a-f]{12}):([0-9]+)(?:-([0-9]+))?\]")
 """A citation of one line, [src_7f3a9c2e81b4:12], or of several, [src_7f3a9c2e81b4:12-14]"""
 
-_MENTION = re.compile(r"[\[［]src_[^\]］\n]*[\]］]|\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
-"""A source id, or anything in brackets, half-width or full-width, that starts like a
-citation of one"""
+_BRACKETED = re.compile(r"[\[［]src_[^\]］\n]*[\]］]?", re.IGNORECASE)
+"""Anything in brackets, half-width or full-width, that starts like a citation, or
+such an opening bracket with the rest of its line when no bracket closes it, so a
+line is read once"""
+
+_SOURCE_ID = re.compile(r"\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
+"""A source id"""
 
 _UNCHECKED = re.compile(
     r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?"
@@ -45,6 +49,27 @@ def fenced(text: str) -> list[tuple[int, int]]:
     if opened is not None:
         blocks.append((opened, len(text)))
     return blocks
+
+
+def _mentions(text: str) -> list[re.Match[str]]:
+    """Each source id of text outside brackets that start like a citation, and
+    anything in brackets that starts like one, in order"""
+    bracketed = [
+        match for match in _BRACKETED.finditer(text) if match[0].endswith(("]", "］"))
+    ]
+    return sorted(
+        [
+            *bracketed,
+            *(
+                match
+                for match in _SOURCE_ID.finditer(text)
+                if not any(
+                    other.start() <= match.start() < other.end() for other in bracketed
+                )
+            ),
+        ],
+        key=lambda match: match.start(),
+    )
 
 
 def _unchecked(text: str) -> list[tuple[int, int]]:
@@ -133,7 +158,7 @@ def claims(answer: str) -> list[Claim]:
                 ),
                 stray_ids=tuple(
                     mention[0]
-                    for mention in _MENTION.finditer(text)
+                    for mention in _mentions(text)
                     if not any(
                         first <= mention.start() < last
                         for first, last in [
