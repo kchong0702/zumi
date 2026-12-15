@@ -61,7 +61,7 @@ def main(code_file: str, output: str) -> None:
             "grid.color": colours["muted"],
             "legend.facecolor": style["background"],
             "legend.edgecolor": colours["muted"],
-            "font.family": style["font"],
+            "font.family": [style["font"], "DejaVu Sans"],
             "axes.prop_cycle": cycler(
                 color=[
                     colours[name]
