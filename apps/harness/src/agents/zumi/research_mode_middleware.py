@@ -12,11 +12,16 @@ from langgraph.runtime import Runtime
 from src.agents.enums import Mode
 from src.agents.zumi.errors import ResearchAgentFailed
 from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
+from src.infrastructure.sources import links
 
 
 class ModeState(AgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
+
+    pasted_links: NotRequired[list[str]]
+    """The canonical addresses of the links and uploaded files' references in the
+    thread's messages from the user"""
 
     notes: NotRequired[dict[str, list[str] | None]]
     """The wiki pages the last research mode turn's research call wrote, sentence by
@@ -43,19 +48,22 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Outside normal mode, adds the research agent's answer to the turn's message
-        to the thread, under the id it was sent with, and ends the turn before Zumi's
-        model sees it; sends and keeps the research call's notes and saved notes as
-        they change, none when it has no wiki, and when the call fails keeps the last
-        saved notes it sent as both and ends the turn without an answer"""
-        mode = state.get("mode", Mode.normal)
-        if mode == Mode.normal:
-            return None
+        """Notes the links in the turn's message, which the user gave, with those of the
+        thread's earlier ones; outside normal mode, adds the research agent's answer to
+        the turn's message, given those links, to the thread, under the id it was sent
+        with, and ends the turn before Zumi's model sees it; sends and keeps the
+        research call's notes and saved notes as they change, none when it has no wiki,
+        and when the call fails keeps the last saved notes it sent as both and ends the
+        turn without an answer"""
         message = next(
             message
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
+        pasted = sorted({*state.get("pasted_links", ()), *links(message.text)})
+        mode = state.get("mode", Mode.normal)
+        if mode == Mode.normal:
+            return {"pasted_links": pasted}
         shared: dict[str, Any] = {}
         answer = AIMessage("The research agent gave no answer.")
         try:
@@ -63,6 +71,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 self._open_research_agent,
                 message.text,
                 deep=mode == Mode.deep_research,
+                pasted_links=pasted,
             ):
                 latest = {
                     key: research[key]
@@ -84,6 +93,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                     for key in ("notes", "saved_notes")
                     if "saved_notes" in shared
                 },
+                "pasted_links": pasted,
                 "research_error": error,
                 "jump_to": "end",
             }
@@ -91,6 +101,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
             "notes": shared.get("notes", {}),
             "saved_notes": shared.get("saved_notes", {}),
+            "pasted_links": pasted,
             "jump_to": "end",
         }
 

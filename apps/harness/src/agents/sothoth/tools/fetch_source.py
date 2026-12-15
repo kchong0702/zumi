@@ -31,7 +31,7 @@ async def _fetch_source(
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
         if upload_sha256(url) is not None and not from_user:
             raise ToolException(
-                f"{url} isn't a file the user gave in this message, so it can't be read"
+                f"{url} isn't a file the user gave in this conversation, so it can't be read"
             )
         read = await reader.read(
             url, runtime.state["scope_id"], runtime.tool_call_id, from_user
