@@ -52,6 +52,11 @@ def is_active(path: Path) -> bool:
     return _split(path)[0].status == "active"
 
 
+def prompt_version(path: Path) -> str:
+    """The version the prompt file's front matter gives"""
+    return _split(path)[0].version
+
+
 def read_prompt(path: Path) -> str:
     """The prompt text after the file's YAML front matter, which must be a
     PromptMeta whose status is active"""
