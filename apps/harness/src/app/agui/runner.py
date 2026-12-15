@@ -8,12 +8,12 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import structlog
-from ag_ui.core import RunAgentInput
+from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.app.agui.events import end_run, record_run, run_started, stale_end
+from src.app.agui.events import cancelled, end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
 from src.core.config import DatabaseSettings, DeepResearchSettings, RunSettings
@@ -21,13 +21,18 @@ from src.infrastructure.persistence import (
     NothingOwed,
     ParentThread,
     RunChannel,
+    RunErrorCode,
     StaleRun,
     ThreadBusy,
+    UnreadableRun,
+    claim_pending,
     claim_stale,
     create_run,
+    list_expired_runs,
     list_owed_parents,
     list_run_events,
     listen_run_notifications,
+    notify_run_pending,
     release,
     update_cancel_requested,
     update_heartbeats,
@@ -41,21 +46,19 @@ WAKE_CLIENT = "harness-wake"
 claims the news and which a user's new run on the thread cancels"""
 
 
-async def _every(seconds: float, step: Callable[[], Awaitable[None]]) -> None:
+async def _logged(step: Callable[[], Awaitable[object]]) -> None:
+    """Runs step, logging it when it fails"""
+    try:
+        await step()
+    except Exception:
+        structlog.stdlib.get_logger().exception("run upkeep failed")
+
+
+async def _every(seconds: float, step: Callable[[], Awaitable[object]]) -> None:
     """Runs step every seconds, logging any step that fails and carrying on"""
     while True:
         await asyncio.sleep(seconds)
-        try:
-            await step()
-        except Exception:
-            structlog.stdlib.get_logger().exception("run upkeep failed")
-
-
-class RunnerFull(Exception):
-    def __init__(self, retry_after_s: int) -> None:
-        """Says how long to wait before starting a run on this process again"""
-        super().__init__("this process works on as many runs as it may")
-        self.retry_after_s = retry_after_s
+        await _logged(step)
 
 
 class Runner:
@@ -101,13 +104,14 @@ class Runner:
 
         self._tasks: set[asyncio.Task[None]] = set()
         """Every worker task until it stops, closing what its run held included, and
-        every run the sweep ended until the Zumi API hears of it"""
+        every step in the background, such as ending a run at the Zumi API"""
 
         self._cancels: set[str] = set()
         """The runs whose workers this process cancelled because someone asked"""
 
-        self._starting = 0
-        """How many runs this process is recording before it works on them"""
+        self._claiming = asyncio.Lock()
+        """Held while this process takes runs on, so it never takes more than it has
+        free workers for"""
 
         self._readers: dict[str, set[asyncio.Event]] = {}
         """What wakes each reader of a run when the run records an event"""
@@ -124,13 +128,16 @@ class Runner:
     def _forget(
         self, turn: RunAgentInput, client_id: str, task: asyncio.Task[None]
     ) -> None:
-        """Drops the run's worker once it stopped, logging what it failed with, and,
-        unless the process stopped it or it is a wake, whose news owed again waits for
-        the sweep, wakes the parent threads owed news, such as of the run's end"""
+        """Drops the run's worker once it stopped, starts a pending run on the free
+        worker, logs what the worker failed with and, unless the process stopped it or
+        it is a wake, whose news owed again waits for the sweep, wakes the parent
+        threads owed news, such as of the run's end"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
         self._cancels.discard(turn.run_id)
+        if not self._stopping:
+            self._spawn(_logged(self.claim))
         if task.cancelled():
             return
         if error := task.exception():
@@ -147,11 +154,11 @@ class Runner:
         user_id: UUID,
         started_at: datetime,
         resumed: bool,
-        access_token: str | None,
+        registered: bool,
         client_id: str,
     ) -> None:
-        """Starts the task that records the turn's run on the agent for user_id as the
-        caller with access_token, sent by client_id"""
+        """Starts the task that records the turn's run on the agent for user_id, sent
+        by client_id, which asks for run tokens only when the Zumi API registered it"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
@@ -161,8 +168,7 @@ class Runner:
                 user_id,
                 started_at,
                 resumed,
-                access_token,
-                client_id in (HARNESS_CLIENT, WAKE_CLIENT),
+                registered,
                 self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
@@ -172,9 +178,83 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(lambda done: self._forget(turn, client_id, done))
 
-    async def cancel_and_wait(self, run_id: str, wait_s: float) -> bool:
-        """Asks the run to cancel and says whether it ended within wait_s"""
-        await update_cancel_requested(self._engine, run_id)
+    async def _end_run(
+        self,
+        engine: AsyncEngine,
+        owner: str | None,
+        served: ServedAgent,
+        run_id: str,
+        started_at: datetime,
+        event: RunFinishedEvent | RunErrorEvent,
+    ) -> bool:
+        """Ends a run no worker works on with event, while owner holds it or, with no
+        owner, while it is pending, then at the Zumi API when it registered the run;
+        says whether it ended"""
+        registered = await end_run(engine, owner, served, run_id, started_at, event)
+        if registered and self._zumi_api is not None:
+            self._spawn(self._zumi_api.end_run(run_id))
+        return registered is not None
+
+    async def claim(self) -> set[str]:
+        """Starts this process's free workers on the oldest pending runs of its agents
+        and returns their ids"""
+        started: set[str] = set()
+        async with self._claiming:
+            free = self._settings.max_workers - len(self._workers)
+            if self._stopping or free <= 0:
+                return started
+            for run in await claim_pending(
+                self._engine,
+                self.owner,
+                list(self._agents),
+                self._settings.pending_timeout_s,
+                free,
+            ):
+                served = self._agents[run.agent]
+                if isinstance(run, UnreadableRun):
+                    await self._end_run(
+                        self._engine,
+                        self.owner,
+                        served,
+                        run.id,
+                        run.started_at,
+                        RunErrorEvent(
+                            message=run.error, code=RunErrorCode.storage_error
+                        ),
+                    )
+                    continue
+                self._work(
+                    served,
+                    run.input,
+                    run.user_id,
+                    run.started_at,
+                    resumed=False,
+                    registered=run.registered,
+                    client_id=run.client_id,
+                )
+                started.add(run.id)
+        return started
+
+    async def cancel(self, agent: str, thread_id: str, run_id: str) -> bool:
+        """Ends the agent's run on the thread as cancelled while it waits to start, or
+        asks the process working on it to cancel it; says whether it had not ended"""
+        if await self._end_run(
+            self._engine,
+            None,
+            self._agents[agent],
+            run_id,
+            datetime.now(UTC),
+            cancelled(thread_id, run_id),
+        ):
+            return True
+        return await update_cancel_requested(self._engine, run_id)
+
+    async def cancel_and_wait(
+        self, agent: str, thread_id: str, run_id: str, wait_s: float
+    ) -> bool:
+        """Cancels the agent's run on the thread and says whether it ended within
+        wait_s"""
+        await self.cancel(agent, thread_id, run_id)
         try:
             async with asyncio.timeout(wait_s):
                 async with aclosing(self.events(run_id, sys.maxsize)) as events:
@@ -194,15 +274,18 @@ class Runner:
         user_text: str | None,
         access_token: str | None,
     ) -> None:
-        """Records user_id's new run from client_id and works on it with access_token,
-        none for a run the harness starts; a wake run claims the news owed to the
-        thread, and a user's run first cancels each wake run it finds on the thread
-        within wake_cancel_s. Raises RunnerFull at max_workers"""
-        if len(self._workers) + self._starting >= self._settings.max_workers:
-            raise RunnerFull(self._settings.retry_after_s)
+        """Registers user_id's new run from client_id at the Zumi API as the caller
+        with access_token, none for a run the harness starts, which isn't registered,
+        and records it as pending with its RUN_STARTED; a wake run claims the news owed
+        to the thread, and a user's run first cancels each wake run it finds on the
+        thread within wake_cancel_s. Then starts the run here when a worker is free,
+        else tells every process it waits"""
+        registered = access_token is not None and (
+            self._zumi_api is None
+            or await self._zumi_api.register_run(turn.run_id, served.name, access_token)
+        )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.wake_cancel_s
-        self._starting += 1
         try:
             while True:
                 try:
@@ -212,7 +295,7 @@ class Runner:
                         client_id,
                         turn,
                         user_text,
-                        self.owner,
+                        registered,
                         served.name,
                         run_started(served.name, turn),
                         self._settings.max_wake_attempts
@@ -229,20 +312,18 @@ class Runner:
                     if busy.running_run_id is None:
                         continue
                     if busy.client_id != WAKE_CLIENT or not await self.cancel_and_wait(
-                        busy.running_run_id, deadline - loop.time()
+                        served.name,
+                        turn.thread_id,
+                        busy.running_run_id,
+                        deadline - loop.time(),
                     ):
                         raise
-        finally:
-            self._starting -= 1
-        self._work(
-            served,
-            turn,
-            user_id,
-            datetime.now(UTC),
-            resumed=False,
-            access_token=access_token,
-            client_id=client_id,
-        )
+        except ThreadBusy:
+            if registered and self._zumi_api is not None:
+                self._spawn(self._zumi_api.end_run(turn.run_id))
+            raise
+        if turn.run_id not in await self.claim():
+            await notify_run_pending(self._engine, turn.run_id)
 
     async def start_task(
         self,
@@ -251,28 +332,24 @@ class Runner:
         user_id: UUID,
         turn: RunAgentInput,
         user_text: str | None,
-    ) -> bool:
-        """Starts user_id's run of the agent on the thread as the harness, with the
-        user's text for the transcript; false when this process has no free worker"""
-        try:
-            await self.start(
-                self._agents[agent],
-                thread,
-                user_id,
-                HARNESS_CLIENT,
-                turn,
-                user_text,
-                None,
-            )
-        except RunnerFull:
-            return False
-        return True
+    ) -> None:
+        """Queues user_id's run of the agent on the thread as the harness, with the
+        user's text for the transcript"""
+        await self.start(
+            self._agents[agent],
+            thread,
+            user_id,
+            HARNESS_CLIENT,
+            turn,
+            user_text,
+            None,
+        )
 
     async def _wake(self, parent: ParentThread) -> None:
-        """Starts a run on the parent thread that claims the news the thread is owed,
+        """Queues a run on the parent thread that claims the news the thread is owed,
         for its agent's AsyncTasksMiddleware to tell; none once nothing is left to
-        claim, and a busy parent hears it at its next run and a full or stopping
-        process leaves it to the sweep"""
+        claim, and a busy parent hears it at its next run and a stopping process
+        leaves it to the sweep"""
         try:
             if self._stopping:
                 return
@@ -296,7 +373,7 @@ class Runner:
             )
         except NothingOwed:
             return
-        except (RunnerFull, ThreadBusy):
+        except ThreadBusy:
             structlog.stdlib.get_logger().info(
                 "the parent thread hears its news at its next run or sweep",
                 thread_id=str(parent.id),
@@ -333,47 +410,65 @@ class Runner:
         for run_id in beat.cancel_requested:
             self._cancel(run_id)
 
-    async def sweep(self) -> None:
+    async def _take_over(self) -> None:
         """Takes over the runs no process marked alive lately, as many as this process
-        has free workers for: resumes them, or ends those that can't resume; then wakes
-        the parent threads owed news"""
-        free = self._settings.max_workers - len(self._workers) - self._starting
-        if free <= 0:
-            return
-        for run in await claim_stale(
-            self._upkeep,
-            self.owner,
-            list(self._agents),
-            self._settings.dead_after_s,
-            self._settings.resume_within_s,
-            self._deep_research.resume_within_s,
-            free,
-        ):
-            if run.id in self._workers:
-                continue
-            structlog.stdlib.get_logger().warning(
-                "run taken over", agent=run.agent, run_id=run.id
-            )
-            served = self._agents[run.agent]
-            ending = stale_end(run, self._settings.max_attempts)
-            if ending is not None:
-                ended = await end_run(self._upkeep, self.owner, served, run, ending)
-                if (
-                    ended
-                    and self._zumi_api is not None
-                    and run.client_id not in (HARNESS_CLIENT, WAKE_CLIENT)
-                ):
-                    self._spawn(self._zumi_api.end_run(run.id))
-            elif isinstance(run, StaleRun):
-                self._work(
-                    served,
-                    run.input,
-                    run.user_id,
-                    run.created_at,
-                    resumed=True,
-                    access_token=None,
-                    client_id=run.client_id,
+        has free workers for: resumes them, or ends those that can't resume"""
+        async with self._claiming:
+            free = self._settings.max_workers - len(self._workers)
+            if self._stopping or free <= 0:
+                return
+            for run in await claim_stale(
+                self._upkeep,
+                self.owner,
+                list(self._agents),
+                self._settings.dead_after_s,
+                self._settings.resume_within_s,
+                self._deep_research.resume_within_s,
+                free,
+            ):
+                if run.id in self._workers:
+                    continue
+                structlog.stdlib.get_logger().warning(
+                    "run taken over", agent=run.agent, run_id=run.id
                 )
+                served = self._agents[run.agent]
+                ending = stale_end(run, self._settings.max_attempts)
+                if ending is not None:
+                    await self._end_run(
+                        self._upkeep, self.owner, served, run.id, run.started_at, ending
+                    )
+                elif isinstance(run, StaleRun):
+                    self._work(
+                        served,
+                        run.input,
+                        run.user_id,
+                        run.started_at,
+                        resumed=True,
+                        registered=run.registered,
+                        client_id=run.client_id,
+                    )
+
+    async def sweep(self) -> None:
+        """Ends the runs that waited pending_timeout_s for a worker, takes over the runs
+        no process marked alive lately, starts pending runs on the workers left, then
+        wakes the parent threads owed news"""
+        for served in self._agents.values():
+            for expired in await list_expired_runs(
+                self._upkeep, served.name, self._settings.pending_timeout_s
+            ):
+                await self._end_run(
+                    self._upkeep,
+                    None,
+                    served,
+                    expired.id,
+                    expired.created_at,
+                    RunErrorEvent(
+                        message="The assistant was too busy to start this message.",
+                        code=RunErrorCode.timeout,
+                    ),
+                )
+        await self._take_over()
+        await self.claim()
         await self._wake_owed()
 
     async def _listen(self) -> None:
@@ -388,6 +483,8 @@ class Runner:
                     backoff_s = 1.0
                     if channel == RunChannel.cancels:
                         self._cancel(run_id)
+                    if channel == RunChannel.pending:
+                        self._spawn(_logged(self.claim))
                     for woken in self._readers.get(run_id, ()):
                         woken.set()
             except Exception:
@@ -398,21 +495,21 @@ class Runner:
             backoff_s = min(backoff_s * 2, self._settings.poll_s)
 
     async def stop(self) -> None:
-        """Stops this process's workers, leaving their runs running for another process
-        to take over, and waits for ended runs to close what they held"""
+        """Stops taking runs on and stops this process's workers, leaving their runs
+        running for another process to take over, and waits for ended runs to close
+        what they held"""
         self._stopping = True
-        for task in self._workers.values():
-            task.cancel()
+        async with self._claiming:
+            for task in self._workers.values():
+                task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
     @asynccontextmanager
     async def kept(self) -> AsyncIterator[None]:
-        """Takes over stale runs, then listens, marks this process's runs alive and
-        sweeps until closed; then stops the workers and hands their runs over"""
-        try:
-            await self.sweep()
-        except Exception:
-            structlog.stdlib.get_logger().exception("run upkeep failed")
+        """Takes over stale runs and starts pending ones, then listens, marks this
+        process's runs alive and sweeps until closed; then stops the workers and hands
+        their runs over"""
+        await _logged(self.sweep)
         upkeep = [
             asyncio.create_task(self._listen()),
             asyncio.create_task(_every(self._settings.heartbeat_s, self._beat)),
