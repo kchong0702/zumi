@@ -135,7 +135,7 @@ def _citing_pages(wiki: Path, source_id: str) -> list[str]:
 
 
 def _answer(refreshed: SourceRefresh, reason: str) -> str:
-    """The run's answer, written in code, for a refresh that needed no model"""
+    """The run's answer, written in code, for a refresh the model doesn't finish"""
     old, new = refreshed["old"], refreshed["new"]
     kept = (
         f", but pages with lines you wrote still cite {old}, since their lines stay "
