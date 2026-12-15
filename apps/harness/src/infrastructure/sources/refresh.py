@@ -1,4 +1,6 @@
+import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID
 
 import httpx
@@ -17,6 +19,43 @@ from src.infrastructure.persistence import (
 from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.reader import Captions, SourceReader
+
+
+def _moved(
+    old_lines: list[str], new_id: str, new_lines: list[str], citation: re.Match[str]
+) -> str:
+    """citation citing the first place new_lines holds its lines of old_lines word for
+    word, together and in the same order, else as it is"""
+    first = int(citation.group(1))
+    last = int(citation.group(2) or first)
+    if not 1 <= first <= last <= len(old_lines):
+        return citation.group(0)
+    cited = old_lines[first - 1 : last]
+    start = next(
+        (
+            index
+            for index in range(len(new_lines) - len(cited) + 1)
+            if new_lines[index : index + len(cited)] == cited
+        ),
+        None,
+    )
+    if start is None:
+        return citation.group(0)
+    if len(cited) == 1:
+        return f"[{new_id}:{start + 1}]"
+    return f"[{new_id}:{start + 1}-{start + len(cited)}]"
+
+
+def moved_citations(
+    page: str, old_id: str, old_lines: list[str], new_id: str, new_lines: list[str]
+) -> str:
+    """page with each citation of old_id whose lines new_lines holds word for word,
+    together and in the same order, citing their first such place in new_id"""
+    return re.sub(
+        rf"\[{old_id}:([0-9]+)(?:-([0-9]+))?\]",
+        partial(_moved, old_lines, new_id, new_lines),
+        page,
+    )
 
 
 def next_check(

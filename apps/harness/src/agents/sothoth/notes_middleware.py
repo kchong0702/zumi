@@ -110,6 +110,11 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
         )
         return {"notes": kept} if kept != notes else None
 
+    async def shown(self, state: Mapping[str, Any], pages: set[str]) -> dict[str, Any]:
+        """The update that adds pages to the notes in state as they are now"""
+        notes = state.get("notes", {})
+        return {"notes": await asyncio.to_thread(self._kept, notes, pages)}
+
     async def saved(self, state: Mapping[str, Any]) -> dict[str, Any]:
         """The update that keeps each page of the notes in state as the wiki's save
         left it, as the notes and as the saved notes"""

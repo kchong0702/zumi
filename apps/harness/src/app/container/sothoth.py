@@ -18,6 +18,7 @@ from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
+from src.agents.sothoth.source_refresh_middleware import SourceRefreshMiddleware
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
     SourceListMiddleware,
@@ -53,6 +54,7 @@ from src.core.config import (
     McpHubSettings,
     SandboxSettings,
     Settings,
+    SourceRefreshSettings,
     SourcesSettings,
     WikiSettings,
 )
@@ -85,6 +87,7 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    refresh: SourceRefreshSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
@@ -148,6 +151,11 @@ async def open_sothoth(
             ),
             SnippetsMiddleware(reader),
         ]
+        notes = (
+            None
+            if checkout is None
+            else NotesMiddleware(checkout.path, wiki.notes_max_chars)
+        )
         yield build_agent(
             agent,
             model=model(),
@@ -167,13 +175,22 @@ async def open_sothoth(
                 release_answer,
                 SourceListMiddleware(reader),
                 UncitedReadsMiddleware(reader),
+                SourceRefreshMiddleware(
+                    reader,
+                    engine,
+                    run_id,
+                    wiki,
+                    None if checkout is None else checkout.path,
+                    None if notes is None else notes.shown,
+                    refresh,
+                ),
                 require_deep_research,
                 *tool_calls,
                 *(
                     []
-                    if run_tokens is None or checkout is None
+                    if run_tokens is None or checkout is None or notes is None
                     else [
-                        notes := NotesMiddleware(checkout.path, wiki.notes_max_chars),
+                        notes,
                         WikiMiddleware(
                             partial(
                                 save_checkout,
@@ -270,6 +287,7 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            refresh=settings.provided.source_refresh,
         ),
     )
     """sothoth served over AG-UI, built for each run"""
