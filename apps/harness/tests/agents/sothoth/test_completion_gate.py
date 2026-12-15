@@ -512,6 +512,32 @@ async def test_a_typed_number_no_logged_value_equals_passes(
     assert _outcomes(state) == ["passed"]
 
 
+async def test_a_typed_zero_with_an_exponent_too_large_for_a_decimal_equals_a_logged_zero(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("Errors were 0e1000000000000000000."),
+            AIMessage("Errors were [run_1:errors]."),
+        ]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"errors": 0.0}),
+        ),
+        "How many errors?",
+    )
+
+    assert "[run_1:errors]" in _sent_back(model.requests[1])
+    assert _outcomes(state) == ["sent_back", "passed"]
+
+
 async def test_a_cited_line_writing_a_number_too_large_for_a_decimal_passes(
     engine: AsyncEngine, run_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
