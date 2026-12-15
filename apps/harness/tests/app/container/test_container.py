@@ -1,7 +1,40 @@
+from dependency_injector import providers
+from langchain_core.messages import HumanMessage
+from pydantic import HttpUrl, SecretStr
+
 from src.app.container import Container
+from src.core.config import get_settings
 
 
 def test_the_container_registers_every_agent_in_the_settings():
     container = Container()
 
     assert set(container.registry()) == {a.name for a in container.settings().agents}
+
+
+def test_the_support_model_writes_at_most_its_own_max_tokens():
+    settings = get_settings()
+    container = Container()
+    container.settings.override(
+        providers.Object(
+            settings.model_copy(
+                update={
+                    "gateway_url": HttpUrl("http://gateway.invalid"),
+                    "gateway_key": SecretStr("key"),
+                    "completion_gate": settings.completion_gate.model_copy(
+                        update={
+                            "support_family": "glm",
+                            "support_model": "glm-5.3",
+                            "support_max_tokens": 321,
+                        }
+                    ),
+                }
+            )
+        )
+    )
+
+    payload = container.sothoth.support_model()._get_request_payload(
+        [HumanMessage("Hi")]
+    )
+
+    assert payload["max_completion_tokens"] == 321

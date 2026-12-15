@@ -563,6 +563,10 @@ class CompletionGateSettings(BaseModel):
     """The model that checks whether the lines a claim cites support it; one [models]
     offers"""
 
+    support_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens one support check may write, its reasoning included; a verdict cut
+    there fails support_unchecked"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
