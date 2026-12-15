@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
 
 from src.app.agui import ServedAgent
 from src.app.agui.events import _agent_events
@@ -27,12 +28,14 @@ def _write(state: NotesState) -> dict[str, object]:
 def _save(state: NotesState) -> dict[str, object]:
     if state["messages"][-1].text == "Fail.":
         raise RuntimeError("The save failed")
+    if state["messages"][-1].text == "Ask.":
+        interrupt("Save the note?")
     return {"messages": [AIMessage("Saved.")]}
 
 
 def _served() -> ServedAgent:
     """An agent sharing notes that writes the message's text as its note, then saves
-    it, failing on Fail."""
+    it, failing on Fail. and asking first on Ask."""
     graph = (
         StateGraph(NotesState)
         .add_node(_write)
@@ -61,16 +64,20 @@ async def _run(
     text: str,
     run_id: str | None = None,
     resumed: bool = False,
+    answer: str | None = None,
 ) -> list[Event]:
-    """The events after RUN_STARTED of a run of text on thread"""
+    """The events after RUN_STARTED of a run of text on thread, or of answer to the
+    thread's interrupt"""
     turn = RunAgentInput(
         thread_id=thread,
         run_id=run_id or str(uuid4()),
         state={},
-        messages=[UserMessage(id=run_id or str(uuid4()), content=text)],
+        messages=[]
+        if answer
+        else [UserMessage(id=run_id or str(uuid4()), content=text)],
         tools=[],
         context=[],
-        forwarded_props={},
+        forwarded_props={"command": {"resume": answer}} if answer else {},
     )
     return [
         event.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -115,3 +122,21 @@ async def test_a_resumed_run_first_sends_the_saved_notes():
         "type": "STATE_SNAPSHOT",
         "snapshot": {"notes": {"kamal.md": ["Kamal."]}},
     }
+
+
+async def test_a_run_answering_an_interrupt_sends_no_saved_notes_first():
+    served = _served()
+    thread = str(uuid4())
+
+    await _run(served, thread, "Kamal.")
+    asked = await _run(served, thread, "Ask.")
+    events = await _run(served, thread, "", answer='"Yes."')
+
+    assert _states(asked)[-1] == {
+        "type": "STATE_SNAPSHOT",
+        "snapshot": {"notes": {"kamal.md": ["Ask."]}},
+    }
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _states(events) == [
+        {"type": "STATE_SNAPSHOT", "snapshot": {"notes": {"kamal.md": ["Ask."]}}}
+    ]

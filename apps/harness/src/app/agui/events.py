@@ -94,8 +94,8 @@ async def _agent_events(
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
     the thread's saved one, as its latest checkpoint with no step left holds it, when
-    resumed or the thread's last run stopped partway, else once it differs from the
-    saved one, as one snapshot then JSON Patch deltas,
+    resumed or the thread's last run stopped partway, not at an interrupt, else once it
+    differs from the saved one, as one snapshot then JSON Patch deltas,
     without other snapshots or the custom event that repeats a message sent whole,
     run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; registers a
     new run first"""
@@ -171,7 +171,9 @@ async def _agent_events(
                 if key in served.shared_state
             }
             shared: dict[str, object] | None = None
-            if thread is not None and (resumed or thread.next):
+            if thread is not None and (
+                resumed or (thread.next and not thread.interrupts)
+            ):
                 yield StateSnapshotEvent(snapshot=saved)
                 shared = saved
             async with aclosing(agent.run(goes_on)) as events:
