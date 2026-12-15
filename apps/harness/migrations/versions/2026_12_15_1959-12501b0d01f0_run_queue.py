@@ -1,7 +1,7 @@
 """run queue
 
 Revision ID: 12501b0d01f0
-Revises: 4abfa1d8f546
+Revises: e988c9d7d40e
 Create Date: 2026-12-15 19:59:31.276608
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "12501b0d01f0"
-down_revision: str | Sequence[str] | None = "4abfa1d8f546"
+down_revision: str | Sequence[str] | None = "e988c9d7d40e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

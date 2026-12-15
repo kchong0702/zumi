@@ -1,7 +1,7 @@
 """source checks
 
 Revision ID: 33a2c1457a74
-Revises: 73692fa4a2df
+Revises: 091ea23eb929
 Create Date: 2026-12-15 20:27:51.869834
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "33a2c1457a74"
-down_revision: str | Sequence[str] | None = "73692fa4a2df"
+down_revision: str | Sequence[str] | None = "091ea23eb929"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

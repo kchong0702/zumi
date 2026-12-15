@@ -1,7 +1,7 @@
 """experiments
 
 Revision ID: bf4f1388cfa6
-Revises: 330eb9805852
+Revises: 12501b0d01f0
 Create Date: 2026-12-12 06:15:08.087634
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "bf4f1388cfa6"
-down_revision: str | Sequence[str] | None = "330eb9805852"
+down_revision: str | Sequence[str] | None = "12501b0d01f0"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

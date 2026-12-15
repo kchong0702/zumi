@@ -1,7 +1,7 @@
 """image source reads
 
 Revision ID: 091ea23eb929
-Revises: 73692fa4a2df
+Revises: bf4f1388cfa6
 Create Date: 2026-12-15 19:24:19.057555
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "091ea23eb929"
-down_revision: str | Sequence[str] | None = "73692fa4a2df"
+down_revision: str | Sequence[str] | None = "bf4f1388cfa6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

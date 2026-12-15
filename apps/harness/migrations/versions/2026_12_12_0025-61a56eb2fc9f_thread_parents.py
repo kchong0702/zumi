@@ -1,7 +1,7 @@
 """thread parents
 
 Revision ID: 61a56eb2fc9f
-Revises: 330eb9805852
+Revises: 6036359f7498
 Create Date: 2026-12-12 00:25:55.401719
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "61a56eb2fc9f"
-down_revision: str | Sequence[str] | None = "330eb9805852"
+down_revision: str | Sequence[str] | None = "6036359f7498"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
