@@ -511,7 +511,7 @@ async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fai
         ),
     ]
     assert state["messages"][-1].text == (
-        "GPT-4 scored 0.9 [run_1:accuracy] on 2026-12-01."
+        "GPT-4 scored \u20660.9\u2069 [run_1:accuracy] on 2026-12-01."
     )
     assert _outcomes(state) == ["sent_back", "passed"]
 
@@ -555,7 +555,8 @@ async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_
     assert told.count("[run_1:accuracy] doesn't stand alone") == 2
     assert state["messages"][-1].text == (
         "Couldn't verify: ` Accuracy was -[run_1:accuracy]. `\n\n"
-        "Accuracy was -[run_1:accuracy]. [unverified] Loss was 0.5 [run_1:loss]."
+        "Accuracy was -[run_1:accuracy]. [unverified] Loss was \u20660.5\u2069 "
+        "[run_1:loss]."
     )
     assert _outcomes(state) == ["sent_back", "unverified"]
 
