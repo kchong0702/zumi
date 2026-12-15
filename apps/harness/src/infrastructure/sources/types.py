@@ -42,3 +42,40 @@ class Extracted(BaseModel):
     machine_read: tuple[int, ...] = ()
     """The lines, counted from 1, whose maths a model read from the original's
     picture"""
+
+
+class Citation(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    source_id: str
+    """The cited snapshot's id, such as src_7f3a9c2e81b4"""
+
+    first: int
+    """The first cited line, counted from 1"""
+
+    last: int
+    """The last cited line, the first one when it cites one"""
+
+    written: str
+    """The citation as the answer writes it, such as [src_7f3a9c2e81b4:12-13]"""
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    text: str
+    """The sentence, or the fenced code block, as the answer writes it"""
+
+    end: int
+    """Where it ends in the answer, before the spaces after it"""
+
+    citations: tuple[Citation, ...]
+    """The citations written in it as [src_<id>:<line>] or [src_<id>:<first>-<last>]"""
+
+    stray_ids: tuple[str, ...]
+    """The source ids, and the brackets written like a citation of one, it writes
+    outside such a citation, inline code and web addresses"""

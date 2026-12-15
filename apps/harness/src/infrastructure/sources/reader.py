@@ -302,6 +302,15 @@ class SourceReader:
             ),
         )
 
+    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
+        """The lines of each snapshot the research call scope_id read, by id, from the
+        ledger"""
+        return {
+            read.source_id: read.text.split("\n")
+            for read in await list_scope_sources(self._engine, scope_id)
+            if read.source_id is not None and read.text is not None
+        }
+
     async def keep_cited_snapshots(self, scope_id: str, answer: str) -> None:
         """Leaves in the wiki only the snapshots this reader wrote that answer or a wiki
         page cites, and writes each one the research call scope_id read that one cites

@@ -87,6 +87,7 @@ class ZumiContainer(containers.DeclarativeContainer):
         registry.provided["zumi"].family,
         registry.provided["zumi"].model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )

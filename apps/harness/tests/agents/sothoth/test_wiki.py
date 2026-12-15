@@ -22,11 +22,16 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine, text
+from structlog.testing import capture_logs
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.tools import BROWSER_TOOLS
-from src.agents.sothoth.wiki_middleware import UntrustedWikiMiddleware, WikiMiddleware
+from src.agents.sothoth.wiki_middleware import (
+    NOTES_UNSAVED,
+    UntrustedWikiMiddleware,
+    WikiMiddleware,
+)
 from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
@@ -36,7 +41,13 @@ from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
 from tests.agents.sothoth.test_sources import PAGES
 from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import (
+    DATABASE_URL,
+    USER,
+    Realm,
+    ScriptedChatModel,
+    support_verdict,
+)
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
 GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
@@ -244,6 +255,8 @@ def _open(
         sources=settings.sources,
         sandbox=settings.sandbox,
         e2b_api_key=None,
+        gate=settings.completion_gate,
+        support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
     )
 
 
@@ -498,6 +511,49 @@ async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it
         assert landed.read_text() == _snapshot_file("Pods run containers.")
 
 
+@pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
+async def test_a_merge_the_model_cut_at_max_tokens_is_never_pushed(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_repo, wiki)
+    merger = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "# Pods\n\nA pod runs",
+                response_metadata={"normalized_finish_reason": "length"},
+            )
+        ]
+    )
+
+    async def access() -> WikiAccess:
+        return wiki_repo
+
+    async with (
+        open_checkout(wiki, access) as first,
+        open_checkout(wiki, access) as second,
+    ):
+        for checkout, name in ((first, "first"), (second, "second")):
+            (checkout.path / "k8s/pods.md").write_text(
+                PODS.replace("containers.", f"containers. ({name} run)")
+            )
+        await save_checkout(first, wiki, access, _no_redo, (), "first")
+        with pytest.raises(WikiFailed):
+            await save_checkout(
+                second,
+                wiki,
+                access,
+                partial(redo_edit, lambda: merger, second.path),
+                (),
+                "second",
+            )
+
+    assert len(merger.requests) == 1
+    assert (_landed(wiki_repo, tmp_path) / "k8s/pods.md").read_text() == (
+        PODS.replace("containers.", "containers. (first run)")
+    )
+
+
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
 async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     wiki_repo: WikiAccess, tmp_path: Path
@@ -637,7 +693,7 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
-async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
+async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_werent_saved(
     database: Engine,
     run_id: str,
     wiki_api: WikiApi,
@@ -656,7 +712,7 @@ async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
         act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
     )
 
-    with pytest.raises(ExceptionGroup) as failed:
+    with capture_logs() as logs:
         async with _open(
             RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True),
             model,
@@ -664,13 +720,15 @@ async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
             wiki,
             run_id=run_id,
         ) as graph:
-            await graph.ainvoke(
+            state = await graph.ainvoke(
                 {"messages": [HumanMessage("What runs pods?")]},
                 {"configurable": {"thread_id": "t"}},
             )
 
-    assert failed.group_contains(WikiFailed)
-    assert [row[1] for row in _ledger(database)] == [True]
+    answer = state["messages"][-1].text
+    assert "Nodes run pods." in answer
+    assert answer.endswith(f"\n\n{NOTES_UNSAVED} A git command on the wiki failed")
+    assert "the run's wiki edits were not saved" in [log["event"] for log in logs]
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)

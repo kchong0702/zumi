@@ -1,4 +1,5 @@
 reasoning_effort = "low"
+max_tokens = 32000
 recursion_limit = 100
 
 [app]
@@ -90,6 +91,16 @@ render_budget_s = 10
 pdf_timeout_s = 900
 pdf_formulas = true
 transcript_languages = ["en"]
+
+[completion_gate]
+max_cited_lines = 3
+max_repairs = 2
+max_concurrent_checks = 4
+max_claims = 200
+max_answer_chars = 40000
+support_family = "glm"
+support_model = "glm-5.3"
+support_max_tokens = 4000
 
 [summarization]
 trigger_tokens = 100000

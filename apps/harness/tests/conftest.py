@@ -94,7 +94,18 @@ class ScriptedChatModel(BaseChatModel):
     ) -> ChatResult:
         self.requests.append(messages)
         reply = self.replies[min(len(self.requests), len(self.replies)) - 1]
-        return ChatResult(generations=[ChatGeneration(message=reply)])
+        return ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=reply,
+                    generation_info={
+                        "normalized_finish_reason": "tool_call"
+                        if reply.tool_calls
+                        else "stop"
+                    },
+                )
+            ]
+        )
 
     @override
     def _stream(
@@ -108,8 +119,10 @@ class ScriptedChatModel(BaseChatModel):
         message = reply.message
         assert isinstance(message, AIMessage)
         yield ChatGenerationChunk(
+            generation_info=reply.generation_info,
             message=AIMessageChunk(
                 content=message.content,
+                response_metadata=message.response_metadata,
                 usage_metadata=message.usage_metadata,
                 tool_call_chunks=[
                     tool_call_chunk(
@@ -120,8 +133,22 @@ class ScriptedChatModel(BaseChatModel):
                     )
                     for index, call in enumerate(message.tool_calls)
                 ],
-            )
+            ),
         )
+
+
+def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
+    """A support checker's reply giving verdict, as the completion gate asks for it"""
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "SupportVerdict",
+                "args": {"reason": reason, "verdict": verdict},
+                "id": "verdict",
+            }
+        ],
+    )
 
 
 @dataclass

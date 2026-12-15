@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage
 
 from src.agents.prompt import read_prompt
 from src.infrastructure.sources import SOURCES, cited, holds_snapshot
-from src.infrastructure.wiki import Conflict
+from src.infrastructure.wiki import Conflict, WikiFailed
 
 
 @cache
@@ -23,7 +23,8 @@ async def redo_edit(
     """The page with the run's edit redone on its current text, as a new chat model
     from model writes it; a snapshot keeps the version whose lines hash to its id,
     the current one first, and one deleted now comes back only when a page in the
-    checkout at wiki cites it"""
+    checkout at wiki cites it; raises WikiFailed when the model's reply is cut at its
+    max_tokens"""
     if conflict.path.split("/")[0] == SOURCES:
         snapshot_id = PurePosixPath(conflict.path).stem
         if not conflict.current:
@@ -48,4 +49,6 @@ async def redo_edit(
             )
         ]
     )
+    if reply.response_metadata.get("normalized_finish_reason") == "length":
+        raise WikiFailed("The merge model's page was cut off at its max_tokens")
     return reply.text

@@ -50,7 +50,7 @@ class _Found(BaseModel):
 
 def _answer(state: SourcesState) -> str:
     """The text of every message the agent wrote since the message that started this
-    research call, all of which the user has seen"""
+    research call, the answers a check sent back included"""
     messages = state["messages"]
     start = next(
         (
