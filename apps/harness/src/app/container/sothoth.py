@@ -210,7 +210,10 @@ async def open_sothoth(
                     reader,
                     partial(check_support, support_model),
                     partial(
-                        crossref_retracted, crossref_api, crossref.retraction_types
+                        crossref_retracted,
+                        crossref_api,
+                        crossref.retraction_types,
+                        crossref.timeout_s,
                     ),
                     gate,
                     None

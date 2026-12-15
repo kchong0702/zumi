@@ -68,15 +68,15 @@ class Support:
 @dataclass
 class Crossref:
     retracted: tuple[str, ...] = ()
-    down: bool = False
+    down: type[Exception] | None = None
     asked: list[str] = field(default_factory=list)
 
     async def __call__(self, doi: str) -> bool | None:
         """Stands in for Crossref: whether it records doi retracted, failing to answer
-        when down"""
+        with down when there is one"""
         self.asked.append(doi)
-        if self.down:
-            raise httpx.ConnectError("Crossref is down")
+        if self.down is not None:
+            raise self.down("Crossref is down")
         return doi in self.retracted
 
 
@@ -430,8 +430,9 @@ async def test_a_claim_citing_a_retracted_doi_is_sent_back_and_repaired(
     assert [claim for claim, _ in support.asked] == [CONTAINERS]
 
 
+@pytest.mark.parametrize("down", [httpx.ConnectError, TimeoutError])
 async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
-    engine: AsyncEngine, run_id: str, tmp_path: Path
+    engine: AsyncEngine, run_id: str, tmp_path: Path, down: type[Exception]
 ):
     cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
     model = ScriptedChatModel(replies=[FETCH_OLD_PODS, AIMessage(cited)])
@@ -443,7 +444,7 @@ async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
             tmp_path,
             model,
             Support(),
-            crossref=Crossref(down=True),
+            crossref=Crossref(down=down),
         ),
         "What is a pod?",
     )
