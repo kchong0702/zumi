@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import math
 import socket
 import sys
@@ -158,7 +159,8 @@ class Runner:
         client_id: str,
     ) -> None:
         """Starts the task that records the turn's run on the agent for user_id, sent
-        by client_id, which asks for run tokens only when the Zumi API registered it"""
+        by client_id, which asks for run tokens only when the Zumi API registered it,
+        in a context of its own so a run another run starts is traced apart"""
         task = asyncio.create_task(
             record_run(
                 self._engine,
@@ -172,7 +174,8 @@ class Runner:
                 self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
-            )
+            ),
+            context=contextvars.Context(),
         )
         self._workers[turn.run_id] = task
         self._tasks.add(task)
