@@ -20,6 +20,7 @@ from src.evals.weekly import run_weekly
 from tests.agents.zumi.test_zumi import UncallableChatModel, _call, browser
 from tests.conftest import (
     CLIENT_SECRET,
+    DATABASE_URL,
     Realm,
     ScriptedChatModel,
     support_verdict,
@@ -27,6 +28,13 @@ from tests.conftest import (
 from tests.evals.conftest import EVALS_CLIENT, Gateway
 
 __all__ = ["browser"]
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
 
 LOVELACE = EvalCase(
     case_id="lovelace",
