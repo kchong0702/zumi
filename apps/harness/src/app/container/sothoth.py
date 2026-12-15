@@ -50,6 +50,7 @@ from src.agents.sothoth.tools import (
     find_images_tool,
     mark_quiz_tool,
     open_browser,
+    open_lean_proofs,
     reuse_source_tool,
     run_experiment_tool,
     save_image_tool,
@@ -158,8 +159,8 @@ async def open_sothoth(
     completion gate, whose answer the client gets whole once it ends, and, when there
     is a grader, the grading of deep research reports, and the user's memories that
     match the question, kept from the turn only when it retains, and how well they
-    know the question's topics, whose claims it records only then, and the quiz
-    skill's tools"""
+    know the question's topics, whose claims it records only then, the quiz skill's
+    tools and, with an E2B key, Lean proofs, offered by skill"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -172,6 +173,7 @@ async def open_sothoth(
             "save_image",
             "draw_plot",
             "animate_maths",
+            "check_lean_proof",
         },
         [untrusted_results],
     )
@@ -232,6 +234,13 @@ async def open_sothoth(
                     plotting.backend, checkout.path, visuals, maths, written
                 ),
             ]
+        lean_proofs = (
+            None
+            if e2b_api_key is None
+            else await stack.enter_async_context(
+                open_lean_proofs(sandbox, e2b_api_key, run_id)
+            )
+        )
         reader = SourceReader(
             engine,
             run_id,
@@ -309,6 +318,7 @@ async def open_sothoth(
                     ]
                 ),
                 *visual_tools,
+                *([] if lean_proofs is None else [lean_proofs]),
                 write_quiz_tool(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
                 ),
