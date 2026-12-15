@@ -210,23 +210,43 @@ def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
     ("answer", "alone"),
     [
         ("Accuracy was [run_1:accuracy].", True),
-        ("[run_1:accuracy] was the accuracy.", True),
+        ("Accuracy was [run_1:accuracy]", True),
+        ("Was it [run_1:accuracy]? Yes.", True),
+        ("Accuracy was [run_1:accuracy] on the test set.", True),
+        ("\u00d6l\u00e7\u00fcm [run_1:accuracy].", True),
+        ("\u01c5 [run_1:accuracy]", True),
         ("| accuracy | [run_1:accuracy] |", True),
-        ("Accuracy ([run_1:accuracy]) held.", True),
-        ("**Accuracy:** [run_1:accuracy], then more.", True),
-        ("Accuracy = [run_1:accuracy]!", True),
-        ("Accuracy was -[run_1:accuracy].", False),
-        ("Accuracy was \u2212 [run_1:accuracy].", False),
-        ("Accuracy was 0.9 [run_1:accuracy].", False),
-        ("Accuracy was 91% [run_1:accuracy].", False),
-        ("Accuracy was ~[run_1:accuracy].", False),
+        ("| accuracy |  [run_1:accuracy]\t|", True),
+        ("Loss fell to -**[run_1:accuracy]**", False),
+        ("Gain 5*[run_1:accuracy]*", False),
+        ("-([run_1:accuracy])", False),
+        ("Acc=-=[run_1:accuracy]", False),
+        ("1|[run_1:accuracy]", False),
+        ("\u30fc [run_1:accuracy]", False),
+        ("\u4e00 [run_1:accuracy]", False),
+        ("Accuracy e\u0301 [run_1:accuracy].", False),
+        ("Accuracy was 5 [run_1:accuracy].", False),
+        ("Accuracy was  [run_1:accuracy].", False),
+        ("Accuracy was\t[run_1:accuracy].", False),
+        ("Accuracy was\u00a0[run_1:accuracy].", False),
         ("Accuracy was[run_1:accuracy].", False),
+        ("Accuracy: [run_1:accuracy].", False),
+        ("Accuracy ([run_1:accuracy]) held.", False),
+        ("[run_1:accuracy] was the accuracy.", False),
+        ("- [run_1:accuracy]", False),
+        ("Accuracy was [run_1:accuracy]!1", False),
         ("Accuracy was [run_1:accuracy]%.", False),
         ("Accuracy was [run_1:accuracy].5 higher.", False),
+        ("Accuracy was [run_1:accuracy]) held.", False),
+        ("Accuracy was [run_1:accuracy]* held.", False),
+        ("Accuracy was [run_1:accuracy]: held.", False),
+        ("| accuracy | -[run_1:accuracy] |", False),
+        ("| accuracy | [run_1:accuracy] % |", False),
+        ("|[run_1:accuracy]|", False),
         ("Accuracy rose [src_7f3a9c2e81b4:2] [run_1:accuracy].", False),
     ],
 )
-def test_a_result_citation_stands_alone_only_after_a_word_and_before_a_space(
+def test_a_result_citation_stands_alone_only_after_a_cased_letter_and_a_space_or_as_a_table_cell(
     answer: str, alone: bool
 ):
     found = [result.alone for claim in claims(answer) for result in claim.results]
@@ -238,14 +258,14 @@ def test_only_a_result_citation_standing_alone_gets_its_value_written():
     values = {12: {"accuracy": "0.9"}}
     answer = (
         "It was [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
-        "or [run_3:accuracy]."
+        "or [run_3:accuracy].\n| accuracy | [run_12:accuracy] |"
     )
 
     shown = with_results(answer, values)
 
     assert shown == (
         "It was 0.9 [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
-        "or [run_3:accuracy]."
+        "or [run_3:accuracy].\n| accuracy | 0.9 [run_12:accuracy] |"
     )
     assert with_results(shown, values) == shown
 

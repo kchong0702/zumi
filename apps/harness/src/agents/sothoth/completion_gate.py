@@ -137,11 +137,14 @@ def _honesty_failures(
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
-            "reason": f"{result.written} doesn't stand alone: start a line with it, or "
-            "write it after a word and a space or after ( : = | or *, and end it with "
-            "a space, a line break or the answer's end, with only . , ; : ! ? ) | or * "
-            "between; its value from the run's log is written before it, so type no "
-            "sign, digit, point or % next to it",
+            "reason": f"{result.written} doesn't stand alone: write it right after "
+            "a letter that has case, such as a Latin, Greek or Cyrillic one, and one "
+            f"space, as in Accuracy was {result.written}, and end it with whitespace "
+            "or the answer's end, with at most one of . , ; ! ? between; or write it "
+            f"as all of a table cell's text, as in | {result.written} |; its value "
+            "from the run's log is written before it, so never write it at a line's "
+            "start, after a list marker, a digit, a sign, : or =, or in brackets or "
+            "emphasis",
         }
         for result in claim.results
         if not result.alone

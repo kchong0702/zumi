@@ -87,7 +87,7 @@ async def _events(graph: CompiledStateGraph, question: str) -> list[dict[str, An
 async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
     engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
 ):
-    answer = "Nine in ten numbers aren't multiples of ten: [run_1:accuracy]."
+    answer = "Nine in ten numbers aren't multiples of ten, a share of [run_1:accuracy]."
     model = ScriptedChatModel(
         replies=[
             DECLARE,
@@ -120,7 +120,7 @@ async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
         )
     ]
     assert final["messages"][-1].text == (
-        "Nine in ten numbers aren't multiples of ten: 0.9 [run_1:accuracy]."
+        "Nine in ten numbers aren't multiples of ten, a share of 0.9 [run_1:accuracy]."
     )
     assert _outcomes(final) == ["passed"]
     assert support.asked == [(answer, ["[run_1:accuracy] accuracy = 0.9"])]

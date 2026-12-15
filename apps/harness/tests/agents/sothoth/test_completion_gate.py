@@ -543,11 +543,13 @@ async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_
 
     told = _sent_back(model.requests[1])
     assert (
-        "[run_1:accuracy] doesn't stand alone: start a line with it, or write it "
-        "after a word and a space or after ( : = | or *, and end it with a space, a "
-        "line break or the answer's end, with only . , ; : ! ? ) | or * between; its "
-        "value from the run's log is written before it, so type no sign, digit, "
-        "point or % next to it" in told
+        "[run_1:accuracy] doesn't stand alone: write it right after a letter that "
+        "has case, such as a Latin, Greek or Cyrillic one, and one space, as in "
+        "Accuracy was [run_1:accuracy], and end it with whitespace or the answer's "
+        "end, with at most one of . , ; ! ? between; or write it as all of a table "
+        "cell's text, as in | [run_1:accuracy] |; its value from the run's log is "
+        "written before it, so never write it at a line's start, after a list "
+        "marker, a digit, a sign, : or =, or in brackets or emphasis" in told
     )
     assert "[run_1:loss] doesn't stand alone" in told
     assert told.count("[run_1:accuracy] doesn't stand alone") == 2
