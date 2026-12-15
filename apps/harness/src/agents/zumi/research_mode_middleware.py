@@ -46,6 +46,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             if isinstance(message, HumanMessage)
         )
         notes = None
+        answer = AIMessage("The research agent gave no answer.")
         async for research in run_research_agent(
             self._open_research_agent, message.text, deep=mode == Mode.deep_research
         ):
@@ -54,7 +55,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 await adispatch_custom_event(
                     CustomEventNames.ManuallyEmitState, {"notes": notes}
                 )
-        answer = research["messages"][-1]
+            answer = research["messages"][-1]
         return {
             "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
             "notes": {} if notes is None else notes,
