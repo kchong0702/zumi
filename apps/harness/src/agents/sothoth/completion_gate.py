@@ -132,9 +132,10 @@ def _shorten_prompt() -> Template:
 def _honesty_failures(
     claim: Claim, cited: Sequence[str], logged: Mapping[int, Mapping[str, float]]
 ) -> list[ClaimFailure]:
-    """Why claim fails experiment honesty: each result it cites stands alone and is
-    a metric a run in logged logged, and it types no number a run logged, sign aside,
-    that the lines it cites, cited, don't write with the same sign"""
+    """Why claim fails experiment honesty: each result it cites stands alone, has its
+    value shown as plain text and is a metric a run in logged logged, and it types no
+    number a run logged, sign aside, that the lines it cites, cited, don't write with
+    the same sign"""
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
@@ -150,6 +151,18 @@ def _honesty_failures(
         for result in claim.results
         if not result.alone
     ]
+    failures.extend(
+        {
+            "check": "experiment_honesty",
+            "reason": f"{result.written}'s value wouldn't show as plain text: write it "
+            "in a paragraph, a list item, a quote or a table cell, not a heading, "
+            "outside emphasis, links and images, in a paragraph or cell with no ~ "
+            "outside code, and when the answer cites a result, write no raw HTML and "
+            "no $ anywhere in it outside code",
+        }
+        for result in claim.results
+        if result.alone and not result.plain
+    )
     for result in claim.results:
         metrics = logged.get(result.run)
         if metrics is None:

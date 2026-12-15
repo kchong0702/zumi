@@ -1,11 +1,13 @@
 import re
 import unicodedata
 from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from functools import cache
+from itertools import pairwise
 
 import pysbd
+from markdown_it import MarkdownIt
 
 from src.infrastructure.sources.types import Citation, Claim, ResultCitation
 
@@ -57,6 +59,10 @@ follows; an address stops at a bracket, a parenthesis or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[(?:src|run)_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
+
+_MARK = "\ue000"
+"""A private use character that stands in for a result's value while markdown parses
+the answer"""
 
 _DIRECTION = re.compile(
     r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|&(?:lrm|rlm);"
@@ -149,19 +155,80 @@ def _alone(text: str, start: int, end: int) -> bool:
     )
 
 
+def _isolated(value: str) -> str:
+    """value inside a left-to-right isolate, so no direction control around it can
+    reorder it"""
+    return f"\u2066{value}\u2069"
+
+
+@cache
+def _markdown() -> MarkdownIt:
+    """markdown-it parsing CommonMark, raw HTML included, with GFM's tables"""
+    return MarkdownIt("commonmark").enable("table")
+
+
+def _plain(text: str, starts: Sequence[int]) -> set[int]:
+    """Which of starts, where result citations of text start in order, have the value
+    written before them shown by markdown as top-level text of a paragraph or a table
+    cell that holds no ~ outside code; none when text holds _MARK, raw HTML or a $
+    outside code"""
+    marked = text
+    for index, start in reversed(list(enumerate(starts))):
+        marked = (
+            f"{marked[:start]}{_isolated(f'{_MARK}{index}{_MARK}')} {marked[start:]}"
+        )
+    tokens = _markdown().parse(marked)
+    inline = [child for token in tokens for child in token.children or ()]
+    if (
+        _MARK in text
+        or any(
+            token.type in ("html_block", "html_inline") for token in [*tokens, *inline]
+        )
+        or any(child.type == "text" and "$" in child.content for child in inline)
+    ):
+        return set()
+    return {
+        starts[int(index)]
+        for parent, token in pairwise(tokens)
+        if token.type == "inline"
+        and parent.type in ("paragraph_open", "th_open", "td_open")
+        and not any(
+            child.type == "text" and "~" in child.content
+            for child in token.children or ()
+        )
+        for child in token.children or ()
+        if child.type == "text" and child.level == 0
+        for index in re.findall(f"{_MARK}([0-9]+){_MARK}", child.content)
+    }
+
+
+def _standing(text: str) -> dict[int, bool]:
+    """Where text starts each result citation outside code and web addresses that
+    stands alone, and whether markdown shows the value written before it as plain
+    text"""
+    free = _free(text)
+    alone = [
+        match.start()
+        for match in _RESULT.finditer(text)
+        if not any(first <= match.start() < last for first, last in free)
+        and _alone(text, match.start(), match.end())
+    ]
+    plain = _plain(text, alone)
+    return {start: start in plain for start in alone}
+
+
 def result_values(
     text: str, values: Mapping[int, Mapping[str, str]]
 ) -> list[tuple[int, str]]:
     """Where text starts each result citation outside code and web addresses that
-    stands alone, with the value values gives it inside a left-to-right isolate, so no
-    direction control around it can reorder its digits"""
-    free = _free(text)
+    stands alone and whose value markdown shows as plain text, with the value values
+    gives it inside a left-to-right isolate"""
+    standing = _standing(text)
     return [
-        (match.start(), f"\u2066{value}\u2069")
+        (match.start(), _isolated(value))
         for match in _RESULT.finditer(text)
-        if (value := values.get(int(match[1]), {}).get(match[2])) is not None
-        and not any(first <= match.start() < last for first, last in free)
-        and _alone(text, match.start(), match.end())
+        if standing.get(match.start(), False)
+        and (value := values.get(int(match[1]), {}).get(match[2])) is not None
     ]
 
 
@@ -224,6 +291,7 @@ def claims(answer: str) -> list[Claim]:
     end of the claim before it, or the answer's start, to its end, or the answer's end
     for the last"""
     found = []
+    standing = _standing(answer)
     spans = _spans(answer)
     controls = [
         (match.start(), f"U+{ord(match[0]):04X}" if len(match[0]) == 1 else match[0])
@@ -269,9 +337,8 @@ def claims(answer: str) -> list[Claim]:
                         run=int(match[1]),
                         metric=match[2],
                         written=match[0],
-                        alone=_alone(
-                            answer, offset + match.start(), offset + match.end()
-                        ),
+                        alone=offset + match.start() in standing,
+                        plain=standing.get(offset + match.start(), False),
                     )
                     for match in results
                 ),

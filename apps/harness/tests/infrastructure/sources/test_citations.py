@@ -263,6 +263,48 @@ def test_a_result_citation_stands_alone_only_after_a_cased_letter_and_a_space_or
     assert found == [alone]
 
 
+@pytest.mark.parametrize(
+    ("answer", "plain"),
+    [
+        ("Accuracy was [run_1:accuracy].", True),
+        ("- Accuracy was [run_1:accuracy].", True),
+        ("> Accuracy was [run_1:accuracy].", True),
+        ("| a | b |\n| - | - |\n| accuracy | [run_1:accuracy] |", True),
+        ("**Note.** Accuracy was [run_1:accuracy].", True),
+        ("Accuracy was [run_1:accuracy] in `~/x` with `$HOME`.", True),
+        ("Accuracy was [run_1:accuracy] when a < b.", True),
+        ("~~Accuracy was [run_1:accuracy] then.~~", False),
+        ("~Accuracy was [run_1:accuracy] then.~", False),
+        ("~~First. Accuracy was [run_1:accuracy] then. Last.~~", False),
+        ("Note <!-- Accuracy was [run_1:accuracy] --> here.", False),
+        ("<!--\nAccuracy was [run_1:accuracy] here.\n-->", False),
+        ("<span hidden>\n\nAccuracy was [run_1:accuracy].\n\n</span>", False),
+        ("$-\\phantom x [run_1:accuracy] $", False),
+        ("Accuracy was [run_1:accuracy].\n\nIt cost $5.", False),
+        ("![Accuracy was [run_1:accuracy] here](chart.png)", False),
+        ("[Accuracy was [run_1:accuracy] here](https://example.org)", False),
+        ('[a](https://example.org "Accuracy was [run_1:accuracy] here")', False),
+        ('[a]: https://example.org "Accuracy was [run_1:accuracy] here"\n\n[a]', False),
+        ("*Accuracy was [run_1:accuracy] then.*", False),
+        ("# Accuracy was [run_1:accuracy]", False),
+        ("Accuracy was [run_1:accuracy]\n---", False),
+        ("    Accuracy was [run_1:accuracy].", False),
+        ("Accuracy\ue000 was [run_1:accuracy].", False),
+    ],
+)
+def test_a_result_citation_s_value_must_show_as_plain_text_of_a_paragraph_or_cell(
+    answer: str, plain: bool
+):
+    found = [
+        (result.alone, result.plain)
+        for claim in claims(answer)
+        for result in claim.results
+    ]
+
+    assert found == [(True, plain)]
+    assert bool(result_values(answer, {1: {"accuracy": "0.9"}})) == plain
+
+
 def test_only_a_result_citation_standing_alone_gets_its_value():
     answer = (
         "It was [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
