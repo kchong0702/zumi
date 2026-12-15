@@ -95,6 +95,9 @@ class SourceRefresh(TypedDict):
     """How many times the model was sent back to fix the claims still citing the
     snapshot on pages the run may change"""
 
+    spent: int
+    """The tokens this research call's model calls read and wrote"""
+
 
 class SourceRefreshState(AgentState):
     refresh: NotRequired[str | None]
@@ -228,6 +231,19 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             )
         await create_or_update_source_check(self._engine, check)
 
+    async def _over_budget(self, spent: int) -> bool:
+        """Whether the user's refresh runs since midnight UTC, with spent tokens of this
+        one, used the day's model budget"""
+        return (
+            await count_refresh_tokens(
+                self._engine,
+                self._run_id,
+                datetime.combine(datetime.now(UTC).date(), time(), UTC),
+            )
+            + spent
+            >= self._settings.daily_repair_tokens
+        )
+
     async def _citing(self, old_id: str) -> tuple[list[Leftover], list[Leftover]]:
         """The claims of the wiki's pages that cite old_id, on the pages the run may
         change and on the pages with lines the user wrote"""
@@ -274,6 +290,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             leftovers=[],
             user_pages=[],
             repairs=0,
+            spent=0,
         )
         user_id = await get_run_user_id(self._engine, self._run_id)
         old = (
@@ -314,12 +331,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             )
         if not refreshed["leftovers"]:
             return {**refreshed, "outcome": RefreshOutcome.moved}, notes, ""
-        spent = await count_refresh_tokens(
-            self._engine,
-            self._run_id,
-            datetime.combine(datetime.now(UTC).date(), time(), UTC),
-        )
-        if spent >= self._settings.daily_repair_tokens:
+        if await self._over_budget(0):
             return {**refreshed, "outcome": RefreshOutcome.over_budget}, notes, ""
         return {**refreshed, "outcome": RefreshOutcome.repairing}, notes, ""
 
@@ -337,10 +349,35 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
     ) -> dict[str, Any] | None:
         """In a refresh run, refreshes its snapshot before the first model call, and
         ends the run with an answer written in code unless claims are left to fix
-        within the day's budget"""
+        within the day's budget, which it checks again before each later model call"""
         old_id = state.get("refresh")
-        if old_id is None or state.get("source_refresh") is not None:
+        if old_id is None:
             return None
+        repairing = state.get("source_refresh")
+        if repairing is not None:
+            if repairing["outcome"] != RefreshOutcome.repairing or not (
+                await self._over_budget(repairing["spent"])
+            ):
+                return None
+            own, _ = await self._citing(old_id)
+            stopped: SourceRefresh = {
+                **repairing,
+                "outcome": RefreshOutcome.over_budget,
+                "leftovers": [
+                    *own,
+                    *(
+                        leftover
+                        for leftover in repairing["leftovers"]
+                        if leftover["page"] in repairing["user_pages"]
+                    ),
+                ],
+            }
+            return {
+                "source_refresh": stopped,
+                "messages": [AIMessage(_answer(stopped, ""))],
+                "answered_in_code": True,
+                "jump_to": "end",
+            }
         refreshed, notes, reason = await self._refresh(state, old_id)
         if refreshed["outcome"] == RefreshOutcome.unreadable:
             await self._record(refreshed, SourceCheckStatus.unreadable)
@@ -394,23 +431,31 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
     async def aafter_model(
         self, state: SourceRefreshState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """When the model ends a refresh run it works on with claims still citing the
-        old snapshot on pages the run may change, sends it back with them at most
-        max_repairs times, then highlights them as outdated"""
+        """Adds the model call's tokens to the refresh run's, and when the model ends
+        with claims still citing the old snapshot on pages the run may change, sends it
+        back with them at most max_repairs times, then highlights them as outdated"""
         refreshed = state.get("source_refresh")
         last = state["messages"][-1]
         if (
             refreshed is None
             or refreshed["outcome"] != RefreshOutcome.repairing
-            or (isinstance(last, AIMessage) and last.tool_calls)
+            or not isinstance(last, AIMessage)
         ):
             return None
+        usage = last.usage_metadata
+        refreshed = {
+            **refreshed,
+            "spent": refreshed["spent"]
+            + (0 if usage is None else usage["input_tokens"] + usage["output_tokens"]),
+        }
+        if last.tool_calls:
+            return {"source_refresh": refreshed}
         own, _ = await self._citing(refreshed["old"])
         if not own:
-            return None
+            return {"source_refresh": refreshed}
         if refreshed["repairs"] >= self._settings.max_repairs:
             await self._mark(refreshed["old"], own)
-            return None
+            return {"source_refresh": refreshed}
         return {
             "source_refresh": {**refreshed, "repairs": refreshed["repairs"] + 1},
             "messages": [

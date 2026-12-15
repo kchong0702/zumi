@@ -374,3 +374,31 @@ async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_liste
     assert (status, changed_to) == ("outdated", NEW_ID)
     assert next_check_at > datetime.now(UTC)
     assert old in await _due(engine)
+
+
+async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_call(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "100")
+    get_settings.cache_clear()
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    _serve(monkeypatch, NEW)
+    read = _call("read_file", "call-1", file_path="/wiki/k8s/pods.md")
+    read.usage_metadata = {"input_tokens": 90, "output_tokens": 20, "total_tokens": 110}
+    model = ScriptedChatModel(
+        replies=[read, *(AIMessage("Nothing to change.") for _ in range(4))]
+    )
+
+    state = await _refresh(run_id, model, browser, wiki, old)
+
+    assert len(model.requests) == 1
+    assert state["source_refresh"]["outcome"] == "over_budget"
+    assert f"k8s/pods.md: They share a network [{old}:2]." in state["messages"][-1].text
+    assert _check(database, old) == ("changed", NEW_ID, _tomorrow())
