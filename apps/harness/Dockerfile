@@ -14,6 +14,15 @@ RUN uv sync --frozen --no-dev --package harness
 
 COPY apps/harness ./apps/harness
 
+FROM node:24-bookworm-slim AS harness-mathjax
+
+WORKDIR /mathjax
+
+COPY apps/harness/mathjax/package.json apps/harness/mathjax/pnpm-lock.yaml ./
+
+RUN npm install --global pnpm@11.15.1 \
+    && pnpm install --frozen-lockfile --prod
+
 FROM python:3.13-slim-bookworm AS harness
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -29,6 +38,10 @@ RUN apt-get update \
 COPY --from=harness-build /app/.venv /app/.venv
 
 COPY --from=harness-build /app/apps/harness /app/apps/harness
+
+COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
+
+COPY --from=harness-mathjax /mathjax/node_modules /app/apps/harness/mathjax/node_modules
 
 RUN useradd --create-home --uid 10001 zumi
 

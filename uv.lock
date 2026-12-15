@@ -737,7 +737,6 @@ dependencies = [
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
-    { name = "pykatex" },
     { name = "pysbd" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
@@ -791,7 +790,6 @@ requires-dist = [
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3.9" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
-    { name = "pykatex", specifier = ">=0.1.1" },
     { name = "pysbd", specifier = ">=0.3.4" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "pyyaml", specifier = ">=6.0.3" },
@@ -2266,17 +2264,6 @@ wheels = [
 [package.optional-dependencies]
 crypto = [
     { name = "cryptography" },
-]
-
-[[package]]
-name = "pykatex"
-version = "0.1.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/61/d9/9617bd5f716908115943a9b2aff95df59d9ec032f5fd886fcab0657a11c7/pykatex-0.1.1.tar.gz", hash = "sha256:22809068e7e1f41a50a3475805adf0bfea4893245f1dac9699d426fa06a2b165", size = 1002660, upload-time = "2025-10-06T09:11:22.74Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b2/24/d3b5f2012a09ce320ab49146f2b0a7656aa11ae56db4ae70fc074cdade36/pykatex-0.1.1-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:bb803bc28bbe0f3bdb3ebb7343a22d4b79b0d6801692934eacc9465f2a094196", size = 1957412, upload-time = "2025-10-06T09:11:14.445Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/17/4e9216ec7fb5b4f4e95dcfa8b932d5b683344b2260a3f54233d3447b8069/pykatex-0.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:568c2a0951a03460dca44f9289824ac6f9e3ded777267efd30ff69c8da209e99", size = 2941631, upload-time = "2025-10-06T09:11:16.069Z" },
-    { url = "https://files.pythonhosted.org/packages/ce/54/3f0e3c1ca99e431716e474d0ab1e18a947695fd09066c9673a69dfe86e92/pykatex-0.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:fa75f3dd2853e0a51a454445880d6def1ac328bdb324761eaea954f39a2b9b30", size = 1145978, upload-time = "2025-10-06T09:11:17.618Z" },
 ]
 
 [[package]]

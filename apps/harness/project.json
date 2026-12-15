@@ -8,7 +8,11 @@
     "bootstrap": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "commands": [
+          "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+          "pnpm install --frozen-lockfile --ignore-workspace --dir mathjax"
+        ],
+        "parallel": false,
         "cwd": "apps/harness"
       }
     },
