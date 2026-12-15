@@ -8,6 +8,7 @@ from langgraph.types import Command
 from pydantic import ConfigDict, Field, create_model
 
 from src.infrastructure.diagrams import DiagramSpec, Rendered, diagram_failures
+from src.infrastructure.diagrams.errors import DiagramUnrenderable
 
 Render = Callable[[str], Awaitable[Rendered]]
 """Draws draw.io XML and measures where each cell landed"""
@@ -30,25 +31,37 @@ async def _render_diagram(
         )
         update = {}
     else:
-        rendered = await render(xml)
-        failures = diagram_failures(spec, rendered)
-        content = [
-            {
-                "type": "text",
-                "text": "It passes every check."
-                if not failures
-                else "It fails:\n" + "\n".join(f"- {failure}" for failure in failures),
-            },
-            *(
-                [{"type": "image", "base64": rendered.png, "mime_type": "image/png"}]
-                if rendered.png
-                else []
-            ),
-        ]
-        update = {
-            "drawing": None if failures else rendered.svg,
-            "renders": 1,
-        }
+        try:
+            rendered = await render(xml)
+        except DiagramUnrenderable as error:
+            content = f"{error}. Fix the XML and render again."
+            update = {"drawing": None, "renders": 1}
+        else:
+            failures = diagram_failures(spec, rendered)
+            content = [
+                {
+                    "type": "text",
+                    "text": "It passes every check."
+                    if not failures
+                    else "It fails:\n"
+                    + "\n".join(f"- {failure}" for failure in failures),
+                },
+                *(
+                    [
+                        {
+                            "type": "image",
+                            "base64": rendered.png,
+                            "mime_type": "image/png",
+                        }
+                    ]
+                    if rendered.png
+                    else []
+                ),
+            ]
+            update = {
+                "drawing": None if failures else rendered.svg,
+                "renders": 1,
+            }
     return Command(
         update={
             **update,
