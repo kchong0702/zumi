@@ -46,8 +46,8 @@ GateCheck = Literal[
     "supported",
     "support_unchecked",
 ]
-"""A check of the gate; answer_length is the answer holding more claims than the gate
-checks, and support_unchecked is the support check failing to run"""
+"""A check of the gate; answer_length is the answer holding more claims or characters
+than the gate checks, and support_unchecked is the support check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
@@ -206,8 +206,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """The support check"""
 
         self._settings = settings
-        """How many lines a citation names, how often the agent is sent back and how
-        many support checks run at once"""
+        """How many lines a citation names, how often the agent is sent back, how
+        many support checks run at once and how long an answer may be to be checked"""
 
     @override
     async def awrap_model_call(
@@ -219,6 +219,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         prompt = _gate_prompt().substitute(
             max_cited_lines=self._settings.max_cited_lines,
             max_claims=self._settings.max_claims,
+            max_answer_chars=self._settings.max_answer_chars,
         )
         return await handler(
             request.override(
@@ -288,8 +289,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with the list of failing claims the gate last
         put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail while it has repairs left, else marking
-        them unverified and listing them first"""
+        model back to fix the ones that fail, or to shorten an answer over the limits
+        without checking it, while it has repairs left, else marking them unverified
+        and listing them first"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -301,9 +303,23 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             [],
         )
         text = _unmarked(answer.text, _notice(listed))
-        found = await asyncio.to_thread(claims, text)
+        found = (
+            [
+                Claim(
+                    text=text.strip(),
+                    end=len(text.rstrip()),
+                    citations=(),
+                    stray_ids=(),
+                )
+            ]
+            if len(text) > self._settings.max_answer_chars
+            else await asyncio.to_thread(claims, text)
+        )
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
-        if len(found) > self._settings.max_claims:
+        if (
+            len(text) > self._settings.max_answer_chars
+            or len(found) > self._settings.max_claims
+        ):
             checked: list[CheckedClaim] = [
                 {
                     "claim": claim.text,
@@ -311,7 +327,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                         {
                             "check": "answer_length",
                             "reason": "The answer has more than "
-                            f"{self._settings.max_claims} claims",
+                            f"{self._settings.max_claims} claims or "
+                            f"{self._settings.max_answer_chars} characters",
                         }
                     ],
                 }
@@ -326,7 +343,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     "messages": [
                         HumanMessage(
                             _shorten_prompt().substitute(
-                                max_claims=self._settings.max_claims
+                                max_claims=self._settings.max_claims,
+                                max_answer_chars=self._settings.max_answer_chars,
                             )
                         )
                     ],

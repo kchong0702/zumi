@@ -97,6 +97,7 @@ max_cited_lines = 3
 max_repairs = 2
 max_concurrent_checks = 4
 max_claims = 200
+max_answer_chars = 40000
 support_family = "glm"
 support_model = "glm-5.3"
 
