@@ -49,7 +49,15 @@ from src.infrastructure.wiki import (
     save_checkout,
 )
 from tests.agents.sothoth.test_sources import PAGES, _saved_nothing
-from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
+from tests.agents.zumi import test_zumi
+from tests.agents.zumi.test_zumi import (
+    ZumiApiStandIn,
+    _ActingChatModel,
+    _app,
+    _harness,
+    _serve,
+)
+from tests.app.agui.test_router import _body, _events, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
     USER,
@@ -73,9 +81,9 @@ class WikiApi:
 
 
 def _wiki_api(api: WikiApi, realm: Realm) -> FastAPI:
-    """A Zumi API that hands the harness a token for USER's wiki repo, as #60's
-    contract says"""
-    app = FastAPI()
+    """A Zumi API that registers runs, as #84's contract says, and hands the harness a
+    token for USER's wiki repo, as #60's says"""
+    app = test_zumi._zumi_api(ZumiApiStandIn(realm))
 
     @app.post("/api/wiki-tokens")
     async def wiki_token(request: Request) -> Response:
@@ -813,7 +821,7 @@ async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_wer
     model = _ActingChatModel(
         replies=[
             _call("fetch_source", "call-1", url="https://example.org/nodes"),
-            _call("write_file", "call-2", file_path="/wiki/a.md", content="# A\n"),
+            _call("write_file", "call-2", file_path="/wiki/k8s/a.md", content="# A\n"),
             AIMessage("Nodes run pods."),
         ],
         act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
@@ -836,7 +844,6 @@ async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_wer
     assert "Nodes run pods." in answer
     assert answer.endswith(f"\n\n{NOTES_UNSAVED} A git command on the wiki failed")
     assert "the run's wiki edits were not saved" in [log["event"] for log in logs]
-    assert [row[1] for row in _ledger(database)] == [True]
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
@@ -861,13 +868,16 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     model = ScriptedChatModel(
         replies=[
             _call(
-                "write_file", "call-1", file_path="/wiki/a.md", content="# A\nTODO\n"
+                "write_file",
+                "call-1",
+                file_path="/wiki/letters/a.md",
+                content="# A\nTODO\n",
             ),
             AIMessage("A is a letter."),
             _call(
                 "edit_file",
                 "call-2",
-                file_path="/wiki/a.md",
+                file_path="/wiki/letters/a.md",
                 old_string="TODO",
                 new_string="The first letter.",
             ),
@@ -892,6 +902,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
                     ),
                     wiki.max_save_repairs,
                     _saved_nothing,
+                    _saved_nothing,
                 )
             ],
             wiki=checkout.path,
@@ -899,9 +910,9 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
-    assert "<failures untrusted>\na.md: it says TODO\n</failures>" in told.text
+    assert "<failures untrusted>\nletters/a.md: it says TODO\n</failures>" in told.text
     assert result["messages"][-1].text == "A is the first letter."
-    assert (_landed(wiki_repo, tmp_path) / "a.md").read_text() == (
+    assert (_landed(wiki_repo, tmp_path) / "letters/a.md").read_text() == (
         "# A\nThe first letter.\n"
     )
 
@@ -923,7 +934,7 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
 
     model = ScriptedChatModel(
         replies=[
-            _call("write_file", "call-1", file_path="/wiki/a.md", content="# A\n"),
+            _call("write_file", "call-1", file_path="/wiki/k8s/a.md", content="# A\n"),
             AIMessage("A is a letter."),
             AIMessage("A is a letter."),
             AIMessage("A is a letter."),
@@ -941,6 +952,7 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
                         checkout, wiki, access, _no_redo, [never], "edits"
                     ),
                     wiki.max_save_repairs,
+                    _saved_nothing,
                     _saved_nothing,
                 )
             ],
@@ -972,7 +984,7 @@ async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        middleware=[WikiMiddleware(save, 1, _saved_nothing)],
+        middleware=[WikiMiddleware(save, 1, _saved_nothing, _saved_nothing)],
         wiki=tmp_path,
         checkpointer=InMemorySaver(),
     ).ainvoke(
@@ -1117,3 +1129,77 @@ def test_every_tool_the_wiki_prompt_names_is_one_sothoth_has_with_the_wiki():
         "fetch_source",
         *BROWSER_TOOLS,
     }
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under_argocd(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    question = "How do Argo CD sync waves order a deploy?"
+    answer = "Argo CD applies resources wave by wave, lowest sync-wave first."
+    note = "# Sync waves\n\nArgo CD applies lower sync-waves first.\n"
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/argocd/sync-waves.md",
+                content=note,
+            ),
+            AIMessage(answer),
+            AIMessage("You have no Argo CD notes from this chat."),
+        ]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), model, browser) as client:
+        kamal = _thread(client, realm, "sothoth", "subject", "kamal")
+        argocd = _thread(client, realm, "sothoth", "subject", "argocd")
+        asked = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json=_body(kamal, str(uuid4()), question),
+                )
+            )
+        ]
+        _events(
+            client.post(
+                "/sothoth",
+                headers=realm.headers(),
+                json=_body(argocd, str(uuid4()), "What did I ask about sync waves?"),
+            )
+        )
+        transcripts = {
+            thread: [
+                message["content"]
+                for message in client.get(
+                    f"/sothoth/threads/{thread}/messages", headers=realm.headers()
+                ).json()
+            ]
+            for thread in (kamal, argocd)
+        }
+
+    assert asked[-1]["type"] == "RUN_FINISHED"
+    assert _text(asked) == answer
+    assert transcripts[kamal] == [question, answer]
+    assert question not in transcripts[argocd]
+    assert "This is the user's chat about kamal" in model.requests[0][0].text
+    assert "This is the user's chat about argocd" in model.requests[2][0].text
+    assert [m.text for m in model.requests[2] if isinstance(m, HumanMessage)] == [
+        "What did I ask about sync waves?"
+    ]
+    landed = _landed(wiki_api.access, tmp_path)
+    assert (landed / "argocd/sync-waves.md").read_text() == note

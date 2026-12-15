@@ -36,6 +36,7 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
+from src.agents.sothoth.tell_subject import tell_subject
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
@@ -349,6 +350,7 @@ async def open_sothoth(
                     },
                     interrupt_mode="per_call",
                 ),
+                tell_subject,
                 *tool_calls,
                 *(
                     []
@@ -376,6 +378,7 @@ async def open_sothoth(
                             ),
                             wiki.max_save_repairs,
                             notes.saved,
+                            notes.unsaved,
                         ),
                     ]
                 ),
