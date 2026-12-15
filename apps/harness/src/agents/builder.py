@@ -111,6 +111,7 @@ def build_agent(
                         paths=[
                             "/wiki/[sS][oO][uU][rR][cC][eE][sS]",
                             "/wiki/[sS][oO][uU][rR][cC][eE][sS]/**",
+                            "/wiki/**/*.[sS][vV][gG]",
                         ],
                         mode="deny",
                     ),

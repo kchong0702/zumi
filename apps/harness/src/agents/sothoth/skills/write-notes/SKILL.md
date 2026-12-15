@@ -1,6 +1,8 @@
 ---
 name: write-notes
 description: Write or update a note in the user's wiki. Read this before you write or change a page in /wiki/.
+metadata:
+  include_tools: draw_diagram
 ---
 
 # Write notes
@@ -24,8 +26,19 @@ A note is a page in the user's wiki at /wiki/, which the user reads in Obsidian.
 
 Choose whether the note needs a diagram, and which kind:
 
-- A Mermaid diagram in a mermaid code block, which Obsidian draws, for a flow, steps in order, calls between parts, or how parts connect. Put no `%%` comment in it.
+- A draw.io diagram, drawn with `draw_diagram`, for how the parts of a system connect, such as an architecture with its services, stores and cloud icons. The user can open and edit it.
+- A Mermaid diagram in a mermaid code block, which Obsidian draws, for a flow, steps in order or calls between parts, or how parts connect when you have no `draw_diagram`. Put no `%%` comment in it.
 - A markdown table to compare two or more things on the same points.
 - No diagram when a sentence or a short list says it as well.
 
 Name the parts of a diagram in the text; never say where they sit, such as "on the left".
+
+## Drawing with draw_diagram
+
+- Write the spec first: each box and arrow with an id, the label it shows and the source lines it rests on, as in `[src_7f3a9c2e81b4:12]`. For a box inside another, such as a pod in a cluster, name that box as its inside.
+- Write the note's text from the spec, not from the drawing: name the same parts and cite the same lines.
+- In the same turn, call `draw_diagram` with the spec and a new path, such as /wiki/k8s/ingress.drawio.svg, and `write_file` with the note, embedding the drawing where it belongs as ![[k8s/ingress.drawio.svg]].
+- Only `draw_diagram` saves a drawing. `write_file` and `edit_file` refuse any .svg file in the wiki.
+- When the drawer asks about an item, change the spec to answer it and call `draw_diagram` again with the whole spec and the same path. Rewrite, with `edit_file`, only the sentences it lists as citing items you changed.
+- When it gives you a Mermaid diagram instead, put that in the note in place of the embed. When the diagram failed, take the embed out.
+- When it says what the drawer guessed, say so in the note under the drawing.
