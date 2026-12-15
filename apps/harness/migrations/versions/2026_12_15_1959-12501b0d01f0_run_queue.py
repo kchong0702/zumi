@@ -30,6 +30,9 @@ def upgrade() -> None:
             "registered", sa.Boolean(), server_default=sa.text("true"), nullable=False
         ),
     )
+    op.execute(
+        "UPDATE runs SET registered = client_id NOT IN ('harness', 'harness-wake')"
+    )
     op.create_index(
         "ix_runs_pending_created_at",
         "runs",
