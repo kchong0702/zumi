@@ -37,7 +37,7 @@ def run_weekly(
     weekly run and now passes at most weekly_failed_percent; the alerted cases and the
     report"""
     evals = settings.evals
-    previous = previous_results("weekly")
+    previous = previous_results("tags.kind = 'weekly'")
     before = previous[1] if previous else {}
     with mlflow.start_run(tags={"kind": "weekly"}) as run:
         results = run_cases(

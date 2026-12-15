@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from typing import Literal
 
 import mlflow
 from mlflow.genai.judges.base import Judge
@@ -8,9 +7,6 @@ from pydantic import BaseModel, ConfigDict
 from src.core.config import Settings
 from src.evals.cases import EvalCase
 from src.evals.trials import Ask, Trial, run_trial
-
-Kind = Literal["gate", "weekly"]
-"""Which eval command made an MLflow run"""
 
 
 class CaseResult(BaseModel):
@@ -40,25 +36,26 @@ class Comparison(BaseModel):
     )
 
     previous_run_id: str | None
-    """The MLflow run of the last gate, if there was one"""
+    """The MLflow run of the last passed gate, if there was one"""
 
     regressed: tuple[str, ...]
-    """Cases that passed at the last gate and fail now"""
+    """Cases that passed at the last passed gate and fail now"""
 
     regressed_percent: float
-    """Percent of the cases that passed at the last gate that fail now"""
+    """Percent of the cases that passed at the last passed gate that fail now"""
 
     passed: bool
     """Whether regressed_percent is at most [evals] gate_max_regressed_percent"""
 
     wins: tuple[str, ...]
-    """Cases whose trials pass more often than at the last gate"""
+    """Cases whose trials pass more often than at the last passed gate"""
 
     losses: tuple[str, ...]
-    """Cases whose trials pass less often than at the last gate"""
+    """Cases whose trials pass less often than at the last passed gate"""
 
     ties: tuple[str, ...]
-    """Cases whose trials pass as often as at the last gate, or that are new"""
+    """Cases whose trials pass as often as at the last passed gate, or that are
+    new"""
 
 
 def run_cases(
@@ -88,11 +85,11 @@ def run_cases(
     return results
 
 
-def previous_results(kind: Kind) -> tuple[str, dict[str, CaseResult]] | None:
-    """The last finished MLflow run of kind in the current experiment and its case
-    results, if there is one"""
+def previous_results(tags: str) -> tuple[str, dict[str, CaseResult]] | None:
+    """The last finished MLflow run in the current experiment whose tags match the
+    MLflow filter tags, and its case results, if there is one"""
     found = mlflow.search_runs(
-        filter_string=f"tags.kind = '{kind}' and attributes.status = 'FINISHED'",
+        filter_string=f"{tags} and attributes.status = 'FINISHED'",
         order_by=["attributes.start_time DESC"],
         max_results=1,
         output_format="list",
@@ -150,17 +147,17 @@ def report(
         *(f"- {note}" for note in notes),
         *([""] if notes else []),
         (
-            f"{len(comparison.regressed)} of the cases that passed at the last gate "
-            f"fail now ({comparison.regressed_percent:.0f}%): "
+            f"{len(comparison.regressed)} of the cases that passed at the last "
+            f"passed gate fail now ({comparison.regressed_percent:.0f}%): "
             f"{', '.join(comparison.regressed) or 'none'}."
         ),
         "",
         (
-            f"Side by side with the last gate: {len(comparison.wins)} wins, "
+            f"Side by side with the last passed gate: {len(comparison.wins)} wins, "
             f"{len(comparison.losses)} losses, {len(comparison.ties)} ties."
         ),
         "",
-        "| Case | Trials passed | Last gate | Passes |",
+        "| Case | Trials passed | Last passed gate | Passes |",
         "| --- | --- | --- | --- |",
         *(
             f"| {result.case_id} | {result.pass_percent:.0f}% | "
@@ -177,7 +174,7 @@ def report(
                 "",
                 result.question,
                 "",
-                "Last gate's answer:",
+                "Last passed gate's answer:",
                 "",
                 f"> {previous[result.case_id].trials[0].answer}",
                 "",
@@ -195,10 +192,10 @@ def run_gate(
     judges: Mapping[str, Judge],
     notes: Sequence[str],
 ) -> tuple[Comparison, str]:
-    """Runs every case, decides the gate against the last gate in the current
+    """Runs every case, decides the gate against the last passed gate in the current
     experiment and records both as a gate MLflow run; the decision and its report,
     which lists notes first"""
-    previous = previous_results("gate")
+    previous = previous_results("tags.kind = 'gate' and tags.decision = 'passed'")
     with mlflow.start_run(tags={"kind": "gate"}):
         results = run_cases(settings, cases, ask, judges)
         comparison = compare(settings, results, previous)
