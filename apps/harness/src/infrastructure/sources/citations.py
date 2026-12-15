@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from collections import defaultdict, deque
 from collections.abc import Mapping
 from decimal import Decimal
@@ -29,8 +30,14 @@ _NUMBER = re.compile(
 number of its own, while a date such as 2026-12-01 and the digits after a letter and
 a hyphen, such as GPT-4's, are none"""
 
-_ALONE_AFTER = re.compile(r"[.,;:!?)|*]*(?:\s|$)")
-"""What may follow a result citation that stands alone"""
+_SENTENCE_GOES_ON = re.compile(r"[.,;!?]?(?:\s|\Z)")
+"""What may follow a result citation that stands alone in a sentence"""
+
+_CELL_STARTS = re.compile(r"\|[ \t]+\Z")
+"""What a table cell's text holds before a result citation that is all of it"""
+
+_CELL_ENDS = re.compile(r"[ \t]+\|")
+"""What a table cell's text holds after a result citation that is all of it"""
 
 _LIST_ITEM = re.compile(r"\s*\d+[.)]\s")
 """An ordered list item's number"""
@@ -118,14 +125,18 @@ def _free(text: str) -> list[tuple[int, int]]:
 
 def _alone(text: str, start: int, end: int) -> bool:
     """Whether the result citation text holds from start to end stands alone: right
-    after the start of its line, a letter and then spaces or tabs, or one of ( : = | *
-    and then spaces or tabs or none, and right before whitespace or text's end, with
-    only . , ; : ! ? ) | or * between"""
-    line = text[text.rfind("\n", 0, start) + 1 : start]
-    left = line.rstrip(" \t")
+    after one space after an upper, lower or title case letter, and right before
+    whitespace or text's end with at most one of . , ; ! ? between, or as all of a
+    table cell's text, with spaces or tabs and a | on each side"""
     return (
-        not left or left[-1] in "(:=|*" or (left[-1].isalpha() and left != line)
-    ) and _ALONE_AFTER.match(text, end) is not None
+        start >= 2
+        and unicodedata.category(text[start - 2]) in ("Lu", "Ll", "Lt")
+        and text[start - 1] == " "
+        and _SENTENCE_GOES_ON.match(text, end) is not None
+    ) or (
+        _CELL_STARTS.search(text, text.rfind("\n", 0, start) + 1, start) is not None
+        and _CELL_ENDS.match(text, end) is not None
+    )
 
 
 def with_results(text: str, values: Mapping[int, Mapping[str, str]]) -> str:
