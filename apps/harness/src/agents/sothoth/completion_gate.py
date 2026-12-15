@@ -389,7 +389,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             return "not_applicable"
         try:
             retracted = await self._retracted(doi)
-        except (httpx.HTTPError, ValidationError):
+        except (httpx.HTTPError, ValidationError, TimeoutError):
             structlog.stdlib.get_logger().exception("the retraction lookup failed")
             return "unchecked"
         if retracted is None:

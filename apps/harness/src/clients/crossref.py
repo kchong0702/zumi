@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Collection
 from urllib.parse import quote
 
@@ -45,12 +46,16 @@ def crossref_client(settings: CrossrefSettings, user_agent: str) -> httpx.AsyncC
 
 
 async def crossref_retracted(
-    client: httpx.AsyncClient, retraction_types: Collection[str], doi: str
+    client: httpx.AsyncClient,
+    retraction_types: Collection[str],
+    timeout_s: float,
+    doi: str,
 ) -> bool | None:
     """Whether Crossref records an update of one of retraction_types to doi, none when
     it holds no record of doi; raises httpx.HTTPError or pydantic's ValidationError
-    when it can't tell"""
-    response = await client.get(f"works/{quote(doi, safe='')}")
+    when it can't tell, and TimeoutError when it takes more than timeout_s seconds"""
+    async with asyncio.timeout(timeout_s):
+        response = await client.get(f"works/{quote(doi, safe='')}")
     if response.status_code == httpx.codes.NOT_FOUND:
         return None
     response.raise_for_status()

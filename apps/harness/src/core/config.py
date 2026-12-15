@@ -605,7 +605,7 @@ class CrossrefSettings(BaseModel):
     retracted"""
 
     timeout_s: float = Field(default=10, gt=0)
-    """Most seconds one lookup of a DOI may take"""
+    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
 
     max_connections: int = Field(default=4, gt=0)
     """Most lookups that run at once; the rest wait"""
