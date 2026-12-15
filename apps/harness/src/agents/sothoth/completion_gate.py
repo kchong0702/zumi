@@ -60,6 +60,7 @@ GateCheck = Literal[
     "not_retracted",
     "retraction_unchecked",
     "plan_covered",
+    "plan_answered",
     "note_written",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
@@ -67,8 +68,8 @@ no normalized_finish_reason or one but stop or tool_call, answer_length is it ho
 more claims or characters than the gate checks, support_unchecked is the support
 check failing to run, not_retracted checks that Crossref records no cited DOI
 retracted and retraction_unchecked is Crossref failing to answer, plan_covered checks
-each sub-question of a deep research plan is marked and note_written that the run
-wrote the plan's note in the wiki"""
+each sub-question of a deep research plan is marked, plan_answered that none is marked
+not_found and note_written that the run wrote the plan's note in the wiki"""
 
 Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
 """What Crossref says of a cited source's DOI: not_applicable for a source with no
@@ -219,8 +220,8 @@ def _plan_failures(
     max_lines: int,
     retractions: Mapping[str, Retraction],
 ) -> list[CheckedClaim]:
-    """Each sub-question of the plan with no mark, or marked answered with a citation
-    that fails the code checks or names no line, with why"""
+    """Each sub-question of the plan with no mark, marked not_found, or marked answered
+    with a citation that fails the code checks or names no line, with why"""
     checked: list[CheckedClaim] = []
     for number, question in enumerate(plan["sub_questions"], 1):
         mark = marks.get(str(number))
@@ -231,6 +232,13 @@ def _plan_failures(
                     "check": "plan_covered",
                     "reason": f"Sub-question {number} isn't marked answered or "
                     "not_found with mark_sub_question",
+                }
+            ]
+        elif mark["status"] == "not_found":
+            failures = [
+                {
+                    "check": "plan_answered",
+                    "reason": f"Sub-question {number} is marked not_found",
                 }
             ]
         elif mark["citation"] is not None:
@@ -602,7 +610,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 for claim in [*checked, *uncovered]
                 if any(
                     failure["check"]
-                    not in ("support_unchecked", "retraction_unchecked")
+                    not in (
+                        "support_unchecked",
+                        "retraction_unchecked",
+                        "plan_answered",
+                    )
                     for failure in claim["failures"]
                 )
             ]

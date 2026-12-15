@@ -63,6 +63,7 @@ MARK_FIRST = _call(
 )
 MARK_SECOND = _call("mark_sub_question", "call-mark-2", number=2, status="not_found")
 CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
+NOT_FOUND = "Couldn't verify: ` Sub-question 2: Who wrote the first pod? `\n\n"
 
 
 async def _kept(page: str) -> Unsaved | None:
@@ -185,8 +186,8 @@ async def test_deep_research_plans_first_and_researches_once_the_user_starts_it(
         "1": {"status": "answered", "citation": f"[{PODS}:2]"},
         "2": {"status": "not_found", "citation": None},
     }
-    assert state["messages"][-1].text == CONTAINERS
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+    assert state["messages"][-1].text == NOT_FOUND + CONTAINERS
+    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["unverified"]
 
 
 async def test_the_research_runs_the_plan_as_the_user_edited_it(
@@ -498,7 +499,7 @@ async def test_a_round_that_leaves_sub_questions_unmarked_is_followed_by_the_nex
     assert state["research_round"] == 2
     assert [event["round"] for event in progress][-2:] == [2, 2]
     assert progress[-1]["steps"] == _steps("answered", "not_found")
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["unverified"]
 
 
 async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
@@ -528,9 +529,35 @@ async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
     assert "Sub-question 1" not in told.text
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
         "sent_back",
-        "passed",
+        "unverified",
     ]
-    assert state["messages"][-1].text == CONTAINERS
+    assert state["messages"][-1].text == NOT_FOUND + CONTAINERS
+
+
+async def test_a_sub_question_marked_not_found_is_listed_without_a_repair(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+    state, _ = await _step(graph, Command(resume={"type": "approve"}))
+
+    assert len(model.requests) == 5
+    gate = state["completion_gate"]
+    assert [round_["outcome"] for round_ in gate] == ["unverified"]
+    assert gate[-1]["claims"][-1] == {
+        "claim": "Sub-question 2: Who wrote the first pod?",
+        "failures": [
+            {
+                "check": "plan_answered",
+                "reason": "Sub-question 2 is marked not_found",
+            }
+        ],
+    }
+    assert state["messages"][-1].text == NOT_FOUND + CONTAINERS
 
 
 async def test_a_sub_question_still_uncovered_after_the_repairs_is_listed_unverified(

@@ -36,6 +36,7 @@ from tests.agents.sothoth.test_deep_research import (
     CONFIG,
     MARK_FIRST,
     MARK_SECOND,
+    NOT_FOUND,
     QUESTION,
     WRITE_PLAN,
     _kept,
@@ -152,10 +153,10 @@ async def test_a_deep_report_missing_a_rubric_item_is_sent_back_and_repaired(
     assert isinstance(told, HumanMessage)
     assert f"<gap untrusted>\n{NAMES_UNANSWERED}: {GAP}\n</gap>" in told.text
     assert "end with your whole report again" in told.text
-    assert state["messages"][-1].text == REPAIRED
+    assert state["messages"][-1].text == NOT_FOUND + REPAIRED
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
-        "passed",
-        "passed",
+        "unverified",
+        "unverified",
     ]
     assert state["_rubric_status"] == "satisfied"
     assert [grade["result"] for grade in state["_rubric_evaluations"]] == [
@@ -168,8 +169,8 @@ async def test_a_deep_report_missing_a_rubric_item_is_sent_back_and_repaired(
     assert f"[user] {QUESTION}" in first
     assert "2. Who wrote the first pod?: not_found" in first
     assert f"{PODS}: Pods, https://example.org/pods" in first
-    assert f"[assistant] {CONTAINERS}" in first
-    assert f"[assistant] {REPAIRED}" in second
+    assert f"[assistant] {NOT_FOUND}{CONTAINERS}" in first
+    assert f"[assistant] {NOT_FOUND}{REPAIRED}" in second
     assert "fetch_source" not in first
     assert "mark_sub_question" not in first
 
@@ -193,10 +194,10 @@ async def test_the_completion_gate_checks_a_report_before_the_grader_grades_it(
 
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
         "sent_back",
-        "passed",
+        "unverified",
     ]
     assert len(grader.requests) == 1
-    assert f"[assistant] {CONTAINERS}" in _payload(grader, 0)
+    assert f"[assistant] {NOT_FOUND}{CONTAINERS}" in _payload(grader, 0)
     assert ":40]" not in _payload(grader, 0)
 
 
@@ -221,7 +222,7 @@ async def test_a_report_still_missing_an_item_after_max_grades_is_shown_as_it_is
 
     assert len(grader.requests) == 2
     assert len(model.requests) == 6
-    assert state["messages"][-1].text == REPAIRED
+    assert state["messages"][-1].text == NOT_FOUND + REPAIRED
     assert state["_rubric_status"] == "max_iterations_reached"
 
 
@@ -237,7 +238,7 @@ async def test_a_grader_that_cannot_run_leaves_the_report_as_it_is(
 
     state = await _researched(_graph(engine, run_id, tmp_path, model, no_gateway))
 
-    assert state["messages"][-1].text == CONTAINERS
+    assert state["messages"][-1].text == NOT_FOUND + CONTAINERS
     assert state["_rubric_status"] == "grader_error"
 
 

@@ -58,6 +58,10 @@ pytestmark = [
 
 QUESTION = "Who wrote the first program?"
 REPORT = "No source I read says who wrote the first program."
+SHOWN = (
+    "Couldn't verify: ` Sub-question 1: Who wrote the first program? `, "
+    f"` Sub-question 2: When? `\n\n{REPORT}"
+)
 WRITE_PLAN = _call(
     "write_research_plan",
     sub_questions=["Who wrote the first program?", "When?"],
@@ -296,7 +300,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
             if event["type"] == "CUSTOM" and event["name"] == "deep_research_progress"
         )
     ] == [(1, ["open", "open"]), (1, ["not_found", "open"]), (1, ["not_found"] * 2)]
-    assert _text(researched) == REPORT
+    assert _text(researched) == SHOWN
     [listed] = waiting_list.json()
     assert listed["elapsedS"] > 0
     assert {**listed, "elapsedS": 0} == {
@@ -396,7 +400,7 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         "SELECT messages.content FROM messages JOIN threads"
         " ON threads.id = messages.thread_id WHERE threads.agent = 'sothoth'"
         " AND messages.role = 'assistant'",
-    ) == [{"content": REPORT}]
+    ) == [{"content": SHOWN}]
     assert [
         row["status"]
         for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
@@ -964,8 +968,8 @@ def test_zumi_is_told_a_long_report_only_up_to_max_report_chars(
     told = zumi.requests[1][-1].text
     checked = [m.text for m in zumi.requests[2] if m.type == "tool"][-1]
     for shown in (told, checked):
-        assert REPORT[:20] in shown
-        assert REPORT[:21] not in shown
+        assert SHOWN[:20] in shown
+        assert SHOWN[:21] not in shown
         assert "longer than 20 characters" in shown
 
 
