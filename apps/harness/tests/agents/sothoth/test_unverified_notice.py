@@ -1,5 +1,8 @@
+import asyncio
+import time
 from collections.abc import Sequence
 from html.parser import HTMLParser
+from itertools import pairwise
 from typing import Any, override
 
 import httpx
@@ -110,3 +113,22 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again():
     shown = (await _gated(TABLE))["messages"][0].text
 
     assert "messages" not in await _gated(shown)
+
+
+@pytest.mark.parametrize("answer", ["Pods run, " * 3000])
+async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
+    answer: str,
+):
+    ticks = [time.monotonic()]
+
+    async def tick() -> None:
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.005)
+
+    ticking = asyncio.create_task(tick())
+    await _gated(answer)
+    ticks.append(time.monotonic())
+    ticking.cancel()
+
+    assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1

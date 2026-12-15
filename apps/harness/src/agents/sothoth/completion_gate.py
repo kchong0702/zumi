@@ -273,7 +273,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         them unverified"""
         answer = state["messages"][-1]
         text = _unmarked(answer.text)
-        found = claims(text)
+        found = await asyncio.to_thread(claims, text)
         snapshots = await self._reader.snapshots(state["scope_id"])
         rounds = state.get("completion_gate", [])
         judged = {
@@ -324,7 +324,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
-        marked = _marked(text, failing)
+        marked = await asyncio.to_thread(_marked, text, failing)
         return {
             "completion_gate": [
                 *rounds,
