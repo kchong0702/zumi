@@ -1652,9 +1652,14 @@ def test_a_topic_the_user_tells_zumi_they_know_reaches_the_research_agent_as_cla
     with _app(zumi, research, browser, tagger=tagger) as client:
         _run(client, realm, "I know Kubernetes from work.")
         _run_subject(client, realm, "kubernetes", "What should I learn next?")
+        levels = client.get("/learner/topics", headers=realm.headers())
 
     assert "- Kubernetes: claimed" in _system(research, 0)
     assert "Kubernetes" in tagger.requests[1][0].text
+    assert levels.status_code == 200
+    assert [(topic["topic"], topic["level"]) for topic in levels.json()] == [
+        ("Kubernetes", "claimed")
+    ]
 
 
 def test_the_research_agent_zumi_hands_a_question_recalls_for_it_and_keeps_nothing(
