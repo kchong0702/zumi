@@ -1,3 +1,8 @@
+import asyncio
+import gc
+import time
+from itertools import pairwise
+
 from src.infrastructure.sources import claims
 
 SOURCE = "src_7f3a9c2e81b4"
@@ -153,3 +158,24 @@ def test_a_source_id_in_fenced_code_is_not_a_stray():
 def test_a_backslash_escapes_a_backtick_outside_inline_code_only():
     assert _found(f"Pods run \\`[{SOURCE}:2]` here.")[0][1] == [f"[{SOURCE}:2]"]
     assert _found(f"Pods run \\``[{SOURCE}:2]\\` here.")[0][1] == []
+
+
+async def test_other_tasks_keep_running_while_inline_code_of_many_lengths_is_found():
+    answer = " ".join("`" * size for size in range(1, 450))
+    ticks = [time.monotonic()]
+
+    async def tick() -> None:
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.005)
+
+    ticking = asyncio.create_task(tick())
+    gc.disable()
+    try:
+        assert len(await asyncio.to_thread(claims, answer)) == 1
+    finally:
+        gc.enable()
+    ticks.append(time.monotonic())
+    ticking.cancel()
+
+    assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
