@@ -1,11 +1,13 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from pathlib import Path
 
 import structlog
 from dependency_injector import containers, providers
 from langchain.agents.middleware import ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import SecretStr
@@ -27,6 +29,8 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
+    animate_maths_tool,
+    draw_plot_tool,
     fetch_source_error,
     fetch_source_tool,
     open_browser,
@@ -34,6 +38,7 @@ from src.agents.sothoth.tools import (
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
+from src.agents.sothoth.visuals import visual_error
 from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
 from src.agents.sothoth.wiki_middleware import (
     UntrustedWikiMiddleware,
@@ -50,18 +55,20 @@ from src.core.config import (
     BrowserServer,
     CompletionGateSettings,
     E2BBrowser,
+    MathsSettings,
     McpHubSettings,
     SandboxSettings,
     Settings,
     SourcesSettings,
+    VisualsSettings,
     WikiSettings,
 )
 from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
-    PAGE_CHECKS,
     Checkout,
     WikiFailed,
     open_checkout,
+    page_checks,
     save_checkout,
     user_lines,
 )
@@ -85,14 +92,17 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    visuals: VisualsSettings,
+    maths: MathsSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends"""
+    offered by skill, a checkout of the user's wiki that is saved when it ends, with
+    draw_plot and animate_maths offered by skill when E2B can draw, and the completion
+    gate, whose answer the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
-        {*BROWSER_TOOLS, "fetch_source", "reuse_source"},
+        {*BROWSER_TOOLS, "fetch_source", "reuse_source", "draw_plot", "animate_maths"},
         [untrusted_results],
     )
     async with AsyncExitStack() as stack:
@@ -114,6 +124,23 @@ async def open_sothoth(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
             )
         )
+        visual_tools: list[BaseTool] = []
+        if e2b_api_key is not None and checkout is not None:
+            drawing = await stack.enter_async_context(
+                open_sandbox(
+                    sandbox.model_copy(update={"egress": None}),
+                    sandbox.visuals_template,
+                    e2b_api_key,
+                    run_id,
+                )
+            )
+            written: set[Path] = set()
+            visual_tools = [
+                draw_plot_tool(drawing.backend, checkout.path, visuals, written),
+                animate_maths_tool(
+                    drawing.backend, checkout.path, visuals, maths, written
+                ),
+            ]
         reader = SourceReader(
             engine,
             run_id,
@@ -129,9 +156,11 @@ async def open_sothoth(
                 lambda error, request: (
                     fetch_source_error
                     if request.tool_call["name"] == "fetch_source"
+                    else visual_error
+                    if request.tool_call["name"] in ("draw_plot", "animate_maths")
                     else hub_tool_error
                 )(error, request),
-                tools=[*hub_tools, "fetch_source"],
+                tools=[*hub_tools, "fetch_source", *visual_tools],
             ),
             *(
                 []
@@ -162,7 +191,7 @@ async def open_sothoth(
                     else [search_wiki_tool(checkout, wiki.search_limit)]
                 ),
             ],
-            skill_tools=hub_tools,
+            skill_tools=[*hub_tools, *visual_tools],
             middleware=[
                 release_answer,
                 SourceListMiddleware(reader),
@@ -181,7 +210,7 @@ async def open_sothoth(
                                 wiki,
                                 run_tokens.wiki_access,
                                 partial(redo_edit, merge_model, checkout.path),
-                                PAGE_CHECKS,
+                                page_checks(maths),
                                 wiki.commit_message,
                             ),
                             wiki.max_save_repairs,
@@ -270,6 +299,8 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            visuals=settings.provided.visuals,
+            maths=settings.provided.maths,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

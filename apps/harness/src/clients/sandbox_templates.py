@@ -62,10 +62,25 @@ EXTRACT = (
 """Docling with its models, which reads PDFs, and headless Chromium, which renders
 pages that need JavaScript"""
 
+VISUALS = (
+    Template()
+    .from_image("manimcommunity/manim:v0.22.1")
+    .run_cmd(
+        "/opt/venv/bin/python -m pip install --no-cache-dir matplotlib==3.11.2",
+        user="root",
+    )
+    .set_envs(
+        {
+            "PATH": "/opt/venv/bin:/usr/local/texlive/bin/linux:/usr/local/bin:/usr/bin:/bin"
+        }
+    )
+)
+"""Manim with its TeX Live and matplotlib, which draw maths animations and plots"""
+
 
 async def main() -> None:
-    """Builds the code, browser and extraction templates on E2B under the names the
-    settings give them"""
+    """Builds the code, browser, extraction and visuals templates on E2B under the names
+    the settings give them"""
     settings = get_settings()
     if settings.e2b_api_key is None:
         raise SystemExit("E2B_API_KEY is not set")
@@ -74,6 +89,7 @@ async def main() -> None:
         (CODE, settings.sandbox.template),
         (BROWSER, settings.sandbox.browser_template),
         (EXTRACT, settings.sandbox.extract_template),
+        (VISUALS, settings.sandbox.visuals_template),
     ):
         await AsyncTemplate.build(
             template,

@@ -3,13 +3,16 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
+
+from src.core.config import MathsSettings
+from src.infrastructure.maths import MathJaxTimedOut, mathjax_errors
 
 PageCheck = Callable[[Path, Mapping[str, str], Collection[str]], dict[str, list[str]]]
 """Checks pages, given the wiki's root, each page's path from it with its text as last
@@ -178,5 +181,85 @@ def links_work(
     return failures
 
 
-PAGE_CHECKS: tuple[PageCheck, ...] = (links_work,)
-"""The checks every page a run changed must pass before its edits land"""
+def _maths(text: str) -> Counter[tuple[str, bool]]:
+    """How often text's maths outside code holds each LaTeX, with whether it shows as a
+    block"""
+    found: Counter[tuple[str, bool]] = Counter()
+    for token in _markdown().parse(text):
+        if token.type == "math_block":
+            found[token.content, True] += 1
+        for child in token.children or ():
+            if child.type == "math_inline":
+                found[child.content, child.markup == "$$"] += 1
+    return found
+
+
+def maths_renders(
+    settings: MathsSettings,
+    root: Path,
+    pages: Mapping[str, str],
+    removed: Collection[str],
+) -> dict[str, list[str]]:
+    """Why each of pages adds maths that MathJax, as Obsidian renders it, can't render,
+    with MathJax's reason, reading each byte that isn't UTF-8 as U+FFFD; refuses a page
+    that adds more than max_per_page pieces, a piece longer than max_chars, and every
+    page's maths when MathJax takes longer than timeout_s, without rendering them"""
+    added: dict[str, list[tuple[str, bool]]] = {}
+    failures: dict[str, list[str]] = {}
+    for page, fetched in pages.items():
+        text = (root / page).read_bytes().decode(errors="replace")
+        before = fetched.encode(errors="surrogateescape").decode(errors="replace")
+        if before == text:
+            continue
+        found = _maths(text) - _maths(before)
+        if found.total() > settings.max_per_page:
+            failures[page] = [
+                (
+                    f"it adds {found.total()} pieces of maths, more than the "
+                    f"{settings.max_per_page} a page may add at once; put some on "
+                    "another page"
+                )
+            ]
+            continue
+        added[page] = []
+        for latex, block in found:
+            if len(latex) > settings.max_chars:
+                mark = "$$" if block else "$"
+                failures.setdefault(page, []).append(
+                    f"the maths {mark}{latex[:60]}…{mark} is {len(latex)} characters, "
+                    f"longer than {settings.max_chars}; split it into shorter pieces"
+                )
+            else:
+                added[page].append((latex, block))
+    equations = list(
+        dict.fromkeys(maths for found in added.values() for maths in found)
+    )
+    try:
+        errors = dict(
+            zip(
+                equations,
+                mathjax_errors(equations, settings.timeout_s),
+                strict=True,
+            )
+        )
+    except MathJaxTimedOut as error:
+        for page, found in added.items():
+            if found:
+                failures.setdefault(page, []).append(
+                    f"{error} to render the maths this save adds; use fewer or "
+                    "shorter pieces of maths"
+                )
+        return failures
+    for page, found in added.items():
+        for latex, block in found:
+            if (error := errors[latex, block]) is not None:
+                mark = "$$" if block else "$"
+                failures.setdefault(page, []).append(
+                    f"MathJax can't render {mark}{latex}{mark}: {error}"
+                )
+    return failures
+
+
+def page_checks(maths: MathsSettings) -> tuple[PageCheck, ...]:
+    """The checks every page a run changed must pass before its edits land"""
+    return (links_work, partial(maths_renders, maths))
