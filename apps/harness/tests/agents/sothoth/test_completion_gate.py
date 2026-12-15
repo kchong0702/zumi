@@ -460,3 +460,32 @@ async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
         }
     ]
     assert state["completion_gate"][-1]["retractions"] == {OLD_PODS: "unchecked"}
+
+
+async def test_crossref_is_asked_about_a_doi_once_a_run(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
+    model = ScriptedChatModel(
+        replies=[FETCH_OLD_PODS, AIMessage(cited), AIMessage(cited)]
+    )
+    crossref = Crossref()
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(unsupported=("pod",)),
+            crossref=crossref,
+        ),
+        "What is a pod?",
+    )
+
+    assert _outcomes(state) == ["sent_back", "unverified"]
+    assert [round_["retractions"] for round_ in state["completion_gate"]] == [
+        {OLD_PODS: "not_retracted"},
+        {OLD_PODS: "not_retracted"},
+    ]
+    assert crossref.asked == ["10.1000/old-pods"]

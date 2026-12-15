@@ -353,6 +353,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self._written = written
         """The files the run wrote in its wiki, none for a run without the wiki"""
 
+        self._answers: dict[str, bool | None] = {}
+        """What Crossref answered of each DOI this run asked about, so it is asked
+        once"""
+
     @override
     async def awrap_model_call(
         self,
@@ -384,14 +388,17 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         return {"completion_gate": []}
 
     async def _retraction(self, doi: str | None) -> Retraction:
-        """What Crossref says of doi, not_applicable for none"""
+        """What Crossref says of doi, not_applicable for none, asking it only when it
+        hasn't answered of doi in this run"""
         if doi is None:
             return "not_applicable"
-        try:
-            retracted = await self._retracted(doi)
-        except (httpx.HTTPError, ValidationError, TimeoutError):
-            structlog.stdlib.get_logger().exception("the retraction lookup failed")
-            return "unchecked"
+        if doi not in self._answers:
+            try:
+                self._answers[doi] = await self._retracted(doi)
+            except (httpx.HTTPError, ValidationError, TimeoutError):
+                structlog.stdlib.get_logger().exception("the retraction lookup failed")
+                return "unchecked"
+        retracted = self._answers[doi]
         if retracted is None:
             return "not_applicable"
         return "retracted" if retracted else "not_retracted"
