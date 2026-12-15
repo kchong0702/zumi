@@ -76,9 +76,11 @@ async def _run(
     resumed: bool = False,
     answer: str | None = None,
     shared: _SharedState | None = None,
+    props: dict[str, object] | None = None,
 ) -> list[Event]:
-    """The events after RUN_STARTED of a run of text on thread, or of answer to the
-    thread's interrupt, keeping its shared state in shared"""
+    """The events after RUN_STARTED of a run of text, with props as its forwarded
+    props, on thread, or of answer to the thread's interrupt, keeping its shared state
+    in shared"""
     turn = RunAgentInput(
         thread_id=thread,
         run_id=run_id or str(uuid4()),
@@ -88,7 +90,7 @@ async def _run(
         else [UserMessage(id=run_id or str(uuid4()), content=text)],
         tools=[],
         context=[],
-        forwarded_props={"command": {"resume": answer}} if answer else {},
+        forwarded_props={"command": {"resume": answer}} if answer else props or {},
     )
     return [
         event.model_dump(mode="json", by_alias=True, exclude_none=True)
