@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import httpx
@@ -298,3 +299,39 @@ async def test_a_saved_image_shown_another_way_fails(
     engine: AsyncEngine, run_id: str, tmp_path: Path, page: str, reason: str
 ):
     assert await _check(engine, run_id, tmp_path, page) == {"pods.md": [reason]}
+
+
+async def test_an_image_whose_library_wrote_line_breaks_passes_with_its_source_line(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    libraries = _libraries([])
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.openverse.org":
+            image = json.loads((FIXTURES / "openverse_image.json").read_bytes())
+            return httpx.Response(
+                200,
+                json={
+                    **image,
+                    "title": "TCP\nhandshake ",
+                    "creator": "Snub\r\ncube",
+                    "license_version": "3.0\n",
+                },
+            )
+        return libraries.handle_request(request)
+
+    reader = _reader(engine, run_id, tmp_path, httpx.MockTransport(answer))
+    read, path = await reader.save_image(
+        "openverse", "451d5f0a-e12a-4e67-ba5e-49f79c2a167b", "scope-1", "call-1"
+    )
+
+    assert source_line(read) == (
+        "Source: [TCP handshake](https://commons.wikimedia.org/w/index.php?curid="
+        "11680600), by Snub cube, CC BY-SA 3.0"
+    )
+    assert (
+        await _check(
+            engine, run_id, tmp_path, f"![[{path.name}]]\n{source_line(read)}\n"
+        )
+        == {}
+    )
