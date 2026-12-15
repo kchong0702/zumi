@@ -27,13 +27,14 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
-    fetch_source_error,
+    SOURCE_TOOLS,
     fetch_source_tool,
     find_images_tool,
     open_browser,
     reuse_source_tool,
     save_image_tool,
     search_wiki_tool,
+    source_tool_error,
 )
 from src.agents.sothoth.untrusted import untrusted_results
 from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
@@ -135,11 +136,11 @@ async def open_sothoth(
         tool_calls = [
             ToolErrorMiddleware(
                 lambda error, request: (
-                    fetch_source_error
-                    if request.tool_call["name"] == "fetch_source"
+                    source_tool_error
+                    if request.tool_call["name"] in SOURCE_TOOLS
                     else hub_tool_error
                 )(error, request),
-                tools=[*hub_tools, "fetch_source"],
+                tools=[*hub_tools, *SOURCE_TOOLS],
             ),
             *(
                 []

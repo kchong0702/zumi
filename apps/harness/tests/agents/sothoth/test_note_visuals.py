@@ -136,3 +136,54 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
             f"%3Fv%3D{VIDEO}&format=json"
         )
     ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+async def test_an_image_library_failing_unexpectedly_gives_the_model_only_its_type(
+    database: Engine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError(f"secret detail of {request.url}")
+
+    monkeypatch.setattr(
+        sothoth_container, "PublicTransport", lambda: httpx.MockTransport(broken)
+    )
+    model = ScriptedChatModel(
+        replies=[
+            _call("read_file", "call-1", file_path="/write-notes/SKILL.md"),
+            _call("find_images", "call-2", query="TCP handshake"),
+            _call(
+                "save_image",
+                "call-3",
+                library="commons",
+                image="File:Tcp-handshake.svg",
+            ),
+            AIMessage("No image could be found."),
+        ]
+    )
+
+    async with _open(
+        RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True),
+        model,
+        browser,
+        WikiSettings(dir=tmp_path / "runs"),
+        run_id=run_id,
+    ) as graph:
+        result = await graph.ainvoke(
+            {"messages": [HumanMessage("Note what a TCP handshake is.")]},
+            {"configurable": {"thread_id": "t"}},
+        )
+
+    assert [model.requests[at][-1].text for at in (2, 3)] == [
+        "find_images failed: RuntimeError",
+        "save_image failed: RuntimeError",
+    ]
+    assert result["messages"][-1].text == "No image could be found."
