@@ -645,6 +645,32 @@ async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_v
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+@pytest.mark.parametrize("value", ["0.912346", "0.5"])
+async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_log(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, value: str
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage(f"Accuracy was \u2066{value}\u2069 [run_1:accuracy].")]
+    )
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert state["messages"][-1].text == (
+        "Accuracy was \u20660.912346\u2069 [run_1:accuracy]."
+    )
+    assert _outcomes(state) == ["passed"]
+
+
 @pytest.mark.parametrize(
     ("control", "shown"), [("\u202e", "U+202E"), ("&rlm;", "U+200F")]
 )

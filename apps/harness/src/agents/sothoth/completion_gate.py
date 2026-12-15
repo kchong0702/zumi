@@ -49,9 +49,13 @@ TOO_LONG = "This answer was too long to check; none of it is verified."
 """The paragraph the gate puts first in an answer it shows with more characters than
 it checks, in place of listing the whole answer"""
 
-_MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
-"""UNVERIFIED in an answer, with the spaces and tabs before it, matched only from the
-first of them, so a long run of them is read once"""
+_WRITTEN = re.compile(
+    rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}|\u2066-?(?:[0-9]+(?:\.[0-9]+)?"
+    r"(?:e[-+][0-9]+)?|nan|inf)\u2069 (?=\[run_[0-9]+:)"
+)
+"""What the gate writes in an answer: UNVERIFIED, with the spaces and tabs before it,
+matched only from the first of them, so a long run of them is read once, and a cited
+result's value, inside its isolate, before the citation"""
 
 GateCheck = Literal[
     "answer_unfinished",
@@ -310,15 +314,15 @@ def _notice(failing: Sequence[str], max_chars: int) -> str:
 
 
 def _unmarked(answer: str, notice: str) -> str:
-    """answer with notice removed from its start, and every UNVERIFIED but those in
-    fenced code"""
+    """answer with notice removed from its start, and everything else the gate writes
+    but what is in fenced code"""
     answer = answer.removeprefix(notice)
     kept = ""
     end = 0
     for first, last in fenced(answer):
-        kept += _MARKER.sub("", answer[end:first]) + answer[first:last]
+        kept += _WRITTEN.sub("", answer[end:first]) + answer[first:last]
         end = last
-    return kept + _MARKER.sub("", answer[end:])
+    return kept + _WRITTEN.sub("", answer[end:])
 
 
 def _shown(
@@ -463,13 +467,13 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with the list of failing claims the gate last
-        put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail, or to write again an answer that is empty
-        or cut off or shorten one over the limits without checking it, while it has
-        repairs left, else marking them unverified, listing them first, writing each
-        cited result's value before its citation when it stands alone and each
-        bidirectional control as its code point, or raising AnswerUnfinished for an
-        answer still empty or cut off"""
+        put first in it and every UNVERIFIED and cited result's value the gate writes
+        outside fenced code removed, sending the model back to fix the ones that fail,
+        or to write again an answer that is empty or cut off or shorten one over the
+        limits without checking it, while it has repairs left, else marking them
+        unverified, listing them first, writing each cited result's value before its
+        citation when it stands alone and each bidirectional control as its code point,
+        or raising AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
