@@ -34,8 +34,9 @@ _SENTENCE_GOES_ON = re.compile(r"[.,;!?]?(?:[ \t\r\n]|\Z)")
 """What may follow a result citation that stands alone in a sentence: a space, a
 tab, a line break or the text's end, with at most one of . , ; ! ? before it"""
 
-_CELL_STARTS = re.compile(r"\|[ \t]+\Z")
-"""What a table cell's text holds before a result citation that is all of it"""
+_CELL_STARTS = re.compile(r"(?<!\\)\|[ \t]+\Z")
+"""What a table cell's text holds before a result citation that is all of it: a |
+with no backslash before it, which would escape it, then spaces or tabs"""
 
 _CELL_ENDS = re.compile(r"[ \t]+\|")
 """What a table cell's text holds after a result citation that is all of it"""

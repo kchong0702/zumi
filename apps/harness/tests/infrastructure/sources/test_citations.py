@@ -250,6 +250,8 @@ def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
         ("| accuracy | -[run_1:accuracy] |", False),
         ("| accuracy | [run_1:accuracy] % |", False),
         ("|[run_1:accuracy]|", False),
+        ("| accuracy | -\\| [run_1:accuracy] |", False),
+        ("| accuracy | -\\\\| [run_1:accuracy] |", False),
         ("Accuracy rose [src_7f3a9c2e81b4:2] [run_1:accuracy].", False),
     ],
 )
