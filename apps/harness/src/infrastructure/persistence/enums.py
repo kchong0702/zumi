@@ -74,3 +74,6 @@ class SourceKind(StrEnum):
 
     snippet = "snippet"
     """A search result's text, which counts as read but partial and has no snapshot"""
+
+    image = "image"
+    """An image saved into the wiki from an image library, with no text"""
