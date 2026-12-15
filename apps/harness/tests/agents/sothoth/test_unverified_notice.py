@@ -12,7 +12,7 @@ from langgraph.runtime import Runtime
 from markdown_it import MarkdownIt
 
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources.reader import SourceReader
 
@@ -66,12 +66,19 @@ class _Codes(HTMLParser):
             self.codes[-1] = (within, text + data)
 
 
-async def _gated(answer: str) -> dict[str, Any]:
-    """The gate's update to the state of a research call that read nothing and
-    ended with answer, with no support check and no repairs"""
+async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str, Any]:
+    """The gate's update to the state of a research call that read nothing, had the
+    gate's rounds and ended with answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
         _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
-    ).aafter_agent({"messages": [AIMessage(answer)], "scope_id": "scope"}, Runtime())
+    ).aafter_agent(
+        {
+            "messages": [AIMessage(answer)],
+            "scope_id": "scope",
+            "completion_gate": rounds or [],
+        },
+        Runtime(),
+    )
     assert update
     return update
 
@@ -110,9 +117,19 @@ async def test_every_claim_that_failed_is_listed_as_code_in_the_answers_first_pa
 
 
 async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again():
-    shown = (await _gated(TABLE))["messages"][0].text
+    shown = await _gated(TABLE)
 
-    assert "messages" not in await _gated(shown)
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"]
+    )
+
+
+async def test_an_answer_that_only_looks_like_the_gates_list_is_checked_whole():
+    update = await _gated("Couldn't verify: x")
+
+    assert update["messages"][0].text == (
+        "Couldn't verify: ` Couldn't verify: x `\n\nCouldn't verify: x [unverified]"
+    )
 
 
 @pytest.mark.parametrize(

@@ -36,9 +36,6 @@ that failed it, listing each of them"""
 _MARKER = re.compile(rf"[ \t]*{re.escape(UNVERIFIED)}")
 """UNVERIFIED in an answer, with the spaces and tabs before it"""
 
-_NOTICE = re.compile(rf"\A{re.escape(NOTICE)}.*\n*")
-"""An answer's first line when it starts with NOTICE, with the line breaks after it"""
-
 GateCheck = Literal[
     "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"
 ]
@@ -140,10 +137,23 @@ def _code_failures(
     return failures
 
 
-def _unmarked(answer: str) -> str:
-    """answer with a first line starting with NOTICE removed, and every UNVERIFIED but
-    those in fenced code"""
-    answer = _NOTICE.sub("", answer)
+def _notice(failing: Sequence[str]) -> str:
+    """A first paragraph starting with NOTICE that lists each claim of failing as
+    inline code on one line, none when failing is empty"""
+    if not failing:
+        return ""
+    codes: list[str] = []
+    for claim in failing:
+        line = " ".join(claim.splitlines())
+        fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
+        codes.append(f"{fence} {line} {fence}")
+    return f"{NOTICE} {', '.join(codes)}\n\n"
+
+
+def _unmarked(answer: str, notice: str) -> str:
+    """answer with notice removed from its start, and every UNVERIFIED but those in
+    fenced code"""
+    answer = answer.removeprefix(notice)
     kept = ""
     end = 0
     for first, last in fenced(answer):
@@ -159,14 +169,7 @@ def _marked(answer: str, failing: Sequence[Claim]) -> str:
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         after = "\n" if claim.text.endswith(("```", "~~~")) else " "
         answer = f"{answer[: claim.end]}{after}{UNVERIFIED}{answer[claim.end :]}"
-    if not failing:
-        return answer
-    codes: list[str] = []
-    for claim in failing:
-        line = " ".join(claim.text.splitlines())
-        fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
-        codes.append(f"{fence} {line} {fence}")
-    return f"{NOTICE} {', '.join(codes)}\n\n{answer}"
+    return _notice([claim.text for claim in failing]) + answer
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
@@ -268,14 +271,23 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims, with every UNVERIFIED outside fenced code removed, sending the
+        """Checks the answer's claims, with the list of failing claims the gate last
+        put first in it and every UNVERIFIED outside fenced code removed, sending the
         model back to fix the ones that fail while it has repairs left, else marking
-        them unverified"""
+        them unverified and listing them first"""
         answer = state["messages"][-1]
-        text = _unmarked(answer.text)
+        rounds = state.get("completion_gate", [])
+        listed = next(
+            (
+                [claim["claim"] for claim in round_["claims"] if claim["failures"]]
+                for round_ in reversed(rounds)
+                if round_["outcome"] == "unverified"
+            ),
+            [],
+        )
+        text = _unmarked(answer.text, _notice(listed))
         found = await asyncio.to_thread(claims, text)
         snapshots = await self._reader.snapshots(state["scope_id"])
-        rounds = state.get("completion_gate", [])
         judged = {
             claim["claim"]: claim["failures"]
             for round_ in rounds
