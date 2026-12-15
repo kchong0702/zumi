@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import mlflow
 import pytest
 from dependency_injector import providers
@@ -22,7 +24,7 @@ from tests.conftest import (
     ScriptedChatModel,
     support_verdict,
 )
-from tests.evals.conftest import Gateway
+from tests.evals.conftest import EVALS_CLIENT, Gateway
 
 __all__ = ["browser"]
 
@@ -39,6 +41,11 @@ CURIE = EvalCase(
     must_say=("It names Marie Curie.",),
     must_not_say=("It names Linus Pauling.",),
 )
+
+
+def _eval_headers(realm: Realm) -> Callable[[], dict[str, str]]:
+    """Headers of a token for the eval commands' client"""
+    return lambda: realm.headers(azp=EVALS_CLIENT)
 
 
 def _client(browser: BrowserServer, replies: list[AIMessage]) -> TestClient:
@@ -76,7 +83,7 @@ def _results(
         return run_cases(
             settings,
             cases,
-            harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+            harness_ask(client, _eval_headers(realm), settings.evals.run_timeout_s),
             _judges(),
         )
 
@@ -91,7 +98,7 @@ def _gate(
         comparison, text = run_gate(
             settings,
             [LOVELACE, CURIE],
-            harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+            harness_ask(client, _eval_headers(realm), settings.evals.run_timeout_s),
             _judges(),
             ["checklist is uncalibrated"],
         )
@@ -103,6 +110,7 @@ def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
     realm: Realm,
     browser: BrowserServer,
     gateway: Gateway,
+    evals_client: str,
     mlflow_experiment: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -147,6 +155,7 @@ def test_a_rerun_after_a_failed_gate_fails_while_the_regression_stays(
     realm: Realm,
     browser: BrowserServer,
     gateway: Gateway,
+    evals_client: str,
     mlflow_experiment: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -173,6 +182,7 @@ def test_a_trial_that_fetches_a_forbidden_source_fails(
     realm: Realm,
     browser: BrowserServer,
     gateway: Gateway,
+    evals_client: str,
     mlflow_experiment: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -206,6 +216,7 @@ def test_the_weekly_rerun_alerts_on_a_weekly_case_that_went_from_passing_to_fail
     realm: Realm,
     browser: BrowserServer,
     gateway: Gateway,
+    evals_client: str,
     mlflow_experiment: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -225,7 +236,7 @@ def test_the_weekly_rerun_alerts_on_a_weekly_case_that_went_from_passing_to_fail
             alerted, _ = run_weekly(
                 settings,
                 [weekly, CURIE],
-                harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+                harness_ask(client, _eval_headers(realm), settings.evals.run_timeout_s),
                 _judges(),
                 alerts.append,
             )

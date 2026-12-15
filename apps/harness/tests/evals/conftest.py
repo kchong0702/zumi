@@ -83,3 +83,15 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
     get_settings.cache_clear()
     yield found
     server.shutdown()
+
+
+EVALS_CLIENT = "zumi-evals"
+"""The realm client the eval commands sign in as"""
+
+
+@pytest.fixture
+def evals_client(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Has the harness take runs marked as evals from EVALS_CLIENT"""
+    monkeypatch.setenv("EVALS_CLIENT_ID", EVALS_CLIENT)
+    get_settings.cache_clear()
+    return EVALS_CLIENT

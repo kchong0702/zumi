@@ -24,7 +24,7 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import get_settings
 from src.infrastructure import log_check
-from tests.app.agui.test_router import GREETER, _app, _run
+from tests.app.agui.test_router import GREETER, _app, _body, _events, _run, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
@@ -143,6 +143,37 @@ def test_a_run_is_traced_in_mlflow_with_its_user_thread_mode_and_source(
     }
     assert json.loads(trace.data.response) == "Hello, Ada!"
     assert any(span.span_type == "CHAT_MODEL" for span in trace.data.spans)
+
+
+def test_only_the_eval_commands_client_may_mark_a_run_as_an_eval(
+    database: Engine,
+    realm: Realm,
+    mlflow_experiment: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("EVALS_CLIENT_ID", "zumi-evals")
+    get_settings.cache_clear()
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        thread = _thread(client, realm)
+        refused = client.post(
+            "/greeter",
+            headers=realm.headers(),
+            json={**_body(thread, str(uuid4())), "forwardedProps": {"source": "eval"}},
+        )
+        events = _events(
+            client.post(
+                "/greeter",
+                headers=realm.headers(azp="zumi-evals"),
+                json={**_body(thread, run_id), "forwardedProps": {"source": "eval"}},
+            )
+        )
+
+    assert refused.status_code == 403
+    assert events[-1][1]["type"] == "RUN_FINISHED"
+    assert _trace(run_id).info.tags["source"] == "eval"
 
 
 def test_without_a_tracking_uri_nothing_is_traced(
