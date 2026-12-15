@@ -140,12 +140,15 @@ def report(
     results: Sequence[CaseResult],
     comparison: Comparison,
     previous: Mapping[str, CaseResult],
+    notes: Sequence[str],
 ) -> str:
-    """The gate's decision and its side by side with the previous gate, in Markdown,
-    with both answers of every loss"""
+    """The gate's decision, notes, and its side by side with the previous gate, in
+    Markdown, with both answers of every loss"""
     lines = [
         f"# Release gate: {'passed' if comparison.passed else 'failed'}",
         "",
+        *(f"- {note}" for note in notes),
+        *([""] if notes else []),
         (
             f"{len(comparison.regressed)} of the cases that passed at the last gate "
             f"fail now ({comparison.regressed_percent:.0f}%): "
@@ -190,14 +193,16 @@ def run_gate(
     cases: Sequence[EvalCase],
     ask: Ask,
     judges: Mapping[str, Judge],
+    notes: Sequence[str],
 ) -> tuple[Comparison, str]:
     """Runs every case, decides the gate against the last gate in the current
-    experiment and records both as a gate MLflow run; the decision and its report"""
+    experiment and records both as a gate MLflow run; the decision and its report,
+    which lists notes first"""
     previous = previous_results("gate")
     with mlflow.start_run(tags={"kind": "gate"}):
         results = run_cases(settings, cases, ask, judges)
         comparison = compare(settings, results, previous)
-        text = report(results, comparison, previous[1] if previous else {})
+        text = report(results, comparison, previous[1] if previous else {}, notes)
         mlflow.log_dict(
             {result.case_id: result.model_dump(mode="json") for result in results},
             "cases.json",

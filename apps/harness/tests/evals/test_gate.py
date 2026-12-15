@@ -91,6 +91,7 @@ def _gate(
             [LOVELACE, CURIE],
             harness_ask(client, realm.headers, settings.evals.run_timeout_s),
             _judges(),
+            ["checklist is uncalibrated"],
         )
     return comparison.passed, text, comparison.regressed_percent
 
@@ -119,6 +120,7 @@ def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
     )
 
     assert first[0] is True
+    assert "- checklist is uncalibrated" in first[1]
     assert "| lovelace | 100% | new | yes |" in first[1]
     assert second[0] is False
     assert second[2] == 50

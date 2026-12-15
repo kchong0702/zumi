@@ -34,3 +34,11 @@ class EvalsSignedOut(Exception):
             "set [evals] token_url, EVALS_CLIENT_ID and EVALS_CLIENT_SECRET to ask "
             "the harness"
         )
+
+
+class TooFewLabels(Exception):
+    def __init__(self, name: str, labels: int, needed: int) -> None:
+        """Says how many labels the judge has and needs to be calibrated"""
+        super().__init__(
+            f"judge {name} has {labels} labels; calibrating it needs {needed}"
+        )

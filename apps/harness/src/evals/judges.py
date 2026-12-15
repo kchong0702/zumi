@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from pathlib import Path
 
 from mlflow.entities.gateway_endpoint import (
@@ -102,13 +103,13 @@ def _connect(settings: Settings, judge: JudgeSettings) -> None:
         )
 
 
-def sync_judges(settings: Settings) -> list[str]:
-    """Connects each judge with a sample_rate to its MLflow AI Gateway endpoint,
-    registers it as a new version in the experiment and starts it on that share of real
-    runs' traces; the names it started"""
+def sync_judges(settings: Settings, calibrated: Collection[str]) -> list[str]:
+    """Connects each calibrated judge with a sample_rate to its MLflow AI Gateway
+    endpoint, registers it as a new version in the experiment and starts it on that
+    share of real runs' traces; the names it started"""
     started: list[str] = []
     for judge in settings.judges:
-        if judge.sample_rate is None:
+        if judge.sample_rate is None or judge.name not in calibrated:
             continue
         _connect(settings, judge)
         build_judge(settings, judge.name, online=True).register(name=judge.name).start(

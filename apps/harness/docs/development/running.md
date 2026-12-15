@@ -131,7 +131,7 @@ cd apps/harness
 uv run python -m src.evals judges sync
 ```
 
-Run it again after changing a judge's prompt or `[[judges]]` table; `judges stop` stops them. Set `MLFLOW_CRYPTO_KEK_PASSPHRASE` in `.env` to your own passphrase before the first sync anywhere but your own machine, since the server encrypts the gateway key with it and can't read keys saved under another one.
+It starts only judges calibrated on their current model and prompt: label at least 50 traces in MLflow with feedback named after the judge, then run `uv run python -m src.evals calibrate answered`. Run both again after changing a judge's prompt or `[[judges]]` table; `judges stop` stops them. Set `MLFLOW_CRYPTO_KEK_PASSPHRASE` in `.env` to your own passphrase before the first sync anywhere but your own machine, since the server encrypts the gateway key with it and can't read keys saved under another one.
 
 To draft the grid's 20 cases, read and fix them, then add them to the evaluation dataset:
 

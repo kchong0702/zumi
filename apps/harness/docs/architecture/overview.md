@@ -892,7 +892,7 @@ Each `[[judges]]` table in `config.toml` names a judge, the model family and mod
 
 `src/evals/judges.py` builds each one with MLflow's `make_judge` from its prompt in `src/evals/prompts/<name>.md`, read with `read_prompt`, with a `true` or `false` value. In the eval commands a glm judge posts to `<gateway>/chat/completions` with `AIGW_API_KEY` in its `Authorization` header; MLflow still needs `OPENAI_API_KEY` set to any value before it calls an `openai:/` model.
 
-A judge with `sample_rate` grades that share of real runs' traces on the MLflow server, which runs its online judges every minute. The server can only call a model through its own AI Gateway, so `python -m src.evals judges sync` first creates or updates the gateway endpoint `gateway_endpoint` names, on the judge's model at `AIGW_BASE_URL` with `AIGW_API_KEY` held encrypted by the server, then registers the judge on that endpoint as a new version and starts it on traces tagged `source = 'real'`. The server refuses a gateway address that isn't `https` or doesn't resolve. `judges stop` stops them. Online judges' `false` feedback doesn't send a trace to the review queue.
+A calibrated judge with `sample_rate` grades that share of real runs' traces on the MLflow server, which runs its online judges every minute. The server can only call a model through its own AI Gateway, so `python -m src.evals judges sync` first creates or updates the gateway endpoint `gateway_endpoint` names, on the judge's model at `AIGW_BASE_URL` with `AIGW_API_KEY` held encrypted by the server, then registers the judge on that endpoint as a new version and starts it on traces tagged `source = 'real'`. The server refuses a gateway address that isn't `https` or doesn't resolve. `judges stop` stops them. Online judges' `false` feedback doesn't send a trace to the review queue.
 
 ### Test cases
 
@@ -921,6 +921,18 @@ The gate is recorded as an MLflow run tagged `kind = gate` and `decision`, with 
 `python -m src.evals weekly` (`src/evals/weekly.py`) reruns the cases tagged `weekly = true`, about 10 that always pass and cover each output, `[evals] trials` times each, judged as the gate judges them, and records an MLflow run tagged `kind = weekly`. It alerts on a case that passed at least `[evals] weekly_passed_percent` of its trials at the last weekly run, 100 by default, and now passes at most `[evals] weekly_failed_percent`, 0 by default, so with 3 trials a case that went from 3 of 3 to 0 of 3. The alert goes to the Discord webhook `EVALS_DISCORD_WEBHOOK_URL`, or to standard output without one, and the command exits 1. Slips of one trial in three are left to this rerun rather than the gate.
 
 `.github/workflows/evals-weekly.yml` runs it every Monday at 06:00 UTC and by hand. It asks the harness at `EVALS_HARNESS_URL`, so the agents' dated model snapshots are those that harness is configured with; the judges' come from the `EVALS_JUDGES` variable when it is set. The Grafana to Discord alerting isn't built, so the command posts to the webhook itself.
+
+### Calibration
+
+A judge grades nothing on its own word until it agrees with the user. The user labels traces in MLflow with feedback of the judge's name and a `HUMAN` source, a `checklist` label with its item in the metadata as `item`. `python -m src.evals calibrate <judge>` (`src/evals/calibration.py`) runs the judge on every labelled trace in the experiment and records a calibration MLflow run tagged `kind = calibration`, the judge and `calibrated` or `failed`, with the judge's model and prompt version as params and its agreement as a metric. It refuses to run below `[evals] calibration_min_labels` labels, 50 by default, and calibrates the judge at `[evals] calibration_agreement_percent` agreement or more, 90 by default, so 45 of 50. It exits 1 on a miss: tighten the prompt, raise its version and run it again on the same labels.
+
+Only the latest calibration of the judge's current model and prompt version counts, so changing either needs a new one:
+
+| Calibration    | Online on real runs     | Gate and weekly rerun                                      |
+| -------------- | ----------------------- | ---------------------------------------------------------- |
+| `calibrated`   | `judges sync` starts it | Gates                                                      |
+| `uncalibrated` | Not started             | Gates, and the gate report says so                         |
+| `failed`       | Not started             | Gates nothing; the code checks and the review queue remain |
 
 ## Search
 

@@ -87,7 +87,8 @@ def test_syncing_starts_each_online_judge_on_real_runs_and_stopping_stops_it(
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(mlflow_experiment)
 
-    assert sync_judges(settings) == ["answered"]
+    assert sync_judges(settings, calibrated=()) == []
+    assert sync_judges(settings, calibrated=("answered", "checklist")) == ["answered"]
     started = get_scorer(name="answered")
     assert (started.sample_rate, started.filter_string) == (1.0, "tags.source = 'real'")
     assert started.model == "gateway:/glm-5.3"
