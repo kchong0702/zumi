@@ -640,6 +640,15 @@ class DeepResearchSettings(BaseModel):
     checking it; a longer one is cut there; less than [completion_gate]
     max_answer_chars"""
 
+    grader: str | None = None
+    """The name of the [[judges]] table that grades each deep research report against
+    its rubric once the completion gate let it through; none leaves reports
+    ungraded"""
+
+    max_grades: int = Field(default=3, ge=1)
+    """Most times the grader grades one report; the report is sent back after each
+    grade but the last that finds a rubric item missing"""
+
 
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
@@ -676,6 +685,28 @@ class AgentSettings(BaseModel):
     def _from_app_folder(cls, path: Path) -> Path:
         """Reads a relative path from the app folder"""
         return path if path.is_absolute() else _ROOT_PATH / path
+
+
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str
+    """Judge name, such as deep-research-grader"""
+
+    agent: str
+    """The agent whose answers it judges; a judge of that agent's family is
+    refused"""
+
+    family: Family
+    """Model family the judge's model belongs to"""
+
+    model: str
+    """Exact model the judge runs on; one [models] offers"""
+
+    base_url: HttpUrl | None = None
+    """OpenAI-compatible endpoint a glm judge runs on in place of the gateway"""
 
 
 class Settings(BaseSettings):
@@ -744,6 +775,10 @@ class Settings(BaseSettings):
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
+
+    judges: tuple[JudgeSettings, ...] = ()
+    """The models that judge agents' answers, read from config.toml's [[judges]]
+    tables"""
 
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
@@ -864,6 +899,44 @@ class Settings(BaseSettings):
                 f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
             )
         return self
+
+    @model_validator(mode="after")
+    def _judges_differ_from_what_they_judge(self) -> Self:
+        """Refuses a judge on a model [models] does not offer, of an agent no
+        [[agents]] table builds or of the family of the agent it judges, and a deep
+        research grader that names no judge of sothoth"""
+        families = {agent.name: agent.family for agent in self.agents}
+        for judge in self.judges:
+            if judge.model not in self.models.get(judge.family, ()):
+                raise ValueError(
+                    f"{judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
+                )
+            if judge.agent not in families:
+                raise ValueError(
+                    f"{judge.name} judges {judge.agent}, which no [[agents]] table builds"
+                )
+            if families[judge.agent] == judge.family:
+                raise ValueError(
+                    f"{judge.name} judges {judge.agent}, which runs {judge.family} too"
+                )
+        if self.deep_research.grader is not None and self.grader is None:
+            raise ValueError(
+                "deep_research.grader names no [[judges]] table of a judge of sothoth"
+            )
+        return self
+
+    @property
+    def grader(self) -> JudgeSettings | None:
+        """The judge that grades deep research reports, none when [deep_research]
+        grader names no judge of sothoth"""
+        return next(
+            (
+                judge
+                for judge in self.judges
+                if judge.name == self.deep_research.grader and judge.agent == "sothoth"
+            ),
+            None,
+        )
 
 
 @lru_cache(maxsize=1)

@@ -116,6 +116,8 @@ max_rounds = 3
 max_plan_refusals = 3
 resume_within_s = 14400
 max_report_chars = 20000
+grader = "deep-research-grader"
+max_grades = 3
 
 [summarization]
 trigger_tokens = 100000
@@ -137,3 +139,9 @@ name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[judges]]
+name = "deep-research-grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"

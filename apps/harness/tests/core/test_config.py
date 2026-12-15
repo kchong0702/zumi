@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -110,5 +112,71 @@ def test_a_report_cap_not_below_the_gate_answer_limit_is_refused(
         ValidationError,
         match="deep_research.max_report_chars must be less than "
         "completion_gate.max_answer_chars",
+    ):
+        Settings()
+
+
+def _judges(**changed: str) -> str:
+    return json.dumps(
+        [
+            {
+                "name": "deep-research-grader",
+                "agent": "sothoth",
+                "family": "glm",
+                "model": "glm-5.3",
+                **changed,
+            }
+        ]
+    )
+
+
+def test_the_deep_research_grader_is_the_judge_it_names():
+    grader = Settings().grader
+
+    assert grader is not None
+    assert (grader.name, grader.agent, grader.family, grader.model) == (
+        "deep-research-grader",
+        "sothoth",
+        "glm",
+        "glm-5.3",
+    )
+
+
+@pytest.mark.parametrize(
+    ("changed", "refusal"),
+    [
+        (
+            {"family": "openai", "model": "gpt-6-luna"},
+            "deep-research-grader judges sothoth, which runs openai too",
+        ),
+        (
+            {"model": "glm-9"},
+            r"deep-research-grader runs glm glm-9, which \[models\] does not offer",
+        ),
+        (
+            {"agent": "nyarlathotep"},
+            (
+                r"deep-research-grader judges nyarlathotep, which no "
+                r"\[\[agents\]\] table builds"
+            ),
+        ),
+    ],
+)
+def test_a_judge_that_cannot_judge_its_agent_is_refused(
+    monkeypatch: pytest.MonkeyPatch, changed: dict[str, str], refusal: str
+):
+    monkeypatch.setenv("ZUMI_HARNESS_JUDGES", _judges(**changed))
+
+    with pytest.raises(ValidationError, match=refusal):
+        Settings()
+
+
+def test_a_grader_naming_no_judge_of_the_research_agent_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__GRADER", "nobody")
+
+    with pytest.raises(
+        ValidationError, match=r"deep_research.grader names no \[\[judges\]\] table"
     ):
         Settings()
