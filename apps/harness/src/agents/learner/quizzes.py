@@ -17,6 +17,9 @@ from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
 from src.infrastructure.persistence import create_quiz_answer
 
+WRITE_QUIZ = "write_quiz"
+"""The name of the tool that writes a quiz, whose arguments hold its answers"""
+
 
 class Option(BaseModel):
     model_config = ConfigDict(
