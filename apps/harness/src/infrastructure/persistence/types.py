@@ -12,6 +12,7 @@ from src.infrastructure.persistence.enums import (
     MessageRole,
     RunErrorCode,
     RunStatus,
+    SourceCheckStatus,
     SourceKind,
     ThreadKind,
     Verdict,
@@ -431,6 +432,64 @@ class SourceRead(BaseModel):
     reused: bool
     """Whether the read repeats an earlier read's snapshot from the ledger instead of
     fetching the source"""
+
+    etag: str | None = None
+    """The ETag the source's server sent, none when it sent none"""
+
+    last_modified: str | None = None
+    """The Last-Modified the source's server sent, none when it sent none"""
+
+    raw_sha256: str | None = None
+    """The SHA-256 of the raw file the text was read from, in hex"""
+
+
+class SourceCheck(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    user_id: UUID
+    """The user whose notes cite the snapshot"""
+
+    source_id: str
+    """The cited snapshot"""
+
+    status: SourceCheckStatus
+    """What the last check found"""
+
+    interval_days: int
+    """How many days the last check waited for the next"""
+
+    checked_at: datetime
+    """When the source was last checked"""
+
+    next_check_at: datetime
+    """When the source is due to be checked again, or refreshed when it changed"""
+
+    changed_to: str | None
+    """The snapshot the source's text changed to, when a check read it"""
+
+
+class DueSource(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    source_id: str
+    """The cited snapshot"""
+
+    url: str
+    """The address its latest fetch asked for"""
+
+    status: SourceCheckStatus | None
+    """What its last check found, none before its first check"""
+
+    due_at: datetime
+    """When it was due: checked, or refreshed when its status is changed"""
 
 
 class NewDeclaration(BaseModel):

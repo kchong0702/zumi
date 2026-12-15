@@ -137,9 +137,9 @@ async def get_or_create_thread(
     parent_thread_id: UUID | None = None,
     thread_id: UUID | None = None,
 ) -> ThreadView:
-    """The user's general or subject thread with the agent, made on first use; for any
-    other kind, the one with thread_id, made on first use, or else a new one, started
-    from parent_thread_id when given"""
+    """The user's general, subject or source refresh thread with the agent, made on
+    first use; for any other kind, the one with thread_id, made on first use, or else
+    a new one, started from parent_thread_id when given"""
     async with engine.begin() as connection:
         thread = (
             await connection.execute(

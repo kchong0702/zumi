@@ -142,6 +142,10 @@ class GateState(SourcesState, DeepResearchState):
     completion_gate: NotRequired[list[GateRound]]
     """The gate's rounds on this research call's answers, in order"""
 
+    answered_in_code: NotRequired[bool]
+    """Whether code, not the model, wrote the research call's answer, which the gate
+    then doesn't check"""
+
 
 @cache
 def _gate_prompt() -> Template:
@@ -587,8 +591,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def abefore_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts the research call with no rounds of the gate"""
-        return {"completion_gate": []}
+        """Starts the research call with no rounds of the gate and no answer written in
+        code"""
+        return {"completion_gate": [], "answered_in_code": False}
 
     async def _retraction(self, doi: str | None) -> Retraction:
         """What Crossref says of doi, not_applicable for none, asking it only when it
@@ -670,7 +675,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         left, else marking them unverified, listing them first, writing each cited
         result's value before its citation when it stands alone and each bidirectional
         control as its code point, or raising AnswerUnfinished for an answer still empty
-        or cut off"""
+        or cut off; leaves an answer code wrote as it is"""
+        if state.get("answered_in_code"):
+            return None
         if state.get("deep_research") and state.get("research_plan") is None:
             return None
         answer = state["messages"][-1]

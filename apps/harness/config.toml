@@ -158,6 +158,12 @@ max_bytes = 5000000
 max_renders = 4
 max_questions = 2
 
+[source_refresh]
+first_check_days = 7
+max_check_days = 180
+daily_repair_tokens = 200000
+max_repairs = 2
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20

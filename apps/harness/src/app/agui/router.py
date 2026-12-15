@@ -93,6 +93,10 @@ class ForwardedProps(BaseModel):
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
 
+    refresh: str | None = Field(default=None, pattern=r"^src_[0-9a-f]{12}$")
+    """The cited snapshot a run on a source refresh thread refreshes, given on those
+    threads only"""
+
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
     """The agent the path names; 404 when the harness serves none by that name"""
@@ -196,7 +200,8 @@ async def started_run(
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
     """Queues the last user message or the resume as a run on the thread, or finds it;
-    422 for a non-UUID id, 409 for a taken id or busy thread"""
+    422 for a non-UUID id or a refresh on the wrong thread, 409 for a taken id or busy
+    thread"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -216,6 +221,12 @@ async def started_run(
                 by_alias=True
             ),
         )
+    if (thread.kind == ThreadKind.source_refresh) != (props.refresh is not None):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "A run on a source refresh thread needs forwardedProps.refresh, and no "
+            "other run takes it",
+        )
     turn = RunAgentInput(
         thread_id=str(thread.id),
         run_id=run.run_id,
@@ -224,7 +235,7 @@ async def started_run(
         else [UserMessage(id=run.run_id, content=message.content)],
         resume=run.resume or None,
         forwarded_props={
-            **props.model_dump(mode="json"),
+            **props.model_dump(mode="json", exclude_none=True),
             "deep_research": thread.kind == ThreadKind.deep_research,
         },
     )

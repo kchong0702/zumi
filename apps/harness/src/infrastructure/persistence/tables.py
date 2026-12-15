@@ -54,6 +54,13 @@ threads = Table(
         unique=True,
         postgresql_where=text("kind = 'subject'"),
     ),
+    Index(
+        "ix_threads_source_refresh",
+        "user_id",
+        "agent",
+        unique=True,
+        postgresql_where=text("kind = 'source_refresh'"),
+    ),
     Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
 """One conversation of a user with an agent: their general chat, a wiki subject's
@@ -220,6 +227,9 @@ source_reads = Table(
         "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
     Column("reused", Boolean, nullable=False, server_default=text("false")),
+    Column("etag", Text),
+    Column("last_modified", Text),
+    Column("raw_sha256", Text),
     CheckConstraint(
         "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
     ),
@@ -314,3 +324,18 @@ experiment_notes = Table(
     ),
 )
 """The note each experiment the user added to one is in, and the run it shows"""
+
+source_checks = Table(
+    "source_checks",
+    metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("source_id", Text, primary_key=True),
+    Column("status", Text, nullable=False),
+    Column("interval_days", Integer, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
+    Column("next_check_at", DateTime(timezone=True), nullable=False),
+    Column("changed_to", Text),
+    Index("ix_source_checks_next_check_at", "next_check_at"),
+)
+"""When each snapshot a user's notes cite was last checked against its source, what
+the check found and when the next is due"""

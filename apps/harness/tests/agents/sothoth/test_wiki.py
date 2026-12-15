@@ -285,6 +285,7 @@ def _open(
         diagrams=settings.diagrams,
         visuals=settings.visuals,
         maths=settings.maths,
+        refresh=settings.source_refresh,
     )
 
 

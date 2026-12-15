@@ -15,6 +15,11 @@ from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine, create_pool
+from src.infrastructure.sources import (
+    PublicTransport,
+    SourceChecker,
+    youtube_transcript,
+)
 
 
 class Container(containers.DeclarativeContainer):
@@ -156,5 +161,16 @@ class Container(containers.DeclarativeContainer):
         e2b_api_key=settings.provided.e2b_api_key,
         settings=settings.provided.experiments,
         slots=experiment_slots,
+        maths=settings.provided.maths,
     )
     """How the experiment endpoints run and file the users' experiments"""
+
+    source_checker = providers.Singleton(
+        SourceChecker,
+        engine=engine,
+        sources=settings.provided.sources,
+        settings=settings.provided.source_refresh,
+        transport=providers.Singleton(PublicTransport),
+        captions=providers.Object(youtube_transcript),
+    )
+    """What checks whether the sources users' notes cite still have the cited text"""

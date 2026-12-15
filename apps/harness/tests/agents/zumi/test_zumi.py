@@ -1426,6 +1426,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             diagrams=settings.diagrams,
             visuals=settings.visuals,
             maths=settings.maths,
+            refresh=settings.source_refresh,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1502,6 +1503,7 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             diagrams=settings.diagrams,
             visuals=settings.visuals,
             maths=settings.maths,
+            refresh=settings.source_refresh,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},

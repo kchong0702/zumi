@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import Literal
 
@@ -22,6 +23,7 @@ from src.infrastructure.persistence import (
     list_scope_sources,
     update_uncited_sources,
 )
+from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import download
 from src.infrastructure.sources.images import (
@@ -46,12 +48,18 @@ from src.infrastructure.sources.snapshots import (
     write_snapshot,
 )
 from src.infrastructure.sources.transcripts import caption_lines
-from src.infrastructure.sources.types import Extracted, FoundImage
+from src.infrastructure.sources.types import (
+    Downloaded,
+    Extracted,
+    FoundImage,
+    Freshness,
+)
 from src.infrastructure.sources.urls import (
     address_doi,
     arxiv_paper,
     canonical,
     github_raw,
+    pinned,
     youtube_video,
 )
 
@@ -89,6 +97,12 @@ class _Fetched(BaseModel):
 
     status: int | None = None
     """The HTTP status of that fetch"""
+
+    etag: str | None = None
+    """The ETag that fetch's server sent"""
+
+    last_modified: str | None = None
+    """The Last-Modified that fetch's server sent"""
 
 
 class SourceReader:
@@ -209,9 +223,13 @@ class SourceReader:
                 final_url=downloaded.final_url,
                 status=downloaded.status,
             )
-        downloaded = await download(
-            github_raw(url) or url, self._settings, self._transport
+        return await self._downloaded(
+            url,
+            await download(github_raw(url) or url, self._settings, self._transport),
         )
+
+    async def _downloaded(self, url: str, downloaded: Downloaded) -> _Fetched:
+        """The text of the file downloaded from url, by the kind of file it is"""
         if downloaded.media_type in _HTML:
             extracted, raw = await self._page(downloaded.final_url, downloaded.content)
         else:
@@ -227,6 +245,8 @@ class SourceReader:
             media_type=downloaded.media_type,
             final_url=downloaded.final_url,
             status=downloaded.status,
+            etag=downloaded.etag,
+            last_modified=downloaded.last_modified,
         )
 
     def _write(self, read: SourceRead) -> None:
@@ -290,10 +310,49 @@ class SourceReader:
             or fetched.extracted.doi,
             fetched_at=datetime.now(UTC),
             reused=False,
+            etag=fetched.etag,
+            last_modified=fetched.last_modified,
+            raw_sha256=hashlib.sha256(fetched.raw).hexdigest(),
         )
         await create_source_read(self._engine, read)
         self._write(read)
         return read
+
+    async def check(self, read: SourceRead) -> Freshness:
+        """Whether read's source still has read's text, reading it again only when its
+        address pins no version, its server doesn't answer that it is not modified and
+        it sends another raw file; records nothing, and raises SourceUnreadable when
+        the source can't be read"""
+        if pinned(read.url):
+            return Freshness(decided_by=CheckMethod.pinned, changed_to=None)
+        if youtube_video(read.url) is None and arxiv_paper(read.url) is None:
+            downloaded = await download(
+                github_raw(read.url) or read.url,
+                self._settings,
+                self._transport,
+                read.etag,
+                read.last_modified,
+            )
+            if downloaded.status == HTTPStatus.NOT_MODIFIED:
+                return Freshness(decided_by=CheckMethod.not_modified, changed_to=None)
+            if hashlib.sha256(downloaded.content).hexdigest() == read.raw_sha256:
+                return Freshness(decided_by=CheckMethod.same_file, changed_to=None)
+            fetched = await self._downloaded(read.url, downloaded)
+        else:
+            fetched = await self._fetch(read.url)
+            if hashlib.sha256(fetched.raw).hexdigest() == read.raw_sha256:
+                return Freshness(decided_by=CheckMethod.same_file, changed_to=None)
+        changed_to = source_id(
+            text_sha256(
+                snapshot_text(
+                    tuple(line.replace("\x00", "") for line in fetched.extracted.lines)
+                )
+            )
+        )
+        return Freshness(
+            decided_by=CheckMethod.text,
+            changed_to=None if changed_to == read.source_id else changed_to,
+        )
 
     async def reuse(
         self, snapshot_id: str, scope_id: str, tool_call_id: str

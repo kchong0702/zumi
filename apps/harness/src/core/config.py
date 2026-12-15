@@ -627,6 +627,27 @@ class MathsSettings(BaseModel):
     page or scene fails without being rendered"""
 
 
+class SourceRefreshSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    first_check_days: int = Field(default=7, gt=0)
+    """Days from a cited snapshot's latest fetch to the first check of its source, half
+    the wait after a first check that finds it unchanged"""
+
+    max_check_days: int = Field(default=180, gt=0)
+    """Most days between two checks of a source that keeps not changing"""
+
+    daily_repair_tokens: int = Field(default=200_000, ge=0)
+    """Most model tokens one user's refresh runs may use in a UTC day; past it, the
+    claims a changed source no longer supports wait for the next day"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a refresh run sends the model back to fix the claims still citing
+    the old snapshot on pages it may change"""
+
+
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -996,6 +1017,10 @@ class Settings(BaseSettings):
 
     diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
     """How the research agent's drawer draws diagrams"""
+
+    source_refresh: SourceRefreshSettings = Field(default_factory=SourceRefreshSettings)
+    """How often cited sources are checked, and the model budget for fixing the notes
+    of those that changed"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""

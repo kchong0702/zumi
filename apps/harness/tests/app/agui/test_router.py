@@ -1093,6 +1093,37 @@ def test_a_run_without_a_user_message_is_refused_before_anything_is_recorded(
 
 
 @pytest.mark.parametrize(
+    ("kind", "props"),
+    [
+        ("source_refresh", {}),
+        ("source_refresh", {"refresh": "src_7f3a"}),
+        ("general", {"refresh": "src_7f3a9c2e81b4"}),
+    ],
+    ids=["refresh_missing", "not_an_id", "not_a_refresh_thread"],
+)
+def test_only_a_run_on_a_source_refresh_thread_names_the_snapshot_it_refreshes(
+    database: Engine, realm: Realm, kind: str, props: dict[str, str]
+):
+    model = ScriptedChatModel(replies=[AIMessage("Hello!")])
+
+    with TestClient(_app(model)) as client:
+        refresh_threads = {_thread(client, realm, kind="source_refresh") for _ in "ab"}
+        response = client.post(
+            "/greeter",
+            headers=realm.headers(),
+            json={
+                **_body(_thread(client, realm, kind=kind), RUN_1),
+                "forwardedProps": props,
+            },
+        )
+
+    assert len(refresh_threads) == 1
+    assert response.status_code == 422
+    assert _rows(database, "SELECT id FROM runs") == []
+    assert model.requests == []
+
+
+@pytest.mark.parametrize(
     "run_id",
     [
         "run-1",
