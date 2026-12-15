@@ -117,6 +117,8 @@ services:
       - --artifacts-destination=/mlartifacts
       - --serve-artifacts
       - --allowed-hosts=localhost:*,127.0.0.1:*,mlflow:*
+    environment:
+      MLFLOW_CRYPTO_KEK_PASSPHRASE: ${MLFLOW_CRYPTO_KEK_PASSPHRASE:-mlflow-default-kek-passphrase-for-development-only}
     volumes:
       - mlflow-artifacts:/mlartifacts
     depends_on:

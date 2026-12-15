@@ -604,6 +604,44 @@ class EvalsSettings(BaseModel):
     """Most characters a user's comment on an answer may hold"""
 
 
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered, which names its prompt file in src/evals/prompts
+    and its registered MLflow judge"""
+
+    family: Family
+    """Model family the judge's model belongs to; never the family of an agent it
+    grades"""
+
+    model: str
+    """Exact model the judge runs on, such as glm-5.3; one [models] offers"""
+
+    base_url: HttpUrl | None = None
+    """The OpenAI-compatible gateway the judge's model is reached through; glm models
+    default to AIGW_BASE_URL"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with the judge once it is
+    live; none for a judge only the eval workflows use"""
+
+    gateway_endpoint: str | None = None
+    """The MLflow AI Gateway endpoint that serves the judge's model to the MLflow
+    server, which grades with it online; needed with sample_rate"""
+
+    @model_validator(mode="after")
+    def _online_through_mlflows_gateway(self) -> Self:
+        """Refuses a judge graded online without an MLflow AI Gateway endpoint"""
+        if self.sample_rate is not None and self.gateway_endpoint is None:
+            raise ValueError(
+                f"judge {self.name} has a sample_rate but no gateway_endpoint"
+            )
+        return self
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -692,6 +730,10 @@ class Settings(BaseSettings):
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
+
+    judges: tuple[JudgeSettings, ...] = ()
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
+    tables"""
 
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
@@ -806,6 +848,25 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _judges_grade_other_families(self) -> Self:
+        """Refuses two judges of one name, a judge on a model [models] does not offer,
+        and a judge of the same family as an agent it grades"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
+        graded = {agent.family for agent in self.agents}
+        for judge in self.judges:
+            if judge.model not in self.models.get(judge.family, ()):
+                raise ValueError(
+                    f"judge {judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
+                )
+            if judge.family in graded:
+                raise ValueError(
+                    f"judge {judge.name} is a {judge.family} model, the family of an agent it grades"
+                )
         return self
 
 

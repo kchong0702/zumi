@@ -45,7 +45,7 @@ jobs:
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
-          uv sync --all-packages --locked
+          uv sync --all-packages --locked --all-groups
 
       - name: Create .env files from the examples
         run: |
