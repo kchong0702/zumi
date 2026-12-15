@@ -17,6 +17,7 @@ from src.agents.learner.errors import (
     QuizNotFound,
 )
 from src.agents.learner.quizzes import (
+    WRITE_QUIZ,
     Answer,
     ChoiceQuestion,
     Mark,
@@ -34,9 +35,6 @@ from src.agents.sothoth.completion_gate import code_failures
 from src.agents.sothoth.mark_answer import mark_answer
 from src.core.config import LearnerSettings, QuizSettings
 from src.infrastructure.sources import SourceReader, claims
-
-WRITE_QUIZ = "write_quiz"
-"""The name of the tool whose arguments hold a quiz's answers"""
 
 
 async def _write_quiz(

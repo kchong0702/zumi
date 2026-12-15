@@ -35,7 +35,7 @@ from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from src.agents.sothoth.tools import WRITE_QUIZ
+from src.agents.learner.quizzes import WRITE_QUIZ
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, ZumiApi

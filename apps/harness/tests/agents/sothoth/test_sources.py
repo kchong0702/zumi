@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -8,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -17,13 +19,13 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
-from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.sothoth.tools import fetch_source_tool, write_quiz_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
-from src.core.config import SourcesSettings, get_settings
+from src.core.config import QuizSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import PagesFailedChecks
-from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
 
 pytestmark = [
@@ -116,6 +118,7 @@ async def _run(
             StructuredTool.from_function(
                 web_search, response_format="content_and_artifact"
             ),
+            write_quiz_tool(InMemoryStore, UUID(USER), reader, QuizSettings(), 3),
         ],
         middleware=[
             UncitedReadsMiddleware(reader),
@@ -197,6 +200,48 @@ async def test_snapshots_the_answer_does_not_cite_are_dropped_when_the_agent_end
         ("page", True, True),
         ("page", False, False),
     ]
+
+
+async def test_a_snapshot_only_a_quiz_cites_is_kept(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    nodes_id = source_id(
+        text_sha256("\n".join(line.replace("Pods", "Nodes") for line in ARTICLE_LINES))
+    )
+
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Quiz me on pods and nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+            _call(
+                "write_quiz",
+                "call-3",
+                topic="Nodes",
+                questions=[
+                    {
+                        "kind": "open",
+                        "question": "What does a node share?",
+                        "reference_answer": "A network.",
+                        "citations": f"[{nodes_id}:4]",
+                    }
+                ],
+            ),
+            AIMessage(f"A pod runs containers [{pods_id}:2]. Your quiz is ready."),
+        ],
+    )
+
+    assert [m.status for m in state["messages"] if isinstance(m, ToolMessage)] == [
+        "success"
+    ] * 3
+    assert sorted(path.stem for path in (tmp_path / "sources").iterdir()) == sorted(
+        [pods_id, nodes_id]
+    )
+    assert [row[4] for row in _ledger(database)] == [True, True]
 
 
 async def test_web_search_results_are_recorded_as_partial_reads(

@@ -11,6 +11,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src.agents.learner.quizzes import WRITE_QUIZ
 from src.infrastructure.sources import (
     CITATION,
     SourceReader,
@@ -78,7 +79,8 @@ def without_source_list(answer: str) -> str:
 
 def _answer(state: SourcesState) -> str:
     """The text, without source lists, of every message the agent wrote since the
-    message that started this research call"""
+    message that started this research call, and the citations of each quiz it
+    wrote since"""
     messages = state["messages"]
     start = next(
         (
@@ -88,10 +90,27 @@ def _answer(state: SourcesState) -> str:
         ),
         0,
     )
-    return "\n".join(
-        without_source_list(message.text)
+    written = {
+        message.tool_call_id
         for message in messages[start:]
-        if isinstance(message, AIMessage)
+        if isinstance(message, ToolMessage) and message.status == "success"
+    }
+    return "\n".join(
+        [
+            *(
+                without_source_list(message.text)
+                for message in messages[start:]
+                if isinstance(message, AIMessage)
+            ),
+            *(
+                question["citations"]
+                for message in messages[start:]
+                if isinstance(message, AIMessage)
+                for call in message.tool_calls
+                if call["name"] == WRITE_QUIZ and call["id"] in written
+                for question in call["args"]["questions"]
+            ),
+        ]
     )
 
 
