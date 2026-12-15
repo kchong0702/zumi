@@ -620,6 +620,28 @@ class LearnerSettings(BaseModel):
     """Most seen entries and repeats kept per topic, the latest"""
 
 
+class QuizSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_questions: int = Field(default=10, gt=0)
+    """Most questions one quiz may hold"""
+
+    pass_share: float = Field(default=0.8, gt=0, le=1)
+    """Share of a quiz's questions answered right at which it passes"""
+
+    mark_family: Family = "glm"
+    """Model family of the model that marks an open answer against its reference"""
+
+    mark_model: str = "glm-5.3"
+    """The model that marks an open answer against its reference; one [models]
+    offers"""
+
+    mark_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the marking model may write for one answer"""
+
+
 class MemorySettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -728,6 +750,9 @@ class Settings(BaseSettings):
 
     learner: LearnerSettings = Field(default_factory=LearnerSettings)
     """What the user knows, per topic, which shapes the research agent's answers"""
+
+    quiz: QuizSettings = Field(default_factory=QuizSettings)
+    """How quizzes and check questions are built and marked"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""

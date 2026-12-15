@@ -37,9 +37,11 @@ from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
     fetch_source_error,
     fetch_source_tool,
+    mark_quiz_tool,
     open_browser,
     reuse_source_tool,
     search_wiki_tool,
+    write_quiz_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
 from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
@@ -60,6 +62,7 @@ from src.core.config import (
     E2BBrowser,
     LearnerSettings,
     McpHubSettings,
+    QuizSettings,
     SandboxSettings,
     Settings,
     SourcesSettings,
@@ -99,13 +102,16 @@ async def open_sothoth(
     learner_store: Callable[[], BaseStore],
     topic_model: Callable[[], BaseChatModel],
     learner: LearnerSettings,
+    mark_model: Callable[[], BaseChatModel],
+    quiz: QuizSettings,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, and the
     completion gate, whose answer the client gets whole once it ends, and the user's
     memories that match the question, kept from the turn only when it retains, and how
-    well they know the question's topics, whose claims it records only then"""
+    well they know the question's topics, whose claims it records only then, and the
+    quiz skill's tools"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -179,7 +185,15 @@ async def open_sothoth(
                     else [search_wiki_tool(checkout, wiki.search_limit)]
                 ),
             ],
-            skill_tools=hub_tools,
+            skill_tools=[
+                *hub_tools,
+                write_quiz_tool(
+                    learner_store, user_id, reader, quiz, gate.max_cited_lines
+                ),
+                mark_quiz_tool(
+                    learner_store, user_id, mark_model, quiz, learner, memory
+                ),
+            ],
             middleware=[
                 release_answer,
                 SourceListMiddleware(reader),
@@ -253,6 +267,17 @@ class SothothContainer(containers.DeclarativeContainer):
     topic_model = providers.Dependency()
     """Makes the chat model that names a message's topics"""
 
+    mark_model = providers.Factory(
+        llm_provider,
+        settings.provided.quiz.mark_family,
+        settings.provided.quiz.mark_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.quiz.mark_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that marks an open quiz answer against its reference"""
+
     model = providers.Factory(
         llm_provider,
         registry.provided["sothoth"].family,
@@ -314,6 +339,8 @@ class SothothContainer(containers.DeclarativeContainer):
             learner_store=learner_store.provider,
             topic_model=topic_model,
             learner=settings.provided.learner,
+            mark_model=mark_model.provider,
+            quiz=settings.provided.quiz,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

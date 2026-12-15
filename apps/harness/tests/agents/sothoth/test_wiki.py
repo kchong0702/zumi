@@ -265,6 +265,8 @@ def _open(
         learner_store=InMemoryStore,
         topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
         learner=settings.learner,
+        mark_model=lambda: ScriptedChatModel(replies=[]),
+        quiz=settings.quiz,
     )
 
 
