@@ -3,7 +3,11 @@ from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.reader import Captions, SourceReader, StoreRaw
-from src.infrastructure.sources.refresh import SourceChecker, next_check
+from src.infrastructure.sources.refresh import (
+    SourceChecker,
+    moved_citations,
+    next_check,
+)
 from src.infrastructure.sources.sandboxed import Sandbox
 from src.infrastructure.sources.snapshots import (
     CITATION,
@@ -34,6 +38,7 @@ __all__ = [
     "fenced",
     "holds_snapshot",
     "links",
+    "moved_citations",
     "next_check",
     "open_fence",
     "youtube_transcript",

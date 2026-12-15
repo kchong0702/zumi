@@ -11,7 +11,12 @@ from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
 from src.infrastructure.persistence import SourceCheckStatus
-from src.infrastructure.sources import CheckMethod, SourceChecker, SourceReader
+from src.infrastructure.sources import (
+    CheckMethod,
+    SourceChecker,
+    SourceReader,
+    moved_citations,
+)
 from tests.conftest import DATABASE_URL, USER
 
 pytestmark = [
@@ -250,3 +255,21 @@ async def test_a_read_keeps_its_servers_validators_and_its_raw_files_hash(
 
     assert kept.etag == '"v1"'
     assert kept.raw_sha256 is not None
+
+
+def test_a_citation_moves_only_when_its_lines_are_still_there_word_for_word():
+    old = ["Pods", "A pod runs containers.", "It shares a network.", "Bye."]
+    new = ["Pods", "Intro.", "A pod runs containers.", "It shares a network.", "Bye!"]
+    page = (
+        "Pods hold containers [src_aaaaaaaaaaaa:2]. They share one network "
+        "[src_aaaaaaaaaaaa:2-3]. They say bye [src_aaaaaaaaaaaa:4]. "
+        "Elsewhere [src_bbbbbbbbbbbb:2] and past the end [src_aaaaaaaaaaaa:4-5]."
+    )
+
+    moved = moved_citations(page, "src_aaaaaaaaaaaa", old, "src_cccccccccccc", new)
+
+    assert moved == (
+        "Pods hold containers [src_cccccccccccc:3]. They share one network "
+        "[src_cccccccccccc:3-4]. They say bye [src_aaaaaaaaaaaa:4]. "
+        "Elsewhere [src_bbbbbbbbbbbb:2] and past the end [src_aaaaaaaaaaaa:4-5]."
+    )
