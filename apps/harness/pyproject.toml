@@ -42,7 +42,7 @@ dependencies = [
     "markdown-it-py>=4.3.0",
     "jsonpatch>=1.48",
     "mdit-py-plugins>=0.7.0",
-    "mlflow-tracing>=3.18.1",
+    "mlflow-skinny>=3.18.1",
 ]
 
 [dependency-groups]

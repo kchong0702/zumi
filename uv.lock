@@ -828,7 +828,7 @@ dependencies = [
     { name = "markdown-it-py" },
     { name = "mcp" },
     { name = "mdit-py-plugins" },
-    { name = "mlflow-tracing" },
+    { name = "mlflow-skinny" },
     { name = "openai" },
     { name = "openinference-instrumentation-langchain" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -885,7 +885,7 @@ requires-dist = [
     { name = "markdown-it-py", specifier = ">=4.3.0" },
     { name = "mcp", specifier = ">=1.30.0" },
     { name = "mdit-py-plugins", specifier = ">=0.7.0" },
-    { name = "mlflow-tracing", specifier = ">=3.18.1" },
+    { name = "mlflow-skinny", specifier = ">=3.18.1" },
     { name = "openai", specifier = ">=3.57.0" },
     { name = "openinference-instrumentation-langchain", specifier = ">=0.1.90" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.2" },
@@ -1863,25 +1863,6 @@ genai = [
     { name = "tiktoken" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "watchfiles" },
-]
-
-[[package]]
-name = "mlflow-tracing"
-version = "3.18.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cachetools" },
-    { name = "databricks-sdk" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-proto" },
-    { name = "opentelemetry-sdk" },
-    { name = "packaging" },
-    { name = "protobuf" },
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e4/aa/e7c8fa9d921d31904ae8aa29cf316a288710b601fc355cd79cedd9463c7c/mlflow_tracing-3.18.1.tar.gz", hash = "sha256:4a2ddbf0dd5633bde3ccca3d872db4c80b7e1306476d529af1af738fb5ac5ba4", size = 1769427, upload-time = "2026-12-09T05:35:18.099Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/d3/38a15d836f69d6faa8addefb1c5f04463bb7921b7b612220ff97f563c60a/mlflow_tracing-3.18.1-py3-none-any.whl", hash = "sha256:57508ea57bda2bcfdffeb6c4597cd9d1109ecefea6746db6f9210e0fe8a39c5f", size = 2073603, upload-time = "2026-12-09T05:35:16.394Z" },
 ]
 
 [[package]]

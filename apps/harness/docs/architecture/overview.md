@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                           |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                         |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                        |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                    |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                   |
+| Folder               | Holds                                                                                                                                                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                                              |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                            |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                                           |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                                       |
+| `src/infrastructure` | Logging, tracing, metrics and MLflow run traces in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                      |
 
 ## Agents
 
@@ -843,6 +843,25 @@ What the gate doesn't cover yet:
 ## Observability
 
 `src/infrastructure/observability` follows renderverse's ezcareer-harness. `configure_logging` sends structlog and standard library logs, uvicorn's included, to stderr, as JSON lines or console text (`[observability] log_format`), each with the service and environment, cutting any field longer than 1000 characters. With `tracing_enabled` and `metrics_enabled`, traces and metrics go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, and `instrumentations = ["langchain"]` traces every LangChain and LangGraph run through OpenInference, hiding what `[observability.trace_redaction]` says. The app flushes traces and metrics when it stops.
+
+## Evals
+
+Every run is traced to MLflow, so the user's real runs and the eval runs can be read, rated and graded in one place. MLflow runs as its own server: in development the `mlflow` service of the root `docker-compose.yaml`, which keeps its tables in Postgres's own `mlflow` database and its files on the `mlflow-artifacts` volume, until blacksite-homelab#46 sets it up on the homelab.
+
+### Run traces
+
+With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/observability/run_traces.py`) points MLflow at that server and at the `[evals] experiment` experiment, `zumi` by default, and turns on MLflow's LangChain autologging, which records every model, tool and graph step of a run. `record_run` opens each run's trace with `traced_run` around the whole run, a resumed run included, so the research agent's steps inside a Zumi run land in Zumi's trace. The trace's input is the user's message and its mode, its output the run's answer, and it carries:
+
+| Field                              | Holds                                          |
+| ---------------------------------- | ---------------------------------------------- |
+| tag `agent`                        | The agent served, such as `zumi`               |
+| tag `run_id` and client request id | The run's id, which feedback finds it by       |
+| tag `mode`                         | The run's mode, `normal` by default            |
+| tag `source`                       | `real` for a user's run, `eval` for a test run |
+| `mlflow.trace.user`                | The user's id                                  |
+| `mlflow.trace.session`             | The thread's id                                |
+
+Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops.
 
 ## Search
 

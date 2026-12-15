@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
+from ag_ui.core import RunAgentInput, UserMessage
 from fastapi import (
     APIRouter,
     Depends,
@@ -23,6 +23,7 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
+from src.app.agui.events import user_text
 from src.app.agui.runner import Runner, RunnerFull
 from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
@@ -140,15 +141,6 @@ def forwarded_props(run: RunAgentInput) -> ForwardedProps:
                 for detail in error.errors()
             ]
         ) from error
-
-
-def user_text(message: UserMessage) -> str:
-    """The text of a user message, without its other content such as images"""
-    if isinstance(message.content, str):
-        return message.content
-    return "".join(
-        part.text for part in message.content if isinstance(part, TextInputContent)
-    )
 
 
 async def callers_thread(

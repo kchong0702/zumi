@@ -588,6 +588,15 @@ class SummarizationSettings(BaseModel):
     """The latest messages a summary leaves as they are"""
 
 
+class EvalsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: str = "zumi"
+    """The MLflow experiment that holds every run's trace, real and eval"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -668,6 +677,9 @@ class Settings(BaseSettings):
     )
     """How the research agent's answers are checked before the user sees them"""
 
+    evals: EvalsSettings = Field(default_factory=EvalsSettings)
+    """Where runs are traced in MLflow"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -694,6 +706,12 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
+    )
+    """The MLflow server every run is traced to; none traces nothing"""
 
     e2b_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
