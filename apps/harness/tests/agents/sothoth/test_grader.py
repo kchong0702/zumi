@@ -3,12 +3,18 @@ from pathlib import Path
 from typing import Any, override
 
 import pytest
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    HumanInTheLoopMiddleware,
+    hook_config,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -98,6 +104,23 @@ class _GradesOnce(ScriptedChatModel):
         return super()._generate(messages, stop, run_manager, **kwargs)
 
 
+class _SendsBackOnce(AgentMiddleware):
+    def __init__(self) -> None:
+        """Sends the model back once when the agent ends, as a wiki page check does"""
+        super().__init__()
+        self.sent = False
+
+    @override
+    @hook_config(can_jump_to=["model"])
+    async def aafter_agent(
+        self, state: AgentState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        if self.sent:
+            return None
+        self.sent = True
+        return {"messages": [HumanMessage("Fix the page.")], "jump_to": "model"}
+
+
 def _graph(
     engine: AsyncEngine,
     run_id: str,
@@ -105,6 +128,7 @@ def _graph(
     model: ScriptedChatModel,
     grader: Callable[[], BaseChatModel],
     max_grades: int = 3,
+    page_check: AgentMiddleware | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -123,6 +147,7 @@ def _graph(
                 },
                 interrupt_mode="per_call",
             ),
+            *([] if page_check is None else [page_check]),
             SourcesMiddleware(reader),
             GraderMiddleware(
                 reader,
@@ -250,6 +275,43 @@ async def test_a_report_still_missing_an_item_after_max_grades_lists_it(
     assert len(model.requests) == 6
     assert state["messages"][-1].text == LISTED + REPAIRED
     assert state["_rubric_status"] == "max_iterations_reached"
+
+
+@pytest.mark.parametrize("copied", [True, False])
+async def test_a_report_written_again_after_grading_stopped_still_lists_once(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, copied: bool
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+            AIMessage(LISTED + CONTAINERS if copied else CONTAINERS),
+        ]
+    )
+    grader = ScriptedChatModel(replies=[_grade("needs_revision", GAP)])
+
+    state = await _researched(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            lambda: grader,
+            max_grades=1,
+            page_check=_SendsBackOnce(),
+        )
+    )
+
+    assert len(grader.requests) == 1
+    assert len(model.requests) == 6
+    assert state["messages"][-1].text == LISTED + CONTAINERS
+    assert [
+        [claim["claim"] for claim in round_["claims"] if claim["failures"]]
+        for round_ in state["completion_gate"]
+    ] == [["Sub-question 2: Who wrote the first pod?", NAMES_UNANSWERED]] * 2
 
 
 async def test_a_grader_that_fails_after_a_revision_lists_the_items_it_found_missing(

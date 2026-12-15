@@ -162,6 +162,35 @@ class GraderMiddleware(RubricMiddleware):
             *(AIMessage(part) for part in _parts(state["messages"][-1].text)),
         ]
 
+    def _missing_listed(self, state: GraderState) -> dict[str, Any] | None:
+        """The report and the gate's last round listing each rubric item that the
+        research call's latest grade naming items found missing, once grading stopped
+        other than satisfied"""
+        if state.get("_rubric_status") in (None, "satisfied", "needs_revision"):
+            return None
+        missing = next(
+            (
+                [
+                    criterion["name"]
+                    for criterion in evaluation["criteria"]
+                    if not criterion["passed"]
+                ]
+                for evaluation in reversed(state.get("_rubric_evaluations", []))
+                if evaluation["grading_run_id"] == state.get("_current_grading_run_id")
+                and evaluation["criteria"]
+            ),
+            [],
+        )
+        if not missing:
+            return None
+        answer = state["messages"][-1]
+        rounds = state["completion_gate"]
+        text, last = relisted(answer.text, rounds[-1], missing, self._max_answer_chars)
+        return {
+            "messages": [answer.model_copy(update={"content": text})],
+            "completion_gate": [*rounds[:-1], last],
+        }
+
     @override
     async def abefore_agent(
         self, state: GraderState, runtime: Runtime
@@ -176,9 +205,9 @@ class GraderMiddleware(RubricMiddleware):
         self, state: GraderState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Grades a started deep research report against its plan's rubric, sending the
-        model back with what it misses while grades are left, listing each item the
-        last grade found missing when grading stops unsatisfied, and grades a research
-        call's report no more once a grade ended its grading"""
+        model back with what it misses while grades are left, and grades a research
+        call's report no more once a grade ended its grading, but lists each item the
+        last grade found missing on each end after grading stopped unsatisfied"""
         plan = state.get("research_plan")
         if not state.get("deep_research") or plan is None:
             return None
@@ -199,53 +228,10 @@ class GraderMiddleware(RubricMiddleware):
                 "_rubric_criteria": [],
             }
         elif state.get("_rubric_status") not in (None, "needs_revision"):
-            return None
-        graded = {
-            **started,
-            **(
-                await super().aafter_agent(
-                    {
-                        **state,
-                        **started,
-                        "messages": await self._materials(state, plan),
-                    },
-                    runtime,
-                )
-                or {}
-            ),
-        }
-        if graded.get("_rubric_status") in ("satisfied", "needs_revision"):
-            return graded
-        run = graded.get(
-            "_current_grading_run_id", state.get("_current_grading_run_id")
+            return self._missing_listed(state)
+        graded = await super().aafter_agent(
+            {**state, **started, "messages": await self._materials(state, plan)},
+            runtime,
         )
-        missing = next(
-            (
-                [
-                    criterion["name"]
-                    for criterion in evaluation["criteria"]
-                    if not criterion["passed"]
-                ]
-                for evaluation in reversed(graded.get("_rubric_evaluations", []))
-                if evaluation["grading_run_id"] == run and evaluation["criteria"]
-            ),
-            [],
-        )
-        if not missing:
-            return graded
-        answer = state["messages"][-1]
-        return {
-            **graded,
-            "messages": [
-                answer.model_copy(
-                    update={
-                        "content": relisted(
-                            answer.text,
-                            state["completion_gate"][-1],
-                            missing,
-                            self._max_answer_chars,
-                        )
-                    }
-                )
-            ],
-        }
+        update = {**started, **(graded or {})}
+        return {**update, **(self._missing_listed({**state, **update}) or {})}
