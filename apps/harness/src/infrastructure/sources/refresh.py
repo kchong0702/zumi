@@ -16,9 +16,19 @@ from src.infrastructure.persistence import (
     get_source_check,
     list_due_sources,
 )
+from src.infrastructure.sources.citations import claims
 from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.reader import Captions, SourceReader
+
+OUTDATED = "[outdated]"
+"""What opens the highlight, ==[outdated] …==, code puts on a claim of a page that a
+refresh run left citing the old snapshot"""
+
+_LINE_MARKS = re.compile(
+    r"(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|[0-9]+[.)][ \t]+)*"
+)
+"""The heading, quote, list and task marks that open a line"""
 
 
 def _moved(
@@ -56,6 +66,18 @@ def moved_citations(
         partial(_moved, old_lines, new_id, new_lines),
         page,
     )
+
+
+def outdated_claims(page: str, old_id: str) -> str:
+    """page with each claim that cites old_id, after the marks that open its line,
+    highlighted as ==[outdated] …==, unless it already is"""
+    for claim in reversed(claims(page)):
+        start = _LINE_MARKS.match(page, claim.end - len(claim.text)).end()
+        if any(
+            citation.source_id == old_id for citation in claim.citations
+        ) and not page.startswith(f"=={OUTDATED}", start):
+            page = f"{page[:start]}=={OUTDATED} {page[start : claim.end]}=={page[claim.end :]}"
+    return page
 
 
 def next_check(

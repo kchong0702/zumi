@@ -120,7 +120,7 @@ curl -N http://127.0.0.1:8300/sothoth \
   -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen | tr A-Z a-z)"'", "forwardedProps": {"refresh": "src_7f3a9c2e81b4"}, "messages": [{"id": "1", "role": "user", "content": "Refresh the notes"}]}'
 ```
 
-`[source_refresh]` in `config.toml` sets the days until a cited snapshot's first check (`first_check_days`), the most days between two checks (`max_check_days`), and the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`). A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing. `harness:migrate` adds the `source_checks` table and the ledger's `etag`, `last_modified` and `raw_sha256`; reads from before it have none of them, so their first check reads the source again and compares its text.
+`[source_refresh]` in `config.toml` sets the days until a cited snapshot's first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), and how many times a refresh run sends the model back to fix claims still citing the old snapshot before it highlights them (`max_repairs`). A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing. `harness:migrate` adds the `source_checks` table and the ledger's `etag`, `last_modified` and `raw_sha256`; reads from before it have none of them, so their first check reads the source again and compares its text.
 
 ### The completion gate
 

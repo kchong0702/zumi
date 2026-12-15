@@ -555,6 +555,10 @@ class SourceRefreshSettings(BaseModel):
     """Most model tokens one user's refresh runs may use in a UTC day; past it, the
     claims a changed source no longer supports wait for the next day"""
 
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a refresh run sends the model back to fix the claims still citing
+    the old snapshot on pages it may change"""
+
 
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(
