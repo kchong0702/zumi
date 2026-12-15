@@ -116,8 +116,14 @@ async def test_every_claim_that_failed_is_listed_as_code_in_the_answers_first_pa
     assert all(within == ["p"] for within, _ in shown.codes[: len(failed)])
 
 
-async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again():
-    shown = await _gated(TABLE)
+@pytest.mark.parametrize(
+    "answer",
+    [TABLE, "Pods run.\n\n```py\nx = 1", "Pods run.\n\n```py\nx = 1\n```\n\nDone."],
+)
+async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
+    answer: str,
+):
+    shown = await _gated(answer)
 
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"]
