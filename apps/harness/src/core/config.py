@@ -545,8 +545,8 @@ class SourceRefreshSettings(BaseModel):
     )
 
     first_check_days: int = Field(default=7, gt=0)
-    """Days from a cited snapshot's fetch to the first check of its source, and between
-    the first two checks"""
+    """Days from a cited snapshot's latest fetch to the first check of its source, half
+    the wait after a first check that finds it unchanged"""
 
     max_check_days: int = Field(default=180, gt=0)
     """Most days between two checks of a source that keeps not changing"""
