@@ -24,6 +24,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import Settings, get_settings
+from src.infrastructure import shutdown_run_traces
 from src.infrastructure.persistence import create_engine as create_async_engine
 from src.infrastructure.persistence import metadata
 
@@ -41,9 +42,28 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for key in list(os.environ):
         if key.startswith("ZUMI_HARNESS_") and key != "ZUMI_HARNESS_TEST_DATABASE_URL":
             monkeypatch.delenv(key)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+    shutdown_run_traces()
+
+
+@pytest.fixture(scope="session")
+def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A tracking URI of an MLflow store in a SQLite file, shared by the session"""
+    return f"sqlite:///{tmp_path_factory.mktemp('mlflow') / 'mlflow.db'}"
+
+
+@pytest.fixture
+def mlflow_experiment(mlflow_store: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """An MLflow experiment of the test's own in mlflow_store, which the app's settings
+    trace runs to"""
+    experiment = f"test-{uuid4().hex[:8]}"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_store)
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__EXPERIMENT", experiment)
+    get_settings.cache_clear()
+    return experiment
 
 
 @pytest.fixture(autouse=True)

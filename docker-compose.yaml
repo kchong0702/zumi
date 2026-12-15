@@ -103,9 +103,43 @@ services:
     ports:
       - "127.0.0.1:${GITEA_HOST_PORT:-3300}:3000"
 
+  mlflow:
+    <<: *base
+    image: zumi-mlflow:dev
+    build: infra/mlflow
+    restart: always
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/mlflow
+      - --artifacts-destination=/mlartifacts
+      - --serve-artifacts
+      - --allowed-hosts=localhost:*,127.0.0.1:*,mlflow:*
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:${MLFLOW_HOST_PORT:-5500}:5000"
+
 volumes:
   postgres-data:
   gitea-data:
+  mlflow-artifacts:
 
 networks:
   default:

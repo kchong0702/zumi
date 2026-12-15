@@ -104,6 +104,9 @@ support_family = "glm"
 support_model = "glm-5.3"
 support_max_tokens = 4000
 
+[evals]
+experiment = "zumi"
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
