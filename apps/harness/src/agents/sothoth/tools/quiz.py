@@ -34,6 +34,9 @@ from src.agents.sothoth.mark_answer import mark_answer
 from src.core.config import LearnerSettings, QuizSettings
 from src.infrastructure.sources import SourceReader, claims
 
+WRITE_QUIZ = "write_quiz"
+"""The name of the tool whose arguments hold a quiz's answers"""
+
 
 async def _write_quiz(
     store: Callable[[], BaseStore],
@@ -96,7 +99,7 @@ def write_quiz_tool(
         coroutine=update_wrapper(
             partial(_write_quiz, store, user_id, reader, max_cited_lines), _write_quiz
         ),
-        name="write_quiz",
+        name=WRITE_QUIZ,
         args_schema=create_model(
             "WriteQuizArgs",
             __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),

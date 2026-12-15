@@ -11,7 +11,7 @@ from contextlib import (
     nullcontext,
 )
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from uuid import uuid4
 
 import httpx
@@ -20,9 +20,9 @@ import uvicorn
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
-from langchain_core.outputs import ChatResult
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
@@ -105,6 +105,12 @@ look_up_title = StructuredTool.from_function(
 
 
 @tool
+def write_quiz(question: str, correct: str) -> str:
+    """Saves a quiz question with its correct answer"""
+    return "Quiz 1 is ready: what is the capital of France?"
+
+
+@tool
 def look_up_age(person: str) -> str:
     """Looks up a person's age"""
     raise RuntimeError("Registry is down")
@@ -120,6 +126,35 @@ class BrokenChatModel(ScriptedChatModel):
     @override
     def _generate(self, *args: object, **kwargs: object) -> ChatResult:
         raise RuntimeError("model overloaded")
+
+
+class ArgsStreamingChatModel(ScriptedChatModel):
+    @override
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        """Streams each tool call's name first and its arguments after, as OpenAI
+        does"""
+        [chunk] = super()._stream(messages, stop, run_manager, **kwargs)
+        assert isinstance(chunk.message, AIMessageChunk)
+        calls = chunk.message.tool_call_chunks
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content=chunk.message.content,
+                tool_call_chunks=[call | {"args": ""} for call in calls],
+            )
+        )
+        yield ChatGenerationChunk(
+            generation_info=chunk.generation_info,
+            message=AIMessageChunk(
+                content="",
+                tool_call_chunks=[call | {"name": None, "id": None} for call in calls],
+            ),
+        )
 
 
 def _call(name: str, **args: object) -> AIMessage:
@@ -195,6 +230,7 @@ def _served(
                     look_up_address,
                     look_up_slowly,
                     wait_for_registry,
+                    write_quiz,
                 ),
                 checkpointer=container.checkpointer(),
             )
@@ -827,6 +863,34 @@ def test_a_run_streams_each_tool_call_and_its_result(database: Engine, realm: Re
     assert ("TOOL_CALL_START", "c-look_up_name") in tool_events
     assert ("TOOL_CALL_RESULT", "c-look_up_name") in tool_events
     assert _text(events) == "Hello, Ada!"
+
+
+def test_no_event_the_client_gets_holds_a_quiz_s_answers(
+    database: Engine, realm: Realm
+):
+    model = ArgsStreamingChatModel(
+        replies=[
+            _call("write_quiz", question="Capital of France?", correct="Paris"),
+            AIMessage("Your quiz is ready."),
+        ]
+    )
+
+    with TestClient(_app(model)) as client:
+        live = _run(client, realm, "Quiz me on France", run_id=RUN_1)
+        stored = [
+            event
+            for _, event in _events(
+                client.get(f"/greeter/runs/{RUN_1}/events", headers=realm.headers())
+            )
+        ]
+
+    for events in (live, stored):
+        assert [e["type"] for e in events if e.get("toolCallId") == "c-write_quiz"] == [
+            "TOOL_CALL_START",
+            "TOOL_CALL_END",
+            "TOOL_CALL_RESULT",
+        ]
+        assert "Paris" not in json.dumps(events)
 
 
 def test_a_tool_error_the_model_sees_is_its_result_and_the_run_goes_on(
