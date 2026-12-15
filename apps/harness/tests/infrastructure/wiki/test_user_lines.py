@@ -34,8 +34,8 @@ ADDED = (
     "stay as it is, in order: "
 )
 MARKED = (
-    "the user wrote lines on this page, so a block you add to it may hold no HTML, "
-    "%%, $$, footnote or link definition, front matter, Dataview block, block ID, byte "
+    "the user wrote lines on this page, so a block you add to it may hold no HTML "
+    "but an experiment block's marker lines, %%, $$, footnote or link definition, front matter, Dataview block, block ID, byte "
     "order mark or carriage return without a line feed after it, which could hide the "
     "user's lines or take their links: "
 )
@@ -539,6 +539,9 @@ async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed
         ),
         lambda text: text.replace("line 1\n", "line 1\n\nNote\r```\n"),
         lambda text: "\ufeff---\n\n" + text.replace(PARAGRAPH, f"{PARAGRAPH}\n---\n"),
+        lambda text: text.replace(
+            PARAGRAPH, f"<!-- experiment modulo-hits\n\n{PARAGRAPH}\n-->\n"
+        ),
     ],
     ids=[
         "inside details",
@@ -555,6 +558,7 @@ async def test_a_mailmap_does_not_change_who_wrote_a_line(tmp_path: Path, pushed
         "a copy above it, inside a code block",
         "inside a code block a carriage return opens",
         "inside front matter a byte order mark opens",
+        "inside a comment opened like an experiment's marker",
     ],
 )
 async def test_a_run_that_could_hide_the_users_lines_is_refused(
