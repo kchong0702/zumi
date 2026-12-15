@@ -96,6 +96,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 self._start_run,
                 UUID(get_config()["configurable"]["thread_id"]),
                 message.text,
+                pasted,
                 get_config()["metadata"]["run_id"],
             )
             answer = AIMessage(deep_research_started(), id=str(uuid4()))

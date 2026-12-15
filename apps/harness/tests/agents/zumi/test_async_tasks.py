@@ -1859,7 +1859,7 @@ async def test_a_task_another_process_started_at_the_same_moment_counts_as_start
         raise RunExists(thread)
 
     task = await async_tasks.start_research_task(
-        engine, start_run, parent.id, "Who wrote the first program?", "run/call"
+        engine, start_run, parent.id, "Who wrote the first program?", [], "run/call"
     )
 
     assert task["status"] == "pending"

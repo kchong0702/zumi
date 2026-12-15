@@ -128,8 +128,9 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _turn(thread_id: UUID, text: str, run_id: str) -> RunAgentInput:
-    """A new deep research run, run_id, on the thread with text as its message"""
+def _turn(thread_id: UUID, text: str, run_id: str, **props: object) -> RunAgentInput:
+    """A new deep research run, run_id, on the thread with text as its message and
+    props added to its forwardedProps"""
     return RunAgentInput(
         thread_id=str(thread_id),
         run_id=run_id,
@@ -137,7 +138,7 @@ def _turn(thread_id: UUID, text: str, run_id: str) -> RunAgentInput:
         messages=[UserMessage(id=run_id, content=text)],
         tools=[],
         context=[],
-        forwarded_props={"deep_research": True},
+        forwarded_props={"deep_research": True, **props},
     )
 
 
@@ -152,11 +153,11 @@ async def start_research_task(
     start_run: StartRun,
     parent_thread_id: UUID,
     description: str,
+    pasted_links: list[str],
     key: str,
 ) -> AsyncTask:
-    """Queues the research agent on description in a deep research thread of the user
-    of parent_thread_id, as a task of that thread, once for each key; the task is
-    pending until a worker starts its run"""
+    """Queues the research agent on description, given pasted_links as the user's, as a
+    task of parent_thread_id, once per key; pending until a worker starts its run"""
     user_id = await get_thread_user(engine, parent_thread_id)
     thread = await get_or_create_thread(
         engine,
@@ -167,7 +168,7 @@ async def start_research_task(
         parent_thread_id,
         uuid5(parent_thread_id, key),
     )
-    turn = _turn(thread.id, description, str(thread.id))
+    turn = _turn(thread.id, description, str(thread.id), pasted_links=pasted_links)
     if await get_run(engine, "sothoth", user_id, turn.run_id) is None:
         try:
             await start_run("sothoth", thread.id, user_id, turn, description)
@@ -319,6 +320,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             self._start_run,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
+            [],
             f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
         )
         return _told(

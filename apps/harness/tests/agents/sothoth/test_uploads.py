@@ -4,9 +4,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from ag_ui.core import RunAgentInput
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -23,11 +25,19 @@ from src.agents.sothoth.sources_middleware import (
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.app.agui import events
 from src.core.config import CompletionGateSettings, SourcesSettings, get_settings
+from src.infrastructure.persistence import (
+    ThreadKind,
+    create_run,
+    get_or_create_thread,
+)
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_completion_gate import Support
 from tests.agents.sothoth.test_sources import _call, _ledger
+from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
+from tests.agents.zumi.test_research_mode_middleware import _research_mode
 from tests.agents.zumi.test_zumi import UncallableChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.conftest import FakeSandbox, started
@@ -80,7 +90,12 @@ def _sothoth(
             UncitedReadsMiddleware(reader),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
-                reader, support, CompletionGateSettings(max_repairs=1)
+                reader,
+                support,
+                _no_record,
+                _no_results,
+                CompletionGateSettings(max_repairs=1),
+                None,
             ),
         ],
         wiki=wiki,
@@ -169,7 +184,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
 
     zumi = create_agent(
         UncallableChatModel(replies=[]),
-        middleware=[ResearchModeMiddleware(open_research_agent)],
+        middleware=[_research_mode(open_research_agent)],
         checkpointer=InMemorySaver(),
     )
     for prompt in [f"What do my slides say? {ASSET}", "What does slide 5 say?"]:
@@ -177,6 +192,73 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
             {"messages": [HumanMessage(prompt)], "mode": Mode.research},
             {"configurable": {"thread_id": "zumi"}},
         )
+
+    assert state["messages"][-1].text == later
+    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+
+
+async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
+    model = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage(ANSWER),
+            _call("fetch_source", "call-2", url=ASSET),
+            AIMessage(later),
+        ]
+    )
+    uploads = Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)})
+    started: list[RunAgentInput] = []
+
+    async def start_run(
+        agent: str, thread: UUID, user_id: UUID, turn: RunAgentInput, text: str | None
+    ) -> None:
+        """Queues the task's run as the runner does, keeping its turn"""
+        await create_run(
+            engine,
+            thread,
+            "harness",
+            turn,
+            text,
+            False,
+            agent,
+            events.run_started(agent, turn),
+        )
+        started.append(turn)
+
+    @asynccontextmanager
+    async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
+        yield _sothoth(engine, run_id, tmp_path, model, uploads, Support())
+
+    parent = await get_or_create_thread(
+        engine, "zumi", uuid4(), ThreadKind.general, None
+    )
+    zumi = create_agent(
+        UncallableChatModel(replies=[]),
+        middleware=[ResearchModeMiddleware(open_research_agent, engine, start_run)],
+        checkpointer=InMemorySaver(),
+    )
+    for prompt, mode in [
+        (f"What do my slides say? {ASSET}", Mode.research),
+        ("What does slide 5 say?", Mode.deep_research),
+    ]:
+        await zumi.ainvoke(
+            {"messages": [HumanMessage(prompt)], "mode": mode},
+            {
+                "configurable": {"thread_id": str(parent.id)},
+                "metadata": {"run_id": str(uuid4())},
+            },
+        )
+    [task] = started
+    state = await _sothoth(engine, run_id, tmp_path, model, uploads, Support()).ainvoke(
+        {
+            **(task.forwarded_props or {}),
+            "messages": [HumanMessage(message.content) for message in task.messages],
+        },
+        {"configurable": {"thread_id": task.thread_id}},
+    )
 
     assert state["messages"][-1].text == later
     assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
