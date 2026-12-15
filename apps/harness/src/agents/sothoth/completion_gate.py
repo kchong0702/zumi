@@ -35,6 +35,10 @@ NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
 that failed it, listing each of them"""
 
+TOO_LONG = "This answer was too long to check; none of it is verified."
+"""The paragraph the gate puts first in an answer it shows with more characters than
+it checks, in place of listing the whole answer"""
+
 _MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
 """UNVERIFIED in an answer, with the spaces and tabs before it, matched only from the
 first of them, so a long run of them is read once"""
@@ -160,11 +164,14 @@ def _code_failures(
     return failures
 
 
-def _notice(failing: Sequence[str]) -> str:
+def _notice(failing: Sequence[str], max_chars: int) -> str:
     """A first paragraph starting with NOTICE that lists each claim of failing as
-    inline code on one line, none when failing is empty"""
+    inline code on one line, TOO_LONG when one has more than max_chars characters,
+    none when failing is empty"""
     if not failing:
         return ""
+    if any(len(claim) > max_chars for claim in failing):
+        return f"{TOO_LONG}\n\n"
     codes: list[str] = []
     for claim in failing:
         line = " ".join(claim.splitlines())
@@ -185,14 +192,15 @@ def _unmarked(answer: str, notice: str) -> str:
     return kept + _MARKER.sub("", answer[end:])
 
 
-def _marked(answer: str, failing: Sequence[Claim]) -> str:
+def _marked(answer: str, failing: Sequence[Claim], max_chars: int) -> str:
     """answer with UNVERIFIED after each failing claim but a fenced code block, and
-    when any fails, a first paragraph listing each one as inline code on one line"""
+    when any fails, a first paragraph listing each one as inline code on one line, or
+    TOO_LONG when one has more than max_chars characters"""
     blocks = fenced(answer)
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         if not any(first < claim.end <= last for first, last in blocks):
             answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
-    return _notice([claim.text for claim in failing]) + answer
+    return _notice([claim.text for claim in failing], max_chars) + answer
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
@@ -312,7 +320,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             ),
             [],
         )
-        text = _unmarked(answer.text, _notice(listed))
+        text = _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars))
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if (
             not text.strip()
@@ -438,7 +446,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
-        marked = await asyncio.to_thread(_marked, text, failing)
+        marked = await asyncio.to_thread(
+            _marked, text, failing, self._settings.max_answer_chars
+        )
         return {
             "completion_gate": [
                 *rounds,

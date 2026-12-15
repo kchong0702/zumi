@@ -93,16 +93,19 @@ async def test_an_answer_longer_than_the_character_limit_is_sent_back_unchecked(
     assert asked == []
 
 
-async def test_an_answer_too_long_after_its_repairs_is_one_unverified_claim():
+async def test_an_answer_too_long_after_its_repairs_is_shown_under_a_fixed_notice():
     sent_back, _ = await _gated(LONG)
 
     update, asked = await _gated(LONG, sent_back["completion_gate"])
 
     assert update["messages"][0].text == (
-        f"Couldn't verify: ` {LONG} `\n\n{LONG} [unverified]"
+        "This answer was too long to check; none of it is verified.\n\n"
+        f"{LONG} [unverified]"
     )
     assert update["completion_gate"][-1]["outcome"] == "unverified"
     assert asked == []
+    again, _ = await _gated(update["messages"][0].text, update["completion_gate"])
+    assert "messages" not in again
 
 
 async def test_an_answer_at_both_limits_is_checked_claim_by_claim():

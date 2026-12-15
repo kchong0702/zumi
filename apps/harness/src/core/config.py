@@ -552,8 +552,8 @@ class CompletionGateSettings(BaseModel):
 
     max_answer_chars: int = Field(default=40_000, gt=0)
     """Most characters an answer may hold to be split into claims and checked; a
-    longer one is sent back to shorten, or else shown as one claim marked
-    unverified"""
+    longer one is sent back to shorten, or else shown marked unverified after a
+    paragraph saying none of it is verified"""
 
     support_family: Family = "glm"
     """Model family of the model that checks whether the lines a claim cites support
