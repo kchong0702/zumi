@@ -53,8 +53,8 @@ GateCheck = Literal[
     "support_unchecked",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
-a normalized_finish_reason but stop or tool_call, answer_length is it holding more
-claims or characters than the gate checks, and support_unchecked is the support
+no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
+more claims or characters than the gate checks, and support_unchecked is the support
 check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
@@ -325,7 +325,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if not text.strip() or answer.response_metadata.get(
             "normalized_finish_reason"
-        ) not in (None, "stop", "tool_call"):
+        ) not in ("stop", "tool_call"):
             if repairs >= self._settings.max_repairs:
                 raise AnswerUnfinished
             return {

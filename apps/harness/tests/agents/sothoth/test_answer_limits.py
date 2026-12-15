@@ -28,6 +28,7 @@ UNFINISHED = [
         f"Pods run. {LONG}",
         response_metadata={"normalized_finish_reason": "length"},
     ),
+    AIMessage("Pods run. They share"),
     AIMessage(""),
     AIMessage(" \n"),
 ]
@@ -52,7 +53,11 @@ async def _gated(
     ).aafter_agent(
         {
             "messages": [
-                answer if isinstance(answer, AIMessage) else AIMessage(answer)
+                answer
+                if isinstance(answer, AIMessage)
+                else AIMessage(
+                    answer, response_metadata={"normalized_finish_reason": "stop"}
+                )
             ],
             "scope_id": "scope",
             "completion_gate": rounds or [],

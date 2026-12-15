@@ -73,7 +73,11 @@ async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str
         _NothingRead(), _down, CompletionGateSettings(max_repairs=0)
     ).aafter_agent(
         {
-            "messages": [AIMessage(answer)],
+            "messages": [
+                AIMessage(
+                    answer, response_metadata={"normalized_finish_reason": "stop"}
+                )
+            ],
             "scope_id": "scope",
             "completion_gate": rounds or [],
         },
