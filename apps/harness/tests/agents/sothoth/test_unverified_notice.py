@@ -115,7 +115,7 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again():
     assert "messages" not in await _gated(shown)
 
 
-@pytest.mark.parametrize("answer", ["Pods run, " * 3000])
+@pytest.mark.parametrize("answer", ["Pods run, " * 3000, "x" * 30000])
 async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
     answer: str,
 ):

@@ -12,9 +12,10 @@ _MENTION = re.compile(r"[\[［]src_[^\]］\n]*[\]］]|\bsrc_[0-9a-f]{12}\b", re.
 """A source id, or anything in brackets, half-width or full-width, that starts like a
 citation of one"""
 
-_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*://[^\s\[\]()<>]+")
-"""Inline code and web addresses, where a source id isn't a stray and no sentence
-ends; an address stops at a bracket, a parenthesis or an angle bracket"""
+_UNCHECKED = re.compile(r"(`+).+?\1|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?")
+"""Inline code, and each run of the characters a web address's scheme holds with the
+rest of the address when one follows, so a long run is read once; an address stops
+at a bracket, a parenthesis or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
@@ -43,6 +44,12 @@ def fenced(text: str) -> list[tuple[int, int]]:
     return blocks
 
 
+def _unchecked(text: str) -> list[tuple[int, int]]:
+    """Where each inline code span and web address of text, where a source id isn't
+    a stray and no sentence ends, starts and ends"""
+    return [match.span() for match in _UNCHECKED.finditer(text) if match[1] or match[2]]
+
+
 @cache
 def _segmenter() -> pysbd.Segmenter:
     """pySBD's English sentence splitter, giving where each sentence starts and
@@ -55,7 +62,7 @@ def _sentences(line: str, start: int) -> list[tuple[int, int]]:
     ends, the citations that open a sentence moved to the one before it and a
     sentence starting inside inline code or a web address joined to the one before
     it"""
-    unsplit = [match.span() for match in _UNCHECKED.finditer(line)]
+    unsplit = _unchecked(line)
     spans: list[tuple[int, int]] = []
     for part in _segmenter().segment(line):
         begin = part.start
@@ -102,10 +109,7 @@ def claims(answer: str) -> list[Claim]:
     found = []
     for begin, end in _spans(answer):
         text = answer[begin:end].strip()
-        free = [
-            *fenced(text),
-            *(match.span() for match in _UNCHECKED.finditer(text)),
-        ]
+        free = [*fenced(text), *_unchecked(text)]
         cited = [
             match
             for match in _CITED.finditer(text)
