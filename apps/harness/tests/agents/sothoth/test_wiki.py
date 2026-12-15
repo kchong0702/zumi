@@ -258,6 +258,9 @@ def _open(
         e2b_api_key=None,
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
+        drawer=load_agents(settings.agents)["drawer"],
+        drawer_model=lambda: model,
+        diagrams=settings.diagrams,
     )
 
 
