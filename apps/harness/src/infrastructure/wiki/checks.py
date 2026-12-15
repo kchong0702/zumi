@@ -6,6 +6,7 @@ from collections.abc import Callable, Collection, Mapping
 from functools import cache
 from pathlib import Path
 
+import pykatex
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
 from mdit_py_plugins.dollarmath import dollarmath_plugin
@@ -178,5 +179,44 @@ def links_work(
     return failures
 
 
-PAGE_CHECKS: tuple[PageCheck, ...] = (links_work,)
+def _maths(text: str) -> Counter[tuple[str, bool]]:
+    """How often text's maths outside code holds each LaTeX, with whether it shows as a
+    block"""
+    found: Counter[tuple[str, bool]] = Counter()
+    for token in _markdown().parse(text):
+        if token.type == "math_block":
+            found[token.content, True] += 1
+        for child in token.children or ():
+            if child.type == "math_inline":
+                found[child.content, child.markup == "$$"] += 1
+    return found
+
+
+def maths_renders(
+    root: Path, pages: Mapping[str, str], removed: Collection[str]
+) -> dict[str, list[str]]:
+    """Why each of pages adds maths that KaTeX, strict about LaTeX, can't render, with
+    KaTeX's reason, reading each byte that isn't UTF-8 as U+FFFD"""
+    failures: dict[str, list[str]] = {}
+    for page, fetched in pages.items():
+        text = (root / page).read_bytes().decode(errors="replace")
+        before = fetched.encode(errors="surrogateescape").decode(errors="replace")
+        reasons: list[str] = []
+        for latex, block in _maths(text) - _maths(before) if before != text else ():
+            try:
+                pykatex.renderToString(
+                    latex,
+                    displayMode=block,
+                    throwOnError=True,
+                    strict=pykatex.STRICT_ERROR,
+                )
+            except pykatex.ParseError as error:
+                mark = "$$" if block else "$"
+                reasons.append(f"KaTeX can't render {mark}{latex}{mark}: {error}")
+        if reasons:
+            failures[page] = reasons
+    return failures
+
+
+PAGE_CHECKS: tuple[PageCheck, ...] = (links_work, maths_renders)
 """The checks every page a run changed must pass before its edits land"""

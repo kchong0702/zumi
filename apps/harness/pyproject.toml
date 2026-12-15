@@ -42,6 +42,7 @@ dependencies = [
     "markdown-it-py>=4.3.0",
     "jsonpatch>=1.48",
     "mdit-py-plugins>=0.7.0",
+    "pykatex>=0.1.1",
 ]
 
 [dependency-groups]
