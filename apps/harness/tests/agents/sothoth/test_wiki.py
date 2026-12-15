@@ -253,6 +253,8 @@ def _open(
         e2b_api_key=None,
         gate=settings.completion_gate,
         crossref=settings.crossref,
+        grader=None,
+        grader_model=lambda: ScriptedChatModel(replies=[]),
         deep_research=settings.deep_research,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
     )

@@ -15,6 +15,7 @@ from src.agents import Agent, build_agent
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
+from src.agents.sothoth.grader import GraderMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.sources_middleware import (
@@ -49,6 +50,7 @@ from src.core.config import (
     CrossrefSettings,
     DeepResearchSettings,
     E2BBrowser,
+    JudgeSettings,
     McpHubSettings,
     SandboxSettings,
     Settings,
@@ -87,9 +89,12 @@ async def open_sothoth(
     support_model: Callable[[], BaseChatModel],
     crossref: CrossrefSettings,
     deep_research: DeepResearchSettings,
+    grader: JudgeSettings | None,
+    grader_model: Callable[[], BaseChatModel],
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run with a browser, sources, the hub's tools by skill, a
-    wiki checkout, deep research and the completion gate"""
+    wiki checkout, deep research, the completion gate and, when there is a grader, the
+    grading of deep research reports"""
     hub_tools = await load_hub_tools(
         hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
     )
@@ -188,6 +193,15 @@ async def open_sothoth(
                     ]
                 ),
                 SourcesMiddleware(reader),
+                *(
+                    []
+                    if grader is None
+                    else [
+                        GraderMiddleware(
+                            reader, grader_model, grader.name, deep_research.max_grades
+                        )
+                    ]
+                ),
                 CompletionGateMiddleware(
                     reader,
                     partial(check_support, support_model),
@@ -258,6 +272,19 @@ class SothothContainer(containers.DeclarativeContainer):
     """A new chat model that checks whether the source lines a claim cites support
     it"""
 
+    grader_model = providers.Factory(
+        llm_provider,
+        settings.provided.grader.family,
+        settings.provided.grader.model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=providers.Callable(
+            lambda settings: settings.grader.base_url or settings.gateway_url, settings
+        ),
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model of the judge that grades deep research reports"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -281,6 +308,8 @@ class SothothContainer(containers.DeclarativeContainer):
             support_model=support_model.provider,
             crossref=settings.provided.crossref,
             deep_research=settings.provided.deep_research,
+            grader=settings.provided.grader,
+            grader_model=grader_model.provider,
         ),
     )
     """sothoth served over AG-UI, built for each run"""
