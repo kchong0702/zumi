@@ -30,6 +30,7 @@ from src.infrastructure.sources import (
     Claim,
     SourceReader,
     claims,
+    controls,
     decimal,
     fenced,
     numbers,
@@ -279,10 +280,22 @@ def _code_failures(
     return [*failures, *_honesty_failures(claim, cited, logged)]
 
 
+def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
+    """text with each part edits names by where it starts and ends replaced by the
+    text edits gives it"""
+    parts: list[str] = []
+    at = 0
+    for start, end, added in sorted(edits):
+        parts += [text[at:start], added]
+        at = end
+    return "".join([*parts, text[at:]])
+
+
 def _notice(failing: Sequence[str], max_chars: int) -> str:
     """A first paragraph starting with NOTICE that lists each claim of failing as
-    inline code on one line, TOO_LONG when one has more than max_chars characters,
-    none when failing is empty"""
+    inline code on one line with each bidirectional control written as its code
+    point, TOO_LONG when one has more than max_chars characters, none when failing is
+    empty"""
     if not failing:
         return ""
     if any(len(claim) > max_chars for claim in failing):
@@ -290,6 +303,7 @@ def _notice(failing: Sequence[str], max_chars: int) -> str:
     codes: list[str] = []
     for claim in failing:
         line = " ".join(claim.splitlines())
+        line = _edited(line, controls(line))
         fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
         codes.append(f"{fence} {line} {fence}")
     return f"{NOTICE} {', '.join(codes)}\n\n"
@@ -314,23 +328,23 @@ def _shown(
     max_chars: int,
 ) -> str:
     """answer with each value in values written before the result citation at its
-    position and UNVERIFIED after each failing claim but a fenced code block, and when
-    any fails, a first paragraph listing each one as inline code on one line, or
-    TOO_LONG when one has more than max_chars characters"""
+    position, UNVERIFIED after each failing claim but a fenced code block and each
+    bidirectional control written as its code point, such as U+202E, so none reorders
+    the answer, and when any fails, a first paragraph listing each one as inline code
+    on one line, or TOO_LONG when one has more than max_chars characters"""
     blocks = fenced(answer)
-    for at, added in sorted(
+    return _notice([claim.text for claim in failing], max_chars) + _edited(
+        answer,
         [
-            *((at, f"{value} ") for at, value in values),
+            *((at, at, f"{value} ") for at, value in values),
             *(
-                (claim.end, f" {UNVERIFIED}")
+                (claim.end, claim.end, f" {UNVERIFIED}")
                 for claim in failing
                 if not any(first < claim.end <= last for first, last in blocks)
             ),
+            *controls(answer),
         ],
-        reverse=True,
-    ):
-        answer = f"{answer[:at]}{added}{answer[at:]}"
-    return _notice([claim.text for claim in failing], max_chars) + answer
+    )
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
@@ -452,9 +466,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         put first in it and every UNVERIFIED outside fenced code removed, sending the
         model back to fix the ones that fail, or to write again an answer that is empty
         or cut off or shorten one over the limits without checking it, while it has
-        repairs left, else marking them unverified, listing them first and writing each
-        cited result's value before its citation when it stands alone, or raising
-        AnswerUnfinished for an answer still empty or cut off"""
+        repairs left, else marking them unverified, listing them first, writing each
+        cited result's value before its citation when it stands alone and each
+        bidirectional control as its code point, or raising AnswerUnfinished for an
+        answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(

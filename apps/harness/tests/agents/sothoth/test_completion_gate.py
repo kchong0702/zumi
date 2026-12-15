@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
+from markdown_it import MarkdownIt
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
@@ -638,10 +639,38 @@ async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_v
         _sent_back(model.requests[1])
     )
     assert state["messages"][-1].text == (
-        "Couldn't verify: ` \u202eAccuracy was [run_1:accuracy]. `\n\n"
-        "\u202eAccuracy was \u20660.912346\u2069 [run_1:accuracy]. [unverified]"
+        "Couldn't verify: ` U+202EAccuracy was [run_1:accuracy]. `\n\n"
+        "U+202EAccuracy was \u20660.912346\u2069 [run_1:accuracy]. [unverified]"
     )
     assert _outcomes(state) == ["sent_back", "unverified"]
+
+
+@pytest.mark.parametrize(
+    ("control", "shown"), [("\u202e", "U+202E"), ("&rlm;", "U+200F")]
+)
+async def test_a_bidirectional_control_left_in_the_answer_shows_as_its_code_point(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, control: str, shown: str
+):
+    answer = f"Pods run containers{control}. Accuracy was [run_1:accuracy]."
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert MarkdownIt("commonmark").render(state["messages"][-1].text) == (
+        f"<p>Couldn't verify: <code>Pods run containers{shown}.</code></p>\n"
+        f"<p>Pods run containers{shown}. [unverified] Accuracy was "
+        "\u20660.912346\u2069 [run_1:accuracy].</p>\n"
+    )
 
 
 @pytest.mark.parametrize(
