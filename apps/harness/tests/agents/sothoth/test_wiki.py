@@ -23,11 +23,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine, text
+from structlog.testing import capture_logs
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.tools import BROWSER_TOOLS
-from src.agents.sothoth.wiki_middleware import UntrustedWikiMiddleware, WikiMiddleware
+from src.agents.sothoth.wiki_middleware import (
+    NOTES_UNSAVED,
+    UntrustedWikiMiddleware,
+    WikiMiddleware,
+)
 from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
@@ -720,7 +725,7 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
-async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
+async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_werent_saved(
     database: Engine,
     run_id: str,
     wiki_api: WikiApi,
@@ -739,7 +744,7 @@ async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
         act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
     )
 
-    with pytest.raises(ExceptionGroup) as failed:
+    with capture_logs() as logs:
         async with _open(
             RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True),
             model,
@@ -747,13 +752,15 @@ async def test_a_run_whose_wiki_save_fails_keeps_the_text_of_its_uncited_reads(
             wiki,
             run_id=run_id,
         ) as graph:
-            await graph.ainvoke(
+            state = await graph.ainvoke(
                 {"messages": [HumanMessage("What runs pods?")]},
                 {"configurable": {"thread_id": "t"}},
             )
 
-    assert failed.group_contains(WikiFailed)
-    assert [row[1] for row in _ledger(database)] == [True]
+    answer = state["messages"][-1].text
+    assert "Nodes run pods." in answer
+    assert answer.endswith(f"\n\n{NOTES_UNSAVED} A git command on the wiki failed")
+    assert "the run's wiki edits were not saved" in [log["event"] for log in logs]
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)

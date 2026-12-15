@@ -3,6 +3,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, NotRequired, override
 
+import structlog
 from deepagents.backends.utils import validate_path
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -18,7 +19,12 @@ from langgraph.types import Command
 
 from src.agents.prompt import read_prompt
 from src.agents.untrusted import untrusted
+from src.clients.errors import WikiAccessUnavailable
 from src.infrastructure.wiki import PagesFailedChecks, WikiFailed
+
+NOTES_UNSAVED = "Your notes from this answer weren't saved:"
+"""What heads the line the answer ends with when the run's wiki edits couldn't be
+saved"""
 
 
 @cache
@@ -122,24 +128,43 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
         self, state: WikiState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Saves the run's wiki edits and records what it saved, or sends the model
-        back with the pages that fail checks while it has repairs left, else raises
-        WikiFailed"""
+        back with the pages that fail checks while it has repairs left, else keeps the
+        answer and ends it with NOTES_UNSAVED and why"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
             repairs = state.get("wiki_save_repairs", 0)
-            if repairs >= self._max_repairs:
-                raise WikiFailed("The run's wiki edits kept failing checks") from failed
-            return {
-                "wiki_save_repairs": repairs + 1,
-                "messages": [
-                    HumanMessage(
-                        "None of your wiki edits were saved, because these pages fail "
-                        f"checks:\n{untrusted('failures', str(failed))}\nFix the pages, "
-                        "then end with your whole answer again, since only your last "
-                        "message is kept as it."
-                    )
-                ],
-                "jump_to": "model",
-            }
-        return await self._saved(state)
+            if repairs < self._max_repairs:
+                return {
+                    "wiki_save_repairs": repairs + 1,
+                    "messages": [
+                        HumanMessage(
+                            "None of your wiki edits were saved, because these pages "
+                            f"fail checks:\n{untrusted('failures', str(failed))}\nFix "
+                            "the pages, then end with your whole answer again, since "
+                            "only your last message is kept as it."
+                        )
+                    ],
+                    "jump_to": "model",
+                }
+            unsaved: Exception = WikiFailed("The run's wiki edits kept failing checks")
+        except (WikiFailed, WikiAccessUnavailable) as failed:
+            unsaved = failed
+        else:
+            return await self._saved(state)
+        structlog.stdlib.get_logger().warning(
+            "the run's wiki edits were not saved", exc_info=unsaved
+        )
+        answer = state["messages"][-1]
+        line = f"\n\n{NOTES_UNSAVED} {unsaved}"
+        return {
+            "messages": [
+                answer.model_copy(
+                    update={
+                        "content": answer.content + line
+                        if isinstance(answer.content, str)
+                        else [*answer.content, {"type": "text", "text": line}]
+                    }
+                )
+            ]
+        }
