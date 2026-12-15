@@ -9,7 +9,7 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
 
-Sothoth's browser needs Node 22 or newer for `npx`, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
+Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node` and `mathjax/node_modules`, which `pnpm run bootstrap` installs, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
 
 ### The wiki
 
@@ -72,7 +72,7 @@ curl -X POST http://127.0.0.1:8300/sothoth/runs/$RUN_ID/cancel \
 Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
-2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser`, `zumi-extract` and `zumi-draw` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`. It builds the `zumi-code`, `zumi-browser`, `zumi-extract`, `zumi-draw` and `zumi-visuals` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later.
 3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
    1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
    2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
@@ -124,6 +124,19 @@ The research agent draws a note's diagrams with its drawer (see [diagrams](../ar
 
 The tests draw with a stand-in sandbox that answers with drawings draw.io made, kept in `tests/infrastructure/diagrams/fixtures/`. To make one again, or check the render script against draw.io, run `sandbox/drawio_render.py` with Playwright, on draw.io's web app unpacked from its release's `draw.war`: `uv run --with playwright python sandbox/drawio_render.py <draw.io folder> <diagram.xml> <rendered.json>`.
 
+### Maths and plots
+
+The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and MathJax in `mathjax/node_modules`: `pnpm run bootstrap`, or `pnpm exec nx run harness:bootstrap`, installs it from `mathjax/pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the egress proxy. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+
+The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
+
+```bash
+printf 'FROM manimcommunity/manim:v0.22.1\nUSER root\nRUN /opt/venv/bin/python -m pip install --no-cache-dir matplotlib==3.11.2\nUSER manimuser\n' \
+  | docker build -t zumi-visuals -
+docker run -d --name visuals --entrypoint sleep zumi-visuals infinity
+ZUMI_HARNESS_TEST_VISUALS_CONTAINER=visuals uv run pytest tests/infrastructure/visuals
+```
+
 ### The completion gate
 
 The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_family` and `support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
@@ -150,7 +163,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 docker compose run --rm --no-deps harness alembic upgrade head
 ```
 
-The image has `git` and `git-lfs` for the wiki. It has no Node, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
+The image has `git` and `git-lfs` for the wiki, and Node with MathJax for the maths check, both copied from `node:24-bookworm-slim`, which is built for amd64 and arm64. It has no `npx`, so Sothoth can't start Playwright MCP inside it, and `[browser]` can't be switched to a running Playwright MCP server from the environment yet. Run the harness locally to use the browser.
 
 ## Migrations
 

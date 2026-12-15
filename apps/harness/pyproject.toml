@@ -74,6 +74,7 @@ markers = [
 "src/app/agui/runner.py" = ["BLE001"]
 "src/infrastructure/experiments/run.py" = ["BLE001"]
 "src/agents/sothoth/tools/draw_diagram.py" = ["BLE001"]
+"sandbox/matplotlib_plot.py" = ["BLE001", "S102"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]

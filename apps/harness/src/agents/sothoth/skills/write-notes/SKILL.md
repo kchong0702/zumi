@@ -51,6 +51,8 @@ Choose whether the note needs a diagram, and which kind:
 - A markdown table to compare two or more things on the same points.
 - No diagram when a sentence or a short list says it as well.
 
+For an equation, a plot or a maths animation, read `maths-visuals` too.
+
 Name the parts of a diagram in the text; never say where they sit, such as "on the left".
 
 ## Drawing with draw_diagram

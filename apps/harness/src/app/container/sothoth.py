@@ -1,12 +1,14 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from pathlib import Path
 from uuid import UUID
 
 import structlog
 from dependency_injector import containers, providers
 from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
@@ -38,8 +40,10 @@ from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
     EXPERIMENT_TOOLS,
     SOURCE_TOOLS,
+    animate_maths_tool,
     declare_experiment_tool,
     draw_diagram_tool,
+    draw_plot_tool,
     experiment_error,
     fetch_source_tool,
     find_images_tool,
@@ -53,6 +57,7 @@ from src.agents.sothoth.tools import (
     write_quiz_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
+from src.agents.sothoth.visuals import visual_error
 from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
 from src.agents.sothoth.wiki_middleware import (
     UntrustedWikiMiddleware,
@@ -76,11 +81,13 @@ from src.core.config import (
     ExperimentSettings,
     JudgeSettings,
     LearnerSettings,
+    MathsSettings,
     McpHubSettings,
     QuizSettings,
     SandboxSettings,
     Settings,
     SourcesSettings,
+    VisualsSettings,
     WikiSettings,
 )
 from src.infrastructure.experiments import ExperimentSlots
@@ -92,10 +99,10 @@ from src.infrastructure.sources import (
     youtube_transcript,
 )
 from src.infrastructure.wiki import (
-    PAGE_CHECKS,
     Checkout,
     WikiFailed,
     open_checkout,
+    page_checks,
     save_checkout,
     unsaved_page,
     user_lines,
@@ -137,16 +144,19 @@ async def open_sothoth(
     drawer: Agent,
     drawer_model: Callable[[], BaseChatModel],
     diagrams: DiagramSettings,
+    visuals: VisualsSettings,
+    maths: MathsSettings,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     and the experiment tools offered by skill, a checkout of the user's wiki that is
-    saved when it ends, the drawer, offered by skill with a wiki and E2B, deep
-    research, the completion gate, whose answer the client gets whole once it ends,
-    and, when there is a grader, the grading of deep research reports, and the user's
-    memories that match the question, kept from the turn only when it retains, and
-    how well they know the question's topics, whose claims it records only then, and
-    the quiz skill's tools"""
+    saved when it ends, the drawer, offered by skill with a wiki and E2B, draw_plot
+    and animate_maths offered by skill when E2B can draw, deep research, the
+    completion gate, whose answer the client gets whole once it ends, and, when there
+    is a grader, the grading of deep research reports, and the user's memories that
+    match the question, kept from the turn only when it retains, and how well they
+    know the question's topics, whose claims it records only then, and the quiz
+    skill's tools"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -157,6 +167,8 @@ async def open_sothoth(
             "reuse_source",
             "find_images",
             "save_image",
+            "draw_plot",
+            "animate_maths",
         },
         [untrusted_results],
     )
@@ -200,6 +212,23 @@ async def open_sothoth(
                 open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id)
             )
         )
+        visual_tools: list[BaseTool] = []
+        if e2b_api_key is not None and checkout is not None:
+            plotting = await stack.enter_async_context(
+                open_sandbox(
+                    sandbox.model_copy(update={"egress": None}),
+                    sandbox.visuals_template,
+                    e2b_api_key,
+                    run_id,
+                )
+            )
+            written: set[Path] = set()
+            visual_tools = [
+                draw_plot_tool(plotting.backend, checkout.path, visuals, written),
+                animate_maths_tool(
+                    plotting.backend, checkout.path, visuals, maths, written
+                ),
+            ]
         reader = SourceReader(
             engine,
             run_id,
@@ -215,8 +244,10 @@ async def open_sothoth(
                 lambda error, request: {
                     **dict.fromkeys(SOURCE_TOOLS, source_tool_error),
                     **dict.fromkeys(EXPERIMENT_TOOLS, experiment_error),
+                    "draw_plot": visual_error,
+                    "animate_maths": visual_error,
                 }.get(request.tool_call["name"], hub_tool_error)(error, request),
-                tools=[*hub_tools, *experiment_tools, *SOURCE_TOOLS],
+                tools=[*hub_tools, *experiment_tools, *SOURCE_TOOLS, *visual_tools],
             ),
             *(
                 []
@@ -269,6 +300,7 @@ async def open_sothoth(
                         )
                     ]
                 ),
+                *visual_tools,
                 write_quiz_tool(
                     learner_store, user_id, reader, quiz, gate.max_cited_lines
                 ),
@@ -304,7 +336,7 @@ async def open_sothoth(
                                 run_tokens.wiki_access,
                                 partial(redo_edit, merge_model, checkout.path),
                                 (
-                                    *PAGE_CHECKS,
+                                    *page_checks(maths),
                                     partial(
                                         visuals_traced,
                                         engine,
@@ -506,6 +538,8 @@ class SothothContainer(containers.DeclarativeContainer):
             drawer=registry.provided["drawer"],
             drawer_model=drawer_model.provider,
             diagrams=settings.provided.diagrams,
+            visuals=settings.provided.visuals,
+            maths=settings.provided.maths,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

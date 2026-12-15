@@ -64,6 +64,7 @@ template = "zumi-code"
 browser_template = "zumi-browser"
 extract_template = "zumi-extract"
 draw_template = "zumi-draw"
+visuals_template = "zumi-visuals"
 timeout_s = 1800
 command_timeout_s = 300
 
@@ -104,6 +105,16 @@ commons_url = "https://commons.wikimedia.org/w/api.php"
 openverse_url = "https://api.openverse.org/v1/images/"
 image_results = 10
 max_video_parts = 5
+
+[visuals]
+render_timeout_s = 300
+max_bytes = 20000000
+max_scene_s = 60
+
+[maths]
+timeout_s = 10
+max_chars = 4000
+max_per_page = 200
 
 [completion_gate]
 max_cited_lines = 3

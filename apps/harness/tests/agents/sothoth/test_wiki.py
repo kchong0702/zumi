@@ -283,6 +283,8 @@ def _open(
         drawer=load_agents(settings.agents)["drawer"],
         drawer_model=lambda: model,
         diagrams=settings.diagrams,
+        visuals=settings.visuals,
+        maths=settings.maths,
     )
 
 
