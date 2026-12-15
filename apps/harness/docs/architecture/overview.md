@@ -4,14 +4,14 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                           |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                         |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                        |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                    |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                   |
+| Folder               | Holds                                                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                                                                                            |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                                                                          |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                                                                                         |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                                                                                     |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, reading sources into numbered snapshots and answers into cited claims in `sources/`, and drawing plots and maths animations in the sandbox in `visuals/` |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                                                                    |
 
 ## Agents
 
@@ -904,13 +904,14 @@ No agent uses the code sandbox yet; Sothoth uses the extraction sandbox (see [So
 
 ### Templates
 
-`src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template`, `browser_template` and `extract_template`:
+`src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template`, `browser_template`, `extract_template` and `visuals_template`:
 
-| Template       | Holds                                                                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                                                                     |
-| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost                                            |
-| `zumi-extract` | Python 3.13 with Docling 2.158.0 on CPU torch and its layout, table, formula, picture and OCR models, and Debian's `chromium-headless-shell`, for [Sources](#sources) |
+| Template       | Holds                                                                                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                                                                          |
+| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost                                                 |
+| `zumi-extract` | Python 3.13 with Docling 2.158.0 on CPU torch and its layout, table, formula, picture and OCR models, and Debian's `chromium-headless-shell`, for [Sources](#sources)      |
+| `zumi-visuals` | The official [Manim](https://www.manim.community) image, `manimcommunity/manim:v0.22.1`, with its TeX Live, and matplotlib 3.11.2, for [Maths and plots](#maths-and-plots) |
 
 ### Egress
 
