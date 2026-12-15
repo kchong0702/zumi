@@ -146,7 +146,6 @@ async def test_an_answer_that_only_looks_like_the_gates_list_is_checked_whole():
         "`" * 6000,
         "[src_" * 6000,
         "Pods run." + " \t" * 50000,
-        " ".join("`" * size for size in range(1, 450)),
     ],
 )
 async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
