@@ -6,7 +6,7 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 | Folder               | Holds                                                                                                                                                                                                                                                                         |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                           |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, the AG-UI routes in `agui/` and the source check routes in `sources/`                                                                                                                     |
 | `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                         |
 | `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                        |
 | `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                    |
@@ -142,25 +142,26 @@ A run another process takes over skips the exchange and the `PUT`, and starts at
 
 Sothoth is the research agent, served at `/sothoth` and registered in `config.toml` on `openai` `gpt-6-luna`. Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its browser tools and `fetch_source` live in `src/agents/sothoth/tools/` and its one skill in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the hub:
 
-| Name                       | Kind       | Codename   | Does                                                                                                                                 |
-| -------------------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `browser_*`                | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                      |
-| `find-sources`             | Skill      | Divination | Says when and how to search, and what to do without search                                                                           |
-| `web_search`               | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                              |
-| `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                     |
-| `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                           |
-| `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                            |
-| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))         |
-| `fetch_source`             | Tool       |            | Reads a page, PDF, YouTube video's captions or code file into a numbered snapshot it can cite (see [Sources](#sources))              |
-| `reuse_source`             | Tool       |            | Reads a snapshot the user's earlier runs fetched from the ledger, without the web, so it can cite it (see [Wiki first](#wiki-first)) |
-| `SourcesMiddleware`        | Middleware |            | Notes the links the user gave and drops uncited snapshots when the agent ends (see [Sources](#sources))                              |
-| `SnippetsMiddleware`       | Middleware |            | Records search results as partial reads, in the `task` subagent too (see [Sources](#sources))                                        |
-| `CompletionGateMiddleware` | Middleware |            | Checks each claim of the answer and sends the model back to fix the ones that fail (see [The completion gate](#the-completion-gate)) |
-| `SourceListMiddleware`     | Middleware |            | Lists after the answer the sources it cites, with when each was fetched (see [What the client sees](#what-the-client-sees))          |
-| `release_answer`           | Middleware |            | Sends the client the answer whole once the agent ends (see [What the client sees](#what-the-client-sees))                            |
-| `write-notes`              | Skill      |            | Says how to write a note: in the user's style, through the pages they have, and which diagram, if any (see [Notes](#notes))          |
-| `revise`                   | Skill      |            | Says how to write a revision page from the user's notes: questions and answers, and a study plan (see [Notes](#notes))               |
-| `NotesMiddleware`          | Middleware |            | Keeps each page the research call writes in its state, sentence by sentence, which the client gets (see [Notes](#notes))             |
+| Name                       | Kind       | Codename   | Does                                                                                                                                            |
+| -------------------------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser_*`                | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                                 |
+| `find-sources`             | Skill      | Divination | Says when and how to search, and what to do without search                                                                                      |
+| `web_search`               | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                                         |
+| `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                                |
+| `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                                      |
+| `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                                       |
+| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))                    |
+| `fetch_source`             | Tool       |            | Reads a page, PDF, YouTube video's captions or code file into a numbered snapshot it can cite (see [Sources](#sources))                         |
+| `reuse_source`             | Tool       |            | Reads a snapshot the user's earlier runs fetched from the ledger, without the web, so it can cite it (see [Wiki first](#wiki-first))            |
+| `SourcesMiddleware`        | Middleware |            | Notes the links the user gave and drops uncited snapshots when the agent ends (see [Sources](#sources))                                         |
+| `SnippetsMiddleware`       | Middleware |            | Records search results as partial reads, in the `task` subagent too (see [Sources](#sources))                                                   |
+| `CompletionGateMiddleware` | Middleware |            | Checks each claim of the answer and sends the model back to fix the ones that fail (see [The completion gate](#the-completion-gate))            |
+| `SourceListMiddleware`     | Middleware |            | Lists after the answer the sources it cites, with when each was fetched (see [What the client sees](#what-the-client-sees))                     |
+| `release_answer`           | Middleware |            | Sends the client the answer whole once the agent ends (see [What the client sees](#what-the-client-sees))                                       |
+| `write-notes`              | Skill      |            | Says how to write a note: in the user's style, through the pages they have, and which diagram, if any (see [Notes](#notes))                     |
+| `revise`                   | Skill      |            | Says how to write a revision page from the user's notes: questions and answers, and a study plan (see [Notes](#notes))                          |
+| `NotesMiddleware`          | Middleware |            | Keeps each page the research call writes in its state, sentence by sentence, which the client gets (see [Notes](#notes))                        |
+| `SourceRefreshMiddleware`  | Middleware |            | In a refresh run, moves the citations a changed source still holds and hands the model the rest (see [Refreshing sources](#refreshing-sources)) |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -229,13 +230,14 @@ PyJWT's `PyJWKClient` fetches the keys from `[auth] jwks_url`, the realm's `/pro
 
 A thread is one conversation of a user with one agent: a `threads` row with the agent, the `user_id` (the token's `sub`) and a `kind`, a `ThreadKind`:
 
-| Kind            | A user has                                       | `subject`                                 |
-| --------------- | ------------------------------------------------ | ----------------------------------------- |
-| `general`       | One per agent, their lifelong chat               | None                                      |
-| `subject`       | One per agent and wiki subject                   | The wiki subject folder the chat is about |
-| `deep_research` | One per deep research run, as many as they start | None                                      |
+| Kind             | A user has                                       | `subject`                                 |
+| ---------------- | ------------------------------------------------ | ----------------------------------------- |
+| `general`        | One per agent, their lifelong chat               | None                                      |
+| `subject`        | One per agent and wiki subject                   | The wiki subject folder the chat is about |
+| `deep_research`  | One per deep research run, as many as they start | None                                      |
+| `source_refresh` | One per agent, for refresh runs                  | None                                      |
 
-The client works the way LangGraph's Agent Server does: it asks for a thread with `POST /<name>/threads`, then runs on it by id. For `general` and `subject` that request gets the user's thread or makes it, so asking twice, or from two clients at once, gives the same thread; partial unique indexes on `(user_id, agent)` where `kind = 'general'` and on `(user_id, agent, subject)` where `kind = 'subject'` hold that across processes. For `deep_research` it always makes a new one. A `CHECK` keeps `subject` set on `subject` threads and on no others, and a request that breaks it, or names a subject longer than 255 characters, gets 422.
+The client works the way LangGraph's Agent Server does: it asks for a thread with `POST /<name>/threads`, then runs on it by id. For `general`, `subject` and `source_refresh` that request gets the user's thread or makes it, so asking twice, or from two clients at once, gives the same thread; partial unique indexes on `(user_id, agent)` where `kind = 'general'`, the same where `kind = 'source_refresh'`, and on `(user_id, agent, subject)` where `kind = 'subject'` hold that across processes. For `deep_research` it always makes a new one. A `CHECK` keeps `subject` set on `subject` threads and on no others, and a request that breaks it, or names a subject longer than 255 characters, gets 422.
 
 Before threads had kinds, a user who reached an agent through two clients had a thread for each. The migration that added kinds made each user's oldest thread with an agent `general` and every other one `deep_research`, so none of their history is lost and each stays in the thread list.
 
@@ -259,7 +261,7 @@ sequenceDiagram
 
 `POST /<name>` builds the run's turn and, in one transaction, records the run as `running`, owned by the process, with that turn, the user's text and the run's `RUN_STARTED` as its first event, before it starts it:
 
-- **Only the last user message.** The turn is a new `RunAgentInput` on the thread holding only the client's last user message, under the run's id, and its `forwardedProps.mode` (see [Modes](#modes)). The harness stores the turn in `runs.input` and runs it, so a client can't edit, fork or add to the thread's history, and nothing else it sent is kept. A `RunAgentInput` without a user message, or with an unknown mode or any other `forwardedProps` key, gets 422 before anything is recorded.
+- **Only the last user message.** The turn is a new `RunAgentInput` on the thread holding only the client's last user message, under the run's id, and its `forwardedProps.mode` (see [Modes](#modes)) and, on a `source_refresh` thread, `forwardedProps.refresh`, the snapshot the run refreshes (see [Refreshing sources](#refreshing-sources)). A run on a `source_refresh` thread without `refresh`, or with it on another thread, gets 422 before anything is recorded. The harness stores the turn in `runs.input` and runs it, so a client can't edit, fork or add to the thread's history, and nothing else it sent is kept. A `RunAgentInput` without a user message, or with an unknown mode or any other `forwardedProps` key, gets 422 before anything is recorded.
 - **One run at a time per thread.** A unique index on `runs(thread_id)` where `status = 'running'` refuses a second run while one is running, across every process. The second request gets 409 with `{"message": ..., "runId": <the running run>}`.
 - **A run id is used once.** A `runId` must be a UUID in its lowercase hyphenated form, so it is the same string as the run id the Zumi API registers (see [Run tokens](#run-tokens)); any other gets 422 before anything is recorded, other spellings of a UUID included. A `runId` the named thread already has is that run, and the request streams it (see [Runs and recovery](#runs-and-recovery)). One on another thread, the caller's own included, gets 409 with no `runId`. One on another of the caller's threads gets that 409 before the harness tries to start the run, so a full process doesn't answer 503 for it. Any other integrity error is raised as it is.
 - **A process works on at most `[runs] max_workers` runs.** A `POST /<name>` that would start one more gets 503 with `Retry-After: [runs] retry_after_s` and nothing is recorded, so the client can try again, or another replica. A repeat `POST` of a run the caller already has attaches to it even then, since it starts no worker.
@@ -418,7 +420,8 @@ The harness's tables live in the `harness` schema (`[database] schema_name`) of 
 | `messages`        | The transcript: each run's user text and, when it finished, the last text message it streamed, by the agent or a subagent                                                                                                                                                 |
 | `run_model_usage` | Each run's tokens by agent, provider and model; `model` is null when the chat model doesn't name it                                                                                                                                                                       |
 | `run_tool_usage`  | Each run's tool calls, failures and time by agent, tool and provider; `provider` is null for a tool that reports none                                                                                                                                                     |
-| `source_reads`    | The sources ledger: each source a run read or reused, by tool call, with its addresses, status, snapshot id, hash, extractor and text, and each search result it was shown (see [Sources](#sources))                                                                      |
+| `source_reads`    | The sources ledger: each source a run read or reused, by tool call, with its addresses, status, snapshot id, hash, extractor and text, the server's `ETag` and `Last-Modified` and the raw file's hash, and each search result it was shown (see [Sources](#sources))     |
+| `source_checks`   | Each snapshot a user's notes cite that was checked: what the last check found, when, how many days it waited and when the next is due (see [Refreshing sources](#refreshing-sources))                                                                                     |
 
 `run_events`, `messages`, `run_model_usage`, `run_tool_usage` and `source_reads` are deleted with their run (`ON DELETE CASCADE`). The usage tables' unique constraints treat nulls as equal (`NULLS NOT DISTINCT`), so a run has one row per agent and model, and per agent, tool and provider, even when `model` or `provider` is null. Every other usage column is `NOT NULL`.
 
@@ -519,7 +522,7 @@ Whether the wiki covers a question, whether a page is the same topic and whether
 
 `reuse_source` (`src/agents/sothoth/tools/reuse_source.py`) takes a snapshot id and shows the snapshot's numbered lines like `fetch_source`, inside `<reuse_source untrusted>`, saying when it was fetched. `SourceReader.reuse` takes the research call's own read of the snapshot when it has one. Otherwise it finds the latest row of the ledger with that id, still holding its text, that the run's user fetched in any run, through the row's run and thread. It copies the row into the research call with `reused` true and its original `fetched_at`, and writes the snapshot into the wiki. So a wiki-covered answer passes the gate's `source_read` check without a web call. Another user's rows are never found. A snapshot whose text the ledger dropped, because no answer or page cited it, can't be reused, and the tool tells the model to use `fetch_source`. `fetch_source` never takes a reused row as an earlier read of the same address, so a fetch after a reuse reads the web.
 
-The refresh check (#46) isn't built. `reuse_source` also looks up the user's latest fetch of the snapshot's canonical address, reused rows aside, and says whether it found the same text, other text, with its id, or none later. #46 plugs in there: when it refetches a cited source and records the read in the ledger, `reuse_source` reports the change and the prompt sends the agent to the web. Until then, only a later run's own `fetch_source` of the address counts as a refresh.
+`reuse_source` also looks up the user's latest fetch of the snapshot's canonical address, reused rows aside, and says whether it found the same text, other text, with its id, or none later. A refresh run records its read of the source in the ledger like any fetch (see [Refreshing sources](#refreshing-sources)), so after one, `reuse_source` reports the change and the prompt sends the agent to the web; so does a later run's own `fetch_source` of the address.
 
 ### The user's lines
 
@@ -752,6 +755,66 @@ What sources don't cover yet:
 - **Character sets.** A text file is read as UTF-8 whatever charset its server names.
 - **Failed reads.** A source that couldn't be read leaves no row.
 
+### Refreshing sources
+
+A cited snapshot never changes, but its source can. Only cited sources are checked: a read whose text the ledger keeps, since the ledger drops the text of every read no answer or page cites. The code lives in `src/infrastructure/sources/refresh.py` and `src/agents/sothoth/source_refresh_middleware.py`. Two entry points serve the Zumi API's scheduled jobs (#27), which aren't built yet:
+
+| Route                      | Does                                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /sources/due`         | The caller's cited snapshots due a check, or a refresh run when their `status` is `changed`, longest due first: `sourceId`, `url`, `status`, `dueAt`; `limit` (default 50, at most 100)                                                |
+| `POST /sources/<id>/check` | Checks without a model whether the snapshot's source still has its text, records it, and answers `sourceId`, `status`, `decidedBy`, `changedTo`, `intervalDays`, `nextCheckAt`; 404 when the ledger keeps no text of it for the caller |
+
+Both take the same Keycloak token as every other route and act for its user. A never-checked snapshot is first due `[source_refresh] first_check_days`, 7 by default, after its latest fetch. `SourceChecker.check` runs `SourceReader.check` on the user's latest kept read of it, the cheapest way first, and records nothing in the ledger:
+
+1. **Pinned.** An address that names a version that never changes, an arXiv paper's version such as `2401.01234v2` or a GitHub file at a full commit hash, is unchanged without a fetch.
+2. **Not modified.** Any other address but a video or an arXiv paper is asked for with the read's `ETag` as `If-None-Match` and its `Last-Modified` as `If-Modified-Since`, which `fetch_source` now records; `304 Not Modified` means unchanged.
+3. **Same file.** A raw file whose SHA-256 is the read's `raw_sha256` is unchanged, whatever extracts its text now, so an extractor upgrade never counts as a change of the same file.
+4. **Text.** Otherwise the file is read into lines as `fetch_source` reads it, and a text whose id is the snapshot's is unchanged. YouTube captions and arXiv papers are read this way each time; a video whose captions can't be fetched any more is unreadable.
+
+An unchanged check waits twice as long as the last for the next, up to `[source_refresh] max_check_days`, 180 by default, so the first waits 14 days. A changed one is due a refresh run at once. One that couldn't be read, such as a page that answers 404, waits as long as the last. The check has no sandbox, so a PDF or a page that needs JavaScript whose file changed can't be read and counts as unreadable until a refresh run reads it.
+
+A refresh run is a research agent run on the user's `source_refresh` thread with `forwardedProps.refresh` set to the snapshot, which `ag-ui-langgraph` puts into the graph's `refresh` key. The channel service will start it as the user, with act-for-user (#25), `source` `schedule` (#27), for each due snapshot whose status is `changed`: `POST /sothoth/threads {"kind": "source_refresh"}`, then `POST /sothoth` with `{"forwardedProps": {"refresh": "src_…"}}` and a user message such as "Refresh the notes". `SourceRefreshMiddleware` does the refresh in code in its `before_model` hook, once a research call, before the first model call. It works in `before_model` rather than `before_agent`, the convention for answering in code, because it comes before `SourcesMiddleware`, whose `before_agent` starts the research call's scope, so that its own `after_agent` runs after the save:
+
+1. It reads the user's latest kept read of the snapshot, and reads its address again with `SourceReader.read`, so the new read is in the ledger under the research call and its snapshot in the wiki like any `fetch_source`.
+2. When the text is the same, it records an unchanged check and ends the run.
+3. Otherwise it takes each markdown page outside `sources/` and hidden folders that cites the old snapshot and moves each citation whose lines the new snapshot holds word for word, together and in the same order, to the first place it holds them (`moved_citations`), such as `[src_old:4-5]` to `[src_new:6-7]`. It moves nothing on a page with lines the user wrote, which the save would refuse (see [The user's lines](#the-users-lines)); a citation there that the new snapshot still holds stays on the old snapshot, which is still what the source said.
+4. Every claim, as the completion gate splits them, that still cites the old snapshot after the move is a leftover: the source reworded or removed the lines it cites. With none, the run ends.
+5. With leftovers, it adds up the model tokens the user's refresh runs read and wrote since midnight UTC, from `run_model_usage`. At `[source_refresh] daily_repair_tokens`, 200,000 by default, or over, the run ends and the leftovers wait: the snapshot's check stays `changed` and is due again at the next midnight UTC, and the run's answer lists them. Otherwise the model runs with `source_refresh_middleware.md` in its system prompt, which names the old and new snapshots and lists each leftover's page and claim inside `<leftovers untrusted>`, and tells it to rewrite and re-cite the claim from the new snapshot, cite another source, or drop the citation and put ` [unsupported]` after it, adding a callout instead on a page with lines the user wrote.
+
+Before it moves anything, it puts the pages it will touch into `notes` as they were (see [The note document](#the-note-document)), so each sentence the move or the model changes reaches the client as a `replace`, which the client highlights. A run that ends in code jumps to the end with an answer code wrote, such as "The source of src_… still has its text, so no note changed.", and sets `answered_in_code`, so the completion gate leaves that answer as it is; the wiki is still saved with its page checks, and `release_answer` still sends the answer. A run the model works on ends like any research call, through the completion gate, the page checks and the save. `SourceRefreshMiddleware` comes just after `UncitedReadsMiddleware`, so its `after_agent` runs after the save: once the save succeeds, it records the old snapshot's check as `refreshed`, with `changedTo` the new snapshot, which is never due again since the new snapshot is checked instead, or, over the budget, as `changed` and due at the next midnight. A run whose save fails ends before that, so its snapshot stays due.
+
+```mermaid
+sequenceDiagram
+  participant J as Zumi API job (#27)
+  participant H as Harness
+  participant C as Channel service (#25)
+  participant R as Refresh run
+  participant W as Wiki
+  J->>H: GET /sources/due
+  J->>H: POST /sources/{id}/check
+  H-->>J: unchanged: next check in twice the days
+  H-->>J: changed: due a refresh now
+  C->>R: POST /sothoth, source_refresh thread, forwardedProps.refresh
+  R->>R: read the source again into the ledger and the wiki
+  R->>W: move citations the new snapshot holds word for word
+  alt leftovers within the day's budget
+    R->>R: the model rewrites, re-cites or marks each leftover
+    R->>R: completion gate on its answer
+  else no leftovers, or over the budget
+    R->>R: answer written in code; leftovers wait for tomorrow
+  end
+  R->>W: save, with the page checks
+  R->>H: the old snapshot refreshed, or changed and due tomorrow
+```
+
+What refreshing doesn't cover yet:
+
+- **Extractor upgrades on a changed file.** When the raw file differs and so does its text, the check can't tell whether the extractor or the source changed it, since re-reading the old raw file needs the Zumi API to serve it back (#60). The refresh run then moves every citation whose lines are still there word for word, so only the claims whose lines the new extractor splits differently cost a repair.
+- **Crossref.** A DOI's metadata isn't checked; a DOI's page is checked like any page.
+- **The scheduler.** Nothing calls the routes or starts refresh runs until #27 and #25 are built.
+- **The budget's edge.** The budget is checked before a run's model starts, from the runs that finished, so the run that crosses it, and runs started together, can go past it.
+- **Citations in code.** `moved_citations` rewrites a citation wherever it is written on a page, inside code blocks too.
+
 ## The completion gate
 
 Nothing the research agent says reaches the user as fact until it passes the completion gate (#49): code checks first, then a model check. The gate covers the answer; the agent's reasoning and tool calls stream as its work (see [What the client sees](#what-the-client-sees)). `CompletionGateMiddleware` (`src/agents/sothoth/completion_gate.py`) runs it in its `after_agent` hook each time the agent ends, on the agent's last message, in every mode. Quick and deep answers get the same checks today; #50 adds the grader for deep research (see [Order](#order)).
@@ -938,4 +1001,4 @@ This is a spike. The local browser stays the default until a run on E2B proves i
 
 ## Settings
 
-`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. `[completion_gate]` holds the gate's limits and its support model (see [The completion gate](#the-completion-gate)). Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.
+`config.toml` holds every URL, limit and model name. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT` or `ZUMI_HARNESS_DATABASE__URL`. `[completion_gate]` holds the gate's limits and its support model (see [The completion gate](#the-completion-gate)). `[source_refresh]` holds how often cited sources are checked and the daily model budget of refresh runs (see [Refreshing sources](#refreshing-sources)). Secrets live only in `.env`, which git ignores. `.env.example` lists them, `E2B_API_KEY` among them. The SOCKS5 egress proxy's password is `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`, which merges into `[sandbox.egress]`.
