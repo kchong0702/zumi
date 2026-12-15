@@ -818,6 +818,14 @@ class Settings(BaseSettings):
     )
     """That client's secret"""
 
+    evals_discord_webhook_url: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_DISCORD_WEBHOOK_URL", "evals_discord_webhook_url"
+        ),
+    )
+    """The Discord channel webhook the weekly eval rerun alerts"""
+
     mlflow_tracking_uri: str | None = Field(
         default=None,
         validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
