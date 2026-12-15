@@ -603,6 +603,56 @@ class EvalsSettings(BaseModel):
     max_comment_chars: int = Field(default=2_000, gt=0)
     """Most characters a user's comment on an answer may hold"""
 
+    dataset: str = "research-cases"
+    """The MLflow evaluation dataset that holds the test cases"""
+
+    draft_family: Family = "glm"
+    """Model family that drafts the grid's questions"""
+
+    draft_model: str = "glm-5.3"
+    """Exact model that drafts the grid's questions"""
+
+    draft_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens the drafting model writes for one case"""
+
+    harness_url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
+    """The harness the eval commands ask, as the eval user"""
+
+    token_url: HttpUrl | None = None
+    """The realm's token endpoint the eval commands get the eval user's token from
+    with EVALS_CLIENT_ID and EVALS_CLIENT_SECRET"""
+
+    trace_wait_s: float = Field(default=60, gt=0)
+    """Longest an eval command waits for a run's trace to reach MLflow"""
+
+    run_timeout_s: float = Field(default=1_800, gt=0)
+    """Longest an eval command waits for one run to finish"""
+
+    trials: int = Field(default=3, gt=0)
+    """Times the gate and the weekly rerun run each case"""
+
+    case_pass_percent: float = Field(default=66, ge=0, le=100)
+    """A case passes when at least this percent of its trials pass; 66 passes 2 of
+    3"""
+
+    gate_max_regressed_percent: float = Field(default=0, ge=0, le=100)
+    """The gate fails when more than this percent of the cases that passed at the last
+    gate run now fail; 0 fails it on any"""
+
+    weekly_passed_percent: float = Field(default=100, ge=0, le=100)
+    """The weekly rerun alerts on a case that passed at least this percent of its
+    trials last week..."""
+
+    weekly_failed_percent: float = Field(default=0, ge=0, le=100)
+    """...and now passes at most this percent of them"""
+
+    calibration_agreement_percent: float = Field(default=90, ge=0, le=100)
+    """A judge is calibrated when it agrees with at least this percent of the user's
+    labels"""
+
+    calibration_min_labels: int = Field(default=50, gt=0)
+    """Fewest labels a judge is calibrated on"""
+
 
 class JudgeSettings(BaseModel):
     model_config = ConfigDict(
