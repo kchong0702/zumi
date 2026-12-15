@@ -129,6 +129,36 @@ async def test_a_drawing_with_an_overlapping_label_is_sent_back_and_repaired(
     )
 
 
+@pytest.mark.parametrize(
+    ("xml", "settings", "told"),
+    [
+        ("<slow", {}, "The sandbox could not draw the diagram"),
+        (_xml("label"), {"max_bytes": 9860}, "The drawing is bigger than 9860 bytes"),
+    ],
+)
+async def test_a_render_the_sandbox_cannot_finish_is_sent_back_and_repaired(
+    tmp_path: Path, xml: str, settings: dict[str, int], told: str
+):
+    drawer = ScriptedChatModel(
+        replies=[
+            _call("render_diagram", "r1", xml=xml),
+            _call("render_diagram", "r2", xml=_xml("good")),
+            AIMessage("I guessed nothing."),
+        ]
+    )
+    sandbox = DrawSandbox({_xml("label"): "label", _xml("good"): "good"})
+
+    answer = await _draw(_tool(drawer, sandbox, tmp_path, **settings))
+
+    sent_back = drawer.requests[1][-1]
+    assert isinstance(sent_back, ToolMessage)
+    assert sent_back.text == f"{told}. Fix the XML and render again."
+    assert answer == (
+        f"Drew {PATH}. Embed it in the note where it belongs as"
+        " ![[k8s/ingress.drawio.svg]].\n\nI guessed nothing."
+    )
+
+
 def _renders(*names: str) -> AIMessage:
     """One turn that renders each fixture's XML, in order"""
     return AIMessage(
