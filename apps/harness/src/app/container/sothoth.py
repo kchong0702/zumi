@@ -173,7 +173,7 @@ async def open_sothoth(
                     []
                     if run_tokens is None or checkout is None
                     else [
-                        NotesMiddleware(checkout.path, wiki.notes_max_chars),
+                        notes := NotesMiddleware(checkout.path, wiki.notes_max_chars),
                         WikiMiddleware(
                             partial(
                                 save_checkout,
@@ -185,6 +185,7 @@ async def open_sothoth(
                                 wiki.commit_message,
                             ),
                             wiki.max_save_repairs,
+                            notes.saved,
                         ),
                     ]
                 ),
@@ -251,7 +252,7 @@ class SothothContainer(containers.DeclarativeContainer):
         ServedAgent,
         name="sothoth",
         model_provider=registry.provided["sothoth"].model_provider,
-        shared_state=("notes",),
+        shared_state={"notes": "saved_notes"},
         open_graph=providers.Factory(
             partial,
             open_sothoth,

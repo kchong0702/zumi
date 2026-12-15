@@ -18,6 +18,9 @@ class ModeState(AgentState):
     """The wiki pages the last research mode turn's research call wrote, sentence by
     sentence"""
 
+    saved_notes: NotRequired[dict[str, list[str] | None]]
+    """The notes as the last research mode turn's research call saved them"""
+
 
 class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     state_schema = ModeState
@@ -35,8 +38,8 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     ) -> dict[str, Any] | None:
         """Outside normal mode, adds the research agent's answer to the turn's message
         to the thread, under the id it was sent with, and ends the turn before Zumi's
-        model sees it; sends and keeps the research call's notes as they change, none
-        when it has no wiki"""
+        model sees it; sends and keeps the research call's notes and saved notes as
+        they change, none when it has no wiki"""
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return None
@@ -45,19 +48,23 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
-        notes = None
+        shared: dict[str, Any] = {}
         answer = AIMessage("The research agent gave no answer.")
         async for research in run_research_agent(
             self._open_research_agent, message.text, deep=mode == Mode.deep_research
         ):
-            if research.get("notes", notes) != notes:
-                notes = research["notes"]
-                await adispatch_custom_event(
-                    CustomEventNames.ManuallyEmitState, {"notes": notes}
-                )
+            latest = {
+                key: research[key]
+                for key in ("notes", "saved_notes")
+                if key in research
+            }
+            if latest != shared:
+                shared = latest
+                await adispatch_custom_event(CustomEventNames.ManuallyEmitState, shared)
             answer = research["messages"][-1]
         return {
             "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
-            "notes": {} if notes is None else notes,
+            "notes": shared.get("notes", {}),
+            "saved_notes": shared.get("saved_notes", {}),
             "jump_to": "end",
         }

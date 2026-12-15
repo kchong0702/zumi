@@ -12,6 +12,7 @@ import jsonpatch
 import pytest
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
+from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
@@ -21,6 +22,7 @@ from sqlalchemy import Engine
 from src.agents import build_agent, load_agents
 from src.agents.sothoth import notes_middleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
+from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
 from tests.agents.sothoth.test_wiki import _call, _landed, browser, wiki_repo
@@ -427,6 +429,44 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
     assert second["notes"] == {}
 
 
+class _StopAfterSave(AgentMiddleware):
+    @override
+    async def aafter_agent(self, state: AgentState, runtime: Runtime) -> None:
+        raise RuntimeError("The run stopped after its save")
+
+
+async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
+    tmp_path: Path,
+):
+    settings = get_settings()
+    model = ScriptedChatModel(
+        replies=[
+            _call("write_file", "call-1", file_path="/wiki/a.md", content="Draft."),
+            AIMessage("Written."),
+        ]
+    )
+
+    async def save() -> None:
+        (tmp_path / "a.md").write_text("Merged.")
+
+    notes = NotesMiddleware(tmp_path, max_chars=1000)
+    graph = build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        middleware=[_StopAfterSave(), notes, WikiMiddleware(save, 1, notes.saved)],
+        checkpointer=InMemorySaver(),
+        wiki=tmp_path,
+    )
+    thread = {"configurable": {"thread_id": "t"}}
+
+    with pytest.raises(RuntimeError, match="after its save"):
+        await graph.ainvoke({"messages": [HumanMessage("Note A.")]}, thread)
+
+    state = await graph.aget_state(thread)
+    assert state.values["saved_notes"] == {"a.md": ["Merged."]}
+
+
 @pytest.mark.parametrize(
     ("page", "shown"),
     [
@@ -442,11 +482,10 @@ async def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_u
 ):
     (tmp_path / "p.md").write_bytes(page)
 
-    update = await NotesMiddleware(tmp_path, max_chars=1000).aafter_agent(
-        {"messages": [], "notes": {"p.md": []}}, Runtime()
+    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
+        {"messages": [], "notes": {"p.md": []}}
     )
 
-    assert update is not None
     assert "".join(update["notes"]["p.md"]) == shown
 
 
@@ -458,11 +497,11 @@ async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     }.items():
         (tmp_path / page).write_text(text)
 
-    update = await NotesMiddleware(tmp_path, max_chars=10).aafter_agent(
-        {"messages": [], "notes": {"a.md": [], "b.md": [], "c.md": []}}, Runtime()
+    update = await NotesMiddleware(tmp_path, max_chars=10).saved(
+        {"messages": [], "notes": {"a.md": [], "b.md": [], "c.md": []}}
     )
 
-    assert update == {"notes": {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}}
+    assert update["notes"] == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}
 
 
 async def test_the_notes_split_only_a_changed_page_and_off_the_event_loop(
@@ -488,13 +527,13 @@ async def test_the_notes_split_only_a_changed_page_and_off_the_event_loop(
 
     monkeypatch.setattr(notes_middleware, "claims", claims_once_the_loop_ticks)
     ticking = asyncio.create_task(ticker())
-    update = await NotesMiddleware(tmp_path, max_chars=1000).aafter_agent(
-        {"messages": [], "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one."]}},
-        Runtime(),
+    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
+        {"messages": [], "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one."]}}
     )
     await ticking
 
-    assert update == {
-        "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one.", " B two."]}
+    assert update["notes"] == {
+        "a.md": ["A one.", " A two."],
+        "b.md": ["B one.", " B two."],
     }
     assert split == ["B one. B two."]

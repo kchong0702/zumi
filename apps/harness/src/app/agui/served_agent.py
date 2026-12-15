@@ -18,9 +18,9 @@ class ServedAgent(BaseModel):
     model_provider: str
     """The provider the agent's models run on, which its usage names, such as openai"""
 
-    shared_state: tuple[str, ...] = ()
+    shared_state: dict[str, str] = {}
     """The keys of the graph's state the client gets as AG-UI shared state, such as
-    notes"""
+    notes, each with the key that holds its value as last saved, such as saved_notes"""
 
     open_graph: Callable[
         [str, RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]

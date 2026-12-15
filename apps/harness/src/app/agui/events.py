@@ -85,8 +85,8 @@ async def _resumed(
 
 class _SharedState:
     def __init__(self) -> None:
-        """The agent's shared state as the thread saved it and as the run's latest
-        state event holds it"""
+        """The agent's shared state as last saved and as the run's latest state event
+        holds it"""
         self.saved: dict[str, object] = {}
         self.sent: dict[str, object] | None = None
 
@@ -102,12 +102,13 @@ async def _agent_events(
     zumi_api: ZumiApi | None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
-    the thread's saved one, as its latest checkpoint with no step left holds it, when
-    resumed or the thread's last run stopped partway, not at an interrupt, else once it
-    differs from the saved one, as one snapshot then JSON Patch deltas,
+    the saved one, as the thread's latest checkpoint holds it, when resumed or the
+    thread's last run stopped partway, not at an interrupt, else once it differs from
+    the saved one, as one snapshot then JSON Patch deltas,
     without other snapshots or the custom event that repeats a message sent whole,
     run_resumed first when resumed, ending in RUN_FINISHED or RUN_ERROR; keeps the
-    saved and the last sent shared state in shared; registers a new run first"""
+    saved shared state, as the run's state events update it, and the last sent one in
+    shared; registers a new run first"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -163,21 +164,10 @@ async def _agent_events(
                 if served.shared_state
                 else None
             )
-            ended = thread
-            while ended is not None and ended.next:
-                earlier = [
-                    state
-                    async for state in graph.aget_state_history(
-                        {"configurable": {"thread_id": turn.thread_id}},
-                        before=ended.config,
-                        limit=1,
-                    )
-                ]
-                ended = earlier[0] if earlier else None
             shared.saved = {
-                key: value
-                for key, value in ({} if ended is None else ended.values).items()
-                if key in served.shared_state
+                key: thread.values[saved]
+                for key, saved in served.shared_state.items()
+                if thread is not None and saved in thread.values
             }
             if thread is not None and (
                 resumed or (thread.next and not thread.interrupts)
@@ -200,6 +190,11 @@ async def _agent_events(
                         ):
                             shared.sent = state
                             yield StateDeltaEvent(delta=delta)
+                        shared.saved = shared.saved | {
+                            key: event.snapshot[saved]
+                            for key, saved in served.shared_state.items()
+                            if saved in event.snapshot
+                        }
                         continue
                     if event.type in (
                         EventType.RUN_STARTED,
@@ -329,8 +324,8 @@ async def _end(
     event: RunFinishedEvent | RunErrorEvent,
 ) -> bool:
     """Ends the run with event, stamped, while owner holds it, first sending the
-    thread's saved shared state again when the run failed or was cancelled after
-    sending other state; logs whether it ended or another process has it, and says
+    saved shared state again when the run failed or was cancelled after sending other
+    state; logs whether it ended or another process has it, and says
     whether it ended"""
     shared = tally.shared
     try:

@@ -74,14 +74,22 @@ class WikiState(AgentState):
 class WikiMiddleware(AgentMiddleware[WikiState]):
     state_schema = WikiState
 
-    def __init__(self, save: Callable[[], Awaitable[None]], max_repairs: int) -> None:
+    def __init__(
+        self,
+        save: Callable[[], Awaitable[None]],
+        max_repairs: int,
+        saved: Callable[[WikiState], Awaitable[dict[str, Any]]] | None = None,
+    ) -> None:
         """Tells the model about the user's wiki and saves its edits with save when the
-        agent ends, sending it back at most max_repairs times to fix failing pages"""
+        agent ends, in the same step as saved's update of the state, sending it back at
+        most max_repairs times to fix failing pages"""
         super().__init__()
         self._save = save
         """Saves the run's wiki edits"""
         self._max_repairs = max_repairs
         """Most times a research call is sent back to fix its pages"""
+        self._saved = saved
+        """The update that records what the save saved, given the state"""
 
     @override
     async def abefore_agent(
@@ -113,8 +121,9 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
     async def aafter_agent(
         self, state: WikiState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Saves the run's wiki edits, or sends the model back with the pages that fail
-        checks while it has repairs left, else raises WikiFailed"""
+        """Saves the run's wiki edits and records what it saved, or sends the model
+        back with the pages that fail checks while it has repairs left, else raises
+        WikiFailed"""
         try:
             await self._save()
         except PagesFailedChecks as failed:
@@ -133,4 +142,4 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
                 ],
                 "jump_to": "model",
             }
-        return None
+        return None if self._saved is None else await self._saved(state)
