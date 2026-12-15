@@ -757,7 +757,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     async def access() -> WikiAccess:
         return wiki_repo
 
-    def no_todo(
+    async def no_todo(
         root: Path, pages: Mapping[str, str], removed: Collection[str]
     ) -> dict[str, list[str]]:
         return {
@@ -824,7 +824,7 @@ async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repair
     async def access() -> WikiAccess:
         return wiki_repo
 
-    def never(
+    async def never(
         root: Path, pages: Mapping[str, str], removed: Collection[str]
     ) -> dict[str, list[str]]:
         return {page: ["it can't pass"] for page in pages}
