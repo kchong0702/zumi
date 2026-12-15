@@ -5,17 +5,18 @@ from uuid import uuid4
 
 import httpx
 import mlflow
+from ag_ui.core import Event, RunFinishedEvent, RunFinishedInterruptOutcome
 from mlflow.entities import Trace
 from mlflow.genai.judges.base import Judge
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from src.clients.keycloak import client_token
 from src.core.config import Settings
 from src.evals.cases import EvalCase
 from src.evals.errors import EvalsSignedOut, TrialUntraced
 
-Ask = Callable[[EvalCase, str], None]
-"""Runs a case's question on the harness as the given run id"""
+Ask = Callable[[EvalCase], str]
+"""Runs a case's question on the harness; the id of the run whose answer is judged"""
 
 
 class Trial(BaseModel):
@@ -69,31 +70,67 @@ def eval_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
 def harness_ask(
     client: httpx.Client, headers: Callable[[], Mapping[str, str]], timeout_s: float
 ) -> Ask:
-    """Asks the harness at client as Zumi, each case on a new deep research thread
-    with a fresh token from headers, marked as an eval run"""
+    """Asks a case as an eval run on a new deep research thread at client, signed in
+    by headers: quick as Zumi in research mode, deep as Sothoth, approving its plan"""
 
-    def ask(case: EvalCase, run_id: str) -> None:
-        sent = dict(headers())
+    def ask(case: EvalCase) -> str:
+        agent = "zumi" if case.mode == "quick" else "sothoth"
+        props = {
+            "mode": "research" if case.mode == "quick" else "deep_research",
+            "source": "eval",
+        }
         thread = client.post(
-            "/zumi/threads", headers=sent, json={"kind": "deep_research"}
+            f"/{agent}/threads", headers=headers(), json={"kind": "deep_research"}
         )
         thread.raise_for_status()
-        client.post(
-            "/zumi",
-            headers=sent,
+        asked = str(uuid4())
+        answered = client.post(
+            f"/{agent}",
+            headers=headers(),
             timeout=timeout_s,
             json={
                 "threadId": thread.json()["id"],
-                "runId": run_id,
+                "runId": asked,
                 "messages": [
                     {"id": "question", "role": "user", "content": case.question}
                 ],
-                "forwardedProps": {
-                    "mode": "research" if case.mode == "quick" else "deep_research",
-                    "source": "eval",
-                },
+                "forwardedProps": props,
+            },
+        )
+        answered.raise_for_status()
+        if case.mode == "quick":
+            return asked
+        ended = TypeAdapter(Event).validate_json(
+            [
+                line.removeprefix("data: ")
+                for line in answered.text.splitlines()
+                if line.startswith("data: ")
+            ][-1]
+        )
+        if not isinstance(ended, RunFinishedEvent) or not isinstance(
+            ended.outcome, RunFinishedInterruptOutcome
+        ):
+            return asked
+        researched = str(uuid4())
+        client.post(
+            f"/{agent}",
+            headers=headers(),
+            timeout=timeout_s,
+            json={
+                "threadId": thread.json()["id"],
+                "runId": researched,
+                "messages": [],
+                "resume": [
+                    {
+                        "interruptId": ended.outcome.interrupts[0].id,
+                        "status": "resolved",
+                        "payload": {"type": "approve"},
+                    }
+                ],
+                "forwardedProps": props,
             },
         ).raise_for_status()
+        return researched
 
     return ask
 
@@ -122,8 +159,7 @@ def run_trial(
     """Asks the case once and judges the answer: the answered judge first, then each
     checklist item when it answered, logging each verdict as feedback on the run's
     trace; a judge missing from judges gates nothing"""
-    run_id = str(uuid4())
-    ask(case, run_id)
+    run_id = ask(case)
     trace = _trace(run_id, wait_s)
     trace_id = trace.info.trace_id
     answer = str(

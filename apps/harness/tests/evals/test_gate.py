@@ -17,7 +17,7 @@ from src.evals.gate import CaseResult, run_cases, run_gate
 from src.evals.judges import build_judge
 from src.evals.trials import eval_token, harness_ask
 from src.evals.weekly import run_weekly
-from tests.agents.zumi.test_zumi import UncallableChatModel, browser
+from tests.agents.zumi.test_zumi import UncallableChatModel, _call, browser
 from tests.conftest import (
     CLIENT_SECRET,
     Realm,
@@ -41,6 +41,10 @@ CURIE = EvalCase(
     must_say=("It names Marie Curie.",),
     must_not_say=("It names Linus Pauling.",),
 )
+PLAN = _call(
+    "write_research_plan", sub_questions=[CURIE.question], note="science/nobel.md"
+)
+MARK = _call("mark_sub_question", number=1, status="not_found")
 
 
 def _eval_headers(realm: Realm) -> Callable[[], dict[str, str]]:
@@ -89,12 +93,15 @@ def _results(
 
 
 def _gate(
-    realm: Realm, browser: BrowserServer, answers: list[str]
+    realm: Realm, browser: BrowserServer, quick: list[str], deep: list[str]
 ) -> tuple[bool, str, float]:
-    """Runs the gate on both cases with the research agent answering answers in turn;
-    whether it passed, its report and the regressed percent"""
+    """Runs the gate on both cases, the research agent answering quick, then deep with
+    a plan, in turn; whether it passed, its report and the regressed percent"""
     settings = get_settings()
-    with _client(browser, [AIMessage(answer) for answer in answers]) as client:
+    replies = [AIMessage(answer) for answer in quick] + [
+        reply for answer in deep for reply in (PLAN, MARK, AIMessage(answer))
+    ]
+    with _client(browser, replies) as client:
         comparison, text = run_gate(
             settings,
             [LOVELACE, CURIE],
@@ -124,9 +131,9 @@ def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
     mlflow.set_experiment(mlflow_experiment)
     lovelace, curie = "Ada Lovelace, in 1843.", "Marie Curie, in 1903 and 1911."
 
-    first = _gate(realm, browser, [lovelace] * 3 + [curie] * 3)
+    first = _gate(realm, browser, [lovelace] * 3, [curie] * 3)
     second = _gate(
-        realm, browser, [lovelace] * 3 + [curie, "Linus Pauling.", "I don't know."]
+        realm, browser, [lovelace] * 3, [curie, "Linus Pauling.", "I don't know."]
     )
 
     assert first[0] is True
@@ -144,7 +151,7 @@ def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
     traces = mlflow.search_traces(
         filter_string="tags.source = 'eval'", return_type="list"
     )
-    assert len(traces) == 12
+    assert len(traces) == 18
     assert {
         feedback.name for trace in traces for feedback in trace.info.assessments
     } >= {"answered", "checklist", "code_checks"}
@@ -169,9 +176,9 @@ def test_a_rerun_after_a_failed_gate_fails_while_the_regression_stays(
     mlflow.set_experiment(mlflow_experiment)
     lovelace, curie = "Ada Lovelace, in 1843.", "Marie Curie, in 1903 and 1911."
 
-    passed = _gate(realm, browser, [lovelace, curie])
-    failed = _gate(realm, browser, [lovelace, "Linus Pauling."])
-    rerun = _gate(realm, browser, [lovelace, "Linus Pauling."])
+    passed = _gate(realm, browser, [lovelace], [curie])
+    failed = _gate(realm, browser, [lovelace], ["Linus Pauling."])
+    rerun = _gate(realm, browser, [lovelace], ["Linus Pauling."])
 
     assert (passed[0], failed[0], rerun[0]) == (True, False, False)
     assert "| curie | 0% | 100% | no |" in rerun[1]
