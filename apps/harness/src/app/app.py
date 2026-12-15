@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 
 from src.app.agui import router
 from src.app.container import Container
+from src.app.learner import router as learner_router
 from src.infrastructure import (
     configure_logging,
     configure_metrics,
@@ -22,9 +23,10 @@ def health_check(request: Request) -> dict[str, str]:
 
 
 @asynccontextmanager
-async def _lifespan(container: Container) -> AsyncIterator[None]:
-    """Opens Postgres with LangGraph's tables and keeps runs going while the app runs,
-    then hands this process's runs over, closes Postgres and flushes telemetry"""
+async def _lifespan(app: FastAPI, container: Container) -> AsyncIterator[None]:
+    """Opens Postgres with LangGraph's tables, gives app the learner model's store and
+    keeps runs going while the app runs, then hands this process's runs over, closes
+    Postgres and flushes telemetry"""
     await open_postgres(
         container.engine(),
         container.pool(),
@@ -32,6 +34,7 @@ async def _lifespan(container: Container) -> AsyncIterator[None]:
         container.checkpointer(),
         container.learner_store(),
     )
+    app.state.learner_store = container.learner_store()
     async with container.runner().kept():
         yield
     await container.pool().close()
@@ -53,13 +56,15 @@ def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(
         title=settings.app.name.upper(),
         version=settings.app.version,
-        lifespan=lambda _: _lifespan(container),
+        lifespan=lambda app: _lifespan(app, container),
     )
     app.state.engine = container.engine()
     app.state.jwks = container.jwks()
     app.state.auth = settings.auth
     app.state.agents = {served.name: served for served in container.agents()}
     app.state.runner = container.runner()
+    app.state.learner = settings.learner
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
+    app.include_router(learner_router)
     app.include_router(router)
     return app
