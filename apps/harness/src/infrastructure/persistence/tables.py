@@ -77,11 +77,18 @@ runs = Table(
     Column("heartbeat_at", DateTime(timezone=True)),
     Column("cancel_requested_at", DateTime(timezone=True)),
     Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("started_at", DateTime(timezone=True)),
+    Column("registered", Boolean, nullable=False, server_default=text("true")),
     Index(
         "ix_runs_running_thread_id",
         "thread_id",
         unique=True,
-        postgresql_where=text("status = 'running'"),
+        postgresql_where=text("status IN ('pending', 'running')"),
+    ),
+    Index(
+        "ix_runs_pending_created_at",
+        "created_at",
+        postgresql_where=text("status = 'pending'"),
     ),
     Index(
         "ix_runs_running_heartbeat_at",

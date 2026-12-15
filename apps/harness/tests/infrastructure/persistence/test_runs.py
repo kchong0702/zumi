@@ -1,0 +1,99 @@
+import asyncio
+from uuid import UUID, uuid4
+
+import pytest
+from ag_ui.core import RunAgentInput, UserMessage
+from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.app.agui.events import run_started
+from src.core.config import get_settings
+from src.infrastructure.persistence import (
+    ThreadKind,
+    claim_pending,
+    create_engine,
+    create_run,
+    get_or_create_thread,
+)
+from tests.conftest import DATABASE_URL
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+
+async def _pending(engine: AsyncEngine) -> str:
+    """A new pending run of greeter on a deep research thread of its own"""
+    thread = await get_or_create_thread(
+        engine, "greeter", uuid4(), ThreadKind.deep_research, None
+    )
+    turn = RunAgentInput(
+        thread_id=str(thread.id),
+        run_id=str(uuid4()),
+        messages=[UserMessage(id="m", content="Hi")],
+    )
+    await create_run(
+        engine,
+        UUID(turn.thread_id),
+        "zumi-channel",
+        turn,
+        "Hi",
+        True,
+        "greeter",
+        run_started("greeter", turn),
+    )
+    return turn.run_id
+
+
+async def _drain(engine: AsyncEngine, owner: str) -> list[str]:
+    """Claims pending runs for owner, a few at a time, until none is left"""
+    claimed: list[str] = []
+    while runs := await claim_pending(engine, owner, ["greeter"], 600, 3):
+        claimed += [run.id for run in runs]
+    return claimed
+
+
+async def test_of_two_processes_claiming_at_once_each_pending_run_goes_to_one(
+    engine: AsyncEngine, database: Engine
+):
+    runs = [await _pending(engine) for _ in range(40)]
+    other = create_engine(get_settings().database, 2)
+
+    try:
+        first, second = await asyncio.gather(_drain(engine, "a"), _drain(other, "b"))
+    finally:
+        await other.dispose()
+
+    assert not set(first) & set(second)
+    assert sorted(first + second) == sorted(runs)
+    assert first
+    assert second
+    with database.connect() as connection:
+        owners = dict(
+            connection.execute(text("SELECT id, owner FROM runs")).tuples().all()
+        )
+    assert {run: owners[run] for run in first} == dict.fromkeys(first, "a")
+    assert {run: owners[run] for run in second} == dict.fromkeys(second, "b")
+
+
+async def test_a_claim_takes_the_oldest_pending_runs_first(engine: AsyncEngine):
+    runs = [await _pending(engine) for _ in range(3)]
+
+    claimed = await claim_pending(engine, "a", ["greeter"], 600, 2)
+
+    assert {run.id for run in claimed} == set(runs[:2])
+
+
+async def test_a_run_pending_past_the_timeout_is_not_claimed(
+    engine: AsyncEngine, database: Engine
+):
+    await _pending(engine)
+    with database.begin() as connection:
+        connection.execute(
+            text("UPDATE runs SET created_at = now() - interval '11 minutes'")
+        )
+
+    assert await claim_pending(engine, "a", ["greeter"], 600, 2) == []

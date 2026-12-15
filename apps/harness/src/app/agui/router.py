@@ -23,7 +23,7 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.app.agui.runner import Runner, RunnerFull
+from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
@@ -41,7 +41,6 @@ from src.infrastructure.persistence import (
     list_deep_research_runs,
     list_thread_messages,
     list_threads,
-    update_cancel_requested,
 )
 
 router = APIRouter()
@@ -196,8 +195,8 @@ async def started_run(
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the last user message or the resume as a run on the thread, or finds it;
-    422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
+    """Queues the last user message or the resume as a run on the thread, or finds it;
+    422 for a non-UUID id, 409 for a taken id or busy thread"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -239,12 +238,6 @@ async def started_run(
             None if message is None else user_text(message),
             credentials.credentials,
         )
-    except RunnerFull as error:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "The harness is busy, try again later",
-            headers={"Retry-After": str(error.retry_after_s)},
-        ) from error
     except RunExists as error:
         if error.thread_id == thread.id:
             return run.run_id
@@ -316,11 +309,12 @@ async def run_events(
 )
 async def cancel_run(
     run: Annotated[RunView, Depends(callers_run)],
-    engine: Annotated[AsyncEngine, Depends(database)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    runs: Annotated[Runner, Depends(runner)],
 ) -> None:
-    """Asks the process working on one of the caller's runs to cancel it; 409 when it
-    already ended"""
-    if not await update_cancel_requested(engine, run.id):
+    """Ends one of the caller's runs that waits to start as cancelled, or asks the
+    process working on it to cancel it; 409 when it already ended"""
+    if not await runs.cancel(served.name, str(run.thread_id), run.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Run {run.id} already ended")
 
 
