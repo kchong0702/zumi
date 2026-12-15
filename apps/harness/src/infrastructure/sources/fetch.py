@@ -79,10 +79,15 @@ class PublicTransport(httpx.AsyncHTTPTransport):
 
 
 async def download(
-    url: str, settings: SourcesSettings, transport: httpx.AsyncBaseTransport
+    url: str,
+    settings: SourcesSettings,
+    transport: httpx.AsyncBaseTransport,
+    etag: str | None = None,
+    last_modified: str | None = None,
 ) -> Downloaded:
-    """The file at url without its fragment, after redirects; raises SourceUnreadable when it can't be
-    fetched, answers an HTTP error or is bigger than settings.max_bytes"""
+    """The file at url without its fragment, after redirects, asked for only when it
+    no longer matches etag or last_modified when given; raises SourceUnreadable when it
+    can't be fetched, answers an HTTP error or is bigger than settings.max_bytes"""
     try:
         async with (
             asyncio.timeout(settings.fetch_timeout_s),
@@ -93,7 +98,18 @@ async def download(
                 headers={"User-Agent": settings.user_agent},
                 trust_env=False,
             ) as client,
-            client.stream("GET", urldefrag(url).url) as response,
+            client.stream(
+                "GET",
+                urldefrag(url).url,
+                headers={
+                    **({} if etag is None else {"If-None-Match": etag}),
+                    **(
+                        {}
+                        if last_modified is None
+                        else {"If-Modified-Since": last_modified}
+                    ),
+                },
+            ) as response,
         ):
             if response.is_error:
                 raise SourceUnreadable(f"{url} answered HTTP {response.status_code}")
@@ -112,6 +128,8 @@ async def download(
                 .strip()
                 .lower(),
                 content=bytes(content),
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
             )
     except TimeoutError:
         raise SourceUnreadable(

@@ -9,6 +9,11 @@ from src.app.container.zumi import ZumiContainer
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
+from src.infrastructure.sources import (
+    PublicTransport,
+    SourceChecker,
+    youtube_transcript,
+)
 
 
 class Container(containers.DeclarativeContainer):
@@ -84,3 +89,13 @@ class Container(containers.DeclarativeContainer):
         zumi_api=zumi_api,
     )
     """What works on the agents' runs in this process and takes over stopped ones"""
+
+    source_checker = providers.Singleton(
+        SourceChecker,
+        engine=engine,
+        sources=settings.provided.sources,
+        settings=settings.provided.source_refresh,
+        transport=providers.Singleton(PublicTransport),
+        captions=providers.Object(youtube_transcript),
+    )
+    """What checks whether the sources users' notes cite still have the cited text"""

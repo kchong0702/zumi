@@ -25,6 +25,9 @@ class ThreadKind(StrEnum):
     deep_research = "deep_research"
     """One deep research run, a new thread each time"""
 
+    source_refresh = "source_refresh"
+    """The user's one thread of runs that refresh the sources their notes cite"""
+
 
 class RunErrorCode(StrEnum):
     recursion_limit = "recursion_limit"
@@ -74,3 +77,17 @@ class SourceKind(StrEnum):
 
     snippet = "snippet"
     """A search result's text, which counts as read but partial and has no snapshot"""
+
+
+class SourceCheckStatus(StrEnum):
+    unchanged = "unchanged"
+    """The last check found the cited text as it was; the next waits twice as long"""
+
+    changed = "changed"
+    """The source's text changed; a refresh run is due"""
+
+    unreadable = "unreadable"
+    """The last check couldn't read the source; the next waits as long as the last"""
+
+    refreshed = "refreshed"
+    """A refresh run moved the wiki to a newer snapshot, which is checked instead"""
