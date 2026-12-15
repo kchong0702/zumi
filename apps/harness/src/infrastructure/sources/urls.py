@@ -24,6 +24,9 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _GITHUB_BLOB = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/blob/(?P<path>.+)$")
 """The path of a file's page on GitHub"""
 
+_COMMIT = re.compile(r"[0-9a-f]{40}/")
+"""A GitHub file's path from its commit, which names the commit in full"""
+
 
 def canonical(url: str) -> str:
     """url without its fragment, user, default port and tracking parameters, its query
@@ -98,4 +101,19 @@ def github_raw(url: str) -> str | None:
         return None
     return (
         f"https://raw.githubusercontent.com/{found.group('repo')}/{found.group('path')}"
+    )
+
+
+def pinned(url: str) -> bool:
+    """Whether url names a version of its source that never changes: an arXiv paper's
+    version or a GitHub file at a commit"""
+    paper = arxiv_paper(url)
+    if paper is not None:
+        return re.search(r"v\d+$", paper) is not None
+    parts = urlsplit(url)
+    found = _GITHUB_BLOB.match(parts.path)
+    return (
+        (parts.hostname or "").removeprefix("www.") == "github.com"
+        and found is not None
+        and _COMMIT.match(found.group("path")) is not None
     )

@@ -104,6 +104,11 @@ support_family = "glm"
 support_model = "glm-5.3"
 support_max_tokens = 4000
 
+[source_refresh]
+first_check_days = 7
+max_check_days = 180
+daily_repair_tokens = 200000
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20

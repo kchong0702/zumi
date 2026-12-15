@@ -1,0 +1,122 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.core.config import SourceRefreshSettings, SourcesSettings
+from src.infrastructure.persistence import (
+    DueSource,
+    SourceCheck,
+    SourceCheckStatus,
+    create_or_update_source_check,
+    get_kept_source,
+    get_source_check,
+    list_due_sources,
+)
+from src.infrastructure.sources.enums import CheckMethod
+from src.infrastructure.sources.errors import SourceUnreadable
+from src.infrastructure.sources.reader import Captions, SourceReader
+
+
+def next_check(
+    previous: SourceCheck | None,
+    user_id: UUID,
+    source_id: str,
+    status: SourceCheckStatus,
+    changed_to: str | None,
+    settings: SourceRefreshSettings,
+) -> SourceCheck:
+    """The check of user_id's snapshot source_id that found status now: an unchanged
+    one waits twice as long as the last for the next, up to max_check_days, a changed
+    one is due a refresh now, and any other waits as long as the last"""
+    now = datetime.now(UTC)
+    interval = settings.first_check_days if previous is None else previous.interval_days
+    if status == SourceCheckStatus.unchanged:
+        interval = min(interval * 2, settings.max_check_days)
+    return SourceCheck(
+        user_id=user_id,
+        source_id=source_id,
+        status=status,
+        interval_days=interval,
+        checked_at=now,
+        next_check_at=now
+        if status == SourceCheckStatus.changed
+        else now + timedelta(days=interval),
+        changed_to=changed_to,
+    )
+
+
+class SourceChecker:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        sources: SourcesSettings,
+        settings: SourceRefreshSettings,
+        transport: httpx.AsyncBaseTransport,
+        captions: Captions,
+    ) -> None:
+        """Checks whether the sources users' notes cite still have the cited text,
+        without a model, a sandbox or the wiki"""
+        self._engine = engine
+        """The harness's database, which holds the ledger and the checks"""
+
+        self._sources = sources
+        """Limits on fetching and reading a source"""
+
+        self._settings = settings
+        """How often sources are checked"""
+
+        self._transport = transport
+        """How sources are fetched"""
+
+        self._captions = captions
+        """Where a video's captions come from"""
+
+    async def due(self, user_id: UUID, limit: int) -> list[DueSource]:
+        """At most limit of the snapshots user_id's notes cite that are due a check, or
+        a refresh run when their status is changed, longest due first"""
+        return await list_due_sources(
+            self._engine,
+            user_id,
+            timedelta(days=self._settings.first_check_days),
+            datetime.now(UTC),
+            limit,
+        )
+
+    async def check(
+        self, user_id: UUID, source_id: str
+    ) -> tuple[SourceCheck, CheckMethod | None] | None:
+        """Checks whether the source of user_id's kept snapshot source_id still has its
+        text, records what it found and how it told, none when the source couldn't be
+        read; none when the ledger keeps no text of the snapshot"""
+        read = await get_kept_source(self._engine, user_id, source_id)
+        if read is None:
+            return None
+        try:
+            fresh = await SourceReader(
+                self._engine,
+                read.run_id,
+                self._sources,
+                self._transport,
+                self._captions,
+                None,
+                None,
+                None,
+            ).check(read)
+        except SourceUnreadable:
+            fresh = None
+        check = next_check(
+            await get_source_check(self._engine, user_id, source_id),
+            user_id,
+            source_id,
+            SourceCheckStatus.unreadable
+            if fresh is None
+            else SourceCheckStatus.unchanged
+            if fresh.changed_to is None
+            else SourceCheckStatus.changed,
+            None if fresh is None else fresh.changed_to,
+            self._settings,
+        )
+        await create_or_update_source_check(self._engine, check)
+        return check, None if fresh is None else fresh.decided_by
