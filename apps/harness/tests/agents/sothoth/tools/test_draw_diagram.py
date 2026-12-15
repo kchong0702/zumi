@@ -11,6 +11,7 @@ from src.agents.sothoth.tools import draw_diagram_tool
 from src.core.config import DiagramSettings, get_settings
 from src.infrastructure.diagrams import DiagramSpec, Rendered
 from src.infrastructure.diagrams.fallbacks import drawio_from_layout
+from src.infrastructure.wiki.checks import links_work
 from tests.agents.sothoth.test_wiki import _call
 from tests.conftest import ScriptedChatModel
 from tests.infrastructure.diagrams.conftest import FIXTURES
@@ -267,6 +268,29 @@ async def test_a_changed_spec_lists_the_note_s_sentences_citing_the_changed_item
         "These sentences cite items the spec changed. Rewrite only them, to match the"
         " new spec:\n- /wiki/k8s/ingress.md: The ingress routes requests to a service"
         " [src_7f3a9c2e81b4:3]."
+    )
+
+
+async def test_a_failed_redraw_leaves_no_drawing_of_the_old_spec(tmp_path: Path):
+    (tmp_path / "k8s").mkdir()
+    note = "# Ingress\n\n![[k8s/ingress.drawio.svg]]\n"
+    (tmp_path / "k8s" / "ingress.md").write_text(note)
+    drawer = ScriptedChatModel(
+        replies=[_call("render_diagram", "r", xml=_xml("good")), AIMessage("")]
+    )
+    tool = _tool(drawer, DrawSandbox({_xml("good"): "good"}), tmp_path)
+    await _draw(tool)
+    drawer.replies[:] = [_call("render_diagram", "r", xml="<broken")]
+    drawer.requests.clear()
+    changed = DiagramSpec.model_validate({**SPEC.model_dump(), "title": "Routing"})
+
+    answer = await _draw(tool, changed)
+
+    assert answer.startswith(f"No drawing passed the checks, so {PATH} was not saved.")
+    assert not (tmp_path / "k8s" / "ingress.drawio.svg").exists()
+    [failure] = links_work(tmp_path, {"k8s/ingress.md": ""}, ())["k8s/ingress.md"]
+    assert failure.startswith(
+        "it links to pages that don't exist: [[k8s/ingress.drawio.svg]]."
     )
 
 

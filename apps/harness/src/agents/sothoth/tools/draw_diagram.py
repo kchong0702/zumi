@@ -103,12 +103,14 @@ async def _draw(
     path: str,
     spec: DiagramSpec,
 ) -> str:
-    """Has the drawer draw spec at path, or ask about it first; falls back to Graphviz,
-    then to a Mermaid block"""
+    """Has the drawer draw spec at path, or ask about it first, after deleting the
+    drawing of the path's earlier spec; falls back to Graphviz, then to a Mermaid
+    block"""
     file = _wiki_file(path)
     target = wiki / file
     if target.exists() and file not in specs:
         raise ToolException(f"{path} already exists. Draw to a new file.")
+    await asyncio.to_thread(target.unlink, missing_ok=True)
     changed = (
         []
         if file not in specs
