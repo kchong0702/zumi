@@ -141,12 +141,13 @@ def numbers(text: str) -> list[str]:
 
 
 def decimal(number: str) -> Decimal | None:
-    """A number as prose writes it, with its sign, none when its exponent is too large
-    for a Decimal"""
+    """A number as prose writes it, with its sign, none when it isn't zero and its
+    exponent is out of a Decimal's range"""
+    text = number.replace(",", "").replace("\u2212", "-")
     try:
-        return Decimal(number.replace(",", "").replace("\u2212", "-"))
+        return Decimal(text)
     except InvalidOperation:
-        return None
+        return None if text.lower().partition("e")[0].strip("+-0.") else Decimal(0)
 
 
 def _free(text: str) -> list[tuple[int, int]]:
