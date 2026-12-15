@@ -10,14 +10,15 @@ from src.core.config import CompletionGateSettings
 from tests.agents.sothoth.test_unverified_notice import _NothingRead
 
 FOUR = "Pods run. They share an IP. They restart. They stop."
+LONG = f"Pods run {'and run ' * 12}until they stop."
 
 
 async def _gated(
     answer: str, rounds: list[GateRound] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
-    """The update of a gate allowing 3 claims and one repair to a research call that
-    read nothing and ended with answer, and each claim the support check was asked
-    about"""
+    """The update of a gate allowing 3 claims, 100 characters and one repair to a
+    research call that read nothing and ended with answer, and each claim the support
+    check was asked about"""
     asked: list[str] = []
 
     async def support(claim: str, lines: Sequence[str]) -> SupportVerdict:
@@ -27,7 +28,7 @@ async def _gated(
     update = await CompletionGateMiddleware(
         _NothingRead(),
         support,
-        CompletionGateSettings(max_claims=3, max_repairs=1),
+        CompletionGateSettings(max_claims=3, max_answer_chars=100, max_repairs=1),
     ).aafter_agent(
         {
             "messages": [AIMessage(answer)],
@@ -65,8 +66,41 @@ async def test_an_answer_of_too_many_claims_after_its_repairs_is_all_unverified(
     assert asked == []
 
 
-async def test_an_answer_at_the_claim_limit_is_checked_claim_by_claim():
-    update, asked = await _gated("Pods run. They share an IP. They restart.")
+async def test_an_answer_longer_than_the_character_limit_is_sent_back_unchecked():
+    update, asked = await _gated(LONG)
 
-    assert asked == ["Pods run.", "They share an IP.", "They restart."]
+    told = update["messages"][0]
+    assert isinstance(told, HumanMessage)
+    assert "and at most 100 characters" in told.text
+    assert update["jump_to"] == "model"
+    assert [round_["outcome"] for round_ in update["completion_gate"]] == ["sent_back"]
+    assert asked == []
+
+
+async def test_an_answer_too_long_after_its_repairs_is_one_unverified_claim():
+    sent_back, _ = await _gated(LONG)
+
+    update, asked = await _gated(LONG, sent_back["completion_gate"])
+
+    assert update["messages"][0].text == (
+        f"Couldn't verify: ` {LONG} `\n\n{LONG} [unverified]"
+    )
+    assert update["completion_gate"][-1]["outcome"] == "unverified"
+    assert asked == []
+
+
+async def test_an_answer_at_both_limits_is_checked_claim_by_claim():
+    answer = (
+        "Pods run. They share an IP. "
+        "They restart after a crash, as the kubelet sees fit, with a set backoff."
+    )
+
+    update, asked = await _gated(answer)
+
+    assert len(answer) == 100
+    assert asked == [
+        "Pods run.",
+        "They share an IP.",
+        "They restart after a crash, as the kubelet sees fit, with a set backoff.",
+    ]
     assert update["completion_gate"][-1]["outcome"] == "passed"
