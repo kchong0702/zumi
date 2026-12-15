@@ -618,10 +618,6 @@ class EvalsSettings(BaseModel):
     harness_url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
     """The harness the eval commands ask, as the eval user"""
 
-    token_url: HttpUrl | None = None
-    """The realm's token endpoint the eval commands get the eval user's token from
-    with EVALS_CLIENT_ID and EVALS_CLIENT_SECRET"""
-
     trace_wait_s: float = Field(default=60, gt=0)
     """Longest an eval command waits for a run's trace to reach MLflow"""
 

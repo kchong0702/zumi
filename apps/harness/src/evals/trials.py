@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import Callable, Mapping
 from uuid import uuid4
@@ -8,6 +9,7 @@ from mlflow.entities import Trace
 from mlflow.genai.judges.base import Judge
 from pydantic import BaseModel, ConfigDict
 
+from src.clients.keycloak import client_token
 from src.core.config import Settings
 from src.evals.cases import EvalCase
 from src.evals.errors import EvalsSignedOut, TrialUntraced
@@ -48,23 +50,18 @@ class Trial(BaseModel):
         return self.answered and not self.failed_items and not self.leaked
 
 
-def client_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
-    """An Authorization header with a new access token of the eval client from the
-    realm on each call, by the client credentials grant; raises EvalsSignedOut"""
-    token_url = settings.evals.token_url
+def eval_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
+    """An Authorization header with a new access token of the eval client EVALS_CLIENT_ID
+    from the realm at [auth] token_url on each call; raises EvalsSignedOut"""
     client_id = settings.evals_client_id
     secret = settings.evals_client_secret
-    if token_url is None or client_id is None or secret is None:
+    if client_id is None or secret is None:
         raise EvalsSignedOut
+    auth = settings.auth.model_copy(update={"client_id": client_id})
 
     def headers() -> Mapping[str, str]:
-        response = httpx.post(
-            str(token_url),
-            data={"grant_type": "client_credentials"},
-            auth=(client_id, secret.get_secret_value()),
-        )
-        response.raise_for_status()
-        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+        token = asyncio.run(client_token(auth, secret, settings.mcp_hub.timeout_s))
+        return {"Authorization": f"Bearer {token.access_token}"}
 
     return headers
 

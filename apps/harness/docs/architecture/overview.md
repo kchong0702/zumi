@@ -902,7 +902,7 @@ The grid is output (answer, wiki note, diagram, quiz, experiment) by mode (quick
 
 ### Release gate
 
-`python -m src.evals gate` (`src/evals/gate.py`) runs every case of the dataset `[evals] trials` times, 3 by default, and decides the gate. Each trial asks the harness at `[evals] harness_url` as Zumi, on a new `deep_research` thread so no trial sees another's history, with `forwardedProps` `{"mode": "research" | "deep_research", "source": "eval"}`. The eval commands sign in as the realm client `EVALS_CLIENT_ID` by the client credentials grant at `[evals] token_url`, with a new token for each trial. A `source` of `eval` tags the run's trace `source = eval`, which keeps it out of the online judges and the review queue; any user may mark their own runs so.
+`python -m src.evals gate` (`src/evals/gate.py`) runs every case of the dataset `[evals] trials` times, 3 by default, and decides the gate. Each trial asks the harness at `[evals] harness_url` as Zumi, on a new `deep_research` thread so no trial sees another's history, with `forwardedProps` `{"mode": "research" | "deep_research", "source": "eval"}`. The eval commands sign in as the realm client `EVALS_CLIENT_ID` by the client credentials grant at `[auth] token_url`, with a new token for each trial. A `source` of `eval` tags the run's trace `source = eval`, which keeps it out of the online judges and the review queue; any user may mark their own runs so.
 
 Once the trace reaches MLflow, within `[evals] trace_wait_s`, the trial is judged in order:
 
