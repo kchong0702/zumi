@@ -172,6 +172,8 @@ source_reads = Table(
     Column("sha256", Text),
     Column("extractor", Text),
     Column("title", Text),
+    Column("author", Text),
+    Column("licence", Text),
     Column("from_user", Boolean, nullable=False),
     Column("raw_url", Text),
     Column("text", Text),

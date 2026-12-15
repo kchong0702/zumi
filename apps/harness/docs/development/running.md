@@ -91,7 +91,7 @@ The research agent reads sources with `fetch_source` (see [sources](../architect
 
 The ledger is the `source_reads` table, which `harness:migrate` creates. The raw files go to the Zumi API's `PUT /api/sources/<sha256>`, which is #60 and isn't built yet: until it is, snapshots have no `raw_url`, and with the Zumi API running each read logs "the source's raw file was not kept".
 
-The sources tests use a stand-in website, YouTube and sandbox. Two run the sandbox's own steps in Docker containers instead of E2B, when `ZUMI_HARNESS_TEST_DOCLING_CONTAINER` names a running container with Docling and `ZUMI_HARNESS_TEST_CHROMIUM_CONTAINER` one with `chromium-headless-shell`:
+The sources tests use a stand-in website, YouTube and sandbox. The visuals tests answer with YouTube's oEmbed, Wikimedia Commons' and Openverse's answers as recorded in `tests/infrastructure/sources/fixtures/`, so no test calls them. Two run the sandbox's own steps in Docker containers instead of E2B, when `ZUMI_HARNESS_TEST_DOCLING_CONTAINER` names a running container with Docling and `ZUMI_HARNESS_TEST_CHROMIUM_CONTAINER` one with `chromium-headless-shell`:
 
 ```bash
 docker run -d --name docling -e DOCLING_ARTIFACTS_PATH=/opt/app-root/src/.cache/docling/models \

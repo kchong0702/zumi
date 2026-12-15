@@ -93,6 +93,12 @@ render_budget_s = 10
 pdf_timeout_s = 900
 pdf_formulas = true
 transcript_languages = ["en"]
+video_url = "https://www.youtube.com/watch?v="
+embed_url = "https://www.youtube-nocookie.com/embed/"
+oembed_url = "https://www.youtube.com/oembed"
+commons_url = "https://commons.wikimedia.org/w/api.php"
+openverse_url = "https://api.openverse.org/v1/images/"
+image_results = 10
 
 [completion_gate]
 max_cited_lines = 3

@@ -3,6 +3,7 @@ from collections.abc import Collection
 from sqlalchemy import Select, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.infrastructure.persistence.enums import SourceKind
 from src.infrastructure.persistence.tables import runs, source_reads, threads
 from src.infrastructure.persistence.types import SourceRead
 
@@ -80,6 +81,22 @@ async def get_user_source(
                 _fetched_by_user(run_id).where(
                     source_reads.c.source_id == source_id,
                     source_reads.c.text.is_not(None),
+                )
+            )
+        ).first()
+    return None if found is None else SourceRead.model_validate(found._asdict())
+
+
+async def get_user_image(
+    engine: AsyncEngine, run_id: str, image_id: str
+) -> SourceRead | None:
+    """The latest save of the image image_id by run_id's user"""
+    async with engine.connect() as connection:
+        found = (
+            await connection.execute(
+                _fetched_by_user(run_id).where(
+                    source_reads.c.source_id == image_id,
+                    source_reads.c.kind == SourceKind.image,
                 )
             )
         ).first()

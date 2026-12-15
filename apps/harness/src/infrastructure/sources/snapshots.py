@@ -83,14 +83,14 @@ def write_snapshot(wiki: Path, read: SourceRead) -> bool:
     return not existed
 
 
-def cited(wiki: Path | None, answer: str) -> set[str]:
-    """The snapshot ids that answer or any page of the wiki outside its sources folder
-    and hidden folders cites"""
-    found = set(CITATION.findall(answer))
+def cited(wiki: Path | None, answer: str, ids: re.Pattern[str] = CITATION) -> set[str]:
+    """The snapshot ids, or the other ids matching ids, that answer or any page of the
+    wiki outside its sources folder and hidden folders names"""
+    found = set(ids.findall(answer))
     if wiki is None:
         return found
     for page in wiki.rglob("*.md"):
         parts = page.relative_to(wiki).parts
         if parts[0] != SOURCES and not any(part.startswith(".") for part in parts):
-            found.update(CITATION.findall(page.read_text(errors="replace")))
+            found.update(ids.findall(page.read_text(errors="replace")))
     return found

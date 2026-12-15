@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 from src.infrastructure.persistence import SourceKind
@@ -79,3 +81,34 @@ class Claim(BaseModel):
     stray_ids: tuple[str, ...]
     """The source ids, and the brackets written like a citation of one, it writes
     outside such a citation, inline code and web addresses"""
+
+
+class FoundImage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    library: Literal["commons", "openverse"]
+    """The image library that has it: Wikimedia Commons or Openverse"""
+
+    image: str
+    """Its id in that library: a Commons file's title, such as File:Tcp-handshake.svg,
+    or an Openverse id"""
+
+    title: str
+    """Its title"""
+
+    author: str | None
+    """Who made it, as the library names them, none when it names no one"""
+
+    licence: str | None
+    """Its licence, such as CC BY-SA 3.0, none when the library names none"""
+
+    page_url: str
+    """The page that describes it, which its Source line links"""
+
+    file_url: str
+    """Where its file is"""
+
+    media_type: str | None
+    """Its file's media type, such as image/gif, none when the library doesn't say"""
