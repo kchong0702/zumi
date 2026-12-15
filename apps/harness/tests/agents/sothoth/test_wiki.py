@@ -31,6 +31,7 @@ from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import BrowserServer, WikiSettings, get_settings
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import Conflict, WikiFailed, open_checkout, save_checkout
@@ -252,6 +253,8 @@ def _open(
         e2b_api_key=None,
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
+        experiments=settings.experiments,
+        slots=ExperimentSlots(settings.experiments),
     )
 
 

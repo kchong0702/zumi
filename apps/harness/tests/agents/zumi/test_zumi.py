@@ -30,6 +30,7 @@ from src.app.container import Container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
@@ -1383,6 +1384,8 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
+            experiments=settings.experiments,
+            slots=ExperimentSlots(settings.experiments),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1441,6 +1444,8 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
+            experiments=settings.experiments,
+            slots=ExperimentSlots(settings.experiments),
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},

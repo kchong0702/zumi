@@ -25,9 +25,13 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
+    EXPERIMENT_TOOLS,
+    declare_experiment_tool,
+    experiment_error,
     fetch_source_error,
     fetch_source_tool,
     open_browser,
+    run_experiment_tool,
     search_wiki_tool,
 )
 from src.agents.sothoth.untrusted import untrusted_results
@@ -46,12 +50,15 @@ from src.core.config import (
     BrowserServer,
     CompletionGateSettings,
     E2BBrowser,
+    ExperimentSettings,
     McpHubSettings,
     SandboxSettings,
     Settings,
     SourcesSettings,
     WikiSettings,
 )
+from src.infrastructure.experiments import ExperimentSlots
+from src.infrastructure.persistence import list_scope_results
 from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
     PAGE_CHECKS,
@@ -80,12 +87,18 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    experiments: ExperimentSettings,
+    slots: ExperimentSlots,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends"""
+    and the experiment tools offered by skill, a checkout of the user's wiki that is
+    saved when it ends, and the completion gate, whose answer the client gets whole
+    once it ends"""
     hub_tools = await load_hub_tools(
-        hub, run_tokens, {*BROWSER_TOOLS, "fetch_source"}, [untrusted_results]
+        hub,
+        run_tokens,
+        {*BROWSER_TOOLS, *EXPERIMENT_TOOLS, "fetch_source"},
+        [untrusted_results],
     )
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
@@ -106,6 +119,16 @@ async def open_sothoth(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
             )
         )
+        experiment_tools = (
+            []
+            if e2b_api_key is None
+            else [
+                declare_experiment_tool(engine, experiments, wiki, checkout, run_id),
+                run_experiment_tool(
+                    engine, experiments, sandbox, e2b_api_key, slots, run_id
+                ),
+            ]
+        )
         reader = SourceReader(
             engine,
             run_id,
@@ -118,12 +141,11 @@ async def open_sothoth(
         )
         tool_calls = [
             ToolErrorMiddleware(
-                lambda error, request: (
-                    fetch_source_error
-                    if request.tool_call["name"] == "fetch_source"
-                    else hub_tool_error
-                )(error, request),
-                tools=[*hub_tools, "fetch_source"],
+                lambda error, request: {
+                    "fetch_source": fetch_source_error,
+                    **dict.fromkeys(EXPERIMENT_TOOLS, experiment_error),
+                }.get(request.tool_call["name"], hub_tool_error)(error, request),
+                tools=[*hub_tools, *experiment_tools, "fetch_source"],
             ),
             *(
                 []
@@ -146,7 +168,7 @@ async def open_sothoth(
                     else [search_wiki_tool(checkout, wiki.search_limit)]
                 ),
             ],
-            skill_tools=hub_tools,
+            skill_tools=[*hub_tools, *experiment_tools],
             middleware=[
                 release_answer,
                 UncitedReadsMiddleware(reader),
@@ -171,7 +193,10 @@ async def open_sothoth(
                 ),
                 SourcesMiddleware(reader),
                 CompletionGateMiddleware(
-                    reader, partial(check_support, support_model), gate
+                    reader,
+                    partial(check_support, support_model),
+                    partial(list_scope_results, engine),
+                    gate,
                 ),
             ],
             subagent_middleware=tool_calls,
@@ -192,6 +217,9 @@ class SothothContainer(containers.DeclarativeContainer):
 
     engine = providers.Dependency(instance_of=AsyncEngine)
     """The engine on the harness's own tables, which hold the sources ledger"""
+
+    experiment_slots = providers.Dependency(instance_of=ExperimentSlots)
+    """The experiments this process runs, by who runs them"""
 
     model = providers.Factory(
         llm_provider,
@@ -249,6 +277,8 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            experiments=settings.provided.experiments,
+            slots=experiment_slots,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

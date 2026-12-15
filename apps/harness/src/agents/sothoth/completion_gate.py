@@ -1,6 +1,8 @@
 import asyncio
 import re
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from string import Template
@@ -25,7 +27,17 @@ from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
-from src.infrastructure.sources import Claim, SourceReader, claims, fenced
+from src.infrastructure.experiments import rendered
+from src.infrastructure.sources import (
+    Claim,
+    SourceReader,
+    claims,
+    controls,
+    decimal,
+    fenced,
+    numbers,
+    result_values,
+)
 
 UNVERIFIED = "[unverified]"
 """What follows each claim of the answer the user sees that failed the gate, but a
@@ -39,16 +51,22 @@ TOO_LONG = "This answer was too long to check; none of it is verified."
 """The paragraph the gate puts first in an answer it shows with more characters than
 it checks, in place of listing the whole answer"""
 
-_MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
-"""UNVERIFIED in an answer, with the spaces and tabs before it, matched only from the
-first of them, so a long run of them is read once"""
+_WRITTEN = re.compile(
+    rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}|\u2066-?[0-9]+(?:\.[0-9]+)?"
+    r"(?:e[-+][0-9]+)?\u2069 (?=\[run_[0-9]+:)"
+)
+"""What the gate writes in an answer: UNVERIFIED, with the spaces and tabs before it,
+matched only from the first of them, so a long run of them is read once, and a cited
+result's value, inside its isolate, before the citation"""
 
 GateCheck = Literal[
     "answer_unfinished",
     "answer_length",
     "citation_format",
+    "direction_control",
     "source_read",
     "quote_exists",
+    "experiment_honesty",
     "supported",
     "support_unchecked",
 ]
@@ -59,6 +77,9 @@ check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
+
+Results = Callable[[str], Awaitable[Mapping[int, Mapping[str, float]]]]
+"""The metrics each experiment run of a research call logged, by run id"""
 
 
 class ClaimFailure(TypedDict):
@@ -115,19 +136,113 @@ def _shorten_prompt() -> Template:
     return Template(read_prompt(Path(__file__).with_name("completion_gate_shorten.md")))
 
 
+def _honesty_failures(
+    claim: Claim,
+    cited: Sequence[str],
+    logged: Mapping[int, Mapping[str, float]],
+    by_value: Mapping[Decimal, Sequence[str]],
+) -> list[ClaimFailure]:
+    """Why claim fails experiment honesty: each result it cites stands alone, has its
+    value shown as plain text and is a metric a run in logged logged, and it types no
+    number a run logged, sign aside, that the lines it cites, cited, don't write with
+    the same sign; by_value gives the results that logged each value"""
+    failures: list[ClaimFailure] = [
+        {
+            "check": "experiment_honesty",
+            "reason": f"{result.written} doesn't stand alone: write it right after "
+            "a letter that has case, such as a Latin, Greek or Cyrillic one, and one "
+            f"space, as in Accuracy was {result.written}, and end it with a space, a "
+            "tab, a line break or the answer's end, with at most one of . , ; ! ? "
+            "between; or write it as all of a table cell's text, as in | "
+            f"{result.written} |; its value from the run's log is written before it, "
+            "so never write it at a line's start, after a list marker, a digit, a "
+            "sign, : or =, or in brackets or emphasis",
+        }
+        for result in claim.results
+        if not result.alone
+    ]
+    failures.extend(
+        {
+            "check": "experiment_honesty",
+            "reason": f"{result.written}'s value wouldn't show as plain text: write it "
+            "in a paragraph, a list item, a quote or a table cell, not a heading, "
+            "outside emphasis, links and images, in a paragraph or cell with no ~ "
+            "outside code, and when the answer cites a result, write no raw HTML, no $ "
+            "anywhere in it outside code and no U+E000, a private use character the "
+            "check uses, anywhere in it, code included",
+        }
+        for result in claim.results
+        if result.alone and not result.plain
+    )
+    for result in claim.results:
+        metrics = logged.get(result.run)
+        if metrics is None:
+            failures.append(
+                {
+                    "check": "experiment_honesty",
+                    "reason": f"run_{result.run} isn't a run of run_experiment in "
+                    "this turn",
+                }
+            )
+        elif result.metric not in metrics:
+            failures.append(
+                {
+                    "check": "experiment_honesty",
+                    "reason": f"run_{result.run} logged no {result.metric}: it logged "
+                    + (", ".join(metrics) or "no metrics"),
+                }
+            )
+    quoted = {decimal(number) for line in cited for number in numbers(line)}
+    for number in claim.numbers:
+        typed = decimal(number)
+        if typed is None or typed in quoted:
+            continue
+        cites = by_value.get(typed.copy_abs(), [])
+        if cites:
+            failures.append(
+                {
+                    "check": "experiment_honesty",
+                    "reason": f"{number} is the value {' or '.join(cites)} logged: if "
+                    "you mean that result, write its citation instead; if not, write "
+                    "the number another way, such as in words, or cite source lines "
+                    "that write it",
+                }
+            )
+    return failures
+
+
 def _code_failures(
-    claim: Claim, snapshots: Mapping[str, Sequence[str]], max_lines: int
+    claim: Claim,
+    snapshots: Mapping[str, Sequence[str]],
+    logged: Mapping[int, Mapping[str, float]],
+    by_value: Mapping[Decimal, Sequence[str]],
+    max_lines: int,
 ) -> list[ClaimFailure]:
     """Why claim fails the code checks: each source id written as a citation naming
-    at most max_lines lines, of a snapshot in snapshots, that has those lines"""
+    at most max_lines lines, of a snapshot in snapshots, that has those lines, no
+    bidirectional control, and experiment honesty against the results in logged,
+    by_value giving the results that logged each value"""
     failures: list[ClaimFailure] = [
         {
             "check": "citation_format",
-            "reason": f"{stray} isn't written as [src_<12 hex digits>:<line>] or "
+            "reason": f"{stray} isn't written as [run_<id>:<metric>]"
+            if stray.lower()[1:].startswith("run_")
+            else f"{stray} isn't written as [src_<12 hex digits>:<line>] or "
             "[src_<12 hex digits>:<first line>-<last line>]",
         }
         for stray in claim.stray_ids
     ]
+    if claim.direction_controls:
+        failures.append(
+            {
+                "check": "direction_control",
+                "reason": "bidirectional controls are written in or around it: "
+                f"{', '.join(claim.direction_controls)}; remove them, since they can "
+                "show the answer's text in another order than the one checked, and "
+                "write none anywhere in the answer, code included, as a character or "
+                "as a character reference such as &rlm;",
+            }
+        )
     for citation in claim.citations:
         lines = snapshots.get(citation.source_id)
         if citation.first < 1 or citation.last < citation.first:
@@ -162,13 +277,51 @@ def _code_failures(
                     f"doesn't have: it has {len(lines)}",
                 }
             )
-    return failures
+    cited = [
+        line
+        for citation in claim.citations
+        for line in snapshots.get(citation.source_id, ())[
+            max(citation.first, 1) - 1 : citation.last
+        ]
+    ]
+    return [*failures, *_honesty_failures(claim, cited, logged, by_value)]
+
+
+def _code_checks(
+    found: Sequence[Claim],
+    snapshots: Mapping[str, Sequence[str]],
+    logged: Mapping[int, Mapping[str, float]],
+    max_lines: int,
+) -> list[list[ClaimFailure]]:
+    """Why each claim of found fails the code checks, finding once the results in
+    logged that logged each value, sign aside"""
+    by_value: defaultdict[Decimal, list[str]] = defaultdict(list)
+    for run, metrics in logged.items():
+        for metric, value in metrics.items():
+            by_value[Decimal(rendered(value)).copy_abs()].append(
+                f"[run_{run}:{metric}]"
+            )
+    return [
+        _code_failures(claim, snapshots, logged, by_value, max_lines) for claim in found
+    ]
+
+
+def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
+    """text with each part edits names by where it starts and ends replaced by the
+    text edits gives it"""
+    parts: list[str] = []
+    at = 0
+    for start, end, added in sorted(edits):
+        parts += [text[at:start], added]
+        at = end
+    return "".join([*parts, text[at:]])
 
 
 def _notice(failing: Sequence[str], max_chars: int) -> str:
     """A first paragraph starting with NOTICE that lists each claim of failing as
-    inline code on one line, TOO_LONG when one has more than max_chars characters,
-    none when failing is empty"""
+    inline code on one line with each bidirectional control written as its code
+    point, TOO_LONG when one has more than max_chars characters, none when failing is
+    empty"""
     if not failing:
         return ""
     if any(len(claim) > max_chars for claim in failing):
@@ -176,32 +329,48 @@ def _notice(failing: Sequence[str], max_chars: int) -> str:
     codes: list[str] = []
     for claim in failing:
         line = " ".join(claim.splitlines())
+        line = _edited(line, controls(line))
         fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
         codes.append(f"{fence} {line} {fence}")
     return f"{NOTICE} {', '.join(codes)}\n\n"
 
 
 def _unmarked(answer: str, notice: str) -> str:
-    """answer with notice removed from its start, and every UNVERIFIED but those in
-    fenced code"""
+    """answer with notice removed from its start, and everything else the gate writes
+    but what is in fenced code"""
     answer = answer.removeprefix(notice)
     kept = ""
     end = 0
     for first, last in fenced(answer):
-        kept += _MARKER.sub("", answer[end:first]) + answer[first:last]
+        kept += _WRITTEN.sub("", answer[end:first]) + answer[first:last]
         end = last
-    return kept + _MARKER.sub("", answer[end:])
+    return kept + _WRITTEN.sub("", answer[end:])
 
 
-def _marked(answer: str, failing: Sequence[Claim], max_chars: int) -> str:
-    """answer with UNVERIFIED after each failing claim but a fenced code block, and
-    when any fails, a first paragraph listing each one as inline code on one line, or
-    TOO_LONG when one has more than max_chars characters"""
+def _shown(
+    answer: str,
+    failing: Sequence[Claim],
+    values: Sequence[tuple[int, str]],
+    max_chars: int,
+) -> str:
+    """answer with each value in values written before the result citation at its
+    position, UNVERIFIED after each failing claim but a fenced code block and each
+    bidirectional control written as its code point, such as U+202E, so none reorders
+    the answer, and when any fails, a first paragraph listing each one as inline code
+    on one line, or TOO_LONG when one has more than max_chars characters"""
     blocks = fenced(answer)
-    for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
-        if not any(first < claim.end <= last for first, last in blocks):
-            answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
-    return _notice([claim.text for claim in failing], max_chars) + answer
+    return _notice([claim.text for claim in failing], max_chars) + _edited(
+        answer,
+        [
+            *((at, at, f"{value} ") for at, value in values),
+            *(
+                (claim.end, claim.end, f" {UNVERIFIED}")
+                for claim in failing
+                if not any(first < claim.end <= last for first, last in blocks)
+            ),
+            *controls(answer),
+        ],
+    )
 
 
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
@@ -211,14 +380,18 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self,
         reader: SourceReader,
         check_support: CheckSupport,
+        results: Results,
         settings: CompletionGateSettings,
     ) -> None:
         """Checks each claim of the agent's answer when it ends, in code and then with
-        check_support, sends the agent back to fix the claims that fail, and marks the
-        ones that still fail unverified"""
+        check_support, sends the agent back to fix the claims that fail, marks the
+        ones that still fail unverified and writes each cited result's value"""
         super().__init__()
         self._reader = reader
         """Reads the research call's snapshots from the ledger"""
+
+        self._results = results
+        """Reads the research call's experiment results"""
 
         self._check_support = check_support
         """The support check"""
@@ -260,13 +433,14 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def _checked(
         self,
         claim: Claim,
+        failures: list[ClaimFailure],
         snapshots: Mapping[str, Sequence[str]],
+        logged: Mapping[int, Mapping[str, float]],
         slots: asyncio.Semaphore,
         judged: Mapping[str, list[ClaimFailure]],
     ) -> CheckedClaim:
-        """claim with the code checks' failures, or else the support check's: the one
+        """claim with failures, the code checks', or else the support check's: the one
         judged holds for the same text, or one run once slots has room"""
-        failures = _code_failures(claim, snapshots, self._settings.max_cited_lines)
         if failures:
             return {"claim": claim.text, "failures": failures}
         if claim.text in judged:
@@ -276,10 +450,17 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 verdict = await self._check_support(
                     claim.text,
                     [
-                        f"[{citation.source_id}:{line}] "
-                        f"{snapshots[citation.source_id][line - 1]}"
-                        for citation in claim.citations
-                        for line in range(citation.first, citation.last + 1)
+                        *(
+                            f"[{citation.source_id}:{line}] "
+                            f"{snapshots[citation.source_id][line - 1]}"
+                            for citation in claim.citations
+                            for line in range(citation.first, citation.last + 1)
+                        ),
+                        *(
+                            f"{result.written} {result.metric} = "
+                            f"{rendered(logged[result.run][result.metric])}"
+                            for result in claim.results
+                        ),
                     ],
                 )
         except (ValueError, OpenAIError, AnthropicError, httpx.HTTPError):
@@ -306,11 +487,13 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Checks the answer's claims, with the list of failing claims the gate last
-        put first in it and every UNVERIFIED outside fenced code removed, sending the
-        model back to fix the ones that fail, or to write again an answer that is empty
-        or cut off or shorten one over the limits without checking it, while it has
-        repairs left, else marking them unverified and listing them first, or
-        raising AnswerUnfinished for an answer still empty or cut off"""
+        put first in it and every UNVERIFIED and cited result's value the gate writes
+        outside fenced code removed, sending the model back to fix the ones that fail,
+        or to write again an answer that is empty or cut off or shorten one over the
+        limits without checking it, while it has repairs left, else marking them
+        unverified, listing them first, writing each cited result's value before its
+        citation when it stands alone and each bidirectional control as its code point,
+        or raising AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -356,7 +539,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     text=text.strip(),
                     end=len(text.rstrip()),
                     citations=(),
+                    results=(),
+                    numbers=(),
                     stray_ids=(),
+                    direction_controls=(),
                 )
             ]
             if len(text) > self._settings.max_answer_chars
@@ -380,6 +566,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 }
                 for claim in found
             ]
+            written: list[tuple[int, str]] = []
             if repairs < self._settings.max_repairs:
                 return {
                     "completion_gate": [
@@ -398,15 +585,30 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 }
         else:
             snapshots = await self._reader.snapshots(state["scope_id"])
+            logged = await self._results(state["scope_id"])
+            values = {
+                run: {metric: rendered(value) for metric, value in metrics.items()}
+                for run, metrics in logged.items()
+            }
             judged = {
                 claim["claim"]: claim["failures"]
                 for round_ in rounds
                 for claim in round_["claims"]
                 if all(failure["check"] == "supported" for failure in claim["failures"])
             }
+            coded = await asyncio.to_thread(
+                _code_checks,
+                found,
+                snapshots,
+                logged,
+                self._settings.max_cited_lines,
+            )
             slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
             checked = await asyncio.gather(
-                *(self._checked(claim, snapshots, slots, judged) for claim in found)
+                *(
+                    self._checked(claim, failures, snapshots, logged, slots, judged)
+                    for claim, failures in zip(found, coded, strict=True)
+                )
             )
             fixable = [
                 claim
@@ -441,13 +643,14 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     ],
                     "jump_to": "model",
                 }
+            written = await asyncio.to_thread(result_values, text, values)
         failing = [
             claim
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
         marked = await asyncio.to_thread(
-            _marked, text, failing, self._settings.max_answer_chars
+            _shown, text, failing, written, self._settings.max_answer_chars
         )
         return {
             "completion_gate": [

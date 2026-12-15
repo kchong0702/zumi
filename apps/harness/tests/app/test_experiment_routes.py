@@ -1,0 +1,606 @@
+import asyncio
+import json
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from importlib import import_module
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from e2b import AsyncSandbox, RateLimitException
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from src.app.app import create_app
+from src.app.container import Container
+from src.clients.sandbox import open_sandbox
+from src.clients.zumi_api import WikiAccess
+from src.core.config import ExperimentSettings, SandboxSettings, get_settings
+from src.infrastructure.experiments import code_sha256, run_declaration, write_code
+from src.infrastructure.persistence import (
+    Comparison,
+    ExperimentAuthor,
+    NewDeclaration,
+    Verdict,
+    create_declaration,
+    list_experiment_runs,
+)
+from src.infrastructure.wiki import open_checkout, save_checkout
+from tests.agents.zumi.test_zumi import _claims, _harness, _serve
+from tests.clients.local_e2b import LocalE2B
+from tests.conftest import DATABASE_URL, USER, Realm
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+SCORE = (
+    "import json\n"
+    "hits = sum(1 for n in range(200) if n % 10)\n"
+    "print('scored', hits)\n"
+    "json.dump({'accuracy': hits / 200}, open('metrics.json', 'w'))\n"
+)
+EDITED = SCORE.replace("n % 10", "n % 4")
+PODS = "# Pods\n\nA pod runs containers.\n"
+
+
+@dataclass
+class ZumiApiStandIn:
+    realm: Realm
+    access: WikiAccess
+    registered: list[str] = field(default_factory=list)
+    ended: list[str] = field(default_factory=list)
+
+
+def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
+    """A Zumi API that registers runs as their user, hands the harness their user's
+    wiki token and ends them"""
+    app = FastAPI()
+
+    @app.put("/api/runs/{run_id}")
+    async def register(run_id: UUID, request: Request) -> Response:
+        claims = _claims(api.realm, request)
+        if claims is None or claims["sub"] != USER:
+            return Response(status_code=401)
+        api.registered.append(str(run_id))
+        return Response(status_code=204)
+
+    @app.post("/api/wiki-tokens")
+    async def wiki_token(request: Request) -> Response:
+        asked = await request.json()
+        if not _harness(api.realm, request) or asked["runId"] not in api.registered:
+            return Response(status_code=403)
+        return JSONResponse(api.access.model_dump(by_alias=True))
+
+    @app.delete("/api/runs/{run_id}")
+    async def end(run_id: UUID, request: Request) -> Response:
+        api.ended.append(str(run_id))
+        return Response(status_code=204)
+
+    return app
+
+
+@pytest.fixture
+def api(
+    realm: Realm, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ZumiApiStandIn]:
+    """A Zumi API stand-in for USER's wiki, a bare repo, which the app's settings
+    point at with an E2B key"""
+    remote = tmp_path / "remote.git"
+    subprocess.run(
+        ["git", "init", "--quiet", "--bare", "--initial-branch=main", str(remote)],
+        check=True,
+    )
+    found = ZumiApiStandIn(
+        realm, WikiAccess(repoUrl=str(remote), accessToken="unused", expiresIn=900)
+    )
+    for url in _serve(_zumi_api(found), path=""):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", f"{url}/api/mcp")
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
+        monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+        monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "checkouts"))
+        get_settings.cache_clear()
+        yield found
+
+
+def _git(clone: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(clone), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _clone(api: ZumiApiStandIn, tmp_path: Path, name: str) -> Path:
+    clone = tmp_path / name
+    subprocess.run(
+        ["git", "clone", "--quiet", api.access.repo_url, str(clone)], check=True
+    )
+    return clone
+
+
+async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandIn):
+    """The research agent's experiment, its code and a note in the wiki, run once"""
+    settings = get_settings()
+
+    async def granted() -> WikiAccess:
+        return api.access
+
+    files = {"score.py": SCORE}
+    async with open_checkout(settings.wiki, granted) as checkout:
+        (checkout.path / "k8s").mkdir()
+        (checkout.path / "k8s/pods.md").write_text(PODS)
+        write_code(checkout.path, "modulo-hits", files)
+        await save_checkout(checkout, settings.wiki, granted, _never, (), "seed")
+    declaration = await create_declaration(
+        engine,
+        NewDeclaration(
+            user_id=UUID(USER),
+            name="modulo-hits",
+            hypothesis="Nine in ten numbers aren't multiples of ten.",
+            metric="accuracy",
+            comparison=Comparison.at_least,
+            threshold=0.8,
+            script="score.py",
+            files=files,
+            code_sha256=code_sha256("score.py", files),
+            declared_by=ExperimentAuthor.research_agent,
+            run_id=run_id,
+            scope_id="scope-1",
+        ),
+    )
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        return await run_declaration(
+            engine,
+            sandbox.start,
+            ExperimentSettings(),
+            declaration,
+            ExperimentAuthor.research_agent,
+            run_id,
+            "scope-1",
+        )
+
+
+async def _never(conflict: object) -> str:
+    raise AssertionError("nothing conflicts")
+
+
+def _sse(text: str) -> list[tuple[str, dict]]:
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_it(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    headers = realm.headers()
+
+    viewed = client.get("/sothoth/experiments/modulo-hits", headers=headers)
+    added = client.post(
+        "/sothoth/experiments/modulo-hits/note",
+        headers=headers,
+        json={"note": "k8s/pods.md", "run": f"run_{first.id}"},
+    )
+    filed = _clone(api, tmp_path, "filed")
+    (filed / "experiments/modulo-hits/score.py").write_text(EDITED)
+    _git(
+        filed,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "my edit",
+    )
+    _git(filed, "push", "--quiet", "origin", "HEAD:main")
+    edited = client.get("/sothoth/experiments/modulo-hits", headers=headers)
+    rerun = client.post("/sothoth/experiments/modulo-hits/runs", headers=headers)
+    after = client.get("/sothoth/experiments/modulo-hits", headers=headers)
+    landed = _clone(api, tmp_path, "landed")
+
+    assert viewed.status_code == 200
+    assert (viewed.json()["note"], viewed.json()["edited"]) == (None, False)
+    assert viewed.json()["runs"][0]["result"] == {"accuracy": "0.9"}
+    assert added.status_code == 200
+    assert added.json()["note"] == "k8s/pods.md"
+    assert edited.json()["edited"] is True
+    events = _sse(rerun.text)
+    assert [event for event, _ in events] == ["started", "output", "finished"]
+    assert events[1][1] == {"output": "scored 150\n"}
+    card = events[2][1]
+    assert (card["startedBy"], card["verdict"], card["result"]) == (
+        "user",
+        "refuted",
+        {"accuracy": "0.75"},
+    )
+    assert card["codeSha256"] == code_sha256("score.py", {"score.py": EDITED})
+    assert after.json()["edited"] is False
+    assert [run["run"] for run in after.json()["runs"]] == [
+        card["run"],
+        f"run_{first.id}",
+    ]
+    note = (landed / "k8s/pods.md").read_text()
+    assert note.startswith(PODS)
+    assert f"| accuracy | 0.75 [{card['run']}:accuracy] |" in note
+    assert f"run_{first.id}" not in note
+    assert note.count("<!-- experiment modulo-hits -->") == 1
+    assert _git(landed, "log", "-1", "--format=%ae", "--", "k8s/pods.md").strip() == (
+        get_settings().wiki.author_email
+    )
+    assert (landed / "experiments/modulo-hits/score.py").read_text() == EDITED
+    assert api.ended == api.registered
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ({"note": "experiments/modulo-hits/notes.md", "run": "run_1"}, 422),
+        ({"note": "Sources/src_0.md", "run": "run_1"}, 422),
+        ({"note": "k8s/missing.md", "run": "run_1"}, 404),
+        ({"note": "k8s/pods.md", "run": "run_99"}, 404),
+        ({"note": "../outside.md", "run": "run_1"}, 422),
+    ],
+)
+async def test_an_experiment_is_added_only_to_a_note_of_the_users_wiki(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    body: dict[str, str],
+    status: int,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+
+    response = client.post(
+        "/sothoth/experiments/modulo-hits/note", headers=realm.headers(), json=body
+    )
+
+    assert response.status_code == status
+
+
+async def test_another_users_experiment_is_not_found(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    other = realm.headers(sub="0b7e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4")
+
+    assert (
+        client.get("/sothoth/experiments/modulo-hits", headers=other).status_code == 404
+    )
+    assert (
+        client.post("/sothoth/experiments/modulo-hits/runs", headers=other).status_code
+        == 404
+    )
+
+
+async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    clone = _clone(api, tmp_path, "slow")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\nprint('first', flush=True)\ntime.sleep(1)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+
+    events = _sse(
+        client.post(
+            "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+        ).text
+    )
+
+    outputs = [data["output"] for event, data in events if event == "output"]
+    assert outputs[0] == "first\n"
+    assert "".join(outputs) == "first\nscored 180\n"
+    assert events[-1][0] == "finished"
+
+
+async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    first = await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+
+    async def refused(**kwargs: object) -> object:
+        raise RateLimitException("Rate limit exceeded <!-- /experiment x -->")
+
+    monkeypatch.setattr(AsyncSandbox, "create", refused)
+    events = _sse(
+        client.post(
+            "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+        ).text
+    )
+    runs = client.get("/sothoth/experiments/modulo-hits", headers=realm.headers())
+
+    assert events == [
+        ("started", {"name": "modulo-hits"}),
+        ("failed", {"message": "The sandbox failed: RateLimitException"}),
+    ]
+    latest, earlier = runs.json()["runs"]
+    assert (latest["startedBy"], latest["verdict"], latest["error"]) == (
+        "user",
+        "failed",
+        "The sandbox failed: RateLimitException",
+    )
+    assert earlier["run"] == f"run_{first.id}"
+
+
+async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_code(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    first = await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    other = _clone(api, tmp_path, "other")
+
+    async def after_another_edit(*args: Any) -> None:
+        (other / "k8s/pods.md").write_text(PODS + "Ada's line.\n")
+        _git(
+            other,
+            "-c",
+            "user.email=ada@example.org",
+            "-c",
+            "user.name=Ada",
+            "commit",
+            "-qam",
+            "mine",
+        )
+        _git(other, "push", "--quiet", "origin", "HEAD:main")
+        await save_checkout(*args)
+
+    monkeypatch.setattr(
+        import_module("src.app.experiments.router"), "save_checkout", after_another_edit
+    )
+    added = client.post(
+        "/sothoth/experiments/modulo-hits/note",
+        headers=realm.headers(),
+        json={"note": "k8s/pods.md", "run": f"run_{first.id}"},
+    )
+    note = (_clone(api, tmp_path, "landed") / "k8s/pods.md").read_text()
+
+    assert added.status_code == 200
+    assert note.startswith(PODS + "Ada's line.\n\n<!-- experiment modulo-hits -->\n")
+    assert f"| accuracy | 0.9 [run_{first.id}:accuracy] |" in note
+    assert note.count("<!-- experiment modulo-hits -->") == 1
+
+
+async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    client = TestClient(create_app(Container()))
+    clone = _clone(api, tmp_path, "removed")
+    _git(clone, "rm", "-q", "experiments/modulo-hits/score.py")
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qm",
+        "gone",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+
+    events = _sse(
+        client.post(
+            "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+        ).text
+    )
+
+    assert events == [
+        ("started", {"name": "modulo-hits"}),
+        ("failed", {"message": "The script 'score.py' isn't a .py file in files"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("max_running", "max_running_per_user", "refused"),
+    [
+        (
+            8,
+            2,
+            (
+                "As many of your experiments as may run at once are running: run this "
+                "one once one of them ends"
+            ),
+        ),
+        (
+            2,
+            3,
+            (
+                "As many experiments as the harness runs at once are running: try again "
+                "later"
+            ),
+        ),
+    ],
+)
+async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    max_running: int,
+    max_running_per_user: int,
+    refused: str,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    clone = _clone(api, tmp_path, "slow")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\ntime.sleep(2)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+    monkeypatch.setenv("ZUMI_HARNESS_EXPERIMENTS__MAX_RUNNING", str(max_running))
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_EXPERIMENTS__MAX_RUNNING_PER_USER", str(max_running_per_user)
+    )
+    get_settings.cache_clear()
+    registered = len(api.registered)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(Container())),
+        base_url="http://harness",
+    ) as client:
+
+        async def run(after_s: float) -> httpx.Response:
+            await asyncio.sleep(after_s)
+            return await client.post(
+                "/sothoth/experiments/modulo-hits/runs", headers=realm.headers()
+            )
+
+        responses = await asyncio.gather(run(0), run(0), run(0), run(1))
+
+    statuses = [response.status_code for response in responses]
+    assert (sorted(statuses[:3]), statuses[3]) == ([200, 200, 429], 429)
+    assert {
+        (response.json()["detail"], response.headers["Retry-After"])
+        for response in responses
+        if response.status_code == 429
+    } == {(refused, "5")}
+    assert len(api.registered) == registered + 2
+    assert len(local_e2b.sandboxes) == 1 + 2
+
+
+async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
+    engine: AsyncEngine,
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    await _ran_by_the_agent(engine, run_id, api)
+    clone = _clone(api, tmp_path, "left")
+    (clone / "experiments/modulo-hits/score.py").write_text(
+        "import time\nprint('first', flush=True)\ntime.sleep(60)\n" + SCORE
+    )
+    _git(
+        clone,
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "user.name=Ada",
+        "commit",
+        "-qam",
+        "slow",
+    )
+    _git(clone, "push", "--quiet", "origin", "HEAD:main")
+    printed = asyncio.Event()
+    asked = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal asked
+        if not asked:
+            asked = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await printed.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if b"event: output" in message.get("body", b""):
+            printed.set()
+
+    async with asyncio.timeout(30):
+        await create_app(Container())(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/sothoth/experiments/modulo-hits/runs",
+                "raw_path": b"/sothoth/experiments/modulo-hits/runs",
+                "root_path": "",
+                "query_string": b"",
+                "headers": [
+                    (b"authorization", realm.headers()["Authorization"].encode())
+                ],
+                "server": ("harness", 80),
+                "client": ("127.0.0.1", 50000),
+            },
+            receive,
+            send,
+        )
+
+    latest = (await list_experiment_runs(engine, UUID(USER), "modulo-hits"))[0]
+    assert (latest.started_by, latest.verdict, latest.error, latest.output) == (
+        ExperimentAuthor.user,
+        Verdict.failed,
+        "The run was cancelled",
+        "first\n",
+    )
+    assert local_e2b.sandboxes[-1].killed
+    assert not any((tmp_path / "checkouts").iterdir())
+    assert api.ended == api.registered

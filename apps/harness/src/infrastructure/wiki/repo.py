@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
+import anyio
 import structlog
 
 from src.clients.zumi_api import WikiAccess
@@ -118,6 +119,19 @@ async def _exists(settings: WikiSettings, path: Path, ref: str) -> bool:
     return code == 0
 
 
+async def last_author(
+    settings: WikiSettings, checkout: Checkout, path: str
+) -> str | None:
+    """The email of the author of the last commit that changed path in the checkout,
+    none when no commit did"""
+    if not await _exists(settings, checkout.path, "HEAD"):
+        return None
+    _, email = await _git(
+        settings, checkout.path, "log", "-1", "--format=%ae", "HEAD", "--", path
+    )
+    return email.strip() or None
+
+
 async def _stage(
     settings: WikiSettings, path: Path, stage: int, page: str
 ) -> str | None:
@@ -181,8 +195,9 @@ async def _rebase(
 async def open_checkout(
     settings: WikiSettings, access: Access
 ) -> AsyncIterator[Checkout]:
-    """Clones the user's wiki into a folder of the run's own, removed when it closes; a
-    new repo gets a .gitattributes that keeps lfs_patterns in Git LFS"""
+    """Clones the user's wiki into a folder of the run's own, removed when it closes,
+    even when cancelled; a new repo gets a .gitattributes that keeps lfs_patterns in
+    Git LFS"""
     settings.dir.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=settings.dir))
     checkout = Checkout(path=folder / "wiki", index=folder / "index.sqlite")
@@ -217,7 +232,8 @@ async def open_checkout(
             )
         yield checkout
     finally:
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        with anyio.CancelScope(shield=True):
+            await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
 async def save_checkout(
