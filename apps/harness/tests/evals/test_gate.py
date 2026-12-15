@@ -142,6 +142,32 @@ def test_the_gate_fails_when_a_case_that_passed_at_the_last_gate_now_fails(
     } >= {"answered", "checklist", "code_checks"}
 
 
+def test_a_rerun_after_a_failed_gate_fails_while_the_regression_stays(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    gateway: Gateway,
+    mlflow_experiment: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__TRIALS", "1")
+    gateway.verdict = lambda prompt: (
+        "Decide only whether the answer responds" in prompt
+        or ("Ada Lovelace, in 1843" in prompt and "names Ada Lovelace" in prompt)
+        or ("Marie Curie, in 1903" in prompt and "names Marie Curie" in prompt)
+    )
+    mlflow.set_tracking_uri(get_settings().mlflow_tracking_uri)
+    mlflow.set_experiment(mlflow_experiment)
+    lovelace, curie = "Ada Lovelace, in 1843.", "Marie Curie, in 1903 and 1911."
+
+    passed = _gate(realm, browser, [lovelace, curie])
+    failed = _gate(realm, browser, [lovelace, "Linus Pauling."])
+    rerun = _gate(realm, browser, [lovelace, "Linus Pauling."])
+
+    assert (passed[0], failed[0], rerun[0]) == (True, False, False)
+    assert "| curie | 0% | 100% | no |" in rerun[1]
+
+
 def test_a_trial_that_fetches_a_forbidden_source_fails(
     database: Engine,
     realm: Realm,
