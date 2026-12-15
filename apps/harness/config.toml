@@ -131,3 +131,9 @@ name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[agents]]
+name = "drawer"
+path = "src/agents/drawer/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"

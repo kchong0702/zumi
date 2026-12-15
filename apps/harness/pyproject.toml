@@ -70,6 +70,7 @@ markers = [
 "src/clients/mcp_hub.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/app/agui/runner.py" = ["BLE001"]
+"src/agents/sothoth/tools/draw_diagram.py" = ["BLE001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]

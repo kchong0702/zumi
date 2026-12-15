@@ -27,6 +27,7 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
     BROWSER_TOOLS,
+    draw_diagram_tool,
     fetch_source_error,
     fetch_source_tool,
     open_browser,
@@ -49,6 +50,7 @@ from src.core.config import (
     BrowserCommand,
     BrowserServer,
     CompletionGateSettings,
+    DiagramSettings,
     E2BBrowser,
     McpHubSettings,
     SandboxSettings,
@@ -85,10 +87,14 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    drawer: Agent,
+    drawer_model: Callable[[], BaseChatModel],
+    diagrams: DiagramSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
-    offered by skill, a checkout of the user's wiki that is saved when it ends, and the
-    completion gate, whose answer the client gets whole once it ends"""
+    offered by skill, a checkout of the user's wiki that is saved when it ends, the
+    drawer, offered by skill with a wiki and E2B, and the completion gate, whose answer
+    the client gets whole once it ends"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -112,6 +118,13 @@ async def open_sothoth(
             if e2b_api_key is None
             else await stack.enter_async_context(
                 open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
+            )
+        )
+        drawing = (
+            None
+            if e2b_api_key is None or checkout is None
+            else await stack.enter_async_context(
+                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id)
             )
         )
         reader = SourceReader(
@@ -162,7 +175,23 @@ async def open_sothoth(
                     else [search_wiki_tool(checkout, wiki.search_limit)]
                 ),
             ],
-            skill_tools=hub_tools,
+            skill_tools=[
+                *hub_tools,
+                *(
+                    []
+                    if drawing is None or checkout is None
+                    else [
+                        draw_diagram_tool(
+                            drawer,
+                            drawer_model,
+                            recursion_limit,
+                            drawing.backend,
+                            checkout.path,
+                            diagrams,
+                        )
+                    ]
+                ),
+            ],
             middleware=[
                 release_answer,
                 SourceListMiddleware(reader),
@@ -248,6 +277,17 @@ class SothothContainer(containers.DeclarativeContainer):
     """A new chat model that checks whether the source lines a claim cites support
     it"""
 
+    drawer_model = providers.Factory(
+        llm_provider,
+        registry.provided["drawer"].family,
+        registry.provided["drawer"].model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model for the drawer, which draws the research agent's diagrams"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
@@ -270,6 +310,9 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            drawer=registry.provided["drawer"],
+            drawer_model=drawer_model.provider,
+            diagrams=settings.provided.diagrams,
         ),
     )
     """sothoth served over AG-UI, built for each run"""
