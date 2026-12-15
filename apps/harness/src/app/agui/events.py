@@ -21,9 +21,11 @@ from ag_ui.core import (
     StateSnapshotEvent,
     SubagentFinishedEvent,
     SubagentStartedEvent,
+    TextInputContent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
+    UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
@@ -36,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, ZumiApi
+from src.infrastructure import traced_run
 from src.infrastructure.persistence import (
     RunEnd,
     RunErrorCode,
@@ -46,6 +49,15 @@ from src.infrastructure.persistence import (
     create_run_event,
     update_run_end,
 )
+
+
+def user_text(message: UserMessage) -> str:
+    """The text of a user message, without its other content such as images"""
+    if isinstance(message.content, str):
+        return message.content
+    return "".join(
+        part.text for part in message.content if isinstance(part, TextInputContent)
+    )
 
 
 def _innermost(error: BaseException) -> BaseException:
@@ -291,6 +303,11 @@ class _RunTally:
                 )
         return agent, event.model_copy(update={**update, "metadata": metadata})
 
+    @property
+    def answer(self) -> str:
+        """The run's last text message so far"""
+        return self._texts.get(self._last_text_id, "")
+
     def end(self, event: RunFinishedEvent | RunErrorEvent) -> RunEnd:
         """How the run ends, as its stamped terminal event says"""
         failed = isinstance(event, RunErrorEvent)
@@ -308,9 +325,7 @@ class _RunTally:
             event=event,
             first_token_at=self._first_token_at,
             finished_at=datetime.now(UTC),
-            answer=self._texts.get(self._last_text_id, "")
-            if status == RunStatus.finished
-            else "",
+            answer=self.answer if status == RunStatus.finished else "",
             model_usage=self.usage.model_usage(),
             tool_usage=self.usage.tool_usage(),
         )
@@ -421,13 +436,13 @@ async def end_run(
         )
 
 
-async def record_run(
+async def _record(
     engine: AsyncEngine,
     owner: str,
     served: ServedAgent,
     turn: RunAgentInput,
     user_id: UUID,
-    started_at: datetime,
+    tally: _RunTally,
     resumed: bool,
     access_token: str | None,
     zumi_api: ZumiApi | None,
@@ -436,7 +451,6 @@ async def record_run(
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
     ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled"""
-    tally = _RunTally(served.name, served.model_provider, started_at)
     finished = False
     ended_here = False
     connection = await engine.connect()
@@ -497,3 +511,48 @@ async def record_run(
             await connection.close()
             if ended_here and zumi_api is not None:
                 await zumi_api.end_run(turn.run_id)
+
+
+async def record_run(
+    engine: AsyncEngine,
+    owner: str,
+    served: ServedAgent,
+    turn: RunAgentInput,
+    user_id: UUID,
+    started_at: datetime,
+    resumed: bool,
+    access_token: str | None,
+    zumi_api: ZumiApi | None,
+    cancels: Collection[str],
+    ended: Callable[[], None],
+) -> None:
+    """Runs user_id's turn as _record does, traced with the run's answer as the
+    trace's output, as an eval run when its forwardedProps say source eval, else as a
+    real run"""
+    tally = _RunTally(served.name, served.model_provider, started_at)
+    message = turn.messages[-1]
+    props = turn.forwarded_props or {}
+    source = "eval" if props.get("source") == "eval" else "real"
+    with traced_run(
+        served.name,
+        str(user_id),
+        turn.thread_id,
+        turn.run_id,
+        str(props.get("mode", "normal")),
+        source,
+        user_text(message) if isinstance(message, UserMessage) else "",
+    ) as span:
+        await _record(
+            engine,
+            owner,
+            served,
+            turn,
+            user_id,
+            tally,
+            resumed,
+            access_token,
+            zumi_api,
+            cancels,
+            ended,
+        )
+        span.set_outputs(tally.answer)

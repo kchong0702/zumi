@@ -25,6 +25,7 @@ from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.sources_middleware import SourcesState, without_source_list
 from src.agents.sothoth.untrusted import untrusted
 from src.core.config import CompletionGateSettings
+from src.infrastructure import log_check
 from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
 UNVERIFIED = "[unverified]"
@@ -59,6 +60,9 @@ check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
+
+_SUPPORT_CHECKS: frozenset[GateCheck] = frozenset({"supported", "support_unchecked"})
+"""The checks the support model makes; the others are code checks"""
 
 
 class ClaimFailure(TypedDict):
@@ -204,6 +208,28 @@ def _marked(answer: str, failing: Sequence[Claim], max_chars: int) -> str:
     return _notice([claim.text for claim in failing], max_chars) + answer
 
 
+def _failing(checked: Sequence[CheckedClaim], support: bool) -> str:
+    """Each claim of checked failing a support check, or a code check when support is
+    false, on a line with why"""
+    return "\n".join(
+        f"- {claim['claim']}: {failure['check']}, {failure['reason']}"
+        for claim in checked
+        for failure in claim["failures"]
+        if (failure["check"] in _SUPPORT_CHECKS) == support
+    )
+
+
+def _log_checks(checked: Sequence[CheckedClaim], support_model: str | None) -> None:
+    """Logs whether every claim of checked passed the code checks, and, given the
+    model that made them, the support checks, as feedback on the run's trace"""
+    for name, support, model in (
+        ("code_checks", False, None),
+        *((("support_check", True, support_model),) if support_model else ()),
+    ):
+        failing = _failing(checked, support)
+        log_check(name, not failing, failing or "Every claim passed", model)
+
+
 class CompletionGateMiddleware(AgentMiddleware[GateState]):
     state_schema = GateState
 
@@ -310,7 +336,8 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         sending the model back to fix the ones that fail, or to write again an answer
         that is empty or cut off or shorten one over the limits without checking it,
         while it has repairs left, else marking them unverified and listing them first,
-        or raising AnswerUnfinished for an answer still empty or cut off"""
+        or raising AnswerUnfinished for an answer still empty or cut off; logs the last
+        round's code and support checks as feedback on the run's trace"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -330,6 +357,12 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             "normalized_finish_reason"
         ) not in ("stop", "tool_call"):
             if repairs >= self._settings.max_repairs:
+                log_check(
+                    "code_checks",
+                    False,
+                    "The answer is empty or was cut off before it ended normally",
+                    None,
+                )
                 raise AnswerUnfinished
             return {
                 "completion_gate": [
@@ -444,6 +477,13 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     ],
                     "jump_to": "model",
                 }
+        _log_checks(
+            checked,
+            None
+            if len(text) > self._settings.max_answer_chars
+            or len(found) > self._settings.max_claims
+            else self._settings.support_model,
+        )
         failing = [
             claim
             for claim, result in zip(found, checked, strict=True)

@@ -28,7 +28,7 @@ jobs:
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
-          uv sync --all-packages --locked
+          uv sync --all-packages --locked --all-groups
 
       - name: Check formatting (Prettier + Ruff)
         run: pnpm run format:check
@@ -55,7 +55,7 @@ jobs:
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
-          uv sync --all-packages --locked
+          uv sync --all-packages --locked --all-groups
 
       - name: Lint (ESLint + Ruff)
         run: pnpm exec nx run-many -t lint

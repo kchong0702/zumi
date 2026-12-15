@@ -4,14 +4,15 @@ The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag
 
 ## Layers
 
-| Folder               | Holds                                                                                                                                                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                           |
-| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                         |
-| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                        |
-| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                    |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
-| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                   |
+| Folder               | Holds                                                                                                                                                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app`            | The FastAPI app, the dependency-injector `Container`, the token check in `auth.py`, and the AG-UI routes in `agui/`                                                                                                                                                                              |
+| `src/core`           | Settings, read from `config.toml` and the environment                                                                                                                                                                                                                                            |
+| `src/agents`         | One folder per agent: `profile.yaml`, `system.md`, optional `skills/` and `tools/`. Also the registry, `build_agent` and `read_prompt`                                                                                                                                                           |
+| `src/clients`        | The LLM providers, the Zumi API's runs, run tokens, wiki tokens and MCP hub, Keycloak's token exchange and client credentials grant, and E2B sandboxes and their templates                                                                                                                       |
+| `src/infrastructure` | Logging, tracing, metrics and MLflow run traces in `observability/`, the Postgres engine, pool, tables and queries in `persistence/`, the wiki's git checkouts, page checks and search index in `wiki/`, and reading sources into numbered snapshots and answers into cited claims in `sources/` |
+| `src/evals`          | The eval commands, run as `python -m src.evals` with the `evals` dependency group: the judges and their prompts, the test cases, the release gate, the weekly rerun and judge calibration (see [evals](#evals))                                                                                  |
+| `migrations`         | The Alembic migrations that create the harness's own tables                                                                                                                                                                                                                                      |
 
 ## Agents
 
@@ -784,7 +785,7 @@ When a claim of an answer within both limits fails a check the agent can fix, an
 
 Before any other check, the gate looks for an unfinished answer: one with no text once the markers are removed, such as when the model's reasoning used all of `max_tokens`, or one whose last message has no `normalized_finish_reason` or one other than `stop` or `tool_call`, the two values of `langchain-protocol`'s `FinishReason`, which langchain-core's providers set, that mean a normal end: `length`, which the model cut at `max_tokens` even where a sentence ends, `context_exceeded`, `content_filter`, `refusal`, `error` or `other`, such as Anthropic's `pause_turn`. A message with none ended without a finish signal, such as a gateway's chat-completions stream that closed before its last chunk, so it counts as cut off; each of the three providers sets one on a complete answer, streamed or not. It fails `answer_unfinished`, is never split, and sends the support model nothing. While the research call has a repair left, the hook sends the model back with `completion_gate_unfinished.md`, which asks for a shorter answer, reasoning less before it if it needs to; that counts as one of its `max_repairs`. Once it has none, the hook raises `AnswerUnfinished` (`src/agents/sothoth/errors.py`), so the run ends in `RUN_ERROR` with "The research agent's answer was empty or cut off before it ended normally, such as at its max_tokens, after every repair, so none of it was shown", and the user, or Zumi, never gets an empty or cut answer as if it were whole.
 
-Each round is kept in the graph's state under `completion_gate`, which `before_agent` empties for each research call: its outcome, `passed`, `sent_back` or `unverified`, and every claim with the checks it failed and why. It is the structured result #31 will log as MLflow feedback; nothing reads it yet.
+Each round is kept in the graph's state under `completion_gate`, which `before_agent` empties for each research call: its outcome, `passed`, `sent_back` or `unverified`, and every claim with the checks it failed and why. The last round is also logged as MLflow feedback on the run's trace (see [check feedback](#check-feedback)).
 
 ### Order
 
@@ -843,6 +844,96 @@ What the gate doesn't cover yet:
 ## Observability
 
 `src/infrastructure/observability` follows renderverse's ezcareer-harness. `configure_logging` sends structlog and standard library logs, uvicorn's included, to stderr, as JSON lines or console text (`[observability] log_format`), each with the service and environment, cutting any field longer than 1000 characters. With `tracing_enabled` and `metrics_enabled`, traces and metrics go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, and `instrumentations = ["langchain"]` traces every LangChain and LangGraph run through OpenInference, hiding what `[observability.trace_redaction]` says. The app flushes traces and metrics when it stops.
+
+## Evals
+
+Every run is traced to MLflow, so the user's real runs and the eval runs can be read, rated and graded in one place. MLflow runs as its own server: in development the `mlflow` service of the root `docker-compose.yaml`, which keeps its tables in Postgres's own `mlflow` database and its files on the `mlflow-artifacts` volume, until blacksite-homelab#46 sets it up on the homelab.
+
+### Run traces
+
+With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/observability/run_traces.py`) points MLflow at that server and at the `[evals] experiment` experiment, `zumi` by default, and turns on MLflow's LangChain autologging, which records every model, tool and graph step of a run. `record_run` opens each run's trace with `traced_run` around the whole run, a resumed run included, so the research agent's steps inside a Zumi run land in Zumi's trace. The trace's input is the user's message and its mode, its output the run's answer, and it carries:
+
+| Field                              | Holds                                          |
+| ---------------------------------- | ---------------------------------------------- |
+| tag `agent`                        | The agent served, such as `zumi`               |
+| tag `run_id` and client request id | The run's id, which feedback finds it by       |
+| tag `mode`                         | The run's mode, `normal` by default            |
+| tag `source`                       | `real` for a user's run, `eval` for a test run |
+| `mlflow.trace.user`                | The user's id                                  |
+| `mlflow.trace.session`             | The thread's id                                |
+
+The app doesn't wait for MLflow as it starts: a thread of its own asks MLflow for the experiment, and runs are traced only once it answers. Without `MLFLOW_TRACKING_URI` nothing is traced. While MLflow doesn't answer, nothing is traced and runs go on as before; the app logs "runs are not traced until MLflow answers" once and asks again every `[evals] reconnect_s`, 30 seconds by default. Traces are sent in the background, and the app sends the ones still queued when it stops, waiting at most `[evals] shutdown_grace_s`, 5 seconds by default, for MLflow. Each request to MLflow gives up after `[evals] mlflow_timeout_s`, 5 seconds by default, and is tried again `[evals] mlflow_retries` times, none by default, so MLflow being down never holds a run, its stream or the app.
+
+### Check feedback
+
+The research agent's checks log their result with `log_check` as MLflow feedback on the trace of the run they ran in, a Zumi run included, and log nothing when the run isn't traced. Each value is `true` when the check passed, and its rationale lists each failing claim or page with why:
+
+| Feedback        | Logged by                  | Source                                         | `false` when                                                                                                                 |
+| --------------- | -------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `code_checks`   | `CompletionGateMiddleware` | `CODE` `harness`                               | A claim of the last round fails a code check, or the answer stays empty or cut off                                           |
+| `support_check` | `CompletionGateMiddleware` | `LLM_JUDGE`, `[completion_gate] support_model` | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check |
+| `wiki_checks`   | `WikiMiddleware`           | `CODE` `harness`                               | The wiki's save still fails its page checks after `[wiki] max_save_repairs` repairs                                          |
+
+Each research call logs its own, so a run that asks the research agent twice has two of each. The grader and the did-it-answer gate aren't in-run checks yet; MLflow's online judges grade the trace after the run instead.
+
+### Feedback and the review queue
+
+`POST /<agent>/runs/<run id>/feedback` records the user's thumbs up or down on one of their runs' answer, with an optional comment of at most `[evals] max_comment_chars` characters, 2,000 by default, as MLflow feedback named `user_rating` on the run's latest trace: `true` for up, `false` for down, the comment as its rationale and the user's id as its `HUMAN` source. Like every other route it takes only the run's own user, so another user's run gets 404. It answers 204, or 409 while the run is running, 404 when MLflow holds no trace of the run and 503 while runs aren't traced or when MLflow doesn't answer within `[evals] mlflow_timeout_s`. The rating is recorded on the MLflow threads, not the request's. A user's latest rating replaces their earlier one on that run with MLflow's `override_feedback`, which keeps the earlier one marked invalid.
+
+A trace whose feedback holds a `false`, such as a thumbs-down or a failed check, goes to the MLflow review queue `[evals] review_queue`, `failures` by default, which is made on first use. A thumbs-down goes there at once. When a real run ends, `traced_run` sends its trace once MLflow has it, if any of its checks logged `false` during the run. It knows that from the checks themselves, so the run asks MLflow nothing as it ends; the trace is sent on `[evals] mlflow_workers` threads of its own, 2 by default, apart from the runs. Failing to reach MLflow is logged as "the trace could not be sent to review" and doesn't touch the run. Feedback the MLflow server's online judges log later doesn't send a trace to the queue; read it in MLflow.
+
+### Judges
+
+Each `[[judges]]` table in `config.toml` names a judge, the model family and model it runs on, and, for glm, the OpenAI-compatible gateway it goes through, `AIGW_BASE_URL` unless `base_url` says otherwise. Settings refuse two judges of one name, a model `[models]` doesn't offer, and a judge of the same family as any `[[agents]]` agent, since a model grades its own family too kindly. `ZUMI_HARNESS_JUDGES` replaces the whole list with a JSON array, so a workflow can try other judges without editing `config.toml`.
+
+| Judge       | Asks                                                        | Grades                                       |
+| ----------- | ----------------------------------------------------------- | -------------------------------------------- |
+| `answered`  | Does the answer respond to the question asked?              | Real runs online, and every eval trial first |
+| `checklist` | Does the answer say what one checklist item of a case says? | Eval trials, once per item                   |
+
+`src/evals/judges.py` builds each one with MLflow's `make_judge` from its prompt in `src/evals/prompts/<name>.md`, read with `read_prompt`, with a `true` or `false` value. In the eval commands a glm judge posts to `<gateway>/chat/completions` with `AIGW_API_KEY` in its `Authorization` header; MLflow still needs `OPENAI_API_KEY` set to any value before it calls an `openai:/` model.
+
+A calibrated judge with `sample_rate` grades that share of real runs' traces on the MLflow server, which runs its online judges every minute. The server can only call a model through its own AI Gateway, so `python -m src.evals judges sync` first creates or updates the gateway endpoint `gateway_endpoint` names, on the judge's model at `AIGW_BASE_URL` with `AIGW_API_KEY` held encrypted by the server, then registers the judge on that endpoint as a new version and starts it on traces tagged `source = 'real'`. The server refuses a gateway address that isn't `https` or doesn't resolve. `judges stop` stops them. Online judges' `false` feedback doesn't send a trace to the review queue.
+
+### Test cases
+
+The test cases live only in the MLflow evaluation dataset `[evals] dataset`, where the developer writes and fixes them; nothing in the repo holds them. Each record is one `EvalCase` (`src/evals/cases.py`): its `inputs` hold the question and the mode (`quick` runs Zumi's `research` mode, `deep` its `deep_research` mode), its `expectations` the `must_say` and `must_not_say` checklist and the `forbidden_sources` address prefixes, and its tags the `case_id`, the `output` asked for, what the user `knows`, whether the `weekly` rerun runs it and its `origin`.
+
+The grid is output (answer, wiki note, diagram, quiz, experiment) by mode (quick, deep) by what the user knows (new, known), 20 cells. `python -m src.evals draft <file>` asks `[evals] draft_model` for one question and a first checklist per cell, with the prompt in `src/evals/prompts/draft_case.md`, and writes them as JSON Lines for the developer to read. `python -m src.evals seed <file>` adds a JSON Lines file of cases to the dataset, replacing the expectations and tags of a case with the same question. Borrowed benchmark tasks go in the same way, from a file the developer writes with each task's rubric points as `must_say` and the benchmark's own pages as `forbidden_sources`. No benchmark is run as a benchmark. A "known" case only says in its question that the user knows the topic; the eval user's wiki and memory start empty.
+
+### Release gate
+
+`python -m src.evals gate` (`src/evals/gate.py`) runs every case of the dataset `[evals] trials` times, 3 by default, and decides the gate. Each trial asks the harness at `[evals] harness_url` as Zumi, on a new `deep_research` thread so no trial sees another's history, with `forwardedProps` `{"mode": "research" | "deep_research", "source": "eval"}`. The eval commands sign in as the realm client `EVALS_CLIENT_ID` by the client credentials grant at `[auth] token_url`, with a new token for each trial. A `source` of `eval` tags the run's trace `source = eval`, which keeps it out of the online judges and the review queue. Only a token whose `azp` is `EVALS_CLIENT_ID` may send it; any other client gets 403, and none may while `EVALS_CLIENT_ID` is unset.
+
+Once the trace reaches MLflow, within `[evals] trace_wait_s`, the trial is judged in order:
+
+1. The `answered` judge; an answer that doesn't respond fails the trial and skips the checklist.
+2. The `checklist` judge, once per item: each `must_say` item must be said and each `must_not_say` item must not be.
+3. An exact leak check: the trial fails when the research agent's `fetch_source` fetched an address that starts with one of the case's `forbidden_sources`.
+
+Every verdict is logged as feedback on the trial's trace, a checklist verdict with its item in the metadata. A case passes when at least `[evals] case_pass_percent` of its trials pass, 66 by default, so 2 of 3. The gate compares with the last gate run in the experiment that passed, so a rerun after a failed gate still fails while the regression stays: it fails when more than `[evals] gate_max_regressed_percent`, 0 by default, of the cases that passed then fail now. New cases and cases that failed before can't fail the gate. The thresholds are percentages so the test set can grow without changing them.
+
+The gate is recorded as an MLflow run tagged `kind = gate` and `decision`, with the per-case results in `cases.json`, which the next gates compare with once it passed, and the report in `report.md`. The report gives the decision and a side by side with the last passed gate: each case's share of passing trials now and then, counted as wins, losses and ties, with both answers of every loss for the developer to read. The side by side is only a report and never decides the gate. The command exits 1 when the gate fails.
+
+`.github/workflows/evals-gate.yml` runs it only when started by hand (`workflow_dispatch`), through `reusable-evals.yml`, against the harness at the repository variable `EVALS_HARNESS_URL`, which must run the version being released.
+
+### Weekly rerun
+
+`python -m src.evals weekly` (`src/evals/weekly.py`) reruns the cases tagged `weekly = true`, about 10 that always pass and cover each output, `[evals] trials` times each, judged as the gate judges them, and records an MLflow run tagged `kind = weekly`. It alerts on a case that passed at least `[evals] weekly_passed_percent` of its trials at the last weekly run, 100 by default, and now passes at most `[evals] weekly_failed_percent`, 0 by default, so with 3 trials a case that went from 3 of 3 to 0 of 3. The alert goes to the Discord webhook `EVALS_DISCORD_WEBHOOK_URL`, or to standard output without one, and the command exits 1. Slips of one trial in three are left to this rerun rather than the gate.
+
+`.github/workflows/evals-weekly.yml` runs it every Monday at 06:00 UTC and by hand. It asks the harness at `EVALS_HARNESS_URL`, so the agents' dated model snapshots are those that harness is configured with; the judges' come from the `EVALS_JUDGES` variable when it is set. The Grafana to Discord alerting isn't built, so the command posts to the webhook itself.
+
+### Calibration
+
+A judge grades nothing on its own word until it agrees with the user. The user labels traces in MLflow with feedback of the judge's name and a `HUMAN` source, a `checklist` label with its item in the metadata as `item`. `python -m src.evals calibrate <judge>` (`src/evals/calibration.py`) runs the judge on every labelled trace in the experiment and records a calibration MLflow run tagged `kind = calibration`, the judge and `calibrated` or `failed`, with the judge's model and prompt version as params and its agreement as a metric. It refuses to run below `[evals] calibration_min_labels` labels, 50 by default, and calibrates the judge at `[evals] calibration_agreement_percent` agreement or more, 90 by default, so 45 of 50. It exits 1 on a miss: tighten the prompt, raise its version and run it again on the same labels.
+
+Only the latest calibration of the judge's current model and prompt version counts, so changing either needs a new one:
+
+| Calibration    | Online on real runs     | Gate and weekly rerun                                      |
+| -------------- | ----------------------- | ---------------------------------------------------------- |
+| `calibrated`   | `judges sync` starts it | Gates                                                      |
+| `uncalibrated` | Not started             | Gates, and the gate report says so                         |
+| `failed`       | Not started             | Gates nothing; the code checks and the review queue remain |
 
 ## Search
 

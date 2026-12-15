@@ -8,6 +8,7 @@ from typing import override
 from uuid import UUID, uuid4
 
 import jwt
+import mlflow
 import pytest
 import uvicorn
 from dependency_injector import providers
@@ -20,6 +21,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
+from mlflow.entities import Feedback
 from sqlalchemy import Engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
@@ -1566,3 +1568,24 @@ def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
         "error",
         f"This run may not use browser_navigate: {UNAVAILABLE}",
     )
+
+
+def test_the_research_agents_checks_in_a_zumi_run_are_feedback_on_its_trace(
+    database: Engine, realm: Realm, browser: BrowserServer, mlflow_experiment: str
+):
+    run_id = str(uuid4())
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        _run(client, realm, "Who wrote the first program?", run_id, mode="research")
+
+    mlflow.flush_trace_async_logging()
+    [trace] = mlflow.search_traces(
+        filter_string=f"trace.client_request_id = '{run_id}'", return_type="list"
+    )
+    assert (trace.info.tags["agent"], trace.info.tags["mode"]) == ("zumi", "research")
+    assert {
+        (feedback.name, feedback.value)
+        for feedback in trace.info.assessments
+        if isinstance(feedback, Feedback)
+    } == {("code_checks", True), ("support_check", True)}
