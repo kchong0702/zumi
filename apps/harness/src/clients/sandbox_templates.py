@@ -63,9 +63,39 @@ EXTRACT = (
 pages that need JavaScript"""
 
 
+DRAWIO_VERSION = "32.8.8"
+"""The draw.io release whose web app the draw template draws with"""
+
+DRAWIO = "/opt/drawio"
+"""Where the draw template keeps draw.io's web app"""
+
+PLAYWRIGHT_BROWSERS = "/opt/ms-playwright"
+"""Where the draw template keeps Playwright's headless Chromium"""
+
+DRAW = (
+    Template()
+    .from_python_image("3.13")
+    .apt_install(["graphviz", "unzip"], no_install_recommends=True)
+    .pip_install(["playwright==1.66.0"])
+    .run_cmd(
+        f"PLAYWRIGHT_BROWSERS_PATH={PLAYWRIGHT_BROWSERS}"
+        " playwright install --with-deps --only-shell chromium",
+        user="root",
+    )
+    .run_cmd(
+        "curl -fsSL -o /tmp/draw.war https://github.com/jgraph/drawio/releases/download/"
+        f"v{DRAWIO_VERSION}/draw.war && unzip -q /tmp/draw.war -d {DRAWIO}"
+        " && rm /tmp/draw.war",
+        user="root",
+    )
+)
+"""draw.io's web app in headless Chromium, which draws and measures diagrams, and
+Graphviz, which lays out the ones the drawer can't"""
+
+
 async def main() -> None:
-    """Builds the code, browser and extraction templates on E2B under the names the
-    settings give them"""
+    """Builds the code, browser, extraction and draw templates on E2B under the names
+    the settings give them"""
     settings = get_settings()
     if settings.e2b_api_key is None:
         raise SystemExit("E2B_API_KEY is not set")
@@ -74,6 +104,7 @@ async def main() -> None:
         (CODE, settings.sandbox.template),
         (BROWSER, settings.sandbox.browser_template),
         (EXTRACT, settings.sandbox.extract_template),
+        (DRAW, settings.sandbox.draw_template),
     ):
         await AsyncTemplate.build(
             template,
