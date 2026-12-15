@@ -1,4 +1,8 @@
-from src.infrastructure.observability.errors import RunsNotTraced, TraceNotFound
+from src.infrastructure.observability.errors import (
+    MlflowUnreachable,
+    RunsNotTraced,
+    TraceNotFound,
+)
 from src.infrastructure.observability.instrumentation import instrument, uninstrument
 from src.infrastructure.observability.logging import configure_logging
 from src.infrastructure.observability.metrics import (
@@ -18,6 +22,7 @@ from src.infrastructure.observability.tracing import (
 )
 
 __all__ = [
+    "MlflowUnreachable",
     "RunsNotTraced",
     "TraceNotFound",
     "configure_logging",
