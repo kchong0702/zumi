@@ -928,6 +928,126 @@ class MemorySettings(BaseModel):
     turn never waits on extraction"""
 
 
+class EvalsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: str = "zumi"
+    """The MLflow experiment that holds every run's trace, real and eval"""
+
+    review_queue: str = "failures"
+    """The MLflow review queue that gets each trace with false feedback, such as a
+    thumbs-down or a failed check"""
+
+    max_comment_chars: int = Field(default=2_000, gt=0)
+    """Most characters a user's comment on an answer may hold"""
+
+    mlflow_timeout_s: int = Field(default=5, gt=0)
+    """Seconds MLflow waits for its server to answer one request"""
+
+    mlflow_retries: int = Field(default=0, ge=0)
+    """Times MLflow tries a failed request to its server again"""
+
+    mlflow_workers: int = Field(default=2, gt=0)
+    """Threads that send ended runs' traces to review, apart from the runs"""
+
+    shutdown_grace_s: float = Field(default=5, ge=0)
+    """Longest the app waits as it stops for those threads and the queued traces"""
+
+    reconnect_s: float = Field(default=30, gt=0)
+    """Seconds between asking MLflow again while it doesn't answer"""
+
+    dataset: str = "research-cases"
+    """The MLflow evaluation dataset that holds the test cases"""
+
+    draft_family: Family = "glm"
+    """Model family that drafts the grid's questions"""
+
+    draft_model: str = "glm-5.3"
+    """Exact model that drafts the grid's questions"""
+
+    draft_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens the drafting model writes for one case"""
+
+    harness_url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
+    """The harness the eval commands ask, as the eval user"""
+
+    trace_wait_s: float = Field(default=60, gt=0)
+    """Longest an eval command waits for a run's trace to reach MLflow"""
+
+    run_timeout_s: float = Field(default=1_800, gt=0)
+    """Longest an eval command waits for one run to finish"""
+
+    trials: int = Field(default=3, gt=0)
+    """Times the gate and the weekly rerun run each case"""
+
+    case_pass_percent: float = Field(default=66, ge=0, le=100)
+    """A case passes when at least this percent of its trials pass; 66 passes 2 of
+    3"""
+
+    gate_max_regressed_percent: float = Field(default=0, ge=0, le=100)
+    """The gate fails when more than this percent of the cases that passed at the last
+    gate run now fail; 0 fails it on any"""
+
+    weekly_passed_percent: float = Field(default=100, ge=0, le=100)
+    """The weekly rerun alerts on a case that passed at least this percent of its
+    trials last week..."""
+
+    weekly_failed_percent: float = Field(default=0, ge=0, le=100)
+    """...and now passes at most this percent of them"""
+
+    calibration_agreement_percent: float = Field(default=90, ge=0, le=100)
+    """A judge is calibrated when it agrees with at least this percent of the user's
+    labels"""
+
+    calibration_min_labels: int = Field(default=50, gt=0)
+    """Fewest labels a judge is calibrated on"""
+
+
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered or deep_research_grader; an eval judge's names its
+    prompt file in src/evals/prompts and its registered MLflow judge"""
+
+    agent: str | None = None
+    """The agent whose answers it grades inside its runs, such as sothoth for the deep
+    research grader; none for an eval judge, which grades every agent's answers in
+    the eval workflows and online"""
+
+    family: Family
+    """Model family the judge's model belongs to; never the family of an agent it
+    grades"""
+
+    model: str
+    """Exact model the judge runs on, such as glm-5.3; one [models] offers"""
+
+    base_url: HttpUrl | None = None
+    """The OpenAI-compatible gateway the judge's model is reached through; glm models
+    default to AIGW_BASE_URL"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with the judge once it is
+    live; none for a judge only the eval workflows use"""
+
+    gateway_endpoint: str | None = None
+    """The MLflow AI Gateway endpoint that serves the judge's model to the MLflow
+    server, which grades with it online; needed with sample_rate"""
+
+    @model_validator(mode="after")
+    def _online_through_mlflows_gateway(self) -> Self:
+        """Refuses a judge graded online without an MLflow AI Gateway endpoint"""
+        if self.sample_rate is not None and self.gateway_endpoint is None:
+            raise ValueError(
+                f"judge {self.name} has a sample_rate but no gateway_endpoint"
+            )
+        return self
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -951,28 +1071,6 @@ class AgentSettings(BaseModel):
     def _from_app_folder(cls, path: Path) -> Path:
         """Reads a relative path from the app folder"""
         return path if path.is_absolute() else _ROOT_PATH / path
-
-
-class JudgeSettings(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    name: str
-    """Judge name, such as deep-research-grader"""
-
-    agent: str
-    """The agent whose answers it judges; a judge of that agent's family is
-    refused"""
-
-    family: Family
-    """Model family the judge's model belongs to"""
-
-    model: str
-    """Exact model the judge runs on; one [models] offers"""
-
-    base_url: HttpUrl | None = None
-    """OpenAI-compatible endpoint a glm judge runs on in place of the gateway"""
 
 
 class Settings(BaseSettings):
@@ -1062,6 +1160,9 @@ class Settings(BaseSettings):
     """How often cited sources are checked, and the model budget for fixing the notes
     of those that changed"""
 
+    evals: EvalsSettings = Field(default_factory=EvalsSettings)
+    """Where runs are traced in MLflow"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -1069,7 +1170,7 @@ class Settings(BaseSettings):
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
 
     judges: tuple[JudgeSettings, ...] = ()
-    """The models that judge agents' answers, read from config.toml's [[judges]]
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
     tables"""
 
     reasoning_effort: Literal["low", "medium", "high"] = "low"
@@ -1092,6 +1193,32 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    evals_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_ID", "evals_client_id"),
+    )
+    """The realm client the eval commands sign in to the harness as"""
+
+    evals_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_SECRET", "evals_client_secret"),
+    )
+    """That client's secret"""
+
+    evals_discord_webhook_url: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_DISCORD_WEBHOOK_URL", "evals_discord_webhook_url"
+        ),
+    )
+    """The Discord channel webhook the weekly eval rerun alerts"""
+
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
+    )
+    """The MLflow server every run is traced to; none traces nothing"""
 
     e2b_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
@@ -1193,23 +1320,28 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _judges_differ_from_what_they_judge(self) -> Self:
-        """Refuses a judge on a model [models] does not offer, of an agent no
-        [[agents]] table builds or of the family of the agent it judges, and a deep
-        research grader that names no judge of sothoth"""
+    def _judges_grade_other_families(self) -> Self:
+        """Refuses two judges of one name, a judge on a model [models] does not offer,
+        of an agent no [[agents]] table builds or of the family of an agent it grades,
+        and a deep research grader that names no judge of sothoth"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
         families = {agent.name: agent.family for agent in self.agents}
         for judge in self.judges:
             if judge.model not in self.models.get(judge.family, ()):
                 raise ValueError(
-                    f"{judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
+                    f"judge {judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
                 )
-            if judge.agent not in families:
+            if judge.agent is not None and judge.agent not in families:
                 raise ValueError(
-                    f"{judge.name} judges {judge.agent}, which no [[agents]] table builds"
+                    f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
                 )
-            if families[judge.agent] == judge.family:
+            if judge.family in (
+                families.values() if judge.agent is None else {families[judge.agent]}
+            ):
                 raise ValueError(
-                    f"{judge.name} judges {judge.agent}, which runs {judge.family} too"
+                    f"judge {judge.name} is a {judge.family} model, the family of an agent it grades"
                 )
         if self.deep_research.grader is not None and self.grader is None:
             raise ValueError(

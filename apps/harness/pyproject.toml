@@ -44,6 +44,7 @@ dependencies = [
     "jsonpatch>=1.48",
     "mdit-py-plugins>=0.7.0",
     "fsrs>=6",
+    "mlflow-skinny>=3.18.1",
 ]
 
 [dependency-groups]
@@ -55,6 +56,10 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.10",
     "types-pyyaml>=6.0.12.20261113",
+]
+evals = [
+    "mlflow-skinny[genai]>=3.18.1",
+    "pandas>=3.1.2",
 ]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,66 @@
+name: Evals
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: "The eval command to run: gate or weekly"
+        required: true
+        type: string
+    secrets:
+      MLFLOW_TRACKING_URI:
+        required: true
+      MLFLOW_TRACKING_TOKEN:
+        required: false
+      AIGW_BASE_URL:
+        required: true
+      AIGW_API_KEY:
+        required: true
+      EVALS_CLIENT_ID:
+        required: true
+      EVALS_CLIENT_SECRET:
+        required: true
+      EVALS_DISCORD_WEBHOOK_URL:
+        required: false
+
+jobs:
+  evals:
+    runs-on: ${{ vars.EVALS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 360
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_TOKEN: ${{ secrets.MLFLOW_TRACKING_TOKEN }}
+      AIGW_BASE_URL: ${{ secrets.AIGW_BASE_URL }}
+      AIGW_API_KEY: ${{ secrets.AIGW_API_KEY }}
+      OPENAI_API_KEY: judges-send-the-gateway-key-instead
+      EVALS_CLIENT_ID: ${{ secrets.EVALS_CLIENT_ID }}
+      EVALS_CLIENT_SECRET: ${{ secrets.EVALS_CLIENT_SECRET }}
+      EVALS_DISCORD_WEBHOOK_URL: ${{ secrets.EVALS_DISCORD_WEBHOOK_URL }}
+      ZUMI_HARNESS_EVALS__HARNESS_URL: ${{ vars.EVALS_HARNESS_URL }}
+      ZUMI_HARNESS_AUTH__TOKEN_URL: ${{ vars.EVALS_TOKEN_URL }}
+      ZUMI_HARNESS_JUDGES: ${{ vars.EVALS_JUDGES }}
+
+    defaults:
+      run:
+        working-directory: apps/harness
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install dependencies
+        run: uv sync --package harness --locked --group evals
+
+      - name: Run ${{ inputs.command }}
+        run: uv run python -m src.evals ${{ inputs.command }} --report "$RUNNER_TEMP/report.md"
+
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/report.md" ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi

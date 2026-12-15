@@ -145,7 +145,7 @@ max_rounds = 3
 max_plan_refusals = 3
 resume_within_s = 14400
 max_report_chars = 20000
-grader = "deep-research-grader"
+grader = "deep_research_grader"
 max_grades = 3
 
 [experiments]
@@ -171,6 +171,30 @@ first_check_days = 7
 max_check_days = 180
 daily_repair_tokens = 200000
 max_repairs = 2
+
+[evals]
+experiment = "zumi"
+review_queue = "failures"
+max_comment_chars = 2000
+mlflow_timeout_s = 5
+mlflow_retries = 0
+mlflow_workers = 2
+shutdown_grace_s = 5
+reconnect_s = 30
+dataset = "research-cases"
+draft_family = "glm"
+draft_model = "glm-5.3"
+draft_max_tokens = 4000
+harness_url = "http://127.0.0.1:8300"
+trace_wait_s = 60
+run_timeout_s = 1800
+trials = 3
+case_pass_percent = 66
+gate_max_regressed_percent = 0
+weekly_passed_percent = 100
+weekly_failed_percent = 0
+calibration_agreement_percent = 90
+calibration_min_labels = 50
 
 [summarization]
 trigger_tokens = 100000
@@ -216,14 +240,26 @@ path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
 
-[[judges]]
-name = "deep-research-grader"
-agent = "sothoth"
-family = "glm"
-model = "glm-5.3"
-
 [[agents]]
 name = "drawer"
 path = "src/agents/drawer/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[judges]]
+name = "deep_research_grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"
+
+[[judges]]
+name = "answered"
+family = "glm"
+model = "glm-5.3"
+sample_rate = 1.0
+gateway_endpoint = "glm-5.3"
+
+[[judges]]
+name = "checklist"
+family = "glm"
+model = "glm-5.3"

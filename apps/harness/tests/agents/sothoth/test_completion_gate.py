@@ -7,12 +7,15 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import mlflow
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from markdown_it import MarkdownIt
+from mlflow.entities import Feedback
+from mlflow.genai import review_queues
 from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -28,9 +31,11 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
+from src.infrastructure import configure_run_traces, shutdown_run_traces, traced_run
 from src.infrastructure.persistence import SourceRead, list_scope_results
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
+from src.infrastructure.wiki import PagesFailedChecks
 from tests.agents.sothoth.test_sources import (
     PAGES,
     _call,
@@ -119,7 +124,11 @@ def _graph(
         middleware=[
             *([SourceListMiddleware(reader)] if listed else []),
             UncitedReadsMiddleware(reader),
-            *([] if save is None else [WikiMiddleware(save, 2, _saved_nothing)]),
+            *(
+                []
+                if save is None
+                else [WikiMiddleware(save, 2, _saved_nothing, _saved_nothing)]
+            ),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
                 reader,
@@ -1185,3 +1194,102 @@ async def test_a_logged_number_typed_with_a_sign_or_no_leading_digit_still_fails
     )
 
     assert reason in _sent_back(model.requests[1])
+
+
+async def _traced_ask(graph: CompiledStateGraph, question: str) -> str:
+    """Asks question inside a real traced run, then stops tracing once the trace went
+    to review if it failed; the trace's id"""
+    connecting = configure_run_traces(get_settings())
+    assert connecting is not None
+    connecting.join()
+    with traced_run(
+        "sothoth", "user", "t", "run", "research", "real", question
+    ) as span:
+        await _ask(graph, question)
+    shutdown_run_traces(get_settings().evals.shutdown_grace_s)
+    return span.trace_id
+
+
+def _checks(trace_id: str) -> dict[str, tuple[object, str | None, str | None]]:
+    return {
+        feedback.name: (feedback.value, feedback.rationale, feedback.source.source_id)
+        for feedback in mlflow.get_trace(trace_id).info.assessments
+        if isinstance(feedback, Feedback)
+    }
+
+
+def _reviewed() -> set[str]:
+    queue = review_queues.get_review_queue(name="failures")
+    return {
+        item.item_id for item in review_queues.list_review_queue_items(queue.queue_id)
+    }
+
+
+async def test_a_claim_left_unverified_fails_the_support_check_feedback_and_is_reviewed(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, mlflow_experiment: str
+):
+    mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]."
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(mars), AIMessage(mars)])
+    support = Support(unsupported=("Mars",), reason="The lines don't say Mars.")
+
+    trace_id = await _traced_ask(
+        _graph(engine, run_id, tmp_path, model, support), "What is a pod?"
+    )
+
+    assert _checks(trace_id) == {
+        "code_checks": (True, "Every claim passed", "harness"),
+        "support_check": (
+            False,
+            (
+                f"- The first pod ran on Mars [{PODS}:3].: supported, "
+                "The lines don't say Mars."
+            ),
+            "glm-5.3",
+        ),
+    }
+    assert trace_id in _reviewed()
+
+
+async def test_an_answer_that_passes_logs_passing_checks_and_is_not_reviewed(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, mlflow_experiment: str
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"A pod runs one or more containers [{PODS}:40]."),
+            AIMessage(CONTAINERS),
+        ]
+    )
+
+    trace_id = await _traced_ask(
+        _graph(engine, run_id, tmp_path, model, Support()), "What is a pod?"
+    )
+
+    assert _checks(trace_id) == {
+        "code_checks": (True, "Every claim passed", "harness"),
+        "support_check": (True, "Every claim passed", "glm-5.3"),
+    }
+    review_queues.create_review_queue("failures", queue_type="custom")
+    assert trace_id not in _reviewed()
+
+
+async def test_wiki_edits_that_keep_failing_checks_fail_the_wiki_checks_feedback(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, mlflow_experiment: str
+):
+    model = ScriptedChatModel(
+        replies=[AIMessage("Done."), AIMessage("Fixed."), AIMessage("Fixed again.")]
+    )
+
+    async def save() -> None:
+        raise PagesFailedChecks({"pods.md": ["the user's line was changed"]})
+
+    trace_id = await _traced_ask(
+        _graph(engine, run_id, tmp_path, model, Support(), save=save),
+        "What is a pod?",
+    )
+
+    assert _checks(trace_id)["wiki_checks"] == (
+        False,
+        "pods.md: the user's line was changed",
+        "harness",
+    )
