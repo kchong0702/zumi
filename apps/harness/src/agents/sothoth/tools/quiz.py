@@ -9,6 +9,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.store.base import BaseStore
 from pydantic import ConfigDict, Field, create_model
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.learner.errors import (
     QuizAlreadyMarked,
@@ -126,6 +127,7 @@ def write_quiz_tool(
 
 
 async def _mark_quiz(
+    engine: AsyncEngine,
     store: Callable[[], BaseStore],
     user_id: UUID,
     mark_model: Callable[[], BaseChatModel],
@@ -161,11 +163,19 @@ async def _mark_quiz(
                     else f"{judged.reason} Reference: {question.reference_answer}",
                 )
             )
+        passed = await record_marks(
+            engine,
+            store(),
+            user_id,
+            quiz,
+            marks,
+            datetime.now(UTC),
+            pass_share,
+            learner,
+            memory,
+        )
     except (QuizNotFound, QuizAlreadyMarked, QuizAnswersInvalid) as error:
         raise ToolException(str(error)) from error
-    passed = await record_marks(
-        store(), user_id, quiz, marks, datetime.now(UTC), pass_share, learner, memory
-    )
     return "\n".join(
         [
             *(
@@ -178,6 +188,7 @@ async def _mark_quiz(
 
 
 def mark_quiz_tool(
+    engine: AsyncEngine,
     store: Callable[[], BaseStore],
     user_id: UUID,
     mark_model: Callable[[], BaseChatModel],
@@ -186,11 +197,13 @@ def mark_quiz_tool(
     memory: MemoryStore | None,
 ) -> BaseTool:
     """mark_quiz, which marks user_id's answers to a quiz in store, choice answers by
-    code and open ones with mark_model, and records the result"""
+    code and open ones with mark_model, and records the result, once per quiz, through
+    engine"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(
                 _mark_quiz,
+                engine,
                 store,
                 user_id,
                 mark_model,

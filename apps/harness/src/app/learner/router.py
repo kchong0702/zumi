@@ -63,6 +63,17 @@ async def answer_quiz(
             )
             if isinstance(question, ChoiceQuestion)
         ]
+        await record_marks(
+            request.app.state.engine,
+            store,
+            claims.user_id,
+            quiz,
+            marks,
+            datetime.now(UTC),
+            request.app.state.quiz.pass_share,
+            request.app.state.learner,
+            request.app.state.memory,
+        )
     except QuizNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     except QuizAlreadyMarked as error:
@@ -71,14 +82,4 @@ async def answer_quiz(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)
         ) from error
-    await record_marks(
-        store,
-        claims.user_id,
-        quiz,
-        marks,
-        datetime.now(UTC),
-        request.app.state.quiz.pass_share,
-        request.app.state.learner,
-        request.app.state.memory,
-    )
     return marks

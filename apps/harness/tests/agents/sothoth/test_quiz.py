@@ -2,16 +2,25 @@ import json
 from datetime import UTC, datetime
 from uuid import UUID
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.learner import Level, get_levels
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.tools import mark_quiz_tool, write_quiz_tool
 from src.core.config import LearnerSettings, QuizSettings
-from tests.conftest import USER, RememberingStore, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, RememberingStore, ScriptedChatModel
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
 
 SOURCE = "src_aaaaaaaaaaaa"
 
@@ -51,6 +60,7 @@ OPEN = {
 
 
 def _graph(
+    engine: AsyncEngine,
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
     store: InMemoryStore,
@@ -61,6 +71,7 @@ def _graph(
         [
             write_quiz_tool(lambda: store, UUID(USER), _Reader(), QuizSettings(), 3),
             mark_quiz_tool(
+                engine,
                 lambda: store,
                 UUID(USER),
                 lambda: marker,
@@ -78,7 +89,9 @@ def _tool_results(result: dict) -> list[str]:
     return [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
 
 
-async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model():
+async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model(
+    engine: AsyncEngine,
+):
     store = InMemoryStore()
     memory = RememberingStore()
     model = ScriptedChatModel(
@@ -99,7 +112,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It says the pod gets an IP.", right=True)]
     )
-    graph = _graph(model, marker, store, memory)
+    graph = _graph(engine, model, marker, store, memory)
     config = {"configurable": {"thread_id": "t"}}
 
     first = await graph.ainvoke(
@@ -172,7 +185,9 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     assert f"Quiz {shown['quiz_id']} was already answered." in _tool_results(third)[-1]
 
 
-async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option():
+async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
+    engine: AsyncEngine,
+):
     store = InMemoryStore()
     model = ScriptedChatModel(
         replies=[
@@ -185,7 +200,9 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option():
             AIMessage("Optional check question below."),
         ]
     )
-    graph = _graph(model, ScriptedChatModel(replies=[]), store, RememberingStore())
+    graph = _graph(
+        engine, model, ScriptedChatModel(replies=[]), store, RememberingStore()
+    )
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke(
         {"messages": [HumanMessage("What is a pod?")], "scope_id": "scope"}, config
