@@ -19,28 +19,34 @@ async def _animate_maths(
     root: Path,
     settings: VisualsSettings,
     maths: MathsSettings,
+    written: set[Path],
     path: str,
     plan: ScenePlan,
 ) -> str:
     """Draws a maths animation from a scene plan with Manim in a sandbox and saves it to
     the wiki, once no label overlaps another label or a solid shape and nothing leaves
     the frame in any frame"""
-    file = wiki_file(root, path, (".gif", ".mp4"))
+    file = wiki_file(root, path, (".gif", ".mp4"), written)
     try:
         drawn = await render_scene(sandbox, plan, file.suffix.lower(), settings, maths)
     except VisualFailed as error:
         raise ToolException(str(error)) from error
-    return await save_visual(root, file, drawn)
+    return await save_visual(root, file, drawn, written)
 
 
 def animate_maths_tool(
-    sandbox: Sandbox, root: Path, settings: VisualsSettings, maths: MathsSettings
+    sandbox: Sandbox,
+    root: Path,
+    settings: VisualsSettings,
+    maths: MathsSettings,
+    written: set[Path],
 ) -> BaseTool:
     """animate_maths, which renders scene plans with Manim in sandbox and saves them to
-    the wiki checkout at root"""
+    the wiki checkout at root, adding each to written, the run's drawings"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_animate_maths, sandbox, root, settings, maths), _animate_maths
+            partial(_animate_maths, sandbox, root, settings, maths, written),
+            _animate_maths,
         ),
         name="animate_maths",
         args_schema=create_model(
