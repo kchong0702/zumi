@@ -142,25 +142,25 @@ A run another process takes over skips the exchange and the `PUT`, and starts at
 
 Sothoth is the research agent, served at `/sothoth` and registered in `config.toml` on `openai` `gpt-6-luna`. Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its browser tools and `fetch_source` live in `src/agents/sothoth/tools/` and its one skill in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the hub:
 
-| Name                       | Kind       | Codename   | Does                                                                                                                                 |
-| -------------------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `browser_*`                | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                      |
-| `find-sources`             | Skill      | Divination | Says when and how to search, and what to do without search                                                                           |
-| `web_search`               | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                              |
-| `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                     |
-| `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                           |
-| `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                            |
-| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))         |
-| `fetch_source`             | Tool       |            | Reads a page, PDF, YouTube video's captions or code file into a numbered snapshot it can cite (see [Sources](#sources))              |
-| `reuse_source`             | Tool       |            | Reads a snapshot the user's earlier runs fetched from the ledger, without the web, so it can cite it (see [Wiki first](#wiki-first)) |
-| `SourcesMiddleware`        | Middleware |            | Notes the links the user gave and drops uncited snapshots when the agent ends (see [Sources](#sources))                              |
-| `SnippetsMiddleware`       | Middleware |            | Records search results as partial reads, in the `task` subagent too (see [Sources](#sources))                                        |
-| `CompletionGateMiddleware` | Middleware |            | Checks each claim of the answer and sends the model back to fix the ones that fail (see [The completion gate](#the-completion-gate)) |
-| `SourceListMiddleware`     | Middleware |            | Lists after the answer the sources it cites, with when each was fetched (see [What the client sees](#what-the-client-sees))          |
-| `release_answer`           | Middleware |            | Sends the client the answer whole once the agent ends (see [What the client sees](#what-the-client-sees))                            |
-| `write-notes`              | Skill      |            | Says how to write a note: in the user's style, through the pages they have, and which diagram, if any (see [Notes](#notes))          |
-| `revise`                   | Skill      |            | Says how to write a revision page from the user's notes: questions and answers, and a study plan (see [Notes](#notes))               |
-| `NotesMiddleware`          | Middleware |            | Keeps each page the research call writes in its state, sentence by sentence, which the client gets (see [Notes](#notes))             |
+| Name                       | Kind       | Codename   | Does                                                                                                                                              |
+| -------------------------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser_*`                | Tools      | Traversal  | Browse pages in a real browser through Playwright MCP (see [Browser](#browser))                                                                   |
+| `find-sources`             | Skill      | Divination | Says when and how to search, and what to do without search                                                                                        |
+| `web_search`               | Skill tool | Scrying    | The hub's web search, which the Zumi API serves (see [Search](#search))                                                                           |
+| `search_wiki`              | Tool       |            | Finds the user's wiki pages that hold every word it is given (see [Wiki](#wiki))                                                                  |
+| `WikiMiddleware`           | Middleware |            | Tells the model about the wiki and saves its edits when the agent ends (see [Wiki](#wiki))                                                        |
+| `UntrustedWikiMiddleware`  | Middleware |            | Marks the wiki text `read_file` and `grep` show untrusted, in the `task` subagent too (see [Wiki](#wiki))                                         |
+| `WikiFirstMiddleware`      | Middleware |            | Says to read the wiki first and keep the user's lines, and lists those lines after each page (see [Wiki first](#wiki-first))                      |
+| `fetch_source`             | Tool       |            | Reads a page, PDF, YouTube video's captions, code file or a file the user uploaded into a numbered snapshot it can cite (see [Sources](#sources)) |
+| `reuse_source`             | Tool       |            | Reads a snapshot the user's earlier runs fetched from the ledger, without the web, so it can cite it (see [Wiki first](#wiki-first))              |
+| `SourcesMiddleware`        | Middleware |            | Notes the links the user gave and drops uncited snapshots when the agent ends (see [Sources](#sources))                                           |
+| `SnippetsMiddleware`       | Middleware |            | Records search results as partial reads, in the `task` subagent too (see [Sources](#sources))                                                     |
+| `CompletionGateMiddleware` | Middleware |            | Checks each claim of the answer and sends the model back to fix the ones that fail (see [The completion gate](#the-completion-gate))              |
+| `SourceListMiddleware`     | Middleware |            | Lists after the answer the sources it cites, with when each was fetched (see [What the client sees](#what-the-client-sees))                       |
+| `release_answer`           | Middleware |            | Sends the client the answer whole once the agent ends (see [What the client sees](#what-the-client-sees))                                         |
+| `write-notes`              | Skill      |            | Says how to write a note: in the user's style, through the pages they have, and which diagram, if any (see [Notes](#notes))                       |
+| `revise`                   | Skill      |            | Says how to write a revision page from the user's notes: questions and answers, and a study plan (see [Notes](#notes))                            |
+| `NotesMiddleware`          | Middleware |            | Keeps each page the research call writes in its state, sentence by sentence, which the client gets (see [Notes](#notes))                          |
 
 Codenames come from the architecture diagram and are for people only. A tool keeps its codename in `metadata={"codename": ...}`, which LangChain never sends to the model. Every browser tool carries Traversal. The hub's tools carry no codename, since the hub describes them. A skill keeps it in its `SKILL.md` frontmatter under `metadata.codename`, which the skill listing in the system prompt leaves out; the model sees only each skill's name, description and path.
 
@@ -640,7 +640,7 @@ What notes don't cover yet:
 
 Every citation the research agent writes points at lines of a snapshot that was captured when it read the source and never changes, so the completion gate can render `[src_7f3a9c2e81b4:12-13]` back into the words it cites (see [The completion gate](#the-completion-gate)). The code lives in `src/infrastructure/sources/`, and the research agent's side in `src/agents/sothoth/`.
 
-Only `fetch_source` issues source ids. It reads one address, records the read in the ledger, writes the snapshot into the wiki and answers with the snapshot's id and its numbered lines inside `<fetch_source untrusted>`, at most `[sources] page_chars` characters at a time; the model asks for the rest with `start`. A line longer than `page_chars` is shown cut, saying how long it is. A source it can't read, such as an HTTP error, a host that doesn't resolve, an empty page or a file type it doesn't read, reaches the model as the tool's error and is not recorded, in the `task` subagent too; an unexpected failure is logged and reaches the model as only its type through `ToolErrorMiddleware`, in the `task` subagent too. A snapshot id counts only in the research call that read it, so the system prompt tells the research agent to read a source again, with `fetch_source` or `reuse_source`, before citing it from an earlier turn or a wiki page (see [Wiki first](#wiki-first)).
+Only `fetch_source` issues source ids. It reads one address, or one file the user uploaded (see [Uploads](#uploads)), records the read in the ledger, writes the snapshot into the wiki and answers with the snapshot's id and its numbered lines inside `<fetch_source untrusted>`, at most `[sources] page_chars` characters at a time; the model asks for the rest with `start`. A line longer than `page_chars` is shown cut, saying how long it is. A source it can't read, such as an HTTP error, a host that doesn't resolve, an empty page or a file type it doesn't read, reaches the model as the tool's error and is not recorded, in the `task` subagent too; an unexpected failure is logged and reaches the model as only its type through `ToolErrorMiddleware`, in the `task` subagent too. A snapshot id counts only in the research call that read it, so the system prompt tells the research agent to read a source again, with `fetch_source` or `reuse_source`, before citing it from an earlier turn or a wiki page (see [Wiki first](#wiki-first)).
 
 ### Reading a source
 
@@ -653,6 +653,7 @@ Only `fetch_source` issues source ids. It reads one address, records the read in
 | A page that needs JavaScript                                     | When trafilatura finds no text, the page is rendered by `chromium-headless-shell` in the run's extraction sandbox and read again                                                                                                                   |
 | A PDF                                                            | [Docling](https://github.com/docling-project/docling) in the run's extraction sandbox, never in the harness's process: text, tables by row, code by line and formulas as LaTeX                                                                     |
 | A text file                                                      | One line per line                                                                                                                                                                                                                                  |
+| A file the user uploaded (`asset:<sha256>`)                      | Fetched from the Zumi API (see [Uploads](#uploads)) and read by its media type: a PDF by Docling, a web page by trafilatura but never rendered, and code or plain text line by line                                                                |
 
 Sentences are split once, when the snapshot is made, with [pySBD](https://github.com/nipunsadvilkar/pySBD), so "Dr. Smith" or "2.5" stay in one line. pySBD's time grows with the square of a paragraph's sentences, so a paragraph longer than `[sources] split_chars` is first cut at spaces into pieces that long, each split on its own. A page's own maths is kept as LaTeX: before trafilatura reads it, MathML with a TeX annotation or `alttext`, which KaTeX and MathJax write, and MathJax's `math/tex` scripts become `$…$`, or `$$…$$` for display maths. Docling's formulas are read by a model, so a PDF's snapshot lists their lines under `machine_read`; `[sources] pdf_formulas = false` skips them for speed.
 
@@ -672,11 +673,51 @@ Search results count as read but partial. `SnippetsMiddleware` records each resu
 
 ### Duplicates
 
-Within one research call, an address asked again isn't fetched again: when its canonical form matches the canonical form of an address asked earlier, the earlier read's snapshot is reused and no row is added. The canonical form drops the fragment, sorts the query, and drops the user, the default port and every parameter whose name starts with `utm_` or is exactly one of `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `yclid`, `igshid`, `mc_cid`, `mc_eid`, `_ga` and `_gl`. Any other address is fetched, and a snapshot is reused only when the fetched text has the same hash: different addresses with the same text, such as a redirect to a page read earlier or a video asked for by another form of its link, get the same id and share one snapshot file, each with a row of its own. A page's `rel=canonical` isn't used, since many sites name one page, such as their home page, as every page's canonical, and a page that stood in for another would put words in its citations that the other never had. Reusing and dropping reads are scoped by research call, not by run, because Zumi may run several research calls at once in one run. A research call is the research agent's work on one message: `SourcesMiddleware`'s `before_agent` puts a new random `scope_id` in the graph's state each time the agent starts on a message, and `fetch_source`, `SnippetsMiddleware` and the hooks that run when the agent ends read it from the state and store it on every row. The state is checkpointed, so a run that another process takes over and resumes keeps its research call's scope, while a later message on the same thread starts a new one. The `task` subagent is given the scope and the user's links in its state, so its reads belong to the research call too. The completion gate checks that a cited id was read against the rows of the research call's scope id.
+Within one research call, an address asked again isn't fetched again: when its canonical form matches the canonical form of an address asked earlier, the earlier read's snapshot is reused and no row is added. The canonical form drops the fragment, sorts the query, and drops the user, the default port and every parameter whose name starts with `utm_` or is exactly one of `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `yclid`, `igshid`, `mc_cid`, `mc_eid`, `_ga` and `_gl`. An upload's canonical form is its reference, `asset:<sha256>`. Any other address is fetched, and a snapshot is reused only when the fetched text has the same hash: different addresses with the same text, such as a redirect to a page read earlier or a video asked for by another form of its link, get the same id and share one snapshot file, each with a row of its own. A page's `rel=canonical` isn't used, since many sites name one page, such as their home page, as every page's canonical, and a page that stood in for another would put words in its citations that the other never had. Reusing and dropping reads are scoped by research call, not by run, because Zumi may run several research calls at once in one run. A research call is the research agent's work on one message: `SourcesMiddleware`'s `before_agent` puts a new random `scope_id` in the graph's state each time the agent starts on a message, and `fetch_source`, `SnippetsMiddleware` and the hooks that run when the agent ends read it from the state and store it on every row. The state is checkpointed, so a run that another process takes over and resumes keeps its research call's scope, while a later message on the same thread starts a new one. The `task` subagent is given the scope and the user's links in its state, so its reads belong to the research call too. The completion gate checks that a cited id was read against the rows of the research call's scope id.
 
 ### From you
 
-A link in the message that started the research agent's run counts as given by the user: `SourcesMiddleware` notes the canonical addresses in it, and `fetch_source` marks a read of one `from_user` in the ledger. Its raw file is kept private. In Zumi's `normal` mode, the research agent's message is the task Zumi wrote, so a link the user gave counts only when Zumi passes it on.
+A link in the message that started the research agent's run counts as given by the user: `SourcesMiddleware` notes the canonical addresses in it, and every `asset:<sha256>` reference to a file the user uploaded, and `fetch_source` marks a read of one `from_user` in the ledger. Its raw file is kept private. In Zumi's `normal` mode, the research agent's message is the task Zumi wrote, so a link the user gave counts only when Zumi passes it on.
+
+### Uploads
+
+A user gives the research agent a file they have, such as a PDF of lecture slides or a paper behind a login, by uploading it to the Zumi API, which keeps it privately in R2 by its SHA-256 and hands the message a reference to it, `asset:<sha256>`, in place of the file. `fetch_source` reads that reference the way it reads a link: the same snapshot in `sources/`, the same ledger row, marked `from_user`, the same paging with `start`, and the same citations, which the completion gate checks.
+
+- **Only the message's files.** `SourcesMiddleware` notes each `asset:` reference in the message that started the research call with the user's links (see [From you](#from-you)). `fetch_source` refuses any other reference, "asset:… isn't a file the user gave in this message, so it can't be read", before it asks the Zumi API, so a web page that names a hash can't make the research agent read the user's other files. In Zumi's `normal` mode the message is the task Zumi wrote, so Zumi's `system.md` tells it to copy the reference into the task exactly.
+- **Fetching.** `SourceReader` fetches the file through `RunTokenAuth.read_upload`, which sends `GET /api/sources/<sha256>` to the Zumi API at `[mcp_hub] api_url` with the run's token, the same `httpx.Auth` that signs the hub's requests (see [Run tokens](#run-tokens)). The harness holds no credential for the file, and the run token says whose run it is, so the model can't name another user. A run without run tokens can't read uploads.
+- **Limits.** The Zumi API checks a file's kind and size when the user uploads it. The harness checks again: it stops reading a file bigger than `[sources] upload_max_bytes`, and the sandbox counts a PDF's pages with pypdfium2 before Docling reads it, so a PDF of more than `[sources] upload_max_pages` pages is refused without being converted. It also checks that the bytes it got hash to the reference.
+- **Kinds.** A PDF goes to Docling in the extraction sandbox, a web page to trafilatura, and code or plain text (`text/*`, JSON, JavaScript or XML) is read line by line. Any other media type is refused, such as "asset:… is image/png, which can't be read: only web pages, PDFs, code and plain text can". An uploaded page that shows no text is refused; it is never rendered, since it has no address to open.
+- **Refusals.** Every failure reaches the model as `fetch_source`'s error, as a link that can't be read does, and leaves no row: `403` or `404`, "asset:… isn't a file this user uploaded, or it was deleted"; a refused or missing run token, "asset:… could not be fetched:" and the run token's fixed reason; anything else, "The Zumi API could not hand over asset:…", with no URL or text from the Zumi API; too big, too many pages, a hash that doesn't match, or a kind it doesn't read, each with its own reason.
+
+The Zumi API's side of the contract, which #60 and #101 build there:
+
+```http
+GET /api/sources/<sha256>
+Authorization: Bearer <the run's token>
+Run-Id: <runId>
+```
+
+It takes the run token as the hub does, checks that the run is registered, running and the token's user's, and answers `200` with the file's bytes and its media type in `Content-Type` only when that user uploaded a file with that hash. A file another user uploaded, or a raw file the harness kept from the web, gets `404`, the same as no file, and a run that isn't the token's user's gets `403`. It refuses an upload bigger than its own limits or of a kind the harness doesn't read, with a clear reason, before any run starts. `tests/clients/test_zumi_api.py` checks the call against a stand-in.
+
+What the app and the Zumi API still need: the app's attach button in research and deep research modes and in subject chats, the Zumi API's upload endpoint with its type and size checks, R2 storage by user and hash (#60), and putting `asset:<sha256>` in the message it sends the harness.
+
+```mermaid
+sequenceDiagram
+  participant U as App
+  participant A as Zumi API
+  participant H as Harness
+  participant S as Sandbox
+  U->>A: upload a PDF (not built)
+  A->>A: check kind and size, keep it in R2 by user and hash (not built)
+  A->>H: the message, with asset:sha256 in place of the file
+  H->>H: fetch_source(asset:sha256), named in the message?
+  H->>A: GET /api/sources/sha256, Bearer run token, Run-Id
+  A-->>H: 200 the bytes, or 403 or 404
+  H->>H: at most upload_max_bytes, hash matches
+  H->>S: the PDF and upload_max_pages
+  S-->>H: page count, Docling's blocks
+  H->>H: snapshot in sources/, ledger row from_user
+```
 
 ### Raw files
 
@@ -693,7 +734,7 @@ Content-Type: <the file's media type>
 <the file's bytes>
 ```
 
-The Zumi API checks that the run is registered and is that user's, and that the hash matches the bytes, keeps the file private to the user when `Source-Origin` is `user`, and answers `{"url": "<the file's link>"}`, which goes into the ledger as `raw_url`. The Zumi API keeps who may open a file per user and hash, not per hash alone: a later `web` PUT of the same bytes, by the same user or another, must never make a file a user gave public, and another user's PUT of the same bytes doesn't let them open the first user's private file. A run the Zumi API didn't register, a refusal or a failure keeps no raw file and leaves `raw_url` empty; the snapshot is kept either way. A read whose text is dropped after the run keeps its raw file; deleting raw files no kept read links to is left for #60. #60 isn't built yet, so `tests/clients/test_zumi_api.py` checks the call against a stand-in.
+The Zumi API checks that the run is registered and is that user's, and that the hash matches the bytes, keeps the file private to the user when `Source-Origin` is `user`, and answers `{"url": "<the file's link>"}`, which goes into the ledger as `raw_url`. The Zumi API keeps who may open a file per user and hash, not per hash alone: a later `web` PUT of the same bytes, by the same user or another, must never make a file a user gave public, and another user's PUT of the same bytes doesn't let them open the first user's private file. A run the Zumi API didn't register, a refusal or a failure keeps no raw file and leaves `raw_url` empty; the snapshot is kept either way. An upload is not sent back: the Zumi API already keeps it, and its row's `url`, `asset:<sha256>`, names it, so its `raw_url` stays empty. A read whose text is dropped after the run keeps its raw file; deleting raw files no kept read links to is left for #60. #60 isn't built yet, so `tests/clients/test_zumi_api.py` checks the call against a stand-in.
 
 ### Dropping uncited snapshots
 
@@ -707,6 +748,7 @@ flowchart LR
   reader -- "a row per read" --> ledger[(source_reads)]
   reader -- "sources/id.md" --> checkout[(the run's wiki checkout)]
   reader -- "raw file by hash" --> api[Zumi API] --> r2[(R2)]
+  reader -- "uploads by hash, with the run's token" --> api
   sothoth -- web_search --> hub[MCP hub]
   hub -. "results as snippet rows" .-> ledger
 ```
@@ -746,7 +788,6 @@ sequenceDiagram
 What sources don't cover yet:
 
 - **Equation crops.** A note that relies on a machine-read equation should carry a crop of the original next to it. It doesn't yet.
-- **Uploads.** A file the user uploads doesn't reach `fetch_source` yet; only links do.
 - **A run that stops keeps its snapshots.** A run that is cancelled or fails drops no snapshots, so its uncited ones stay.
 - **Slow sentence splitting.** pySBD's time grows with the square of a paragraph's length: a 575 KB paragraph with no full stops takes over a minute. Extraction runs in a worker thread, so the event loop and other runs go on, but `fetch_source` waits for it.
 - **Character sets.** A text file is read as UTF-8 whatever charset its server names.

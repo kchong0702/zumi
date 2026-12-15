@@ -122,6 +122,7 @@ async def open_sothoth(
             youtube_transcript,
             None if extraction is None else extraction.backend,
             None if run_tokens is None else run_tokens.store_source,
+            None if run_tokens is None else run_tokens.read_upload,
             None if checkout is None else checkout.path,
         )
         tool_calls = [
