@@ -52,6 +52,7 @@ async def test_the_configured_support_model_tells_supported_from_unsupported():
             settings.completion_gate.support_family,
             settings.completion_gate.support_model,
             reasoning_effort=settings.reasoning_effort,
+            max_tokens=settings.max_tokens,
             gateway_url=settings.gateway_url,
             gateway_key=settings.gateway_key,
         )

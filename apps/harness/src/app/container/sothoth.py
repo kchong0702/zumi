@@ -198,6 +198,7 @@ class SothothContainer(containers.DeclarativeContainer):
         registry.provided["sothoth"].family,
         registry.provided["sothoth"].model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )
@@ -208,6 +209,7 @@ class SothothContainer(containers.DeclarativeContainer):
         settings.provided.wiki.merge_family,
         settings.provided.wiki.merge_model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )
@@ -219,6 +221,7 @@ class SothothContainer(containers.DeclarativeContainer):
         settings.provided.completion_gate.support_family,
         settings.provided.completion_gate.support_model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )
