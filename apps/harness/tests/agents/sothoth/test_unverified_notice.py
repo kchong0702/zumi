@@ -13,7 +13,11 @@ from langgraph.runtime import Runtime
 from markdown_it import MarkdownIt
 
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
+from src.agents.sothoth.completion_gate import (
+    CompletionGateMiddleware,
+    GateRound,
+    Results,
+)
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources.reader import SourceReader
 
@@ -72,11 +76,21 @@ class _Codes(HTMLParser):
             self.codes[-1] = (within, text + data)
 
 
-async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str, Any]:
-    """The gate's update to the state of a research call that read nothing, had the
-    gate's rounds and ended with answer, with no support check and no repairs"""
+async def _accuracy(scope_id: str) -> dict[int, dict[str, float]]:
+    """Stands in for a research call whose run 1 logged an accuracy of 0.9"""
+    return {1: {"accuracy": 0.9}}
+
+
+async def _gated(
+    answer: str,
+    rounds: list[GateRound] | None = None,
+    results: Results = _no_results,
+) -> dict[str, Any]:
+    """The gate's update to the state of a research call that read nothing, logged
+    results, had the gate's rounds and ended with answer, with no support check and no
+    repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, _no_results, CompletionGateSettings(max_repairs=0)
+        _NothingRead(), _down, results, CompletionGateSettings(max_repairs=0)
     ).aafter_agent(
         {
             "messages": [
@@ -137,6 +151,21 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
 
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"]
+    )
+
+
+async def test_an_answer_the_gate_showed_with_values_and_controls_is_checked_bare():
+    shown = await _gated(
+        "Pods run\u202e. Accuracy was [run_1:accuracy].", results=_accuracy
+    )
+
+    assert shown["messages"][0].text == (
+        "Couldn't verify: ` Pods runU+202E. `, ` Accuracy was [run_1:accuracy]. `\n\n"
+        "Pods runU+202E. [unverified] Accuracy was \u20660.9\u2069 [run_1:accuracy]. "
+        "[unverified]"
+    )
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"], _accuracy
     )
 
 
