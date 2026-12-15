@@ -44,6 +44,7 @@ from tests.agents.sothoth.test_wiki import (
     wiki_repo,
 )
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel, support_verdict
+from tests.infrastructure.sources.conftest import FakeSandbox, started
 
 __all__ = ["browser", "wiki_api", "wiki_repo"]
 
@@ -187,15 +188,22 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
     async def access() -> WikiAccess:
         return wiki_repo
 
+    written: set[Path] = set()
     async with open_checkout(wiki, access) as checkout:
         await build_agent(
             load_agents(settings.agents)["sothoth"],
             model=model,
             recursion_limit=settings.recursion_limit,
             skill_tools=[
-                draw_plot_tool(_started(sandbox), checkout.path, settings.visuals),
+                draw_plot_tool(
+                    _started(sandbox), checkout.path, settings.visuals, written
+                ),
                 animate_maths_tool(
-                    _started(sandbox), checkout.path, settings.visuals, settings.maths
+                    _started(sandbox),
+                    checkout.path,
+                    settings.visuals,
+                    settings.maths,
+                    written,
                 ),
             ],
             middleware=[
@@ -266,12 +274,48 @@ async def test_a_plot_path_the_wiki_cant_take_fails_before_drawing(
     async def unstarted() -> ScriptedSandbox:
         raise AssertionError("the sandbox started")
 
-    answer = await draw_plot_tool(unstarted, root, get_settings().visuals).ainvoke(
-        {"path": path, "code": "plt.plot([1])"}
-    )
+    answer = await draw_plot_tool(
+        unstarted, root, get_settings().visuals, set()
+    ).ainvoke({"path": path, "code": "plt.plot([1])"})
 
     assert answer.startswith(reason)
     assert list(tmp_path.rglob("a.*")) == []
+
+
+async def test_a_drawing_over_a_wiki_file_the_run_didnt_draw_fails_before_drawing(
+    tmp_path: Path,
+):
+    (tmp_path / "maths").mkdir()
+    (tmp_path / "maths/figure.png").write_bytes(b"the user's figure")
+
+    async def unstarted() -> ScriptedSandbox:
+        raise AssertionError("the sandbox started")
+
+    answer = await draw_plot_tool(
+        unstarted, tmp_path, get_settings().visuals, set()
+    ).ainvoke({"path": "/wiki/maths/figure.png", "code": "plt.plot([1])"})
+
+    assert answer == (
+        "/wiki/maths/figure.png is already in the wiki and this run didn't draw it, so "
+        "it can't be drawn over. Draw to a new file."
+    )
+    assert (tmp_path / "maths/figure.png").read_bytes() == b"the user's figure"
+
+
+async def test_the_run_draws_again_over_its_own_drawing(tmp_path: Path):
+    tool = draw_plot_tool(
+        started(FakeSandbox({"result.json": b'{"error": ""}', "plot.png": PNG})),
+        tmp_path,
+        get_settings().visuals,
+        set(),
+    )
+
+    for _ in range(2):
+        answer = await tool.ainvoke(
+            {"path": "/wiki/maths/figure.png", "code": "plt.plot([1])"}
+        )
+        assert answer.startswith("Saved /wiki/maths/figure.png.")
+    assert (tmp_path / "maths/figure.png").read_bytes() == PNG
 
 
 async def test_a_scene_plan_out_of_order_goes_back_to_the_model_before_drawing(
@@ -302,7 +346,9 @@ async def test_a_scene_plan_out_of_order_goes_back_to_the_model_before_drawing(
         model=model,
         recursion_limit=settings.recursion_limit,
         tools=[
-            animate_maths_tool(unstarted, tmp_path, settings.visuals, settings.maths)
+            animate_maths_tool(
+                unstarted, tmp_path, settings.visuals, settings.maths, set()
+            )
         ],
     ).ainvoke({"messages": [HumanMessage("Animate the power rule.")]})
 

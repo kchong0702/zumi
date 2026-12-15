@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from pathlib import Path
 
 import structlog
 from dependency_injector import containers, providers
@@ -133,9 +134,12 @@ async def open_sothoth(
                     run_id,
                 )
             )
+            written: set[Path] = set()
             visual_tools = [
-                draw_plot_tool(drawing.backend, checkout.path, visuals),
-                animate_maths_tool(drawing.backend, checkout.path, visuals, maths),
+                draw_plot_tool(drawing.backend, checkout.path, visuals, written),
+                animate_maths_tool(
+                    drawing.backend, checkout.path, visuals, maths, written
+                ),
             ]
         reader = SourceReader(
             engine,

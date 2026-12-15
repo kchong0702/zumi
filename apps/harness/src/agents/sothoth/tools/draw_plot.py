@@ -10,24 +10,31 @@ from src.infrastructure.visuals import Sandbox, VisualFailed, render_plot
 
 
 async def _draw_plot(
-    sandbox: Sandbox, root: Path, settings: VisualsSettings, path: str, code: str
+    sandbox: Sandbox,
+    root: Path,
+    settings: VisualsSettings,
+    written: set[Path],
+    path: str,
+    code: str,
 ) -> str:
     """Draws a plot with matplotlib in a sandbox and saves it to the wiki, as a .png or,
     when it moves, a .gif"""
-    file = wiki_file(root, path, (".png", ".gif"))
+    file = wiki_file(root, path, (".png", ".gif"), written)
     try:
         drawn = await render_plot(sandbox, code, file.suffix.lower(), settings)
     except VisualFailed as error:
         raise ToolException(str(error)) from error
-    return await save_visual(root, file, drawn)
+    return await save_visual(root, file, drawn, written)
 
 
-def draw_plot_tool(sandbox: Sandbox, root: Path, settings: VisualsSettings) -> BaseTool:
+def draw_plot_tool(
+    sandbox: Sandbox, root: Path, settings: VisualsSettings, written: set[Path]
+) -> BaseTool:
     """draw_plot, which runs matplotlib in sandbox and saves the plot to the wiki
-    checkout at root"""
+    checkout at root, adding it to written, the run's drawings"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_draw_plot, sandbox, root, settings), _draw_plot
+            partial(_draw_plot, sandbox, root, settings, written), _draw_plot
         ),
         name="draw_plot",
         args_schema=create_model(

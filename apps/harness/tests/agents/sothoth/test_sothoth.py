@@ -52,8 +52,10 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     drawing = {
         tool.name: tool
         for tool in (
-            draw_plot_tool(_unused, Path(), VisualsSettings()),
-            animate_maths_tool(_unused, Path(), VisualsSettings(), MathsSettings()),
+            draw_plot_tool(_unused, Path(), VisualsSettings(), set()),
+            animate_maths_tool(
+                _unused, Path(), VisualsSettings(), MathsSettings(), set()
+            ),
         )
     }
 

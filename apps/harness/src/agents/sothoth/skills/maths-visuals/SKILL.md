@@ -46,6 +46,10 @@ The frame runs from x -7 to 7 and y -4 to 4, with 0, 0 at its centre. Every fram
 
 Each object is measured as the smallest rectangle around it. When a frame fails, the answer names the step, how far into it, the objects and their rectangles. Change the plan, such as by moving a label, making it smaller with `size`, or hiding a label before another moves onto its place, and call `animate_maths` again. Put a label beside a solid shape, or inside a shape that isn't filled.
 
+## Where to save
+
+Save each plot or animation to a new file. You can draw again over a file you drew earlier in this run, such as to fix it, but a file already in the wiki is refused before anything is drawn: pick another name.
+
 ## In the note
 
 Embed a plot or animation where the note discusses it, with the line the tool answers, such as `![[maths/parabola.png]]`, and say in the text what it shows. Never say where things sit in it, such as "on the left".
