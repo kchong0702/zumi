@@ -3,10 +3,12 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 from uuid import uuid4
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphInterrupt
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
@@ -169,3 +171,22 @@ async def test_a_failed_research_call_taken_over_never_raises_another_runs_error
         "type": "RUN_ERROR",
         "message": "The research agent failed",
     }
+
+
+class InterruptedGraph:
+    async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[object]:
+        raise GraphInterrupt()
+        yield
+
+
+@asynccontextmanager
+async def _interrupted() -> AsyncIterator[CompiledStateGraph]:
+    yield cast(CompiledStateGraph, InterruptedGraph())
+
+
+async def test_an_interrupt_in_a_research_call_reaches_zumis_graph():
+    with pytest.raises(GraphInterrupt):
+        await ResearchModeMiddleware(_interrupted).abefore_agent(
+            {"messages": [HumanMessage("What is Kamal?")], "mode": Mode.research},
+            cast(Runtime, None),
+        )
