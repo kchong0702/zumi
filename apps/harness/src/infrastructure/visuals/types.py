@@ -1,6 +1,7 @@
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+import pykatex
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Point = tuple[float, float]
 """A point in the scene, x then y, with 0, 0 at its centre"""
@@ -61,6 +62,18 @@ class MathsObject(BaseModel):
 
     colour: Colour = "text"
     """The equation's colour"""
+
+    @field_validator("latex")
+    @classmethod
+    def _renders(cls, latex: str) -> str:
+        """Refuses LaTeX that KaTeX, strict about LaTeX, can't render"""
+        try:
+            pykatex.renderToString(
+                latex, displayMode=True, throwOnError=True, strict=pykatex.STRICT_ERROR
+            )
+        except pykatex.ParseError as error:
+            raise ValueError(f"KaTeX can't render {latex}: {error}") from error
+        return latex
 
 
 class CircleObject(BaseModel):

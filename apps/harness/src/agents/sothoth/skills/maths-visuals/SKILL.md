@@ -1,0 +1,52 @@
+---
+name: maths-visuals
+description: Put maths in a note, as equations, plots and maths animations. Read this before you write an equation, a plot or an animation into a page in /wiki/.
+metadata:
+  include_tools: draw_plot animate_maths
+---
+
+# Maths visuals
+
+## Equations
+
+Write each equation as LaTeX between `$` signs: `$x^2$` inside a sentence, or a `$$` block on lines of its own for an equation shown apart. Obsidian renders both. When the agent ends, the save renders each equation you added with KaTeX and sends the page back with KaTeX's reason for each one it can't render. So:
+
+- Use standard LaTeX maths, such as `\frac`, `\sum`, `\int`, `\sqrt` and `\begin{aligned}`. KaTeX's own extensions, such as `\htmlClass`, fail.
+- Write symbols as commands, such as `\times` and `\le`, not as Unicode characters, and words inside `\text{}`.
+- Put an environment that needs a block of its own, such as `\begin{align}`, in a `$$` block.
+- Inside a sentence, put no space just inside either `$`, and no digit just before the opening `$` or just after the closing one. Otherwise the `$` signs are text, not maths.
+
+Copy an equation from a source as its LaTeX, and cite the source's line as you would for any fact.
+
+## Plots
+
+`draw_plot` draws a plot with matplotlib in a sandbox without internet and saves it in the wiki. Give it:
+
+- `path`: where to save it in /wiki/, ending in `.png` for a still plot or `.gif` for a plot that moves.
+- `code`: Python that draws it. matplotlib's pyplot is already imported as `plt` and numpy as `np`. For a `.png`, draw one figure: the current figure is saved. For a `.gif`, assign a matplotlib animation, such as a FuncAnimation, to `animation`. A shared style sets the colours, background and size, so set only what the plot needs, such as a title, axis labels and a legend.
+
+When the code fails, the answer names the line and the error. Fix the code and call `draw_plot` again.
+
+## Animations
+
+`animate_maths` draws a short animation from a scene plan with Manim and saves it as a `.gif` or `.mp4`. Use it when a change explains the idea, such as an equation becoming its next step or a point moving along a graph; otherwise prefer an equation or a still plot.
+
+A plan has `objects`, none showing at first, and `steps`, done in order:
+
+- Objects: `text` and `maths` are labels. A `maths` object's `latex` has no `$` signs and must render with KaTeX, as a note's equations must. `circle` and `rectangle` are solid shapes when `filled` is true, and a `dot` always is. `arrow`, `line`, `axes` (ticks without numbers) and `graph` (a function of x drawn on axes) are neither. Each has an `id`, and `at`, its centre, or `start` and `end`.
+- Steps: `show` and `hide` take `ids`; `move` takes an `id` and where its centre goes, `to`; `transform` morphs `id` into the object `into`, which replaces it; `highlight` briefly enlarges `id` to 1.2 times its size; `wait` holds still. Each lasts `seconds`, 1 by default.
+
+A plan is refused before drawing when a step shows an object that is showing, or acts on one that isn't, or shows a graph before its axes. A scene longer than the limit is refused too, naming the limit. When the sandbox can't draw an object, such as a graph whose expression fails, the answer names the object and the error.
+
+The frame runs from x -7 to 7 and y -4 to 4, with 0, 0 at its centre. Every frame is checked, the frames in the middle of a step too:
+
+- No label may overlap another label or a solid shape.
+- Nothing may leave the frame.
+
+Each object is measured as the smallest rectangle around it. When a frame fails, the answer names the step, how far into it, the objects and their rectangles. Change the plan, such as by moving a label, making it smaller with `size`, or hiding a label before another moves onto its place, and call `animate_maths` again. Put a label beside a solid shape, or inside a shape that isn't filled.
+
+## In the note
+
+Embed a plot or animation where the note discusses it, with the line the tool answers, such as `![[maths/parabola.png]]`, and say in the text what it shows. Never say where things sit in it, such as "on the left".
+
+When `draw_plot` and `animate_maths` are missing, no sandbox can draw: write the equations, and say in your answer that no plot or animation could be drawn.

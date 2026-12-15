@@ -1384,6 +1384,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
+            visuals=settings.visuals,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1442,6 +1443,7 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
+            visuals=settings.visuals,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},

@@ -65,7 +65,15 @@ pages that need JavaScript"""
 VISUALS = (
     Template()
     .from_image("manimcommunity/manim:v0.22.1")
-    .run_cmd("pip install --no-cache-dir matplotlib==3.11.2", user="root")
+    .run_cmd(
+        "/opt/venv/bin/python -m pip install --no-cache-dir matplotlib==3.11.2",
+        user="root",
+    )
+    .set_envs(
+        {
+            "PATH": "/opt/venv/bin:/usr/local/texlive/bin/linux:/usr/local/bin:/usr/bin:/bin"
+        }
+    )
 )
 """Manim with its TeX Live and matplotlib, which draw maths animations and plots"""
 
