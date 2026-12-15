@@ -27,7 +27,8 @@ from src.core.config import CompletionGateSettings
 from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
 UNVERIFIED = "[unverified]"
-"""What follows each claim of the answer the user sees that failed the gate"""
+"""What follows each claim of the answer the user sees that failed the gate, but a
+fenced code block"""
 
 NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
@@ -163,12 +164,12 @@ def _unmarked(answer: str, notice: str) -> str:
 
 
 def _marked(answer: str, failing: Sequence[Claim]) -> str:
-    """answer with UNVERIFIED after each failing claim, on a line of its own after a
-    fenced code block, and when any fails, a first paragraph listing each one as
-    inline code on one line"""
+    """answer with UNVERIFIED after each failing claim but a fenced code block, and
+    when any fails, a first paragraph listing each one as inline code on one line"""
+    blocks = fenced(answer)
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
-        after = "\n" if claim.text.endswith(("```", "~~~")) else " "
-        answer = f"{answer[: claim.end]}{after}{UNVERIFIED}{answer[claim.end :]}"
+        if not any(first < claim.end <= last for first, last in blocks):
+            answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
     return _notice([claim.text for claim in failing]) + answer
 
 
