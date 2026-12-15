@@ -124,6 +124,21 @@ async def _agent_events(
             if zumi_api is None
             else RunTokenAuth(zumi_api, turn.run_id, user_id, registered),
         ) as graph:
+            thread = (
+                await graph.aget_state({"configurable": {"thread_id": turn.thread_id}})
+                if served.shared_state
+                else None
+            )
+            shared.saved = {
+                key: thread.values[saved]
+                for key, saved in served.shared_state.items()
+                if thread is not None and saved in thread.values
+            }
+            if thread is not None and (
+                resumed or (thread.next and not thread.interrupts)
+            ):
+                shared.sent = shared.saved
+                yield StateSnapshotEvent(snapshot=shared.saved)
             goes_on = await _resumed(graph, turn) if resumed else turn
             if isinstance(goes_on, AIMessage):
                 message_id = goes_on.id or str(uuid4())
@@ -159,21 +174,6 @@ async def _agent_events(
                 emit_raw_events=False,
                 subagent_visibility="attributed",
             )
-            thread = (
-                await graph.aget_state({"configurable": {"thread_id": turn.thread_id}})
-                if served.shared_state
-                else None
-            )
-            shared.saved = {
-                key: thread.values[saved]
-                for key, saved in served.shared_state.items()
-                if thread is not None and saved in thread.values
-            }
-            if thread is not None and (
-                resumed or (thread.next and not thread.interrupts)
-            ):
-                shared.sent = shared.saved
-                yield StateSnapshotEvent(snapshot=shared.saved)
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
                     if isinstance(event, StateSnapshotEvent) and served.shared_state:

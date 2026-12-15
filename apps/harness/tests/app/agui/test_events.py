@@ -173,3 +173,18 @@ async def test_a_run_that_stops_after_its_save_keeps_its_notes_as_the_saved_ones
         "type": "STATE_SNAPSHOT",
         "snapshot": {"notes": {"kamal.md": ["Stop."]}},
     }
+
+
+async def test_a_resumed_run_whose_turn_had_finished_first_sends_the_saved_notes():
+    served = _served()
+    thread = str(uuid4())
+    run_id = str(uuid4())
+
+    await _run(served, thread, "Kamal.", run_id)
+    events = await _run(served, thread, "Kamal.", run_id, resumed=True)
+
+    assert events[0] == {"type": "CUSTOM", "name": "run_resumed"}
+    assert _states(events) == [
+        {"type": "STATE_SNAPSHOT", "snapshot": {"notes": {"kamal.md": ["Kamal."]}}}
+    ]
+    assert events[-1]["type"] == "RUN_FINISHED"
