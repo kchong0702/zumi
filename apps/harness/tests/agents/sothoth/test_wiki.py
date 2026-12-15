@@ -40,7 +40,7 @@ from src.infrastructure.wiki import (
     open_checkout,
     save_checkout,
 )
-from tests.agents.sothoth.test_sources import PAGES
+from tests.agents.sothoth.test_sources import PAGES, _saved_nothing
 from tests.agents.zumi.test_zumi import _ActingChatModel, _harness, _serve
 from tests.conftest import (
     DATABASE_URL,
@@ -799,6 +799,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
                         "edits",
                     ),
                     wiki.max_save_repairs,
+                    _saved_nothing,
                 )
             ],
             wiki=checkout.path,
@@ -849,6 +850,7 @@ async def test_a_page_that_keeps_failing_a_check_fails_the_save_after_the_repair
                             checkout, wiki, access, _no_redo, [never], "edits"
                         ),
                         wiki.max_save_repairs,
+                        _saved_nothing,
                     )
                 ],
                 wiki=checkout.path,
@@ -876,7 +878,7 @@ async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        middleware=[WikiMiddleware(save, 1)],
+        middleware=[WikiMiddleware(save, 1, _saved_nothing)],
         wiki=tmp_path,
         checkpointer=InMemorySaver(),
     ).ainvoke(

@@ -78,7 +78,7 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
         self,
         save: Callable[[], Awaitable[None]],
         max_repairs: int,
-        saved: Callable[[WikiState], Awaitable[dict[str, Any]]] | None = None,
+        saved: Callable[[WikiState], Awaitable[dict[str, Any]]],
     ) -> None:
         """Tells the model about the user's wiki and saves its edits with save when the
         agent ends, in the same step as saved's update of the state, sending it back at
@@ -142,4 +142,4 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
                 ],
                 "jump_to": "model",
             }
-        return None if self._saved is None else await self._saved(state)
+        return await self._saved(state)
