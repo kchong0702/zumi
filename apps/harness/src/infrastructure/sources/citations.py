@@ -20,10 +20,10 @@ _SOURCE_ID = re.compile(r"\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
 _BACKTICKS = re.compile("`+")
 """A run of backticks"""
 
-_UNCHECKED = re.compile(r"`+|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?")
-"""A run of backticks, or a run of the characters a web address's scheme holds with
-the rest of the address when one follows; an address stops at a bracket, a
-parenthesis or an angle bracket"""
+_UNCHECKED = re.compile(r"\\[\\`]|`+|[A-Za-z][A-Za-z0-9+.-]*(://[^\s\[\]()<>]+)?")
+"""A backslash and the backslash or backtick it escapes, a run of backticks, or a run
+of the characters a web address's scheme holds with the rest of the address when one
+follows; an address stops at a bracket, a parenthesis or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[src_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
@@ -76,8 +76,8 @@ def _mentions(text: str) -> list[re.Match[str]]:
 def _unchecked(text: str) -> list[tuple[int, int]]:
     """Where each inline code span and web address of text, where a source id isn't
     a stray and no sentence ends, starts and ends; inline code runs from a run of
-    backticks to the next run of as many on its line, found from a queue of the runs
-    of each length, so each run is read once"""
+    backticks no backslash escapes to the next run of as many on its line, found from
+    a queue of the runs of each length, so each run is read once"""
     runs: defaultdict[int, deque[int]] = defaultdict(deque)
     for run in _BACKTICKS.finditer(text):
         runs[len(run[0])].append(run.start())
