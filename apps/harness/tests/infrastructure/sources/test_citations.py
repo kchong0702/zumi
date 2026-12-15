@@ -148,3 +148,8 @@ def test_a_source_id_in_fenced_code_is_not_a_stray():
     answer = "```\nsrc_7f3a9c2e81b4 [src_7f3a:2]\n```"
 
     assert _found(answer) == [(answer, [], ())]
+
+
+def test_a_backslash_escapes_a_backtick_outside_inline_code_only():
+    assert _found(f"Pods run \\`[{SOURCE}:2]` here.")[0][1] == [f"[{SOURCE}:2]"]
+    assert _found(f"Pods run \\``[{SOURCE}:2]\\` here.")[0][1] == []
