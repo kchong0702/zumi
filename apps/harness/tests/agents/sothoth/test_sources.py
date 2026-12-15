@@ -43,6 +43,10 @@ PAGES: dict[str, bytes] = {
 }
 
 
+async def _saved_nothing(state: object) -> dict[str, Any]:
+    return {}
+
+
 def _call(name: str, call_id: str, **args: Any) -> AIMessage:
     return AIMessage(
         content="", tool_calls=[{"name": name, "args": args, "id": call_id}]
@@ -116,7 +120,7 @@ async def _run(
         middleware=[
             UncitedReadsMiddleware(reader),
             snippets,
-            *([] if save is None else [WikiMiddleware(save, 2)]),
+            *([] if save is None else [WikiMiddleware(save, 2, _saved_nothing)]),
             SourcesMiddleware(reader),
         ],
         subagent_middleware=[snippets],
