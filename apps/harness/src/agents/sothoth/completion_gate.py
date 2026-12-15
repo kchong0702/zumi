@@ -52,9 +52,10 @@ GateCheck = Literal[
     "supported",
     "support_unchecked",
 ]
-"""A check of the gate; answer_unfinished is the answer being empty or cut at
-max_tokens, answer_length is it holding more claims or characters than the gate
-checks, and support_unchecked is the support check failing to run"""
+"""A check of the gate; answer_unfinished is the answer being empty or cut off, with
+a normalized_finish_reason but stop or tool_call, answer_length is it holding more
+claims or characters than the gate checks, and support_unchecked is the support
+check failing to run"""
 
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
@@ -104,7 +105,7 @@ def _repair_prompt() -> Template:
 
 @cache
 def _unfinished_prompt() -> str:
-    """What the model is told when its answer is empty or cut at max_tokens"""
+    """What the model is told when its answer is empty or cut off"""
     return read_prompt(Path(__file__).with_name("completion_gate_unfinished.md"))
 
 
@@ -307,9 +308,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """Checks the answer's claims, with the list of failing claims the gate last
         put first in it and every UNVERIFIED outside fenced code removed, sending the
         model back to fix the ones that fail, or to write again an answer that is empty
-        or cut at max_tokens or shorten one over the limits without checking it, while
-        it has repairs left, else marking them unverified and listing them first, or
-        raising AnswerUnfinished for an answer still empty or cut"""
+        or cut off or shorten one over the limits without checking it, while it has
+        repairs left, else marking them unverified and listing them first, or
+        raising AnswerUnfinished for an answer still empty or cut off"""
         answer = state["messages"][-1]
         rounds = state.get("completion_gate", [])
         listed = next(
@@ -322,10 +323,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         )
         text = _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars))
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
-        if (
-            not text.strip()
-            or answer.response_metadata.get("normalized_finish_reason") == "length"
-        ):
+        if not text.strip() or answer.response_metadata.get(
+            "normalized_finish_reason"
+        ) not in (None, "stop", "tool_call"):
             if repairs >= self._settings.max_repairs:
                 raise AnswerUnfinished
             return {
@@ -340,7 +340,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                                     {
                                         "check": "answer_unfinished",
                                         "reason": "The answer is empty or was cut off "
-                                        "at max_tokens",
+                                        "before it ended normally",
                                     }
                                 ],
                             }

@@ -1,8 +1,9 @@
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_protocol.protocol import FinishReason
 from langgraph.runtime import Runtime
 
 from src.agents.sothoth.check_support import SupportVerdict
@@ -14,9 +15,14 @@ from tests.agents.sothoth.test_unverified_notice import _NothingRead
 FOUR = "Pods run. They share an IP. They restart. They stop."
 LONG = f"Pods run {'and run ' * 12}until they stop."
 UNFINISHED = [
-    AIMessage(
-        "Pods run. They share",
-        response_metadata={"normalized_finish_reason": "length"},
+    *(
+        AIMessage(
+            "Pods run. They share",
+            response_metadata={"normalized_finish_reason": reason},
+        )
+        for literal in get_args(FinishReason)
+        for reason in get_args(literal)
+        if reason not in ("stop", "tool_call")
     ),
     AIMessage(
         f"Pods run. {LONG}",
@@ -125,8 +131,20 @@ async def test_an_answer_at_both_limits_is_checked_claim_by_claim():
     assert update["completion_gate"][-1]["outcome"] == "passed"
 
 
+@pytest.mark.parametrize("reason", ["stop", "tool_call"])
+async def test_an_answer_that_ended_normally_is_checked(reason: str):
+    _, asked = await _gated(
+        AIMessage(
+            "Pods run. They share an IP.",
+            response_metadata={"normalized_finish_reason": reason},
+        )
+    )
+
+    assert asked == ["Pods run.", "They share an IP."]
+
+
 @pytest.mark.parametrize("answer", UNFINISHED)
-async def test_an_answer_cut_at_max_tokens_or_empty_is_sent_back_unchecked(
+async def test_an_answer_cut_off_or_empty_is_sent_back_unchecked(
     answer: AIMessage,
 ):
     update, asked = await _gated(answer)
