@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from src.clients.crossref import crossref_retracted
+from src.clients.crossref import crossref_client, crossref_retracted
+from src.core.config import CrossrefSettings
 
 RETRACTION_TYPES = ("retraction", "withdrawal")
 TIMEOUT_S = 1
@@ -87,3 +88,30 @@ async def test_a_lookup_crossref_answers_too_slowly_times_out_whole():
         await crossref_retracted(client, RETRACTION_TYPES, 0.2, "10.1/x")
 
     assert time.monotonic() - started < 0.5
+
+
+async def test_crossref_is_asked_directly_whatever_proxy_the_environment_names(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    proxied: list[bytes] = []
+
+    async def proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        proxied.append(await reader.readline())
+        writer.close()
+
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{port}")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+
+    async with (
+        server,
+        crossref_client(
+            CrossrefSettings(url="https://crossref.invalid/"), "zumi-test"
+        ) as client,
+    ):
+        with pytest.raises(httpx.HTTPError):
+            await crossref_retracted(client, RETRACTION_TYPES, TIMEOUT_S, "10.1/x")
+
+    assert proxied == []
