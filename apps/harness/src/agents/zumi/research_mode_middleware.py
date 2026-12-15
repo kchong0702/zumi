@@ -24,12 +24,6 @@ def deep_research_started() -> str:
     return read_prompt(Path(__file__).with_name("deep_research_started.md"))
 
 
-@cache
-def _deep_research_busy() -> str:
-    """Zumi's answer to a deep research message when the harness has no free worker"""
-    return read_prompt(Path(__file__).with_name("deep_research_busy.md"))
-
-
 class ModeState(AsyncSubAgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
@@ -74,16 +68,13 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 message.text,
                 get_config()["metadata"]["run_id"],
             )
-            answer = AIMessage(
-                _deep_research_busy() if task is None else deep_research_started(),
-                id=str(uuid4()),
-            )
+            answer = AIMessage(deep_research_started(), id=str(uuid4()))
             await adispatch_custom_event(
                 CustomEventNames.ManuallyEmitMessage,
                 {"message_id": answer.id, "message": answer.text},
             )
             return {
-                "async_tasks": {} if task is None else {task["task_id"]: task},
+                "async_tasks": {task["task_id"]: task},
                 "messages": [answer],
                 "jump_to": "end",
             }

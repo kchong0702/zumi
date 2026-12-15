@@ -14,6 +14,7 @@ from src.infrastructure.persistence import (
     create_engine,
     create_run,
     get_or_create_thread,
+    list_deep_research_runs,
 )
 from tests.conftest import DATABASE_URL
 
@@ -25,10 +26,11 @@ pytestmark = [
 ]
 
 
-async def _pending(engine: AsyncEngine) -> str:
-    """A new pending run of greeter on a deep research thread of its own"""
+async def _pending(engine: AsyncEngine, user_id: UUID | None = None) -> str:
+    """A new pending run of greeter on a deep research thread of its own, of user_id
+    or a new user"""
     thread = await get_or_create_thread(
-        engine, "greeter", uuid4(), ThreadKind.deep_research, None
+        engine, "greeter", user_id or uuid4(), ThreadKind.deep_research, None
     )
     turn = RunAgentInput(
         thread_id=str(thread.id),
@@ -97,3 +99,14 @@ async def test_a_run_pending_past_the_timeout_is_not_claimed(
         )
 
     assert await claim_pending(engine, "a", ["greeter"], 600, 2) == []
+
+
+async def test_deep_research_waiting_to_start_is_listed_as_pending(
+    engine: AsyncEngine,
+):
+    user_id = uuid4()
+    run_id = await _pending(engine, user_id)
+
+    [listed] = await list_deep_research_runs(engine, "greeter", user_id)
+
+    assert (listed.run_id, listed.status, listed.question) == (run_id, "pending", "Hi")

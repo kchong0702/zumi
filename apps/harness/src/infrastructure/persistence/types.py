@@ -215,11 +215,12 @@ class DeepResearchRun(BaseModel):
     """The deep research thread"""
 
     run_id: str
-    """Its latest run, which waits for the user or is running"""
+    """Its latest run, which waits for the user, waits to start or is running"""
 
-    status: Literal["awaiting_approval", "running"]
+    status: Literal["awaiting_approval", "pending", "running"]
     """awaiting_approval while the plan waits for the user to start, edit or discard
-    it, running while the agent plans or researches"""
+    it, pending while the run waits for a free worker, running while the agent plans
+    or researches"""
 
     question: str
     """What the user asked last on the thread, the question or a follow-up"""
