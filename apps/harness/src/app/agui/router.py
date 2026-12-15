@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
@@ -30,7 +29,7 @@ from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.core.config import EvalsSettings
-from src.infrastructure import RunsNotTraced, TraceNotFound, rate_run
+from src.infrastructure import MlflowUnreachable, RunsNotTraced, TraceNotFound, rate_run
 from src.infrastructure.persistence import (
     RunExists,
     RunStatus,
@@ -392,7 +391,8 @@ async def rate_answer(
     request: Request,
 ) -> None:
     """Records the caller's thumbs up or down, and comment, on one of their ended runs'
-    answer in MLflow; 409 while it runs, 404 without its trace, 503 untraced"""
+    answer in MLflow, replacing their earlier one; 409 while it runs, 404 without its
+    trace, 503 untraced or when MLflow doesn't answer in [evals] mlflow_timeout_s"""
     evals: EvalsSettings = request.app.state.evals
     if rating.comment is not None and len(rating.comment) > evals.max_comment_chars:
         raise HTTPException(
@@ -404,10 +404,14 @@ async def rate_answer(
             status.HTTP_409_CONFLICT, f"Run {run.id} has no answer to rate yet"
         )
     try:
-        await asyncio.to_thread(
-            rate_run, run.id, str(claims.user_id), rating.rating == "up", rating.comment
+        await rate_run(
+            run.id,
+            str(claims.user_id),
+            rating.rating == "up",
+            rating.comment,
+            evals.mlflow_timeout_s,
         )
-    except RunsNotTraced as error:
+    except (RunsNotTraced, MlflowUnreachable) as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
     except TraceNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import threading
 from collections.abc import Callable, Iterator
@@ -7,14 +8,18 @@ from typing import Literal
 
 import mlflow
 import structlog
-from mlflow.entities import AssessmentSource, LiveSpan, SpanType
+from mlflow.entities import AssessmentSource, Feedback, LiveSpan, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.genai import review_queues
 from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, ErrorCode
 from requests import RequestException
 
 from src.core.config import Settings
-from src.infrastructure.observability.errors import RunsNotTraced, TraceNotFound
+from src.infrastructure.observability.errors import (
+    MlflowUnreachable,
+    RunsNotTraced,
+    TraceNotFound,
+)
 
 RunSource = Literal["real", "eval"]
 """Whether a run answered a user or a test case"""
@@ -190,13 +195,11 @@ def log_check(name: str, passed: bool, rationale: str, model: str | None) -> Non
     )
 
 
-def rate_run(run_id: str, user_id: str, helpful: bool, comment: str | None) -> None:
-    """Records the user's rating of the run's answer, with their comment, as feedback
-    on its latest trace, sending an unhelpful one to the review queue; raises
-    RunsNotTraced or TraceNotFound"""
-    queue = _review_queue
-    if queue is None:
-        raise RunsNotTraced
+def _rate(
+    queue: str, run_id: str, user_id: str, helpful: bool, comment: str | None
+) -> None:
+    """Records the user's rating as feedback on the run's latest trace, replacing
+    their earlier one, and sends an unhelpful one to the review queue"""
     mlflow.flush_trace_async_logging()
     traces = mlflow.search_traces(
         filter_string=f"trace.client_request_id = '{run_id}'",
@@ -207,12 +210,53 @@ def rate_run(run_id: str, user_id: str, helpful: bool, comment: str | None) -> N
     if not traces:
         raise TraceNotFound(run_id)
     trace_id = traces[0].info.trace_id
-    mlflow.log_feedback(
-        trace_id=trace_id,
-        name="user_rating",
-        value=helpful,
-        rationale=comment,
-        source=AssessmentSource(source_type="HUMAN", source_id=user_id),
+    source = AssessmentSource(source_type="HUMAN", source_id=user_id)
+    earlier = next(
+        (
+            assessment
+            for assessment in traces[0].info.assessments
+            if isinstance(assessment, Feedback)
+            and assessment.name == "user_rating"
+            and assessment.source.source_id == user_id
+            and assessment.valid is not False
+        ),
+        None,
     )
+    if earlier is None:
+        mlflow.log_feedback(
+            trace_id=trace_id,
+            name="user_rating",
+            value=helpful,
+            rationale=comment,
+            source=source,
+        )
+    else:
+        mlflow.override_feedback(
+            trace_id=trace_id,
+            assessment_id=earlier.assessment_id,
+            value=helpful,
+            rationale=comment,
+            source=source,
+        )
     if not helpful:
         _review(queue, trace_id)
+
+
+async def rate_run(
+    run_id: str, user_id: str, helpful: bool, comment: str | None, timeout_s: float
+) -> None:
+    """Records the user's rating of the run's answer, with their comment, as feedback
+    on its latest trace on the MLflow threads, replacing their earlier rating; raises
+    RunsNotTraced, TraceNotFound, or MlflowUnreachable after timeout_s"""
+    queue = _review_queue
+    if queue is None or _calls is None:
+        raise RunsNotTraced
+    try:
+        await asyncio.wait_for(
+            asyncio.wrap_future(
+                _calls.submit(_rate, queue, run_id, user_id, helpful, comment)
+            ),
+            timeout_s,
+        )
+    except (TimeoutError, MlflowException, RequestException) as error:
+        raise MlflowUnreachable from error

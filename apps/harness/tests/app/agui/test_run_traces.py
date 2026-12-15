@@ -247,6 +247,28 @@ def test_a_users_rating_of_an_answer_is_feedback_on_its_trace_and_a_down_is_revi
     assert (trace_id in _reviewed()) is not helpful
 
 
+def test_a_users_latest_rating_of_an_answer_replaces_their_earlier_one(
+    database: Engine, realm: Realm, mlflow_experiment: str
+):
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        for rating, comment in [("down", "Wrong name."), ("up", "My mistake.")]:
+            response = client.post(
+                f"/greeter/runs/{run_id}/feedback",
+                headers=realm.headers(),
+                json={"rating": rating, "comment": comment},
+            )
+            assert response.status_code == 204
+
+    ratings = _ratings(_trace(run_id).info.trace_id)
+    assert [
+        (feedback.value, feedback.rationale) for feedback in ratings if feedback.valid
+    ] == [(True, "My mistake.")]
+
+
 def test_only_the_runs_own_user_may_rate_it(
     database: Engine, realm: Realm, mlflow_experiment: str
 ):
@@ -368,3 +390,26 @@ def test_runs_are_traced_once_mlflow_answers(
 
     assert traced_while_down is False
     assert traced()
+
+
+def test_a_rating_while_mlflow_is_down_is_refused_promptly(
+    database: Engine,
+    realm: Realm,
+    fake_mlflow: type[_FakeMlflow],
+    traced_at_once: None,
+):
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        started = time.monotonic()
+        response = client.post(
+            f"/greeter/runs/{run_id}/feedback",
+            headers=realm.headers(),
+            json={"rating": "down"},
+        )
+        took = time.monotonic() - started
+
+    assert response.status_code == 503
+    assert took < 10
