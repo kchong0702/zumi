@@ -7,6 +7,7 @@ from src.infrastructure.observability.metrics import (
 )
 from src.infrastructure.observability.run_traces import (
     configure_run_traces,
+    log_check,
     rate_run,
     review_failures,
     shutdown_run_traces,
@@ -25,6 +26,7 @@ __all__ = [
     "configure_run_traces",
     "configure_tracing",
     "instrument",
+    "log_check",
     "rate_run",
     "review_failures",
     "shutdown_metrics",

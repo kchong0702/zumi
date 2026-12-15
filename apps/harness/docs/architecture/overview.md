@@ -784,7 +784,7 @@ When a claim of an answer within both limits fails a check the agent can fix, an
 
 Before any other check, the gate looks for an unfinished answer: one with no text once the markers are removed, such as when the model's reasoning used all of `max_tokens`, or one whose last message has no `normalized_finish_reason` or one other than `stop` or `tool_call`, the two values of `langchain-protocol`'s `FinishReason`, which langchain-core's providers set, that mean a normal end: `length`, which the model cut at `max_tokens` even where a sentence ends, `context_exceeded`, `content_filter`, `refusal`, `error` or `other`, such as Anthropic's `pause_turn`. A message with none ended without a finish signal, such as a gateway's chat-completions stream that closed before its last chunk, so it counts as cut off; each of the three providers sets one on a complete answer, streamed or not. It fails `answer_unfinished`, is never split, and sends the support model nothing. While the research call has a repair left, the hook sends the model back with `completion_gate_unfinished.md`, which asks for a shorter answer, reasoning less before it if it needs to; that counts as one of its `max_repairs`. Once it has none, the hook raises `AnswerUnfinished` (`src/agents/sothoth/errors.py`), so the run ends in `RUN_ERROR` with "The research agent's answer was empty or cut off before it ended normally, such as at its max_tokens, after every repair, so none of it was shown", and the user, or Zumi, never gets an empty or cut answer as if it were whole.
 
-Each round is kept in the graph's state under `completion_gate`, which `before_agent` empties for each research call: its outcome, `passed`, `sent_back` or `unverified`, and every claim with the checks it failed and why. It is the structured result #31 will log as MLflow feedback; nothing reads it yet.
+Each round is kept in the graph's state under `completion_gate`, which `before_agent` empties for each research call: its outcome, `passed`, `sent_back` or `unverified`, and every claim with the checks it failed and why. The last round is also logged as MLflow feedback on the run's trace (see [check feedback](#check-feedback)).
 
 ### Order
 
@@ -862,6 +862,18 @@ With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/obse
 | `mlflow.trace.session`             | The thread's id                                |
 
 Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops.
+
+### Check feedback
+
+The research agent's checks log their result with `log_check` as MLflow feedback on the trace of the run they ran in, a Zumi run included, and log nothing when the run isn't traced. Each value is `true` when the check passed, and its rationale lists each failing claim or page with why:
+
+| Feedback        | Logged by                  | Source                                         | `false` when                                                                                                                 |
+| --------------- | -------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `code_checks`   | `CompletionGateMiddleware` | `CODE` `harness`                               | A claim of the last round fails a code check, or the answer stays empty or cut off                                           |
+| `support_check` | `CompletionGateMiddleware` | `LLM_JUDGE`, `[completion_gate] support_model` | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check |
+| `wiki_checks`   | `WikiMiddleware`           | `CODE` `harness`                               | The wiki's save still fails its page checks after `[wiki] max_save_repairs` repairs                                          |
+
+Each research call logs its own, so a run that asks the research agent twice has two of each. The grader and the did-it-answer gate aren't in-run checks yet; MLflow's online judges grade the trace after the run instead.
 
 ### Feedback and the review queue
 
