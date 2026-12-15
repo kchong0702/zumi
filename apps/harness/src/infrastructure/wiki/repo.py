@@ -580,8 +580,29 @@ async def save_checkout(
             _, pages = await _git(
                 settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
             )
+        removed: set[str] = set()
+        moved: dict[str, str] = {}
+        if has_upstream:
+            _, gone = await _git(
+                settings,
+                path,
+                "diff",
+                "--name-status",
+                "--find-renames",
+                "--diff-filter=DR",
+                "-z",
+                upstream,
+                "HEAD",
+                names=True,
+            )
+            fields = iter(gone.split("\0")[:-1])
+            for status in fields:
+                removed.add(old := next(fields))
+                if status.startswith("R"):
+                    moved[next(fields)] = old
         failures: dict[str, list[str]] = {}
         restored: dict[str, str] = {}
+        fetched: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
             reasons: list[str] = []
             if has_upstream and page.split("/")[0] != SOURCES:
@@ -611,10 +632,46 @@ async def save_checkout(
                                 "committed, which must stay as it is"
                             )
                         ]
-            if page.endswith(".md") and (path / page).is_file():
-                reasons += [reason for check in checks for reason in check(path, page)]
+            if (
+                page.endswith(".md")
+                and page.split("/")[0] != SOURCES
+                and (path / page).is_file()
+            ):
+                code, before = (
+                    await _git(
+                        settings,
+                        path,
+                        "show",
+                        f"{upstream}:{moved.get(page, page)}",
+                        check=False,
+                        names=True,
+                    )
+                    if has_upstream
+                    else (1, "")
+                )
+                fetched[page] = before if code == 0 else ""
             if reasons:
                 failures[page] = reasons
+        if removed:
+            _, tree = await _git(
+                settings, path, "ls-tree", "-r", "--name-only", "-z", "HEAD", names=True
+            )
+            for page in set(tree.split("\0")[:-1]) - set(pages.split("\0")[:-1]):
+                if (
+                    page.endswith(".md")
+                    and page.split("/")[0] != SOURCES
+                    and (path / page).is_file()
+                ):
+                    fetched[page] = await asyncio.to_thread(
+                        (path / page).read_text,
+                        encoding="utf-8",
+                        errors="surrogateescape",
+                    )
+        for check in checks:
+            for page, reasons in (
+                await asyncio.to_thread(check, path, fetched, removed)
+            ).items():
+                failures[page] = [*failures.get(page, []), *reasons]
         if failures:
             if has_upstream:
                 await _git(settings, path, "reset", "--quiet", "--soft", upstream)

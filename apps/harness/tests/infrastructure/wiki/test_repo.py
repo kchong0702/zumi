@@ -3,7 +3,7 @@ import os
 import shutil
 import socket
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 import pytest
@@ -168,13 +168,15 @@ async def test_a_merge_that_fails_a_check_is_rejected(tmp_path: Path):
     await _seed(remote, settings)
     access = _access(remote)
 
-    def one_run_per_page(root: Path, page: str) -> Sequence[str]:
-        text = (root / page).read_text()
-        return (
-            ["two runs edited this page"]
-            if "first run" in text and "second run" in text
-            else []
-        )
+    def one_run_per_page(
+        root: Path, pages: Mapping[str, str], removed: Collection[str]
+    ) -> dict[str, list[str]]:
+        return {
+            page: ["two runs edited this page"]
+            for page in pages
+            if "first run" in (text := (root / page).read_text())
+            and "second run" in text
+        }
 
     async with (
         open_checkout(settings, access) as first,
@@ -209,7 +211,11 @@ async def test_a_page_failing_a_check_never_lands(tmp_path: Path):
                 settings,
                 access,
                 _no_redo,
-                [lambda root, page: [f"{page} is new"]],
+                [
+                    lambda root, pages, removed: {
+                        page: [f"{page} is new"] for page in pages
+                    }
+                ],
                 "nodes",
             )
 

@@ -1,0 +1,539 @@
+import asyncio
+import threading
+import time
+from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, override
+from uuid import uuid4
+
+import jsonpatch
+import pytest
+from fastapi import Request, Response
+from fastapi.responses import JSONResponse
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.outputs import ChatGenerationChunk
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.runtime import Runtime
+from sqlalchemy import Engine
+
+from src.agents import build_agent, load_agents
+from src.agents.sothoth import notes_middleware
+from src.agents.sothoth.notes_middleware import NotesMiddleware
+from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.clients.zumi_api import WikiAccess
+from src.core.config import BrowserServer, get_settings
+from tests.agents.sothoth.test_wiki import _call, _landed, browser, wiki_repo
+from tests.agents.zumi.test_zumi import (
+    UncallableChatModel,
+    ZumiApiStandIn,
+    _app,
+    _harness,
+    _serve,
+    _zumi_api,
+)
+from tests.app.agui.test_router import Event, _events, _rows, _thread
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+
+__all__ = ["browser", "wiki_repo"]
+
+KAMAL = (
+    "# Kamal\n\nKamal deploys containers to plain Docker hosts. It is to Docker hosts "
+    "what [[argocd]] is to Kubernetes.\n"
+)
+
+
+@dataclass
+class WikiApiStandIn(ZumiApiStandIn):
+    wiki: WikiAccess | None = None
+    """The token the stand-in hands out for the user's wiki, None when it has none"""
+
+
+@pytest.fixture
+def api(
+    wiki_repo: WikiAccess, realm: Realm, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[WikiApiStandIn]:
+    """A Zumi API stand-in that registers runs and hands out the token for wiki_repo,
+    which the app's settings point at"""
+    found = WikiApiStandIn(realm, wiki=wiki_repo)
+    app = _zumi_api(found)
+
+    @app.post("/api/wiki-tokens")
+    async def wiki_token(request: Request) -> Response:
+        if not _harness(realm, request):
+            return Response(status_code=403)
+        if (await request.json())["userId"] != USER or found.wiki is None:
+            return JSONResponse({"code": "not_found", "message": "No run"}, 404)
+        return JSONResponse(found.wiki.model_dump(by_alias=True))
+
+    for url in _serve(app, path=""):
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__URL", f"{url}/api/mcp")
+        monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
+        get_settings.cache_clear()
+        yield found
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+@pytest.mark.parametrize(
+    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+)
+def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    wiki_repo: WikiAccess,
+    tmp_path: Path,
+    agent: str,
+    thread: tuple[str, ...],
+):
+    research = ScriptedChatModel(
+        replies=[
+            _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+            _call(
+                "edit_file",
+                "call-2",
+                file_path="/wiki/kamal.md",
+                old_string="[[argocd]]",
+                new_string="ArgoCD",
+            ),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            f"/{agent}",
+            headers=api.realm.headers(),
+            json={
+                "threadId": _thread(client, api.realm, agent, *thread),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Note Kamal."}],
+                "forwardedProps": {"mode": "research"},
+            },
+        )
+    events = [event for _, event in _events(response)]
+
+    state = [e for e in events if e["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")]
+    assert state[0] == {**state[0], "type": "STATE_SNAPSHOT", "snapshot": {"notes": {}}}
+    assert [e["delta"] for e in state[1:]] == [
+        [
+            {
+                "op": "add",
+                "path": "/notes/kamal.md",
+                "value": [
+                    "# Kamal",
+                    "\n\nKamal deploys containers to plain Docker hosts.",
+                    " It is to Docker hosts what [[argocd]] is to Kubernetes.",
+                    "\n",
+                ],
+            }
+        ],
+        [
+            {
+                "op": "replace",
+                "path": "/notes/kamal.md/2",
+                "value": " It is to Docker hosts what ArgoCD is to Kubernetes.",
+            }
+        ],
+    ]
+    sent_back = research.requests[2][-1]
+    assert isinstance(sent_back, HumanMessage)
+    assert "kamal.md: it links to pages that don't exist: [[argocd]]." in (
+        sent_back.text
+    )
+    landed = (_landed(wiki_repo, tmp_path) / "kamal.md").read_text()
+    shown = jsonpatch.apply_patch(
+        state[0]["snapshot"], [op for e in state[1:] for op in e["delta"]]
+    )
+    assert (
+        "".join(shown["notes"]["kamal.md"])
+        == landed
+        == KAMAL.replace("[[argocd]]", "ArgoCD")
+    )
+    assert [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"] == [
+        "Kamal deploys containers to Docker hosts."
+    ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    wiki_repo: WikiAccess,
+):
+    research = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/kamal.md",
+                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
+            ),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        thread = _thread(client, api.realm, "zumi")
+        shown: list[object] = []
+        for wiki in (wiki_repo, None):
+            api.wiki = wiki
+            response = client.post(
+                "/zumi",
+                headers=api.realm.headers(),
+                json={
+                    "threadId": thread,
+                    "runId": str(uuid4()),
+                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                    "forwardedProps": {"mode": "research"},
+                },
+            )
+            state: dict[str, object] = {}
+            for _, event in _events(response):
+                if event["type"] == "STATE_SNAPSHOT":
+                    state = event["snapshot"]
+                elif event["type"] == "STATE_DELTA":
+                    state = jsonpatch.apply_patch(state, event["delta"])
+            shown.append(state)
+
+    assert shown == [
+        {
+            "notes": {
+                "kamal.md": [
+                    "# Kamal",
+                    "\n\nKamal deploys containers to plain Docker hosts.",
+                    " It is to Docker hosts what ArgoCD is to Kubernetes.",
+                    "\n",
+                ]
+            }
+        },
+        {"notes": {}},
+    ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_normal_turn_after_a_research_turn_sends_no_notes(
+    database: Engine, api: WikiApiStandIn, browser: BrowserServer
+):
+    research = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/kamal.md",
+                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
+            ),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Kamal.")])
+
+    with _app(zumi, research, browser) as client:
+        thread = _thread(client, api.realm, "zumi")
+        types: list[list[str]] = []
+        for mode in ("research", "normal"):
+            response = client.post(
+                "/zumi",
+                headers=api.realm.headers(),
+                json={
+                    "threadId": thread,
+                    "runId": str(uuid4()),
+                    "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                    "forwardedProps": {"mode": mode},
+                },
+            )
+            types.append(
+                [
+                    event["type"]
+                    for _, event in _events(response)
+                    if event["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")
+                ]
+            )
+
+    assert types == [["STATE_SNAPSHOT", "STATE_DELTA"], []]
+
+
+class _StuckChatModel(ScriptedChatModel):
+    stuck: threading.Event
+    """Set when the model is called a second time, which then waits until cancelled"""
+
+    @override
+    async def _astream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        if len(self.requests) == 1:
+            self.stuck.set()
+            await asyncio.sleep(600)
+        for chunk in self._stream(messages, *args, **kwargs):
+            yield chunk
+
+
+def _shown(events: list[Event]) -> dict[str, object]:
+    """The shared state the client shows after events"""
+    state: dict[str, object] = {}
+    for event in events:
+        if event["type"] == "STATE_SNAPSHOT":
+            state = event["snapshot"]
+        elif event["type"] == "STATE_DELTA":
+            state = jsonpatch.apply_patch(state, event["delta"])
+    return state
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+@pytest.mark.parametrize(
+    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+)
+@pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
+def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    agent: str,
+    thread: tuple[str, ...],
+    cancelled: bool,
+):
+    replies: list[AIMessage] = [
+        _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
+        AIMessage("Kamal deploys containers to Docker hosts."),
+    ]
+    stuck = threading.Event()
+    research = (
+        _StuckChatModel(replies=replies, stuck=stuck)
+        if cancelled
+        else ScriptedChatModel(replies=replies)
+    )
+
+    with (
+        _app(UncallableChatModel(replies=[]), research, browser) as client,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        run_id = str(uuid4())
+        streamed = pool.submit(
+            client.post,
+            f"/{agent}",
+            headers=api.realm.headers(),
+            json={
+                "threadId": _thread(client, api.realm, agent, *thread),
+                "runId": run_id,
+                "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
+                "forwardedProps": {"mode": "research"},
+            },
+        )
+        if cancelled:
+            assert stuck.wait(10)
+            deadline = time.monotonic() + 10
+            while not _rows(
+                database,
+                "SELECT 1 FROM run_events WHERE run_id = :run AND type = :type",
+                run=run_id,
+                type="STATE_DELTA",
+            ):
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            client.post(f"/{agent}/runs/{run_id}/cancel", headers=api.realm.headers())
+        events = [event for _, event in _events(streamed.result(30))]
+        replayed = [
+            event
+            for _, event in _events(
+                client.get(
+                    f"/{agent}/runs/{run_id}/events", headers=api.realm.headers()
+                )
+            )
+        ]
+
+    assert events[-1]["type"] == ("RUN_FINISHED" if cancelled else "RUN_ERROR")
+    assert events[-1].get("outcome") == ({"type": "cancelled"} if cancelled else None)
+    assert list(_shown(events[:-2])["notes"]) == ["kamal.md"]
+    assert events[-2]["type"] == "STATE_SNAPSHOT"
+    assert _shown(events) == {}
+    assert replayed == events
+
+
+async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_sentence(
+    tmp_path: Path,
+):
+    settings = get_settings()
+    (tmp_path / "old.md").write_text("# Old\n\nKept as it is.\n")
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "write_file",
+                        "args": {
+                            "file_path": "/wiki/k8s/a.md",
+                            "content": "Pods run containers. Nodes run pods.\n",
+                        },
+                        "id": "call-1",
+                    },
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/wiki/b.md", "content": "B."},
+                        "id": "call-2",
+                    },
+                    {
+                        "name": "edit_file",
+                        "args": {
+                            "file_path": "/wiki/old.md",
+                            "old_string": "Missing.",
+                            "new_string": "New.",
+                        },
+                        "id": "call-3",
+                    },
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/wiki/c.canvas", "content": "{}"},
+                        "id": "call-4",
+                    },
+                ],
+            ),
+            AIMessage("Written."),
+            AIMessage("Nothing to write."),
+        ]
+    )
+    graph = build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        middleware=[NotesMiddleware(tmp_path, max_chars=1000)],
+        checkpointer=InMemorySaver(),
+        wiki=tmp_path,
+    )
+    thread = {"configurable": {"thread_id": "t"}}
+
+    first = await graph.ainvoke({"messages": [HumanMessage("Note A and B.")]}, thread)
+    second = await graph.ainvoke({"messages": [HumanMessage("Anything new?")]}, thread)
+
+    assert first["notes"] == {
+        "k8s/a.md": ["Pods run containers.", " Nodes run pods.", "\n"],
+        "b.md": ["B."],
+    }
+    assert second["notes"] == {}
+
+
+class _StopAfterSave(AgentMiddleware):
+    @override
+    async def aafter_agent(self, state: AgentState, runtime: Runtime) -> None:
+        raise RuntimeError("The run stopped after its save")
+
+
+async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
+    tmp_path: Path,
+):
+    settings = get_settings()
+    model = ScriptedChatModel(
+        replies=[
+            _call("write_file", "call-1", file_path="/wiki/a.md", content="Draft."),
+            AIMessage("Written."),
+        ]
+    )
+
+    async def save() -> None:
+        (tmp_path / "a.md").write_text("Merged.")
+
+    notes = NotesMiddleware(tmp_path, max_chars=1000)
+    graph = build_agent(
+        load_agents(settings.agents)["sothoth"],
+        model=model,
+        recursion_limit=settings.recursion_limit,
+        middleware=[_StopAfterSave(), notes, WikiMiddleware(save, 1, notes.saved)],
+        checkpointer=InMemorySaver(),
+        wiki=tmp_path,
+    )
+    thread = {"configurable": {"thread_id": "t"}}
+
+    with pytest.raises(RuntimeError, match="after its save"):
+        await graph.ainvoke({"messages": [HumanMessage("Note A.")]}, thread)
+
+    state = await graph.aget_state(thread)
+    assert state.values["saved_notes"] == {"a.md": ["Merged."]}
+
+
+@pytest.mark.parametrize(
+    ("page", "shown"),
+    [
+        (
+            b"# T\r\nUser line.\rLone CR. Bad \xff byte.\r\n",
+            "# T\r\nUser line.\rLone CR. Bad � byte.\r\n",
+        ),
+        ("# Café\r\n\r\nOne.\rTwo.\r\n".encode(), "# Café\r\n\r\nOne.\rTwo.\r\n"),
+    ],
+)
+async def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
+    tmp_path: Path, page: bytes, shown: str
+):
+    (tmp_path / "p.md").write_bytes(page)
+
+    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
+        {"messages": [], "notes": {"p.md": []}}
+    )
+
+    assert "".join(update["notes"]["p.md"]) == shown
+
+
+async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
+    for page, text in {
+        "a.md": "A one.",
+        "b.md": "B is far too long.",
+        "c.md": "C.",
+    }.items():
+        (tmp_path / page).write_text(text)
+
+    update = await NotesMiddleware(tmp_path, max_chars=10).saved(
+        {"messages": [], "notes": {"a.md": [], "b.md": [], "c.md": []}}
+    )
+
+    assert update["notes"] == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}
+
+
+async def test_the_notes_split_only_a_changed_page_and_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    (tmp_path / "a.md").write_text("A one. A two.")
+    (tmp_path / "b.md").write_text("B one. B two.")
+    split: list[str] = []
+    splitting = threading.Event()
+    ticked = threading.Event()
+    claims = notes_middleware.claims
+
+    def claims_once_the_loop_ticks(text: str):
+        split.append(text)
+        splitting.set()
+        assert ticked.wait(5), "the event loop stood still"
+        return claims(text)
+
+    async def ticker() -> None:
+        while not splitting.is_set():
+            await asyncio.sleep(0.01)
+        ticked.set()
+
+    monkeypatch.setattr(notes_middleware, "claims", claims_once_the_loop_ticks)
+    ticking = asyncio.create_task(ticker())
+    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
+        {"messages": [], "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one."]}}
+    )
+    await ticking
+
+    assert update["notes"] == {
+        "a.md": ["A one.", " A two."],
+        "b.md": ["B one.", " B two."],
+    }
+    assert split == ["B one. B two."]

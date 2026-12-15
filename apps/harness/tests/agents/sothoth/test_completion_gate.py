@@ -28,7 +28,7 @@ from src.core.config import CompletionGateSettings, get_settings
 from src.infrastructure.persistence import SourceRead
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
-from tests.agents.sothoth.test_sources import _call, _ledger, _reader
+from tests.agents.sothoth.test_sources import _call, _ledger, _reader, _saved_nothing
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -90,7 +90,7 @@ def _graph(
         middleware=[
             *([SourceListMiddleware(reader)] if listed else []),
             UncitedReadsMiddleware(reader),
-            *([] if save is None else [WikiMiddleware(save, 2)]),
+            *([] if save is None else [WikiMiddleware(save, 2, _saved_nothing)]),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(reader, support, gate),
         ],

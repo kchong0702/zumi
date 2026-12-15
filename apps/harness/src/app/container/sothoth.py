@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.agents import Agent, build_agent
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
 from src.agents.sothoth.require_deep_research import require_deep_research
@@ -172,6 +173,7 @@ async def open_sothoth(
                     []
                     if run_tokens is None or checkout is None
                     else [
+                        notes := NotesMiddleware(checkout.path, wiki.notes_max_chars),
                         WikiMiddleware(
                             partial(
                                 save_checkout,
@@ -183,7 +185,8 @@ async def open_sothoth(
                                 wiki.commit_message,
                             ),
                             wiki.max_save_repairs,
-                        )
+                            notes.saved,
+                        ),
                     ]
                 ),
                 SourcesMiddleware(reader),
@@ -249,6 +252,7 @@ class SothothContainer(containers.DeclarativeContainer):
         ServedAgent,
         name="sothoth",
         model_provider=registry.provided["sothoth"].model_provider,
+        shared_state={"notes": "saved_notes"},
         open_graph=providers.Factory(
             partial,
             open_sothoth,
