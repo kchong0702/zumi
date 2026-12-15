@@ -28,7 +28,7 @@ from src.agents.zumi import async_tasks, research_mode_middleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui import events
-from src.app.agui.runner import WAKE_CLIENT, Runner, RunnerFull
+from src.app.agui.runner import WAKE_CLIENT, Runner
 from src.core.config import BrowserServer, get_settings
 from src.infrastructure.persistence import (
     ParentThread,
@@ -175,11 +175,13 @@ class _TaskChatModel(ScriptedChatModel):
 
 
 def _settled(database: Engine, runs: int) -> None:
-    """Waits until exactly runs runs were recorded and none is running"""
+    """Waits until exactly runs runs were recorded and none is pending or running"""
     deadline = time.monotonic() + 15
     while True:
         statuses = _rows(database, "SELECT status FROM runs")
-        if len(statuses) == runs and {"status": "running"} not in statuses:
+        if len(statuses) == runs and not any(
+            row["status"] in ("pending", "running") for row in statuses
+        ):
             return
         assert time.monotonic() < deadline, statuses
         time.sleep(0.05)
@@ -662,7 +664,7 @@ def test_a_parent_another_process_woke_is_not_woken_again(
     ]
 
 
-def test_a_wake_lost_to_a_full_harness_is_started_by_the_sweep(
+def test_a_task_and_its_wake_on_a_full_harness_wait_for_a_free_worker(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -670,24 +672,12 @@ def test_a_wake_lost_to_a_full_harness_is_started_by_the_sweep(
 ):
     zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
     research = _HeldChatModel(replies=[WRITE_PLAN])
-    started = Runner.start
-    refused = threading.Event()
-
-    async def start(self: Runner, *args: Any) -> None:
-        """Starts as the runner does, but refuses the first wake as full"""
-        if args[3] == WAKE_CLIENT and not refused.is_set():
-            refused.set()
-            raise RunnerFull(1)
-        await started(self, *args)
-
-    monkeypatch.setattr(Runner, "start", start)
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.2")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
     get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
-        assert refused.wait(10)
         _settled(database, 3)
 
     assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
@@ -753,10 +743,10 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waite
     cancelled = Runner.cancel_and_wait
     rewoken = threading.Event()
 
-    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
+    async def cancel_and_wait(self: Runner, *run: Any) -> bool:
         """Cancels as the runner does, but the first time starts another wake on the
         thread before the user's run is recorded, as another run's end could"""
-        ended = await cancelled(self, run_id, wait_s)
+        ended = await cancelled(self, *run)
         if not rewoken.is_set():
             rewoken.set()
             async with self._engine.begin() as connection:
@@ -1122,10 +1112,10 @@ def test_a_task_zumi_cancelled_after_a_sweep_listed_its_end_wakes_no_one(
         """Notes the news a sweep listed, and wakes no one yet"""
         listed.append(parent)
 
-    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
+    async def cancel_and_wait(self: Runner, *run: Any) -> bool:
         """Cancels as the runner does, then lets a sweep list the news before
         cancel_async_task reads the task"""
-        ended = await waited(self, run_id, wait_s)
+        ended = await waited(self, *run)
         await self._wake_owed()
         return ended
 
@@ -1463,7 +1453,8 @@ def test_a_wake_that_died_too_long_ago_to_resume_before_it_heard_its_news_wakes_
             connection.execute(
                 text(
                     "UPDATE runs SET heartbeat_at = now() - interval '1 hour',"
-                    " created_at = now() - interval '1 day'"
+                    " created_at = now() - interval '1 day',"
+                    " started_at = now() - interval '1 day'"
                     " WHERE client_id = 'harness-wake'"
                 )
             )
@@ -1647,7 +1638,9 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
         replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
     )
 
-    async def cancel_and_wait(self: Runner, run_id: str, wait_s: float) -> bool:
+    async def cancel_and_wait(
+        self: Runner, agent: str, thread_id: str, run_id: str, wait_s: float
+    ) -> bool:
         """Lets the task's run finish in place of cancelling it, and waits for its
         end"""
         RESEARCH_MAY_GO_ON.set()

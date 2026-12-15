@@ -49,6 +49,7 @@ from src.infrastructure.persistence.types import (
     DeepResearchRun,
     LatestRun,
     ParentThread,
+    PendingRun,
     RunEnd,
     RunView,
     StaleRun,
@@ -113,6 +114,18 @@ class Heartbeat(BaseModel):
 
 _THREAD_VIEW = (threads.c.id, threads.c.kind, threads.c.subject, threads.c.created_at)
 """The columns a ThreadView reads"""
+
+_RUN_VIEW = (
+    runs.c.id,
+    runs.c.thread_id,
+    runs.c.status,
+    runs.c.error_code,
+    runs.c.error,
+    runs.c.created_at,
+    runs.c.first_token_at,
+    runs.c.finished_at,
+)
+"""The columns a RunView reads"""
 
 
 async def get_or_create_thread(
@@ -401,16 +414,16 @@ async def create_run(
     client_id: str,
     turn: RunAgentInput,
     user_text: str | None,
-    owner: str,
+    registered: bool,
     agent: str,
     started: RunStartedEvent,
     max_wake_attempts: int | None = None,
 ) -> None:
-    """Records client_id's turn as owner's running run with its first event and user
-    text, if any, claiming, when max_wake_attempts is given, the news owed to the
-    thread that no wake claimed and fewer than max_wake_attempts wakes failed with;
-    raises RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed
-    for a claim that finds no news"""
+    """Records client_id's turn as a pending run with its first event and user text,
+    if any, claiming, when max_wake_attempts is given, the news owed to the thread
+    that no wake claimed and fewer than max_wake_attempts wakes failed with; raises
+    RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed for a
+    claim that finds no news"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
@@ -418,10 +431,9 @@ async def create_run(
                     id=turn.run_id,
                     thread_id=thread,
                     client_id=client_id,
-                    status=RunStatus.running,
+                    status=RunStatus.pending,
                     input=turn.model_dump(mode="json", by_alias=True),
-                    owner=owner,
-                    heartbeat_at=func.now(),
+                    registered=registered,
                 )
             )
             if max_wake_attempts is not None:
@@ -464,7 +476,7 @@ async def create_run(
                 await connection.execute(
                     select(runs.c.id, runs.c.client_id).where(
                         runs.c.thread_id == thread,
-                        runs.c.status == RunStatus.running,
+                        runs.c.status.in_((RunStatus.pending, RunStatus.running)),
                     )
                 )
             ).first()
@@ -484,6 +496,12 @@ async def _notify(
             func.pg_notify(func.concat(func.current_schema(), f".{channel}"), run_id)
         )
     )
+
+
+async def notify_run_pending(engine: AsyncEngine, run_id: str) -> None:
+    """Tells every process listening that the run waits for a free worker"""
+    async with engine.begin() as connection:
+        await _notify(connection, RunChannel.pending, run_id)
 
 
 async def create_run_event(
@@ -509,33 +527,43 @@ async def create_run_event(
 
 
 async def update_run_end(
-    connection: AsyncConnection, run_id: str, owner: str, agent: str, end: RunEnd
-) -> bool:
+    connection: AsyncConnection,
+    run_id: str,
+    owner: str | None,
+    agent: str,
+    end: RunEnd,
+) -> bool | None:
     """Ends the run in one transaction with its terminal event, answer and usage, and
     the news its thread's parent thread is owed, if any and unless LangGraph refused
-    its resume, and says whether it did: only while owner holds the run and it is
-    running. The news a wake run claimed and its agent hasn't heard is dropped once it
-    finished, and is owed again otherwise, counting the wake as failed with it when it
-    ended as an error"""
+    its resume: only while owner holds the run and it is running, or, with no owner,
+    while it is pending. The news a wake run claimed and its agent hasn't heard is
+    dropped once it finished, and is owed again otherwise, counting the wake as failed
+    with it when it ended as an error. Says whether the Zumi API registered the run it
+    ended, or None when it ended none"""
     async with connection.begin():
-        thread = await connection.scalar(
-            update(runs)
-            .where(
-                runs.c.id == run_id,
-                runs.c.owner == owner,
-                runs.c.status == RunStatus.running,
+        ended = (
+            await connection.execute(
+                update(runs)
+                .where(
+                    runs.c.id == run_id,
+                    runs.c.status == RunStatus.pending
+                    if owner is None
+                    else and_(
+                        runs.c.owner == owner, runs.c.status == RunStatus.running
+                    ),
+                )
+                .values(
+                    status=end.status,
+                    error_code=end.error_code,
+                    error=end.error,
+                    first_token_at=end.first_token_at,
+                    finished_at=end.finished_at,
+                )
+                .returning(runs.c.thread_id, runs.c.registered)
             )
-            .values(
-                status=end.status,
-                error_code=end.error_code,
-                error=end.error,
-                first_token_at=end.first_token_at,
-                finished_at=end.finished_at,
-            )
-            .returning(runs.c.thread_id)
-        )
-        if thread is None:
-            return False
+        ).first()
+        if ended is None:
+            return None
         claimed = task_notifications.c.claimed_by == run_id
         if end.status == RunStatus.finished:
             await connection.execute(delete(task_notifications).where(claimed))
@@ -554,7 +582,8 @@ async def update_run_end(
                 insert(task_notifications).from_select(
                     ["run_id"],
                     select(literal(run_id, Text)).where(
-                        threads.c.id == thread, threads.c.parent_thread_id.is_not(None)
+                        threads.c.id == ended.thread_id,
+                        threads.c.parent_thread_id.is_not(None),
                     ),
                 )
             )
@@ -562,7 +591,7 @@ async def update_run_end(
             await connection.execute(
                 insert(messages).values(
                     id=uuid4(),
-                    thread_id=thread,
+                    thread_id=ended.thread_id,
                     run_id=run_id,
                     role=MessageRole.assistant,
                     content=end.answer,
@@ -580,19 +609,19 @@ async def update_run_end(
             )
         await _insert_event(connection, run_id, agent, end.event)
         await _notify(connection, RunChannel.events, run_id)
-        return True
+        return ended.registered
 
 
 async def list_run_events(
     engine: AsyncEngine, run_id: str, after: int
 ) -> tuple[bool, list[RecordedEvent]]:
-    """Whether the run is still running, and its events recorded after the event id
-    after, in order; read in that order, so an ended run's events are all there"""
+    """Whether the run is still pending or running, and its events recorded after the
+    event id after, in order; read in that order, so an ended run's events are all
+    there"""
     async with engine.connect() as connection:
-        running = (
-            await connection.scalar(select(runs.c.status).where(runs.c.id == run_id))
-            == RunStatus.running
-        )
+        running = await connection.scalar(
+            select(runs.c.status).where(runs.c.id == run_id)
+        ) in (RunStatus.pending, RunStatus.running)
         rows = (
             await connection.execute(
                 select(run_events.c.id, cast(run_events.c.event, Text).label("data"))
@@ -654,18 +683,81 @@ async def update_heartbeats(
     )
 
 
-def _claimed(row: Row) -> StaleRun | UnreadableRun:
+def _claimed[Claimed: StaleRun | PendingRun](
+    claimed: type[Claimed], row: Row
+) -> Claimed | UnreadableRun:
     """The claimed run in row, or the run as unreadable when its stored turn isn't one"""
     try:
-        return StaleRun.model_validate(row._asdict())
+        return claimed.model_validate(row._asdict())
     except ValidationError as error:
         return UnreadableRun(
-            id=row.id,
-            agent=row.agent,
-            client_id=row.client_id,
-            created_at=row.created_at,
-            error=str(error),
+            id=row.id, agent=row.agent, started_at=row.started_at, error=str(error)
         )
+
+
+async def claim_pending(
+    engine: AsyncEngine,
+    owner: str,
+    agents: Collection[str],
+    pending_timeout_s: float,
+    limit: int,
+) -> list[PendingRun | UnreadableRun]:
+    """Makes owner the owner of up to limit of the oldest pending runs of agents that
+    have waited less than pending_timeout_s, as running, locking each so only one of
+    two racing processes gets it"""
+    pending = (
+        select(runs.c.id)
+        .join(threads, threads.c.id == runs.c.thread_id)
+        .where(
+            threads.c.agent.in_(agents),
+            runs.c.status == RunStatus.pending,
+            runs.c.created_at >= func.now() - timedelta(seconds=pending_timeout_s),
+        )
+        .order_by(runs.c.created_at, runs.c.id)
+        .limit(limit)
+        .with_for_update(of=runs, skip_locked=True)
+    )
+    async with engine.begin() as connection:
+        rows = await connection.execute(
+            update(runs)
+            .where(runs.c.thread_id == threads.c.id, runs.c.id.in_(pending))
+            .values(
+                status=RunStatus.running,
+                owner=owner,
+                heartbeat_at=func.now(),
+                started_at=func.now(),
+            )
+            .returning(
+                runs.c.id,
+                threads.c.agent,
+                threads.c.user_id,
+                runs.c.client_id,
+                runs.c.input,
+                runs.c.started_at,
+                runs.c.registered,
+            )
+        )
+        return [_claimed(PendingRun, row) for row in rows.all()]
+
+
+async def list_expired_runs(
+    engine: AsyncEngine, agent: str, pending_timeout_s: float
+) -> list[RunView]:
+    """The pending runs of the agent that have waited pending_timeout_s or longer"""
+    async with engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(*_RUN_VIEW)
+                .join(threads, threads.c.id == runs.c.thread_id)
+                .where(
+                    threads.c.agent == agent,
+                    runs.c.status == RunStatus.pending,
+                    runs.c.created_at
+                    < func.now() - timedelta(seconds=pending_timeout_s),
+                )
+            )
+        ).all()
+    return [RunView.model_validate(row._asdict()) for row in rows]
 
 
 async def claim_stale(
@@ -681,6 +773,7 @@ async def claim_stale(
     for dead_after_s, locking each so only one of two racing processes gets it; one
     resumes when it started within resume_within_s, or deep_research_resume_within_s
     on a deep research thread"""
+    started_at = func.coalesce(runs.c.started_at, runs.c.created_at)
     stale = (
         select(runs.c.id)
         .join(threads, threads.c.id == runs.c.thread_id)
@@ -706,9 +799,9 @@ async def claim_stale(
                 threads.c.user_id,
                 runs.c.client_id,
                 runs.c.input,
-                runs.c.created_at,
+                started_at.label("started_at"),
                 (
-                    runs.c.created_at
+                    started_at
                     >= func.now()
                     - case(
                         (
@@ -720,9 +813,10 @@ async def claim_stale(
                 ).label("resumable"),
                 runs.c.cancel_requested_at.is_not(None).label("cancel_requested"),
                 runs.c.attempts,
+                runs.c.registered,
             )
         )
-        return [_claimed(row) for row in rows.all()]
+        return [_claimed(StaleRun, row) for row in rows.all()]
 
 
 async def release(engine: AsyncEngine, owner: str) -> None:
@@ -743,16 +837,7 @@ async def get_run(
     async with engine.connect() as connection:
         row = (
             await connection.execute(
-                select(
-                    runs.c.id,
-                    runs.c.thread_id,
-                    runs.c.status,
-                    runs.c.error_code,
-                    runs.c.error,
-                    runs.c.created_at,
-                    runs.c.first_token_at,
-                    runs.c.finished_at,
-                )
+                select(*_RUN_VIEW)
                 .join(threads, threads.c.id == runs.c.thread_id)
                 .where(
                     runs.c.id == run_id,

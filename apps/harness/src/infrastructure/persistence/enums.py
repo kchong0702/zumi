@@ -2,6 +2,9 @@ from enum import StrEnum
 
 
 class RunStatus(StrEnum):
+    pending = "pending"
+    """The run waits for a process with a free worker to start it"""
+
     running = "running"
     """The run is recording its events"""
 
@@ -61,6 +64,9 @@ class RunChannel(StrEnum):
 
     cancels = "run_cancels"
     """Notified with a run's id when someone asks to cancel the run"""
+
+    pending = "run_pending"
+    """Notified with a run's id when the run waits for a free worker"""
 
 
 class MessageRole(StrEnum):

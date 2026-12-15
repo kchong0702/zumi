@@ -51,9 +51,9 @@ StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[bool
 """Starts a run of the named agent on one of the user's threads as the harness, with
 the user's text for the transcript; false when the harness has no free worker"""
 
-CancelRun = Callable[[str], Awaitable[bool]]
-"""Asks a run to cancel and waits up to [runs] cancel_wait_s for it to end; whether it
-ended"""
+CancelRun = Callable[[str, str, str], Awaitable[bool]]
+"""Cancels a run of the named agent on a thread and waits up to [runs] cancel_wait_s
+for it to end; whether it ended"""
 
 
 def task_status(run: LatestRun) -> str:
@@ -405,7 +405,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         task, run = found
         asked = task_status(run) == "running"
         if asked:
-            await self._cancel_run(run.id)
+            await self._cancel_run("sothoth", task["thread_id"], run.id)
             run = await self._known(task)
         status = task_status(run)
         if asked and status == "cancelled":

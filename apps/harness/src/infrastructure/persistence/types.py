@@ -157,7 +157,7 @@ class RunView(BaseModel):
     """The error the run failed with, for a person to read"""
 
     created_at: datetime
-    """When the run started"""
+    """When the run was created"""
 
     first_token_at: datetime | None
     """When the run streamed its first text"""
@@ -265,8 +265,8 @@ class StaleRun(BaseModel):
     input: RunAgentInput
     """The turn the run runs"""
 
-    created_at: datetime
-    """When the run started"""
+    started_at: datetime
+    """When a process first started the run"""
 
     resumable: bool
     """Whether the run started recently enough to resume, by the database's clock"""
@@ -276,6 +276,36 @@ class StaleRun(BaseModel):
 
     attempts: int
     """Times a process took the run over, this time included"""
+
+    registered: bool
+    """Whether the Zumi API registered the run when it was created"""
+
+
+class PendingRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: str
+    """The run's id"""
+
+    agent: str
+    """The agent the run's thread is with"""
+
+    user_id: UUID
+    """The user the run's thread belongs to"""
+
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
+
+    input: RunAgentInput
+    """The turn the run runs"""
+
+    started_at: datetime
+    """When the claim started the run"""
+
+    registered: bool
+    """Whether the Zumi API registered the run when it was created"""
 
 
 class UnreadableRun(BaseModel):
@@ -289,11 +319,8 @@ class UnreadableRun(BaseModel):
     agent: str
     """The agent the run's thread is with"""
 
-    client_id: str
-    """The client that sent the run, or the harness for a run it started"""
-
-    created_at: datetime
-    """When the run started"""
+    started_at: datetime
+    """When a process first started the run"""
 
     error: str
     """Why the run's stored turn could not be read"""

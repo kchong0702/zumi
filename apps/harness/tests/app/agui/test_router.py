@@ -12,11 +12,12 @@ from contextlib import (
 )
 from pathlib import Path
 from typing import Any, override
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import uvicorn
+from ag_ui.core import RunAgentInput, UserMessage
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -32,10 +33,11 @@ from sqlalchemy import Engine, text
 
 from src.agents import Agent, build_agent
 from src.app.agui import ServedAgent, runner
+from src.app.agui.events import run_started
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, get_settings
-from src.infrastructure.persistence import ThreadBusy
+from src.infrastructure.persistence import ThreadBusy, create_run
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
@@ -1353,7 +1355,10 @@ def test_a_run_whose_replica_died_is_resumed_from_its_checkpoint_by_another(
         client.portal.call(dying.state.runner.stop)
         with database.begin() as connection:
             connection.execute(
-                text("UPDATE runs SET heartbeat_at = now() - interval '1 hour'")
+                text(
+                    "UPDATE runs SET heartbeat_at = now() - interval '1 hour', "
+                    "created_at = now() - interval '11 minutes'"
+                )
             )
         REGISTRY_ANSWERS.set()
         taken_over_at = time.monotonic()
@@ -1432,7 +1437,7 @@ def test_a_resume_whose_replica_died_goes_on_without_asking_the_user_again(
     ("stopped", "code", "message"),
     [
         (
-            "created_at = now() - interval '11 minutes'",
+            "started_at = now() - interval '11 minutes'",
             "timeout",
             "The assistant stopped responding.",
         ),
@@ -1466,10 +1471,15 @@ def test_a_stopped_run_that_cannot_resume_ends_at_once_with_the_reason(
 
 
 @pytest.mark.parametrize(
-    ("kind", "status"), [("general", "error"), ("deep_research", "finished")]
+    ("kind", "aged", "status"),
+    [
+        ("general", "started_at = now() - interval '11 minutes'", "error"),
+        ("deep_research", "started_at = now() - interval '11 minutes'", "finished"),
+        ("deep_research", "created_at = now() - interval '5 hours'", "finished"),
+    ],
 )
 def test_a_deep_research_run_stopped_past_the_runs_window_still_resumes(
-    database: Engine, realm: Realm, kind: str, status: str
+    database: Engine, realm: Realm, kind: str, aged: str, status: str
 ):
     second = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
     dying = _app(ScriptedChatModel(replies=[_call("wait_for_registry")]))
@@ -1484,12 +1494,7 @@ def test_a_deep_research_run_stopped_past_the_runs_window_still_resumes(
         assert REGISTRY_CALLED.wait(5)
         client.portal.call(dying.state.runner.stop)
         with database.begin() as connection:
-            connection.execute(
-                text(
-                    "UPDATE runs SET heartbeat_at = NULL,"
-                    " created_at = now() - interval '11 minutes'"
-                )
-            )
+            connection.execute(text(f"UPDATE runs SET heartbeat_at = NULL, {aged}"))
         REGISTRY_ANSWERS.set()
         with TestClient(_app(second)) as other:
             events = [
@@ -1764,22 +1769,42 @@ def test_of_two_replicas_sweeping_one_stopped_run_at_once_one_resumes_it(
     assert _rows(database, "SELECT attempts FROM runs") == [{"attempts": 1}]
 
 
-def test_a_run_beyond_max_workers_is_refused_until_a_worker_is_free(
+def _status(client: TestClient, realm: Realm, run_id: str, **claims: object) -> str:
+    """The run's status once the caller can see the run"""
+    deadline = time.monotonic() + 5
+    while (
+        found := client.get(f"/greeter/runs/{run_id}", headers=realm.headers(**claims))
+    ).status_code == 404 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return found.json()["status"]
+
+
+def _queue(
+    client: TestClient, realm: Realm, pool: ThreadPoolExecutor, run_id: str, sub: str
+) -> Future[httpx.Response]:
+    """Posts the run as the user sub from another thread"""
+    return pool.submit(
+        client.post,
+        "/greeter",
+        headers=realm.headers(sub=sub),
+        json=_body(_thread(client, realm, sub=sub), run_id),
+    )
+
+
+def test_a_run_beyond_max_workers_waits_pending_until_a_worker_is_free(
     database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
     get_settings.cache_clear()
-    model = ScriptedChatModel(replies=[_call("wait_for_registry"), AIMessage("Hi!")])
-
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi!"), AIMessage("Hello!")]
+    )
     stranger = str(uuid4())
 
     with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
         streamed = _start_in_background(client, realm, pool)
-        refused = client.post(
-            "/greeter",
-            headers=realm.headers(sub=stranger),
-            json=_body(_thread(client, realm, sub=stranger), RUN_2),
-        )
+        queued = _queue(client, realm, pool, RUN_2, stranger)
+        waiting = _status(client, realm, RUN_2, sub=stranger)
         attached = pool.submit(
             client.post,
             "/greeter",
@@ -1787,18 +1812,170 @@ def test_a_run_beyond_max_workers_is_refused_until_a_worker_is_free(
             json=_body(_thread(client, realm), RUN_1),
         )
         REGISTRY_ANSWERS.set()
-        _events(streamed.result(10))
+        first = [event for _, event in _events(streamed.result(10))]
         reattached = _events(attached.result(10))
-        later = _run(client, realm, "Hi", run_id=RUN_3, sub=str(uuid4()))
+        later = [event for _, event in _events(queued.result(10))]
 
-    assert refused.status_code == 503
-    assert refused.headers["retry-after"] == "5"
+    assert waiting == "pending"
+    assert _text(first) == "Hi!"
     assert reattached[-1][1]["type"] == "RUN_FINISHED"
+    assert [e["type"] for e in later].count("RUN_STARTED") == 1
+    assert later[0]["type"] == "RUN_STARTED"
     assert later[-1]["type"] == "RUN_FINISHED"
-    assert _rows(database, "SELECT id FROM runs ORDER BY id") == [
-        {"id": RUN_1},
-        {"id": RUN_3},
+    assert _text(later) == "Hello!"
+    assert _rows(database, "SELECT id, status FROM runs ORDER BY id") == [
+        {"id": RUN_1, "status": "finished"},
+        {"id": RUN_2, "status": "finished"},
     ]
+
+
+def test_a_run_sent_to_a_full_process_starts_on_an_idle_one(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
+    get_settings.cache_clear()
+    busy = ScriptedChatModel(replies=[_call("wait_for_registry"), AIMessage("Hi!")])
+    free = ScriptedChatModel(replies=[AIMessage("Hello from the idle one!")])
+    full, idle = _app(busy), _app(free)
+
+    with (
+        TestClient(full) as client,
+        TestClient(idle),
+        ThreadPoolExecutor() as pool,
+    ):
+        streamed = _start_in_background(client, realm, pool)
+        events = _run(client, realm, "Hi", run_id=RUN_2, sub=str(uuid4()))
+        REGISTRY_ANSWERS.set()
+        _events(streamed.result(10))
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events) == "Hello from the idle one!"
+    assert len(busy.requests) == 2
+    assert _rows(database, "SELECT owner FROM runs WHERE id = :run", run=RUN_2) == [
+        {"owner": idle.state.runner.owner}
+    ]
+
+
+def test_an_idle_process_starts_the_run_it_received_itself(
+    database: Engine, realm: Realm
+):
+    models = [ScriptedChatModel(replies=[AIMessage("Hi!")]) for _ in "ab"]
+    receiving, other = _app(models[0]), _app(models[1])
+
+    with TestClient(receiving) as client, TestClient(other):
+        events = _run(client, realm, "Hi", run_id=RUN_1)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert models[1].requests == []
+    assert _rows(database, "SELECT owner FROM runs") == [
+        {"owner": receiving.state.runner.owner}
+    ]
+
+
+def test_a_pending_run_can_be_streamed_and_cancelled_before_it_starts(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
+    get_settings.cache_clear()
+    model = ScriptedChatModel(replies=[_call("wait_for_registry"), AIMessage("Hi!")])
+    stranger = str(uuid4())
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        streamed = _start_in_background(client, realm, pool)
+        queued = _queue(client, realm, pool, RUN_2, stranger)
+        waiting = _status(client, realm, RUN_2, sub=stranger)
+        cancelled = client.post(
+            f"/greeter/runs/{RUN_2}/cancel", headers=realm.headers(sub=stranger)
+        )
+        events = [event for _, event in _events(queued.result(10))]
+        replayed = _events(
+            client.get(
+                f"/greeter/runs/{RUN_2}/events", headers=realm.headers(sub=stranger)
+            )
+        )
+        again = client.post(
+            f"/greeter/runs/{RUN_2}/cancel", headers=realm.headers(sub=stranger)
+        )
+        REGISTRY_ANSWERS.set()
+        _events(streamed.result(10))
+
+    assert waiting == "pending"
+    assert cancelled.status_code == 202
+    assert [e["type"] for e in events] == ["RUN_STARTED", "RUN_FINISHED"]
+    assert events[-1]["outcome"] == {"type": "cancelled"}
+    assert [event for _, event in replayed] == events
+    assert again.status_code == 409
+    assert len(model.requests) == 2
+    assert _rows(database, "SELECT status FROM runs WHERE id = :run", run=RUN_2) == [
+        {"status": "cancelled"}
+    ]
+
+
+def test_a_run_pending_past_the_limit_ends_as_a_timeout(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__PENDING_TIMEOUT_S", "0.2")
+    get_settings.cache_clear()
+    model = ScriptedChatModel(replies=[_call("wait_for_registry"), AIMessage("Hi!")])
+    app = _app(model)
+
+    stranger = str(uuid4())
+
+    with TestClient(app) as client, ThreadPoolExecutor() as pool:
+        streamed = _start_in_background(client, realm, pool)
+        queued = _queue(client, realm, pool, RUN_2, stranger)
+        _status(client, realm, RUN_2, sub=stranger)
+        time.sleep(0.3)
+        client.portal.call(app.state.runner.sweep)
+        events = [event for _, event in _events(queued.result(10))]
+        REGISTRY_ANSWERS.set()
+        _events(streamed.result(10))
+
+    assert [e["type"] for e in events] == ["RUN_STARTED", "RUN_ERROR"]
+    assert (events[-1]["code"], events[-1]["message"]) == (
+        "timeout",
+        "The assistant was too busy to start this message.",
+    )
+    assert len(model.requests) == 2
+
+
+def test_a_pending_run_whose_notification_was_missed_starts_at_the_next_sweep(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(replies=[AIMessage("Hi!")])
+    app = _app(model)
+
+    with TestClient(app) as client:
+        thread = _thread(client, realm)
+        turn = RunAgentInput(
+            thread_id=thread,
+            run_id=RUN_1,
+            messages=[UserMessage(id=RUN_1, content="Hi")],
+        )
+        client.portal.call(
+            create_run,
+            app.state.engine,
+            UUID(thread),
+            "zumi-channel",
+            turn,
+            "Hi",
+            True,
+            "greeter",
+            run_started("greeter", turn),
+        )
+        waiting = _status(client, realm, RUN_1)
+        client.portal.call(app.state.runner.sweep)
+        events = [
+            event
+            for _, event in _events(
+                client.get(f"/greeter/runs/{RUN_1}/events", headers=realm.headers())
+            )
+        ]
+
+    assert waiting == "pending"
+    assert [events[0]["type"], events[-1]["type"]] == ["RUN_STARTED", "RUN_FINISHED"]
+    assert _text(events) == "Hi!"
 
 
 def test_a_run_id_on_another_of_the_callers_threads_is_refused_while_the_harness_is_full(
