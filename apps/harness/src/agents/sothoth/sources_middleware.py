@@ -32,7 +32,9 @@ _LISTED = re.compile(
 
 class SourcesState(AgentState):
     pasted_links: NotRequired[list[str]]
-    """The canonical addresses of the links in the message that started the run"""
+    """The canonical addresses of the links and uploaded files' references in the
+    thread's messages that started a research call, with those Zumi hands over with
+    its task"""
 
     turn_message_id: NotRequired[str | None]
     """The id of the message that started the research call"""
@@ -155,15 +157,18 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def abefore_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call, noting the links in the message that started it,
-        which the user gave"""
+        """Starts a research call, adding the links in the message that started it,
+        which the user gave, to those of the thread's earlier ones"""
         message = state["messages"][-1]
         return {
             "scope_id": uuid4().hex,
             "turn_message_id": message.id,
-            "pasted_links": sorted(links(message.text))
-            if isinstance(message, HumanMessage)
-            else [],
+            "pasted_links": sorted(
+                {
+                    *state.get("pasted_links", ()),
+                    *(links(message.text) if isinstance(message, HumanMessage) else ()),
+                }
+            ),
         }
 
     @override

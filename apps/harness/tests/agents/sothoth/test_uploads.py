@@ -1,27 +1,34 @@
 import hashlib
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
+from src.agents.enums import Mode
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.core.config import CompletionGateSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_completion_gate import Support
 from tests.agents.sothoth.test_sources import _call, _ledger
+from tests.agents.zumi.test_zumi import UncallableChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.conftest import FakeSandbox, started
 from tests.infrastructure.sources.test_reader import BLOCKS, Uploads
@@ -44,15 +51,14 @@ SLIDES_ID = source_id(
 ANSWER = f"The slides say attention is all you need [{SLIDES_ID}:1]."
 
 
-async def _ask(
+def _sothoth(
     engine: AsyncEngine,
     run_id: str,
     wiki: Path,
-    prompt: str,
-    replies: list[AIMessage],
+    model: ScriptedChatModel,
     uploads: Uploads,
-) -> tuple[dict[str, Any], Support]:
-    settings = get_settings()
+    support: Support,
+) -> CompiledStateGraph:
     reader = SourceReader(
         engine,
         run_id,
@@ -64,10 +70,10 @@ async def _ask(
         uploads,
         wiki,
     )
-    support = Support()
-    state = await build_agent(
+    settings = get_settings()
+    return build_agent(
         load_agents(settings.agents)["sothoth"],
-        model=ScriptedChatModel(replies=replies),
+        model=model,
         recursion_limit=settings.recursion_limit,
         tools=[fetch_source_tool(reader, 2000)],
         middleware=[
@@ -79,9 +85,26 @@ async def _ask(
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
-    ).ainvoke(
-        {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
     )
+
+
+async def _ask(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki: Path,
+    prompts: list[str],
+    replies: list[AIMessage],
+    uploads: Uploads,
+) -> tuple[dict[str, Any], Support]:
+    support = Support()
+    graph = _sothoth(
+        engine, run_id, wiki, ScriptedChatModel(replies=replies), uploads, support
+    )
+    state: dict[str, Any] = {}
+    for prompt in prompts:
+        state = await graph.ainvoke(
+            {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
+        )
     return state, support
 
 
@@ -92,7 +115,7 @@ async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
         engine,
         run_id,
         tmp_path,
-        f"What do my slides say? {ASSET}",
+        [f"What do my slides say? {ASSET}"],
         [_call("fetch_source", "call-1", url=ASSET), AIMessage(ANSWER)],
         Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
     )
@@ -103,13 +126,69 @@ async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
     assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)]
 
 
+async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
+
+    state, _ = await _ask(
+        engine,
+        run_id,
+        tmp_path,
+        [f"What do my slides say? {ASSET}", "What does slide 5 say?"],
+        [
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage(ANSWER),
+            _call("fetch_source", "call-2", url=ASSET),
+            AIMessage(later),
+        ],
+        Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
+    )
+
+    assert state["messages"][-1].text == later
+    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+
+
+async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
+    model = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage(ANSWER),
+            _call("fetch_source", "call-2", url=ASSET),
+            AIMessage(later),
+        ]
+    )
+    uploads = Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)})
+
+    @asynccontextmanager
+    async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
+        yield _sothoth(engine, run_id, tmp_path, model, uploads, Support())
+
+    zumi = create_agent(
+        UncallableChatModel(replies=[]),
+        middleware=[ResearchModeMiddleware(open_research_agent)],
+        checkpointer=InMemorySaver(),
+    )
+    for prompt in [f"What do my slides say? {ASSET}", "What does slide 5 say?"]:
+        state = await zumi.ainvoke(
+            {"messages": [HumanMessage(prompt)], "mode": Mode.research},
+            {"configurable": {"thread_id": "zumi"}},
+        )
+
+    assert state["messages"][-1].text == later
+    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+
+
 @pytest.mark.parametrize(
     ("prompt", "uploads", "refusal"),
     [
         (
             "What do my slides say?",
             Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
-            f"{ASSET} isn't a file the user gave in this message, so it can't be read",
+            f"{ASSET} isn't a file the user gave in this conversation, so it can't be read",
         ),
         (
             f"What do my slides say? {ASSET}",
@@ -136,7 +215,7 @@ async def test_an_upload_that_cannot_be_read_reaches_the_model_as_an_error(
         engine,
         run_id,
         tmp_path,
-        prompt,
+        [prompt],
         [
             _call("fetch_source", "call-1", url=ASSET),
             AIMessage("The file could not be read."),
