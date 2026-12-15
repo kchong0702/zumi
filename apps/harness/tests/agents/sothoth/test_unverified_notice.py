@@ -14,6 +14,7 @@ from markdown_it import MarkdownIt
 
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
+from src.agents.sothoth.deep_research import ResearchPlan
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources.reader import SourceReader
 
@@ -24,6 +25,7 @@ TABLE = (
     f"| Pods [{SOURCE}:1] | run containers | yes |\n"
     f"| A \\| B | C | D [{SOURCE}:3] |"
 )
+PLAN: ResearchPlan = {"sub_questions": ["What does a pod run?"], "note": "pods.md"}
 
 
 class _NothingRead(SourceReader):
@@ -67,11 +69,21 @@ class _Codes(HTMLParser):
             self.codes[-1] = (within, text + data)
 
 
-async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str, Any]:
-    """The gate's update to the state of a research call that read nothing, had the
-    gate's rounds and ended with answer, with no support check and no repairs"""
+async def _nothing_written() -> frozenset[str]:
+    """Stands in for a run that wrote no file in its wiki"""
+    return frozenset()
+
+
+async def _gated(
+    answer: str,
+    rounds: list[GateRound] | None = None,
+    plan: ResearchPlan | None = None,
+) -> dict[str, Any]:
+    """The gate's update to the state of a research call that read nothing, marked
+    no sub-question of plan, wrote no file, had the gate's rounds and ended with
+    answer, with no support check and no repairs"""
     update = await CompletionGateMiddleware(
-        _NothingRead(), _down, CompletionGateSettings(max_repairs=0), None
+        _NothingRead(), _down, CompletionGateSettings(max_repairs=0), _nothing_written
     ).aafter_agent(
         {
             "messages": [
@@ -81,6 +93,11 @@ async def _gated(answer: str, rounds: list[GateRound] | None = None) -> dict[str
             ],
             "scope_id": "scope",
             "completion_gate": rounds or [],
+            **(
+                {}
+                if plan is None
+                else {"deep_research": True, "research_plan": plan, "plan_marks": {}}
+            ),
         },
         Runtime(),
     )
@@ -132,6 +149,14 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
 
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"]
+    )
+
+
+async def test_a_report_the_gate_showed_with_its_plan_undone_is_left_as_it_is_when_checked_again():
+    shown = await _gated(TABLE, plan=PLAN)
+
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"], PLAN
     )
 
 

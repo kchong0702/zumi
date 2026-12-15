@@ -12,7 +12,7 @@ from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
-from src.agents.sothoth.completion_gate import UNCOVERED, CompletionGateMiddleware
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import (
     DeepResearchMiddleware,
     UnsavedPage,
@@ -569,7 +569,5 @@ async def test_a_sub_question_still_uncovered_after_the_repairs_is_listed_unveri
     assert state["messages"][-1].text == (
         "Couldn't verify: ` Sub-question 1: What does a pod run? `, "
         "` Sub-question 2: Who wrote the first pod? `\n\n"
-        f"{CONTAINERS}\n\n{UNCOVERED}\n"
-        "- Sub-question 1: What does a pod run? [unverified]\n"
-        "- Sub-question 2: Who wrote the first pod? [unverified]"
+        f"{CONTAINERS}"
     )

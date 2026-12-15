@@ -65,10 +65,6 @@ more claims or characters than the gate checks, support_unchecked is the support
 check failing to run, plan_covered checks each sub-question of a deep research plan
 is marked and note_written that the run wrote the plan's note in the wiki"""
 
-UNCOVERED = "The parts of the research plan this report leaves undone:"
-"""What heads the list of planned sub-questions still unmarked, and the note still
-unwritten, after the repairs"""
-
 CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 """Whether the source lines a claim cites support it"""
 
@@ -253,18 +249,14 @@ def _unmarked(answer: str, notice: str) -> str:
 def _marked(
     answer: str, failing: Sequence[Claim], uncovered: Sequence[str], max_chars: int
 ) -> str:
-    """answer with UNVERIFIED after each failing claim but a fenced code block, each
-    of uncovered listed under UNCOVERED after it with UNVERIFIED, and when any fails or
-    is uncovered, a first paragraph listing each one as inline code on one line, or
-    TOO_LONG when one has more than max_chars characters"""
+    """answer with UNVERIFIED after each failing claim but a fenced code block, and
+    when any fails or a part of the plan is uncovered, a first paragraph listing each
+    one as inline code on one line, or TOO_LONG when one has more than max_chars
+    characters"""
     blocks = fenced(answer)
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         if not any(first < claim.end <= last for first, last in blocks):
             answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
-    if uncovered:
-        answer += f"\n\n{UNCOVERED}\n" + "\n".join(
-            f"- {claim} {UNVERIFIED}" for claim in uncovered
-        )
     return _notice([*(claim.text for claim in failing), *uncovered], max_chars) + answer
 
 
@@ -437,7 +429,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         ):
             uncovered.append(
                 {
-                    "claim": f"The note {plan['note']}",
+                    "claim": f"The report is in the note {plan['note']}",
                     "failures": [
                         {
                             "check": "note_written",
