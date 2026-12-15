@@ -86,6 +86,9 @@ class SourceRefresh(TypedDict):
     leftovers: list[Leftover]
     """The claims whose cited lines the source no longer has word for word"""
 
+    user_pages: list[str]
+    """The pages citing the snapshot with lines the user wrote, where nothing moves"""
+
 
 class SourceRefreshState(AgentState):
     refresh: NotRequired[str | None]
@@ -117,6 +120,12 @@ def _citing_pages(wiki: Path, source_id: str) -> list[str]:
 def _answer(refreshed: SourceRefresh, reason: str) -> str:
     """The run's answer, written in code, for a refresh that needed no model"""
     old, new = refreshed["old"], refreshed["new"]
+    kept = (
+        f", but pages with lines you wrote still cite {old}, since their lines stay "
+        "as they are"
+        if refreshed["user_pages"]
+        else ""
+    )
     match refreshed["outcome"]:
         case RefreshOutcome.missing:
             return f"No text of {old} is kept, so it can't be refreshed."
@@ -129,14 +138,13 @@ def _answer(refreshed: SourceRefresh, reason: str) -> str:
         case RefreshOutcome.moved:
             return (
                 f"The source of {old} changed to {new}. Every claim the notes cite it "
-                f"for is still in it word for word, so each now cites {new}, but on "
-                "pages with lines you wrote, which stay as they are."
+                f"for is still in it word for word, so each now cites {new}{kept}."
             )
         case _:
             return (
                 f"The source of {old} changed to {new}. Claims it still holds word for "
-                f"word now cite {new}, but on pages with lines you wrote. Today's model budget for refreshing notes is "
-                "used up, so these claims still cite the old text and are fixed in "
+                f"word now cite {new}{kept}. Today's model budget for refreshing notes "
+                "is used up, so these claims still cite the old text and are fixed in "
                 "tomorrow's refresh:\n"
                 + "".join(
                     f"\n- {leftover['page']}: {leftover['claim']}"
@@ -213,7 +221,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         """What refreshing old_id found and did, the update that shows its pages in the
         notes as they were before, and why the source couldn't be read"""
         refreshed = SourceRefresh(
-            outcome=RefreshOutcome.missing, old=old_id, new=None, leftovers=[]
+            outcome=RefreshOutcome.missing,
+            old=old_id,
+            new=None,
+            leftovers=[],
+            user_pages=[],
         )
         user_id = await get_run_user_id(self._engine, self._run_id)
         old = (
@@ -242,7 +254,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             moved = moved_citations(
                 text, old_id, old.text.split("\n"), new.source_id, new.text.split("\n")
             )
-            if not await user_lines(self._wiki_settings, self._wiki, page):
+            if await user_lines(self._wiki_settings, self._wiki, page):
+                refreshed["user_pages"].append(page)
+            else:
                 path.write_bytes(moved.encode(errors="surrogateescape"))
             shown = moved.encode(errors="surrogateescape").decode(errors="replace")
             refreshed["leftovers"].extend(
