@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import httpx
+import lxml.html
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -21,8 +22,8 @@ from src.infrastructure.sources.urls import youtube_video
 _MEDIA = re.compile(r"<(?:iframe|img|video|audio|embed|object|source)\b", re.IGNORECASE)
 """An HTML tag that shows media"""
 
-_FRAME = re.compile(r'<iframe src="(?P<url>[^"]*)"[^>]*>\s*</iframe>')
-"""A video part's iframe, alone in its HTML block"""
+_FRAME_ATTRIBUTES = frozenset({"src", "allowfullscreen"})
+"""The attributes a video part's iframe may have"""
 
 _PLAYS = re.compile(r"(?P<video>[\w-]+)\?start=(?P<start>\d+)(?:&end=(?P<end>\d+))?")
 """What a video part's address names after the embed address: the video, and the
@@ -83,7 +84,8 @@ def _form(settings: SourcesSettings) -> str:
     """How a video part is written"""
     return (
         f'Write a video part as <iframe src="{settings.embed_url}<video id>?start='
-        '<seconds>&end=<seconds>"></iframe>, a blank line, then the transcript lines it '
+        '<seconds>&end=<seconds>"></iframe>, with no attribute but src and '
+        "allowfullscreen, a blank line, then the transcript lines it "
         "plays as fetch_source showed them, each after >, the last ending with their "
         "citation, such as [src_7f3a9c2e81b4:12-15]"
     )
@@ -162,11 +164,22 @@ async def _video_part_fails(
     """Why block isn't a video part that plays the lines it quotes from a video's
     transcript the user read, of a video YouTube's oEmbed answers for, none when it
     is"""
-    frame = _FRAME.fullmatch(block.html)
+    frames = lxml.html.fragments_fromstring(block.html)
+    frame = frames[0] if len(frames) == 1 and not isinstance(frames[0], str) else None
+    url = (
+        frame.get("src")
+        if frame is not None
+        and frame.tag == "iframe"
+        and set(frame.keys()) <= _FRAME_ATTRIBUTES
+        and not (frame.text or "").strip()
+        and not len(frame)
+        and not frame.tail
+        else None
+    )
     plays = (
         None
-        if frame is None or not frame["url"].startswith(settings.embed_url)
-        else _PLAYS.fullmatch(frame["url"].removeprefix(settings.embed_url))
+        if url is None or not url.startswith(settings.embed_url)
+        else _PLAYS.fullmatch(url.removeprefix(settings.embed_url))
     )
     if plays is None:
         return (
