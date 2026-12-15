@@ -131,8 +131,10 @@ def address_doi(url: str) -> str | None:
 
 
 def pinned(url: str) -> bool:
-    """Whether url names a version of its source that never changes: an arXiv paper's
-    version or a GitHub file at a commit"""
+    """Whether url names a version of its source that never changes: an uploaded
+    file, an arXiv paper's version or a GitHub file at a commit"""
+    if upload_sha256(url) is not None:
+        return True
     paper = arxiv_paper(url)
     if paper is not None:
         return re.search(r"v\d+$", paper) is not None

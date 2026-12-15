@@ -72,11 +72,14 @@ def test_a_judge_of_a_graded_family_or_an_unoffered_model_is_refused(
 def test_the_environment_replaces_the_judges(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv(
         "ZUMI_HARNESS_JUDGES",
-        '[{"name": "answered", "family": "claude", "model": "claude-sonnet-5-5"}]',
+        '[{"name": "answered", "family": "claude", "model": "claude-sonnet-5-5"}, '
+        '{"name": "deep_research_grader", "agent": "sothoth", "family": "glm", '
+        '"model": "glm-5.3"}]',
     )
 
     assert [(judge.name, judge.model) for judge in Settings().judges] == [
-        ("answered", "claude-sonnet-5-5")
+        ("answered", "claude-sonnet-5-5"),
+        ("deep_research_grader", "glm-5.3"),
     ]
 
 

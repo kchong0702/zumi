@@ -94,13 +94,13 @@ def test_only_maths_the_page_as_last_fetched_lacks_fails(tmp_path: Path):
     assert not maths_renders(MATHS, _page(tmp_path, before), {"notes.md": before}, ())
 
 
-def test_the_page_checks_include_the_maths_check(tmp_path: Path):
+async def test_the_page_checks_include_the_maths_check(tmp_path: Path):
     root = _page(tmp_path, "# Maths\n\n$\\Reals$\n")
 
     assert [
         reasons
         for check in page_checks(MATHS)
-        if (reasons := check(root, {"notes.md": ""}, ()))
+        if (reasons := await check(root, {"notes.md": ""}, ()))
     ] == [
         {
             "notes.md": [

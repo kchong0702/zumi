@@ -74,7 +74,15 @@ def _reader(
         raise AssertionError("no video is read")
 
     return SourceReader(
-        engine, run_id, SourcesSettings(), transport, no_captions, None, None, wiki
+        engine,
+        run_id,
+        SourcesSettings(),
+        transport,
+        no_captions,
+        None,
+        None,
+        None,
+        wiki,
     )
 
 

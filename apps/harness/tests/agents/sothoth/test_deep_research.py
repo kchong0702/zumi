@@ -39,6 +39,7 @@ from tests.agents.sothoth.test_completion_gate import (
     Support,
 )
 from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 
 pytestmark = [
@@ -99,7 +100,12 @@ def _graph(
             ),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
-                reader, support, Crossref(), CompletionGateSettings(max_repairs=1), None
+                reader,
+                support,
+                Crossref(),
+                _no_results,
+                CompletionGateSettings(max_repairs=1),
+                None,
             ),
             DeepResearchMiddleware(
                 DeepResearchSettings(max_rounds=rounds, max_plan_refusals=refusals),
@@ -193,7 +199,7 @@ async def test_deep_research_plans_first_and_researches_once_the_user_starts_it(
 async def test_the_research_runs_the_plan_as_the_user_edited_it(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
-    edited = {"sub_questions": ["What does a pod run?"], "note": "pods.md"}
+    edited = {"sub_questions": ["What does a pod run?"], "note": "k8s/pods.md"}
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, AIMessage(CONTAINERS)]
     )
@@ -211,7 +217,7 @@ async def test_the_research_runs_the_plan_as_the_user_edited_it(
     )
 
     assert state["research_plan"] == edited
-    assert progress[0]["note"] == "pods.md"
+    assert progress[0]["note"] == "k8s/pods.md"
     assert state["messages"][-1].text == CONTAINERS
 
 
@@ -394,7 +400,7 @@ async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_aga
     assert state.get("research_plan") is None
 
 
-@pytest.mark.parametrize("note", [":(glob)pods.md", ":(top)drafts/pods.md"])
+@pytest.mark.parametrize("note", [":(glob)k8s/pods.md", ":(top)drafts/pods.md"])
 async def test_a_note_named_like_a_git_pathspec_is_checked_as_written(
     engine: AsyncEngine, run_id: str, tmp_path: Path, note: str
 ):
@@ -420,7 +426,7 @@ async def test_a_note_the_checkout_has_no_room_for_goes_back_to_be_planned_again
         (tmp_path / blocker).write_text("A file, not a folder.\n")
     else:
         (tmp_path / blocker).mkdir(parents=True)
-    elsewhere = {**PLAN, "note": "pods.md"}
+    elsewhere = {**PLAN, "note": "k8s/pods.md"}
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, _call("write_research_plan", "call-else", **elsewhere)]
     )
@@ -431,7 +437,7 @@ async def test_a_note_the_checkout_has_no_room_for_goes_back_to_be_planned_again
     refused = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
     assert refused.status == "error"
     assert f"a {kind} stands at {blocker}" in refused.text
-    assert [event["note"] for event in proposed] == ["pods.md"]
+    assert [event["note"] for event in proposed] == ["k8s/pods.md"]
 
 
 async def test_a_note_the_wiki_cant_check_goes_back_to_be_planned_again(

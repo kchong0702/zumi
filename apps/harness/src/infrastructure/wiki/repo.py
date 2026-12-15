@@ -64,9 +64,10 @@ _LINE_END = re.compile(r"(?<=\r)(?!\n)|\r?\n")
 after it so that it stays with its line, a carriage return alone"""
 
 
-def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
+def _env(settings: WikiSettings, token: str | None, literal: bool) -> dict[str, str]:
     """git's environment, without the harness's other variables or git config,
-    committing as the research agent and sending token as the HTTP username if given"""
+    committing as the research agent, sending token as the HTTP username if given and
+    taking paths as they are when literal"""
     config = {
         "filter.lfs.clean": "git-lfs clean -- %f",
         "filter.lfs.smudge": "git-lfs smudge --skip -- %f",
@@ -91,7 +92,7 @@ def _env(settings: WikiSettings, token: str | None) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
-        "GIT_LITERAL_PATHSPECS": "1",
+        **({"GIT_LITERAL_PATHSPECS": "1"} if literal else {}),
         "GIT_AUTHOR_NAME": settings.author_name,
         "GIT_AUTHOR_EMAIL": settings.author_email,
         "GIT_COMMITTER_NAME": settings.author_name,
@@ -110,14 +111,16 @@ async def _git(
     check: bool = True,
     names: bool = False,
     stdin: bytes | None = None,
+    literal: bool = True,
 ) -> tuple[int, str]:
     """git's exit code and output, as file names if names is set, for args in cwd fed
-    stdin; raises WikiFailed on a timeout, killing its processes, or checked failure"""
+    stdin, with paths taken as they are when literal; raises WikiFailed on a timeout,
+    killing its processes, or checked failure"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
         cwd=cwd,
-        env=_env(settings, token),
+        env=_env(settings, token, literal),
         stdin=None if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -538,6 +541,7 @@ async def unsaved_page(
         "--",
         f"./{page}",
         check=False,
+        literal=False,
     )
     if code > 1:
         raise WikiFailed(_FAILED)

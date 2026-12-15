@@ -71,6 +71,7 @@ async def _transcript(engine: AsyncEngine, run_id: str, wiki: Path) -> str:
         _captions,
         None,
         None,
+        None,
         wiki,
     ).read(f"https://www.youtube.com/watch?v={VIDEO}", "scope-1", "call-1", False)
     return str(read.source_id)

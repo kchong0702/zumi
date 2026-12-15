@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, override
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from deepagents.backends.protocol import (
@@ -18,6 +18,7 @@ from deepagents.backends.protocol import (
 from deepagents.backends.sandbox import BaseSandbox
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from pydantic import SecretStr
 from sqlalchemy import Engine
 
@@ -28,6 +29,7 @@ from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import BrowserServer, SandboxSettings, WikiSettings, get_settings
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.visuals import ScenePlan
 from src.infrastructure.wiki import open_checkout, page_checks, save_checkout
@@ -43,7 +45,13 @@ from tests.agents.sothoth.test_wiki import (
     wiki_api,
     wiki_repo,
 )
-from tests.conftest import DATABASE_URL, USER, ScriptedChatModel, support_verdict
+from tests.conftest import (
+    DATABASE_URL,
+    USER,
+    ScriptedChatModel,
+    support_verdict,
+    topic_tags,
+)
 from tests.infrastructure.sources.conftest import FakeSandbox, started
 
 __all__ = ["browser", "wiki_api", "wiki_repo"]
@@ -217,6 +225,7 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
                         "edits",
                     ),
                     wiki.max_save_repairs,
+                    _saved_nothing,
                     _saved_nothing,
                 )
             ],
@@ -411,6 +420,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
     async with open_sothoth(
         RUN_ID,
         RunTokenAuth(_zumi_api(), RUN_ID, UUID(USER), registered=True),
+        uuid4(),
         agent=load_agents(settings.agents)["sothoth"],
         model=lambda: model,
         recursion_limit=settings.recursion_limit,
@@ -425,8 +435,24 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         e2b_api_key=SecretStr("e2b-key"),
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
+        memory=None,
+        learner_store=InMemoryStore,
+        topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
+        learner=settings.learner,
+        mark_model=lambda: ScriptedChatModel(replies=[]),
+        quiz=settings.quiz,
+        crossref=settings.crossref,
+        deep_research=settings.deep_research,
+        grader=None,
+        grader_model=lambda: ScriptedChatModel(replies=[]),
+        experiments=settings.experiments,
+        slots=ExperimentSlots(settings.experiments),
+        drawer=load_agents(settings.agents)["drawer"],
+        drawer_model=lambda: model,
+        diagrams=settings.diagrams,
         visuals=settings.visuals,
         maths=settings.maths,
+        refresh=settings.source_refresh,
     ) as graph:
         await graph.ainvoke(
             {"messages": [HumanMessage("Plot x squared.")]},

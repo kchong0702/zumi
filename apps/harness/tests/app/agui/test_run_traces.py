@@ -102,7 +102,7 @@ def _checking_app(model: ScriptedChatModel) -> FastAPI:
                 ServedAgent(
                     name="greeter",
                     model_provider="openai",
-                    open_graph=lambda _, __: nullcontext(
+                    open_graph=lambda *_: nullcontext(
                         build_agent(
                             Agent.load(GREETER),
                             model=model,

@@ -386,7 +386,7 @@ async def test_declaring_writes_the_code_to_the_wiki_unless_the_user_edited_it(
 ):
     wiki = tmp_path / "wiki"
     _init(wiki)
-    checkout = Checkout(path=wiki, index=tmp_path / "index.db")
+    checkout = Checkout(path=wiki, index=tmp_path / "index.db", base=None)
     declare = declare_experiment_tool(
         engine, ExperimentSettings(), WikiSettings(), checkout, run_id
     )

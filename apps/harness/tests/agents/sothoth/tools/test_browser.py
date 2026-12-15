@@ -116,7 +116,7 @@ async def test_a_navigation_right_after_a_failed_one_loads_the_page():
         closed.bind(("127.0.0.1", 0))
         closed_port = closed.getsockname()[1]
     try:
-        async with open_browser(BrowserCommand()) as tools:
+        async with open_browser(BrowserCommand(), "browse-run") as tools:
             navigate = next(tool for tool in tools if tool.name == "browser_navigate")
             for _ in range(5):
                 failed = str(

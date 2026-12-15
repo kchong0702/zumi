@@ -77,6 +77,7 @@ async def _cite(engine: AsyncEngine, run_id: str, site: Site, url: str = PAGE) -
         None,
         None,
         None,
+        None,
     ).read(url, "scope-1", "call-1", from_user=False)
     return str(read.source_id)
 
@@ -178,15 +179,16 @@ async def test_a_changed_source_is_due_a_refresh_now_with_its_new_id(
     ]
 
 
+@pytest.mark.parametrize(
+    "url", ["https://arxiv.org/abs/2401.01234v2", f"asset:{'a1' * 32}"]
+)
 async def test_a_version_the_address_pins_is_never_fetched(
-    engine: AsyncEngine, run_id: str, database: Engine
+    engine: AsyncEngine, run_id: str, database: Engine, url: str
 ):
     site = Site(OLD)
     source_id = await _cite(engine, run_id, site)
     with database.begin() as connection:
-        connection.execute(
-            text("UPDATE source_reads SET url = 'https://arxiv.org/abs/2401.01234v2'")
-        )
+        connection.execute(text("UPDATE source_reads SET url = :url"), {"url": url})
     asked = len(site.asked)
 
     checked = await _checker(engine, site).check(UUID(USER), source_id)

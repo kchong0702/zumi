@@ -851,7 +851,7 @@ async def test_a_run_that_deletes_the_users_page_with_a_name_that_isnt_utf8_is_r
 
     with pytest.raises(PagesFailedChecks) as failed:
         await save_checkout(
-            Checkout(path=run, index=tmp_path / "index.sqlite"),
+            Checkout(path=run, index=tmp_path / "index.sqlite", base=None),
             settings,
             _access(remote),
             _no_redo,

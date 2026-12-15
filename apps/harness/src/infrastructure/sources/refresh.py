@@ -166,6 +166,7 @@ class SourceChecker:
                 None,
                 None,
                 None,
+                None,
             ).check(read)
         except SourceUnreadable:
             fresh = None

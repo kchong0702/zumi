@@ -496,12 +496,17 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         """Once the wiki is saved, records the snapshot as refreshed when no page cites
         it any more, as outdated when only pages with lines the user wrote do, listing
         their claims after the answer, else as changed and due at the next midnight
-        UTC"""
+        UTC; records nothing when the save failed, so the snapshot stays due"""
         refreshed = state.get("source_refresh")
-        if refreshed is None or refreshed["outcome"] not in (
-            RefreshOutcome.moved,
-            RefreshOutcome.over_budget,
-            RefreshOutcome.repairing,
+        if (
+            state.get("wiki_unsaved")
+            or refreshed is None
+            or refreshed["outcome"]
+            not in (
+                RefreshOutcome.moved,
+                RefreshOutcome.over_budget,
+                RefreshOutcome.repairing,
+            )
         ):
             return None
         own, users = await self._citing(refreshed["old"])

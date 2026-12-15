@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.agents.sothoth.wiki_middleware import NOTES_UNSAVED
 from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings
@@ -27,6 +29,7 @@ from tests.agents.sothoth.test_wiki import (
     wiki_api,
     wiki_repo,
 )
+from tests.agents.zumi.test_zumi import _ActingChatModel
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_refresh import NEW, OLD, Site, _cite
 
@@ -349,6 +352,38 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
     assert len(model.requests) == 3
     assert _check(database, old)[:2] == ("refreshed", new)
     assert old not in await _due(engine)
+
+
+async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_due(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    _serve(monkeypatch, NEW)
+    new = NEW_ID
+    model = _ActingChatModel(
+        replies=[
+            _call(
+                "edit_file",
+                "call-1",
+                file_path="/wiki/k8s/pods.md",
+                old_string=f"They share a network [{old}:2].",
+                new_string=f"Each has one IP address [{new}:2].",
+            ),
+            AIMessage(f"On k8s/pods.md, a pod has one IP address [{new}:2]."),
+        ],
+        act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
+    )
+
+    state = await _refresh(run_id, model, browser, wiki, old)
+
+    assert f"\n\n{NOTES_UNSAVED} " in state["messages"][-1].text
+    assert old in await _due(engine)
 
 
 async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_listed(

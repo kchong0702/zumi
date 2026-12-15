@@ -121,3 +121,7 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
         notes = state.get("notes", {})
         kept = await asyncio.to_thread(self._kept, notes, set(notes))
         return {"notes": kept, "saved_notes": kept}
+
+    async def unsaved(self, state: Mapping[str, Any]) -> dict[str, Any]:
+        """The update that shows the notes as the thread's last save left them"""
+        return {"notes": state.get("saved_notes", {})}

@@ -9,8 +9,6 @@ from src.infrastructure.persistence.tables import (
     experiment_declarations,
     experiment_notes,
     experiment_runs,
-    runs,
-    threads,
 )
 from src.infrastructure.persistence.types import (
     Declaration,
@@ -47,18 +45,6 @@ def _run(row: Row[Any]) -> ExperimentRun:
             },
         }
     )
-
-
-async def get_run_user_id(engine: AsyncEngine, run_id: str) -> UUID:
-    """The user whose thread the run is on"""
-    async with engine.connect() as connection:
-        return (
-            await connection.execute(
-                select(threads.c.user_id)
-                .join(runs, runs.c.thread_id == threads.c.id)
-                .where(runs.c.id == run_id)
-            )
-        ).scalar_one()
 
 
 async def create_declaration(engine: AsyncEngine, new: NewDeclaration) -> Declaration:

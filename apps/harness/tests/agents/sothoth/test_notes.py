@@ -93,12 +93,14 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
 ):
     research = ScriptedChatModel(
         replies=[
-            _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
+            _call(
+                "write_file", "call-1", file_path="/wiki/deploy/kamal.md", content=KAMAL
+            ),
             AIMessage("Kamal deploys containers to Docker hosts."),
             _call(
                 "edit_file",
                 "call-2",
-                file_path="/wiki/kamal.md",
+                file_path="/wiki/deploy/kamal.md",
                 old_string="[[argocd]]",
                 new_string="ArgoCD",
             ),
@@ -125,7 +127,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         [
             {
                 "op": "add",
-                "path": "/notes/kamal.md",
+                "path": "/notes/deploy~1kamal.md",
                 "value": [
                     "# Kamal",
                     "\n\nKamal deploys containers to plain Docker hosts.",
@@ -137,22 +139,22 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         [
             {
                 "op": "replace",
-                "path": "/notes/kamal.md/2",
+                "path": "/notes/deploy~1kamal.md/2",
                 "value": " It is to Docker hosts what ArgoCD is to Kubernetes.",
             }
         ],
     ]
     sent_back = research.requests[2][-1]
     assert isinstance(sent_back, HumanMessage)
-    assert "kamal.md: it links to pages that don't exist: [[argocd]]." in (
+    assert "deploy/kamal.md: it links to pages that don't exist: [[argocd]]." in (
         sent_back.text
     )
-    landed = (_landed(wiki_repo, tmp_path) / "kamal.md").read_text()
+    landed = (_landed(wiki_repo, tmp_path) / "deploy/kamal.md").read_text()
     shown = jsonpatch.apply_patch(
         state[0]["snapshot"], [op for e in state[1:] for op in e["delta"]]
     )
     assert (
-        "".join(shown["notes"]["kamal.md"])
+        "".join(shown["notes"]["deploy/kamal.md"])
         == landed
         == KAMAL.replace("[[argocd]]", "ArgoCD")
     )
@@ -176,7 +178,7 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
             _call(
                 "write_file",
                 "call-1",
-                file_path="/wiki/kamal.md",
+                file_path="/wiki/deploy/kamal.md",
                 content=KAMAL.replace("[[argocd]]", "ArgoCD"),
             ),
             AIMessage("Kamal deploys containers to Docker hosts."),
@@ -210,7 +212,7 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
     assert shown == [
         {
             "notes": {
-                "kamal.md": [
+                "deploy/kamal.md": [
                     "# Kamal",
                     "\n\nKamal deploys containers to plain Docker hosts.",
                     " It is to Docker hosts what ArgoCD is to Kubernetes.",
@@ -234,7 +236,7 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
             _call(
                 "write_file",
                 "call-1",
-                file_path="/wiki/kamal.md",
+                file_path="/wiki/deploy/kamal.md",
                 content=KAMAL.replace("[[argocd]]", "ArgoCD"),
             ),
             AIMessage("Kamal deploys containers to Docker hosts."),
@@ -310,7 +312,7 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
     cancelled: bool,
 ):
     replies: list[AIMessage] = [
-        _call("write_file", "call-1", file_path="/wiki/kamal.md", content=KAMAL),
+        _call("write_file", "call-1", file_path="/wiki/deploy/kamal.md", content=KAMAL),
         AIMessage("Kamal deploys containers to Docker hosts."),
     ]
     stuck = threading.Event()
@@ -358,11 +360,14 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
             )
         ]
 
-    assert events[-1]["type"] == ("RUN_FINISHED" if cancelled else "RUN_ERROR")
+    assert events[-1]["type"] == "RUN_FINISHED"
     assert events[-1].get("outcome") == ({"type": "cancelled"} if cancelled else None)
-    assert list(_shown(events[:-2])["notes"]) == ["kamal.md"]
-    assert events[-2]["type"] == "STATE_SNAPSHOT"
-    assert _shown(events) == {}
+    states = [i for i, event in enumerate(events) if event["type"].startswith("STATE")]
+    assert list(_shown(events[: states[-1]])["notes"]) == ["deploy/kamal.md"]
+    assert events[states[-1]]["type"] == (
+        "STATE_SNAPSHOT" if cancelled else "STATE_DELTA"
+    )
+    assert not _shown(events).get("notes")
     assert replayed == events
 
 
@@ -370,7 +375,8 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
     tmp_path: Path,
 ):
     settings = get_settings()
-    (tmp_path / "old.md").write_text("# Old\n\nKept as it is.\n")
+    (tmp_path / "k8s").mkdir()
+    (tmp_path / "k8s/old.md").write_text("# Old\n\nKept as it is.\n")
     model = ScriptedChatModel(
         replies=[
             AIMessage(
@@ -386,13 +392,13 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
                     },
                     {
                         "name": "write_file",
-                        "args": {"file_path": "/wiki/b.md", "content": "B."},
+                        "args": {"file_path": "/wiki/k8s/b.md", "content": "B."},
                         "id": "call-2",
                     },
                     {
                         "name": "edit_file",
                         "args": {
-                            "file_path": "/wiki/old.md",
+                            "file_path": "/wiki/k8s/old.md",
                             "old_string": "Missing.",
                             "new_string": "New.",
                         },
@@ -400,7 +406,7 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
                     },
                     {
                         "name": "write_file",
-                        "args": {"file_path": "/wiki/c.canvas", "content": "{}"},
+                        "args": {"file_path": "/wiki/k8s/c.canvas", "content": "{}"},
                         "id": "call-4",
                     },
                 ],
@@ -424,7 +430,7 @@ async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_senten
 
     assert first["notes"] == {
         "k8s/a.md": ["Pods run containers.", " Nodes run pods.", "\n"],
-        "b.md": ["B."],
+        "k8s/b.md": ["B."],
     }
     assert second["notes"] == {}
 
@@ -441,20 +447,24 @@ async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
     settings = get_settings()
     model = ScriptedChatModel(
         replies=[
-            _call("write_file", "call-1", file_path="/wiki/a.md", content="Draft."),
+            _call("write_file", "call-1", file_path="/wiki/k8s/a.md", content="Draft."),
             AIMessage("Written."),
         ]
     )
 
     async def save() -> None:
-        (tmp_path / "a.md").write_text("Merged.")
+        (tmp_path / "k8s/a.md").write_text("Merged.")
 
     notes = NotesMiddleware(tmp_path, max_chars=1000)
     graph = build_agent(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        middleware=[_StopAfterSave(), notes, WikiMiddleware(save, 1, notes.saved)],
+        middleware=[
+            _StopAfterSave(),
+            notes,
+            WikiMiddleware(save, 1, notes.saved, notes.unsaved),
+        ],
         checkpointer=InMemorySaver(),
         wiki=tmp_path,
     )
@@ -464,7 +474,7 @@ async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
         await graph.ainvoke({"messages": [HumanMessage("Note A.")]}, thread)
 
     state = await graph.aget_state(thread)
-    assert state.values["saved_notes"] == {"a.md": ["Merged."]}
+    assert state.values["saved_notes"] == {"k8s/a.md": ["Merged."]}
 
 
 @pytest.mark.parametrize(

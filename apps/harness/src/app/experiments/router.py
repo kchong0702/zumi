@@ -18,7 +18,12 @@ from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
 from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth, WikiAccessUnavailable, ZumiApi
-from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
+from src.core.config import (
+    ExperimentSettings,
+    MathsSettings,
+    SandboxSettings,
+    WikiSettings,
+)
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     NAME_PATTERN,
@@ -47,7 +52,6 @@ from src.infrastructure.persistence import (
 )
 from src.infrastructure.sources import SOURCES
 from src.infrastructure.wiki import (
-    PAGE_CHECKS,
     Access,
     Checkout,
     Conflict,
@@ -55,6 +59,7 @@ from src.infrastructure.wiki import (
     WikiFailed,
     last_author,
     open_checkout,
+    page_checks,
     save_checkout,
 )
 
@@ -87,6 +92,9 @@ class Experiments:
 
     slots: ExperimentSlots
     """The experiments this process runs, by who runs them"""
+
+    maths: MathsSettings
+    """How the maths of a note an experiment is filed into is checked"""
 
 
 class ExperimentView(BaseModel):
@@ -204,7 +212,7 @@ async def _file(
         setup.wiki,
         access,
         redo,
-        PAGE_CHECKS,
+        page_checks(setup.maths),
         f"Add experiment {name} to {note}",
     )
     await create_or_update_experiment_note(

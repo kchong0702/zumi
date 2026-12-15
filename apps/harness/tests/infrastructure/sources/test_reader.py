@@ -541,7 +541,7 @@ async def test_a_read_records_the_doi_its_address_or_page_names(
     assert by_address.doi == "10.1000/Pods"
     assert by_page.doi == "10.1000/nodes"
     assert without.doi is None
-    assert [read.doi for read in await reader.ledger(SCOPE)] == [
+    assert [read.doi for read in await reader.reads(SCOPE)] == [
         "10.1000/Pods",
         "10.1000/nodes",
     ]

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from string import Template
 from typing import Any, override
@@ -23,7 +23,8 @@ from langgraph.runtime import Runtime
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.completion_gate import GateState, relisted
 from src.agents.sothoth.deep_research import ResearchPlan
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
+from src.infrastructure import log_check
 from src.infrastructure.sources import SourceReader
 
 
@@ -55,6 +56,24 @@ def _parts(text: str) -> list[str]:
     return [text[start : start + size] for start in range(0, len(text), size)]
 
 
+def _log_grade(name: str, evaluation: RubricEvaluation) -> None:
+    """Logs a grade that ended its grading, by the judge named name, as the rubric
+    check's feedback on the run's trace, with each rubric item it found missing"""
+    if evaluation["result"] == "needs_revision":
+        return
+    log_check(
+        "rubric_check",
+        evaluation["result"] == "satisfied",
+        "\n".join(
+            f"- {criterion['name']}: {criterion.get('gap', '')}"
+            for criterion in evaluation["criteria"]
+            if not criterion["passed"]
+        )
+        or f"{evaluation['result']}: {evaluation['explanation']}",
+        name,
+    )
+
+
 class GraderMiddleware(RubricMiddleware):
     state_schema = GraderState
 
@@ -70,9 +89,13 @@ class GraderMiddleware(RubricMiddleware):
         against a rubric fixed when its plan started, with a new chat model from model
         on the question, the plan's marks, the ledger and the report, sending the
         model back with what it misses at most max_grades - 1 times, and lists in the
-        gate's first paragraph each item still missing when grading stops"""
+        gate's first paragraph each item still missing when grading stops, logging
+        the grade that ends it on the run's trace"""
         super().__init__(
-            model=name, system_prompt=_grader_prompt(), max_iterations=max_grades
+            model=name,
+            system_prompt=_grader_prompt(),
+            max_iterations=max_grades,
+            on_evaluation=partial(_log_grade, name),
         )
         self._reader = reader
         """Reads the research call's ledger"""
@@ -132,7 +155,7 @@ class GraderMiddleware(RubricMiddleware):
             ),
             None,
         )
-        reads = await self._reader.ledger(state["scope_id"])
+        reads = await self._reader.reads(state["scope_id"])
         steps = "\n".join(
             f"{number}. {sub_question}: "
             + (

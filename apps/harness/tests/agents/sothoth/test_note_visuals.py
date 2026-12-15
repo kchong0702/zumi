@@ -92,12 +92,12 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
                 library="commons",
                 image="File:Tcp-handshake.svg",
             ),
-            _call("write_file", "call-5", file_path="/wiki/pods.md", content=NOTE),
+            _call("write_file", "call-5", file_path="/wiki/k8s/pods.md", content=NOTE),
             AIMessage(answer),
             _call(
                 "edit_file",
                 "call-6",
-                file_path="/wiki/pods.md",
+                file_path="/wiki/k8s/pods.md",
                 old_string="It runs exactly one container.",
                 new_string="It runs one or more containers.",
             ),
@@ -119,13 +119,13 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
     sent_back = model.requests[6][-1]
     assert isinstance(sent_back, HumanMessage)
     assert (
-        f"pods.md: its video part of {VIDEO} quotes lines that aren't lines of "
+        f"k8s/pods.md: its video part of {VIDEO} quotes lines that aren't lines of "
         f"{SNAPSHOT} as written, in order, from line 1 to line 2"
     ) in sent_back.text
     assert "find_images untrusted" in str(model.requests[3][-1].content)
     assert result["messages"][-1].text.startswith(f"{answer}\n\nSources, as fetched:")
     landed = _landed(wiki_api.access, tmp_path)
-    assert (landed / "pods.md").read_text() == NOTE.replace(
+    assert (landed / "k8s/pods.md").read_text() == NOTE.replace(
         "It runs exactly one container.", "It runs one or more containers."
     )
     assert (landed / "media" / f"{SVG_ID}.svg").read_bytes() == SVG

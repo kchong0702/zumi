@@ -127,7 +127,11 @@ async def _run(
         middleware=[
             UncitedReadsMiddleware(reader),
             snippets,
-            *([] if save is None else [WikiMiddleware(save, 2, _saved_nothing)]),
+            *(
+                []
+                if save is None
+                else [WikiMiddleware(save, 2, _saved_nothing, _saved_nothing)]
+            ),
             SourcesMiddleware(reader),
         ],
         subagent_middleware=[snippets],

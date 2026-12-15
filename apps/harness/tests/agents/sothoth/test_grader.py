@@ -32,12 +32,14 @@ from src.core.config import (
     DeepResearchSettings,
     get_settings,
 )
+from src.infrastructure import configure_run_traces, shutdown_run_traces, traced_run
 from tests.agents.sothoth.test_completion_gate import (
     CONTAINERS,
     FETCH_PODS,
     PODS,
     Crossref,
     Support,
+    _checks,
 )
 from tests.agents.sothoth.test_deep_research import (
     CONFIG,
@@ -49,6 +51,7 @@ from tests.agents.sothoth.test_deep_research import (
     _kept,
 )
 from tests.agents.sothoth.test_sources import _reader
+from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 
 pytestmark = [
@@ -152,12 +155,17 @@ def _graph(
             GraderMiddleware(
                 reader,
                 grader,
-                "deep-research-grader",
+                "deep_research_grader",
                 max_grades,
                 CompletionGateSettings().max_answer_chars,
             ),
             CompletionGateMiddleware(
-                reader, Support(), Crossref(), CompletionGateSettings(), None
+                reader,
+                Support(),
+                Crossref(),
+                _no_results,
+                CompletionGateSettings(),
+                None,
             ),
             DeepResearchMiddleware(DeepResearchSettings(max_rounds=1), _kept),
         ],
@@ -275,6 +283,39 @@ async def test_a_report_still_missing_an_item_after_max_grades_lists_it(
     assert len(model.requests) == 6
     assert state["messages"][-1].text == LISTED + REPAIRED
     assert state["_rubric_status"] == "max_iterations_reached"
+
+
+async def test_the_grade_that_ends_grading_is_the_rubric_check_feedback_on_the_trace(
+    engine: AsyncEngine, run_id: str, tmp_path: Path, mlflow_experiment: str
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+            AIMessage(REPAIRED),
+        ]
+    )
+    grader = ScriptedChatModel(replies=[_grade("needs_revision", GAP)])
+    connecting = configure_run_traces(get_settings())
+    assert connecting is not None
+    connecting.join()
+
+    with traced_run(
+        "sothoth", "user", "t", "run", "research", "real", QUESTION
+    ) as span:
+        await _researched(
+            _graph(engine, run_id, tmp_path, model, lambda: grader, max_grades=2)
+        )
+    shutdown_run_traces(get_settings().evals.shutdown_grace_s)
+
+    assert _checks(span.trace_id)["rubric_check"] == (
+        False,
+        f"- {NAMES_UNANSWERED}: {GAP}",
+        "deep_research_grader",
+    )
 
 
 @pytest.mark.parametrize("copied", [True, False])

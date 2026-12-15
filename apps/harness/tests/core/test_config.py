@@ -120,7 +120,7 @@ def _judges(**changed: str) -> str:
     return json.dumps(
         [
             {
-                "name": "deep-research-grader",
+                "name": "deep_research_grader",
                 "agent": "sothoth",
                 "family": "glm",
                 "model": "glm-5.3",
@@ -135,7 +135,7 @@ def test_the_deep_research_grader_is_the_judge_it_names():
 
     assert grader is not None
     assert (grader.name, grader.agent, grader.family, grader.model) == (
-        "deep-research-grader",
+        "deep_research_grader",
         "sothoth",
         "glm",
         "glm-5.3",
@@ -147,16 +147,16 @@ def test_the_deep_research_grader_is_the_judge_it_names():
     [
         (
             {"family": "openai", "model": "gpt-6-luna"},
-            "deep-research-grader judges sothoth, which runs openai too",
+            "judge deep_research_grader is a openai model, the family of an agent it grades",
         ),
         (
             {"model": "glm-9"},
-            r"deep-research-grader runs glm glm-9, which \[models\] does not offer",
+            r"judge deep_research_grader runs glm glm-9, which \[models\] does not offer",
         ),
         (
             {"agent": "nyarlathotep"},
             (
-                r"deep-research-grader judges nyarlathotep, which no "
+                r"judge deep_research_grader judges nyarlathotep, which no "
                 r"\[\[agents\]\] table builds"
             ),
         ),

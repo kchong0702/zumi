@@ -101,7 +101,7 @@ async def _run(
             RunUsage("notes", "openai"),
             shared or _SharedState(),
             resumed,
-            None,
+            False,
             None,
         )
     ]

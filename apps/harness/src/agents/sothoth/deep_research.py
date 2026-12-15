@@ -104,8 +104,8 @@ class _PlanArgs(BaseModel):
         ):
             raise ValueError(
                 "The note must be a markdown page's path from the wiki's root that you "
-                "may write, outside sources/ and dot folders, with no control "
-                "characters, such as subjects/history/first-program.md"
+                "may write, in a subject folder, outside sources/ and dot folders, with "
+                "no control characters, such as subjects/history/first-program.md"
             )
         return note
 

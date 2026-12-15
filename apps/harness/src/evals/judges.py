@@ -19,8 +19,16 @@ PROMPTS = Path(__file__).with_name("prompts")
 
 
 def judge_settings(settings: Settings, name: str) -> JudgeSettings:
-    """The [[judges]] table named name; raises JudgeNotConfigured"""
-    found = next((judge for judge in settings.judges if judge.name == name), None)
+    """The [[judges]] table of the eval judge named name, one of no agent; raises
+    JudgeNotConfigured"""
+    found = next(
+        (
+            judge
+            for judge in settings.judges
+            if judge.name == name and judge.agent is None
+        ),
+        None,
+    )
     if found is None:
         raise JudgeNotConfigured(name)
     return found
@@ -104,12 +112,16 @@ def _connect(settings: Settings, judge: JudgeSettings) -> None:
 
 
 def sync_judges(settings: Settings, calibrated: Collection[str]) -> list[str]:
-    """Connects each calibrated judge with a sample_rate to its MLflow AI Gateway
+    """Connects each calibrated eval judge with a sample_rate to its MLflow AI Gateway
     endpoint, registers it as a new version in the experiment and starts it on that
     share of real runs' traces; the names it started"""
     started: list[str] = []
     for judge in settings.judges:
-        if judge.sample_rate is None or judge.name not in calibrated:
+        if (
+            judge.agent is not None
+            or judge.sample_rate is None
+            or judge.name not in calibrated
+        ):
             continue
         _connect(settings, judge)
         build_judge(settings, judge.name, online=True).register(name=judge.name).start(
@@ -122,11 +134,11 @@ def sync_judges(settings: Settings, calibrated: Collection[str]) -> list[str]:
 
 
 def stop_judges(settings: Settings) -> list[str]:
-    """Stops each registered judge with a sample_rate grading traces; the names it
+    """Stops each registered eval judge with a sample_rate grading traces; the names it
     stopped"""
     stopped: list[str] = []
     for judge in settings.judges:
-        if judge.sample_rate is not None:
+        if judge.agent is None and judge.sample_rate is not None:
             get_scorer(name=judge.name).stop()
             stopped.append(judge.name)
     return stopped
