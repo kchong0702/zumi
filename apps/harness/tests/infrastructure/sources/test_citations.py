@@ -290,6 +290,8 @@ def test_a_result_citation_stands_alone_only_after_a_cased_letter_and_a_space_or
         ("Accuracy was [run_1:accuracy]\n---", False),
         ("    Accuracy was [run_1:accuracy].", False),
         ("Accuracy\ue000 was [run_1:accuracy].", False),
+        ("![$](a) Accuracy was [run_1:accuracy]. ![$](b)", False),
+        ("![<b>](a) Accuracy was [run_1:accuracy].", False),
     ],
 )
 def test_a_result_citation_s_value_must_show_as_plain_text_of_a_paragraph_or_cell(
