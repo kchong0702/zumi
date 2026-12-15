@@ -45,6 +45,9 @@ class _Read(BaseModel):
     extractor: str
     """Docling and its version"""
 
+    pages: int
+    """How many pages the PDF has"""
+
     blocks: tuple[_Block, ...]
     """The PDF's text, tables, formulas and code in reading order"""
 
@@ -131,17 +134,19 @@ def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
 
 
 async def pdf_lines(
-    sandbox: Sandbox, pdf: bytes, settings: SourcesSettings
+    sandbox: Sandbox, pdf: bytes, settings: SourcesSettings, max_pages: int | None
 ) -> Extracted:
     """The text of a PDF read by Docling in the sandbox, its formulas read into LaTeX
-    when settings.pdf_formulas is set"""
+    when settings.pdf_formulas is set; raises SourceUnreadable for one with more than
+    max_pages pages"""
     try:
         read = _Read.model_validate_json(
             await _in_sandbox(
                 sandbox,
                 {"source.pdf": pdf, "docling_blocks.py": _docling_script()},
                 "python3 docling_blocks.py source.pdf blocks.json "
-                + ("formulas" if settings.pdf_formulas else "text"),
+                + ("formulas" if settings.pdf_formulas else "text")
+                + ("" if max_pages is None else f" {max_pages}"),
                 "blocks.json",
                 settings.pdf_timeout_s,
                 settings.max_bytes,
@@ -149,6 +154,11 @@ async def pdf_lines(
         )
     except ValidationError as error:
         raise SourceUnreadable("Docling's answer could not be read") from error
+    if max_pages is not None and read.pages > max_pages:
+        raise SourceUnreadable(
+            f"The PDF has {read.pages} pages, more than the {max_pages} an uploaded "
+            "file may have"
+        )
     return await asyncio.to_thread(
         _block_lines, read, settings.pdf_formulas, settings.split_chars
     )
