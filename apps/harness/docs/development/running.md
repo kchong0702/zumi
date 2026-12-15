@@ -115,6 +115,15 @@ The gate's tests use a stand-in support check. `tests/agents/sothoth/test_check_
 
 The harness traces every run to the MLflow server at `MLFLOW_TRACKING_URI`, which `.env.example` sets to the local `mlflow` service, in the `[evals] experiment` experiment (see [evals](../architecture/overview.md#evals)). Open `http://localhost:5500` to read the traces. Leave `MLFLOW_TRACKING_URI` empty to trace nothing. The tests trace to an MLflow store in a SQLite file of their own and never read `MLFLOW_TRACKING_URI`.
 
+To rate one of your runs' answers as the client will, send a thumbs up or down with an optional comment; a thumbs-down puts the run's trace in the `failures` review queue:
+
+```bash
+curl -X POST http://127.0.0.1:8300/zumi/runs/$RUN_ID/feedback \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"rating": "down", "comment": "It missed the question."}'
+```
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.

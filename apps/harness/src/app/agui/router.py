@@ -1,7 +1,8 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, UserMessage
@@ -28,8 +29,11 @@ from src.app.agui.runner import Runner, RunnerFull
 from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
+from src.core.config import EvalsSettings
+from src.infrastructure import RunsNotTraced, TraceNotFound, rate_run
 from src.infrastructure.persistence import (
     RunExists,
+    RunStatus,
     RunView,
     ThreadBusy,
     ThreadKind,
@@ -83,6 +87,19 @@ class NewThread(BaseModel):
                 "A subject thread needs a subject, and no other kind has one"
             )
         return self
+
+
+class AnswerRating(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    rating: Literal["up", "down"]
+    """Whether the user found the run's answer helpful"""
+
+    comment: str | None = Field(default=None, min_length=1)
+    """What the user says about the answer, at most [evals] max_comment_chars
+    characters"""
 
 
 class ForwardedProps(BaseModel):
@@ -347,3 +364,36 @@ async def thread_transcript(
     """The latest messages of one of the caller's threads with the agent, oldest
     first, written before before when given"""
     return await list_thread_messages(engine, thread.id, before, limit)
+
+
+@router.post(
+    "/{agent}/runs/{run_id}/feedback",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def rate_answer(
+    rating: AnswerRating,
+    run: Annotated[RunView, Depends(callers_run)],
+    claims: Annotated[Claims, Depends(verified_claims)],
+    request: Request,
+) -> None:
+    """Records the caller's thumbs up or down, and comment, on one of their ended runs'
+    answer in MLflow; 409 while it runs, 404 without its trace, 503 untraced"""
+    evals: EvalsSettings = request.app.state.evals
+    if rating.comment is not None and len(rating.comment) > evals.max_comment_chars:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"A comment holds at most {evals.max_comment_chars} characters",
+        )
+    if run.status == RunStatus.running:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Run {run.id} has no answer to rate yet"
+        )
+    try:
+        await asyncio.to_thread(
+            rate_run, run.id, str(claims.user_id), rating.rating == "up", rating.comment
+        )
+    except RunsNotTraced as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+    except TraceNotFound as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error

@@ -1,0 +1,10 @@
+class RunsNotTraced(Exception):
+    def __init__(self) -> None:
+        """Says runs aren't traced, so feedback on them has nowhere to go"""
+        super().__init__("Runs are not traced, so feedback can't be recorded")
+
+
+class TraceNotFound(Exception):
+    def __init__(self, run_id: str) -> None:
+        """Says MLflow holds no trace of the run"""
+        super().__init__(f"No trace of run {run_id}")

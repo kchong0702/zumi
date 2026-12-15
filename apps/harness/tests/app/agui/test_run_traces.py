@@ -5,6 +5,8 @@ import mlflow
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from mlflow.entities import Feedback
+from mlflow.genai import review_queues
 from sqlalchemy import Engine
 
 from tests.app.agui.test_router import _app, _run
@@ -72,3 +74,97 @@ def test_without_a_tracking_uri_nothing_is_traced(
         )
         == []
     )
+
+
+def _reviewed() -> set[str]:
+    try:
+        queue = review_queues.get_review_queue(name="failures")
+    except mlflow.exceptions.MlflowException:
+        return set()
+    return {
+        item.item_id for item in review_queues.list_review_queue_items(queue.queue_id)
+    }
+
+
+def _ratings(trace_id: str) -> list[Feedback]:
+    return [
+        assessment
+        for assessment in mlflow.get_trace(trace_id).info.assessments
+        if isinstance(assessment, Feedback) and assessment.name == "user_rating"
+    ]
+
+
+@pytest.mark.parametrize(("rating", "helpful"), [("up", True), ("down", False)])
+def test_a_users_rating_of_an_answer_is_feedback_on_its_trace_and_a_down_is_reviewed(
+    database: Engine, realm: Realm, mlflow_experiment: str, rating: str, helpful: bool
+):
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        response = client.post(
+            f"/greeter/runs/{run_id}/feedback",
+            headers=realm.headers(),
+            json={"rating": rating, "comment": "It got my name right."},
+        )
+
+    assert response.status_code == 204
+    trace_id = _trace(run_id).info.trace_id
+    [feedback] = _ratings(trace_id)
+    assert feedback.value is helpful
+    assert feedback.rationale == "It got my name right."
+    assert (feedback.source.source_type, feedback.source.source_id) == ("HUMAN", USER)
+    assert (trace_id in _reviewed()) is not helpful
+
+
+def test_only_the_runs_own_user_may_rate_it(
+    database: Engine, realm: Realm, mlflow_experiment: str
+):
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        response = client.post(
+            f"/greeter/runs/{run_id}/feedback",
+            headers=realm.headers(sub=str(uuid4())),
+            json={"rating": "down"},
+        )
+
+    assert response.status_code == 404
+    assert _ratings(_trace(run_id).info.trace_id) == []
+
+
+def test_a_comment_over_the_limit_is_refused(
+    database: Engine, realm: Realm, mlflow_experiment: str, monkeypatch
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__MAX_COMMENT_CHARS", "5")
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        response = client.post(
+            f"/greeter/runs/{run_id}/feedback",
+            headers=realm.headers(),
+            json={"rating": "down", "comment": "Too long"},
+        )
+
+    assert response.status_code == 422
+    assert _ratings(_trace(run_id).info.trace_id) == []
+
+
+def test_a_rating_while_runs_are_not_traced_is_refused(database: Engine, realm: Realm):
+    run_id = str(uuid4())
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id)
+        response = client.post(
+            f"/greeter/runs/{run_id}/feedback",
+            headers=realm.headers(),
+            json={"rating": "up"},
+        )
+
+    assert response.status_code == 503

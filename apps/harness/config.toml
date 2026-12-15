@@ -106,6 +106,8 @@ support_max_tokens = 4000
 
 [evals]
 experiment = "zumi"
+review_queue = "failures"
+max_comment_chars = 2000
 
 [summarization]
 trigger_tokens = 100000
