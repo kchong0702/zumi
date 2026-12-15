@@ -13,7 +13,11 @@ from langgraph.runtime import Runtime
 from markdown_it import MarkdownIt
 
 from src.agents.sothoth.check_support import SupportVerdict
-from src.agents.sothoth.completion_gate import CompletionGateMiddleware, GateRound
+from src.agents.sothoth.completion_gate import (
+    TOO_LONG,
+    CompletionGateMiddleware,
+    GateRound,
+)
 from src.agents.sothoth.deep_research import ResearchPlan
 from src.core.config import CompletionGateSettings
 from src.infrastructure.sources.reader import SourceReader
@@ -155,6 +159,20 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
 async def test_a_report_the_gate_showed_with_its_plan_undone_is_left_as_it_is_when_checked_again():
     shown = await _gated(TABLE, plan=PLAN)
 
+    assert "messages" not in await _gated(
+        shown["messages"][0].text, shown["completion_gate"], PLAN
+    )
+
+
+async def test_a_report_too_long_to_check_still_lists_its_undone_plan_parts():
+    report = "Pods run. " * 5000
+
+    shown = await _gated(report, plan=PLAN)
+
+    assert shown["messages"][0].text == (
+        f"{TOO_LONG}\n\nCouldn't verify: ` Sub-question 1: What does a pod run? `, "
+        f"` The report is in the note pods.md `\n\n{report.rstrip()} [unverified] "
+    )
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"], PLAN
     )
