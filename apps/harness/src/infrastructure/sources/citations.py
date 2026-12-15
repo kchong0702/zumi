@@ -52,27 +52,6 @@ def fenced(text: str) -> list[tuple[int, int]]:
     return blocks
 
 
-def _mentions(text: str) -> list[re.Match[str]]:
-    """Each source id of text outside brackets that start like a citation, and
-    anything in brackets that starts like one, in order"""
-    bracketed = [
-        match for match in _BRACKETED.finditer(text) if match[0].endswith(("]", "］"))
-    ]
-    return sorted(
-        [
-            *bracketed,
-            *(
-                match
-                for match in _SOURCE_ID.finditer(text)
-                if not any(
-                    other.start() <= match.start() < other.end() for other in bracketed
-                )
-            ),
-        ],
-        key=lambda match: match.start(),
-    )
-
-
 def _unchecked(text: str) -> list[tuple[int, int]]:
     """Where each inline code span and web address of text, where a source id isn't
     a stray and no sentence ends, starts and ends; inline code runs from a run of
@@ -166,6 +145,11 @@ def claims(answer: str) -> list[Claim]:
             for match in _CITED.finditer(text)
             if not any(first <= match.start() < last for first, last in free)
         ]
+        bracketed = [
+            match
+            for match in _BRACKETED.finditer(text)
+            if match[0].endswith(("]", "］"))
+        ]
         found.append(
             Claim(
                 text=text,
@@ -181,7 +165,20 @@ def claims(answer: str) -> list[Claim]:
                 ),
                 stray_ids=tuple(
                     mention[0]
-                    for mention in _mentions(text)
+                    for mention in sorted(
+                        [
+                            *bracketed,
+                            *(
+                                match
+                                for match in _SOURCE_ID.finditer(text)
+                                if not any(
+                                    other.start() <= match.start() < other.end()
+                                    for other in bracketed
+                                )
+                            ),
+                        ],
+                        key=lambda match: match.start(),
+                    )
                     if not any(
                         first <= mention.start() < last
                         for first, last in [
