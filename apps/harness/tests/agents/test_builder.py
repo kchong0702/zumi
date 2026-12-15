@@ -298,6 +298,48 @@ async def test_agent_writes_no_dot_path_in_its_wiki_but_writes_its_pages(
     }
 
 
+async def test_agent_never_writes_or_edits_a_picture_in_its_wiki(tmp_path: Path):
+    wiki = tmp_path / "wiki"
+    (wiki / "k8s").mkdir(parents=True)
+    (wiki / "k8s/ingress.drawio.svg").write_text("<svg>drawn</svg>")
+    calls = [
+        ("write_file", {"file_path": "/wiki/k8s/pods.drawio.svg", "content": "<svg/>"}),
+        ("write_file", {"file_path": "/wiki/pods.DRAWIO.SVG", "content": "<svg/>"}),
+        ("write_file", {"file_path": "/wiki/k8s/pods.svg", "content": "<svg/>"}),
+        (
+            "edit_file",
+            {
+                "file_path": "/wiki/k8s/ingress.drawio.svg",
+                "old_string": "drawn",
+                "new_string": "mine",
+            },
+        ),
+        ("write_file", {"file_path": "/wiki/k8s/pods.md", "content": "# Pods\n"}),
+    ]
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": name, "args": args, "id": f"call-{index}"}
+                    for index, (name, args) in enumerate(calls)
+                ],
+            ),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+
+    result = await _ask(model, wiki=wiki)
+
+    answered = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert [m.status for m in answered] == ["error"] * 4 + ["success"]
+    assert all("permission denied" in m.text for m in answered[:4])
+    assert {path: path.read_text() for path in wiki.rglob("*") if path.is_file()} == {
+        wiki / "k8s/ingress.drawio.svg": "<svg>drawn</svg>",
+        wiki / "k8s/pods.md": "# Pods\n",
+    }
+
+
 async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path):
     wiki = tmp_path / "wiki"
     (wiki / ".git").mkdir(parents=True)
