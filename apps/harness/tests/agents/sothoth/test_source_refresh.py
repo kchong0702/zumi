@@ -193,7 +193,8 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
     assert f"They share a network [{old}:2]." in state["messages"][-1].text
     landed = (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
     assert landed == (
-        f"# Pods\n\nPods run containers [{new}:1]. They share a network [{old}:2].\n"
+        f"# Pods\n\nPods run containers [{new}:1]. "
+        f"==[outdated] They share a network [{old}:2].==\n"
     )
     status, changed_to, next_check_at = _check(database, old)
     assert (status, changed_to) == ("changed", new)
@@ -402,3 +403,5 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
     assert state["source_refresh"]["outcome"] == "over_budget"
     assert f"k8s/pods.md: They share a network [{old}:2]." in state["messages"][-1].text
     assert _check(database, old) == ("changed", NEW_ID, _tomorrow())
+    landed = (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
+    assert f"==[outdated] They share a network [{old}:2].==" in landed

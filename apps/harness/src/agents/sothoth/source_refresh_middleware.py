@@ -161,7 +161,8 @@ def _answer(refreshed: SourceRefresh, reason: str) -> str:
             return (
                 f"The source of {old} changed to {new}. Claims it still holds word for "
                 f"word now cite {new}{kept}. Today's model budget for refreshing notes "
-                "is used up, so these claims still cite the old text and are fixed in "
+                "is used up, so these claims still cite the old text, highlighted as "
+                f"{OUTDATED} on pages without lines you wrote, and are fixed in "
                 "tomorrow's refresh:\n"
                 + "".join(
                     f"\n- {leftover['page']}: {leftover['claim']}"
@@ -360,6 +361,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             ):
                 return None
             own, _ = await self._citing(old_id)
+            await self._mark(old_id, own)
             stopped: SourceRefresh = {
                 **repairing,
                 "outcome": RefreshOutcome.over_budget,
@@ -383,6 +385,15 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             await self._record(refreshed, SourceCheckStatus.unreadable)
         if refreshed["outcome"] == RefreshOutcome.unchanged:
             await self._record(refreshed, SourceCheckStatus.unchanged)
+        if refreshed["outcome"] == RefreshOutcome.over_budget:
+            await self._mark(
+                old_id,
+                [
+                    leftover
+                    for leftover in refreshed["leftovers"]
+                    if leftover["page"] not in refreshed["user_pages"]
+                ],
+            )
         if refreshed["outcome"] == RefreshOutcome.repairing:
             return {"source_refresh": refreshed, **notes}
         return {
