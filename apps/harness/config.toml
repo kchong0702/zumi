@@ -60,6 +60,7 @@ domain = "e2b.app"
 template = "zumi-code"
 browser_template = "zumi-browser"
 extract_template = "zumi-extract"
+draw_template = "zumi-draw"
 timeout_s = 1800
 command_timeout_s = 300
 
@@ -103,6 +104,12 @@ max_answer_chars = 40000
 support_family = "glm"
 support_model = "glm-5.3"
 support_max_tokens = 4000
+
+[diagrams]
+render_timeout_s = 120
+max_bytes = 5000000
+max_renders = 4
+max_questions = 2
 
 [summarization]
 trigger_tokens = 100000
