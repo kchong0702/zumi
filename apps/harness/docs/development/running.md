@@ -142,6 +142,28 @@ uv run python -m src.evals seed grid.jsonl
 
 Each line of a cases file is one case, such as `{"case_id": "drb-1", "question": "…", "mode": "deep", "must_say": ["…"], "forbidden_sources": ["https://…"], "origin": "deepresearch-bench"}`. Edit cases afterwards in MLflow's dataset view.
 
+The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `[evals] token_url` (`ZUMI_HARNESS_EVALS__TOKEN_URL`) to the realm's token endpoint and `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
+
+```bash
+uv run python -m src.evals gate --report report.md
+```
+
+### Eval workflows
+
+`evals-gate.yml` (by hand) and `evals-weekly.yml` run `reusable-evals.yml`. Add these repository secrets:
+
+| Secret                      | What                                                      |
+| --------------------------- | --------------------------------------------------------- |
+| `MLFLOW_TRACKING_URI`       | The MLflow server                                         |
+| `MLFLOW_TRACKING_TOKEN`     | Its bearer token, when it asks for one                    |
+| `AIGW_BASE_URL`             | The OpenAI-compatible model gateway the judges go through |
+| `AIGW_API_KEY`              | Its key                                                   |
+| `EVALS_CLIENT_ID`           | The realm client the eval commands sign in as             |
+| `EVALS_CLIENT_SECRET`       | Its secret                                                |
+| `EVALS_DISCORD_WEBHOOK_URL` | The Discord channel webhook the weekly rerun alerts       |
+
+And these repository variables: `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint), optionally `EVALS_JUDGES` (a JSON array that replaces `[[judges]]`, such as dated model snapshots) and `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn either workflow off with GitHub's Disable workflow or `gh workflow disable`.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.

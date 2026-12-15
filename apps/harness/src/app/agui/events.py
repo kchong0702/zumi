@@ -526,17 +526,20 @@ async def record_run(
     cancels: Collection[str],
     ended: Callable[[], None],
 ) -> None:
-    """Runs user_id's turn as _record does, traced as a real run with the run's answer
-    as the trace's output, which goes to review when any of its feedback is false"""
+    """Runs user_id's turn as _record does, traced with the run's answer as the
+    trace's output, as an eval run when its forwardedProps say source eval, else as a
+    real run, whose trace goes to review when any of its feedback is false"""
     tally = _RunTally(served.name, served.model_provider, started_at)
     message = turn.messages[-1]
+    props = turn.forwarded_props or {}
+    source = "eval" if props.get("source") == "eval" else "real"
     with traced_run(
         served.name,
         str(user_id),
         turn.thread_id,
         turn.run_id,
-        str((turn.forwarded_props or {}).get("mode", "normal")),
-        "real",
+        str(props.get("mode", "normal")),
+        source,
         user_text(message) if isinstance(message, UserMessage) else "",
     ) as span:
         await _record(
@@ -553,4 +556,5 @@ async def record_run(
             ended,
         )
         span.set_outputs(tally.answer)
-    await asyncio.to_thread(review_failures, span.trace_id)
+    if source == "real":
+        await asyncio.to_thread(review_failures, span.trace_id)

@@ -806,6 +806,18 @@ class Settings(BaseSettings):
     )
     """Key for the model gateway"""
 
+    evals_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_ID", "evals_client_id"),
+    )
+    """The realm client the eval commands sign in to the harness as"""
+
+    evals_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_SECRET", "evals_client_secret"),
+    )
+    """That client's secret"""
+
     mlflow_tracking_uri: str | None = Field(
         default=None,
         validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),

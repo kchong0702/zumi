@@ -110,6 +110,10 @@ class ForwardedProps(BaseModel):
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
 
+    source: Literal["real", "eval"] = "real"
+    """Whether a user asked, or an eval command, whose run's trace stays out of the
+    online judges and the review queue"""
+
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
     """The agent the path names; 404 when the harness serves none by that name"""

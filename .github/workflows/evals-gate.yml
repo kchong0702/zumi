@@ -1,0 +1,11 @@
+name: Release gate
+
+on:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    uses: ./.github/workflows/reusable-evals.yml
+    with:
+      command: gate
+    secrets: inherit

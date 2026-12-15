@@ -23,14 +23,14 @@ def test_a_glm_judge_reaches_its_model_through_the_gateway_with_the_gateways_key
     )
 
     assert feedback.value is True
-    [(path, authorization, body)] = gateway.requests
-    assert (path, authorization, body["model"]) == (
+    [(path, authorization, model, prompt)] = gateway.requests
+    assert (path, authorization, model) == (
         "/v1/chat/completions",
         "Bearer gateway-key",
         "glm-5.3",
     )
-    assert "Who wrote the first program?" in gateway.prompts()[0]
-    assert "Ada Lovelace, in 1843." in gateway.prompts()[0]
+    assert "Who wrote the first program?" in prompt
+    assert "Ada Lovelace, in 1843." in prompt
 
 
 @pytest.mark.skipif(
