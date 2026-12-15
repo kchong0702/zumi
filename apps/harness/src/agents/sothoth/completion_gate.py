@@ -1,6 +1,8 @@
 import asyncio
 import re
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from string import Template
@@ -135,12 +137,15 @@ def _shorten_prompt() -> Template:
 
 
 def _honesty_failures(
-    claim: Claim, cited: Sequence[str], logged: Mapping[int, Mapping[str, float]]
+    claim: Claim,
+    cited: Sequence[str],
+    logged: Mapping[int, Mapping[str, float]],
+    by_value: Mapping[Decimal, Sequence[str]],
 ) -> list[ClaimFailure]:
     """Why claim fails experiment honesty: each result it cites stands alone, has its
     value shown as plain text and is a metric a run in logged logged, and it types no
     number a run logged, sign aside, that the lines it cites, cited, don't write with
-    the same sign"""
+    the same sign; by_value gives the results that logged each value"""
     failures: list[ClaimFailure] = [
         {
             "check": "experiment_honesty",
@@ -191,13 +196,7 @@ def _honesty_failures(
     for number in claim.numbers:
         if decimal(number) in quoted:
             continue
-        cites = [
-            f"[run_{run}:{metric}]"
-            for run, metrics in logged.items()
-            for metric, value in metrics.items()
-            if abs(decimal(number))
-            in (abs(decimal(repr(value))), abs(decimal(rendered(value))))
-        ]
+        cites = by_value.get(abs(decimal(number)), [])
         if cites:
             failures.append(
                 {
@@ -215,11 +214,13 @@ def _code_failures(
     claim: Claim,
     snapshots: Mapping[str, Sequence[str]],
     logged: Mapping[int, Mapping[str, float]],
+    by_value: Mapping[Decimal, Sequence[str]],
     max_lines: int,
 ) -> list[ClaimFailure]:
     """Why claim fails the code checks: each source id written as a citation naming
     at most max_lines lines, of a snapshot in snapshots, that has those lines, no
-    bidirectional control, and experiment honesty against the results in logged"""
+    bidirectional control, and experiment honesty against the results in logged,
+    by_value giving the results that logged each value"""
     failures: list[ClaimFailure] = [
         {
             "check": "citation_format",
@@ -282,7 +283,25 @@ def _code_failures(
             max(citation.first, 1) - 1 : citation.last
         ]
     ]
-    return [*failures, *_honesty_failures(claim, cited, logged)]
+    return [*failures, *_honesty_failures(claim, cited, logged, by_value)]
+
+
+def _code_checks(
+    found: Sequence[Claim],
+    snapshots: Mapping[str, Sequence[str]],
+    logged: Mapping[int, Mapping[str, float]],
+    max_lines: int,
+) -> list[list[ClaimFailure]]:
+    """Why each claim of found fails the code checks, finding once the results in
+    logged that logged each value, sign aside, as the log or the user writes it"""
+    by_value: defaultdict[Decimal, list[str]] = defaultdict(list)
+    for run, metrics in logged.items():
+        for metric, value in metrics.items():
+            for written in {abs(decimal(repr(value))), abs(decimal(rendered(value)))}:
+                by_value[written].append(f"[run_{run}:{metric}]")
+    return [
+        _code_failures(claim, snapshots, logged, by_value, max_lines) for claim in found
+    ]
 
 
 def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
@@ -412,16 +431,14 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def _checked(
         self,
         claim: Claim,
+        failures: list[ClaimFailure],
         snapshots: Mapping[str, Sequence[str]],
         logged: Mapping[int, Mapping[str, float]],
         slots: asyncio.Semaphore,
         judged: Mapping[str, list[ClaimFailure]],
     ) -> CheckedClaim:
-        """claim with the code checks' failures, or else the support check's: the one
+        """claim with failures, the code checks', or else the support check's: the one
         judged holds for the same text, or one run once slots has room"""
-        failures = _code_failures(
-            claim, snapshots, logged, self._settings.max_cited_lines
-        )
         if failures:
             return {"claim": claim.text, "failures": failures}
         if claim.text in judged:
@@ -577,11 +594,18 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 for claim in round_["claims"]
                 if all(failure["check"] == "supported" for failure in claim["failures"])
             }
+            coded = await asyncio.to_thread(
+                _code_checks,
+                found,
+                snapshots,
+                logged,
+                self._settings.max_cited_lines,
+            )
             slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
             checked = await asyncio.gather(
                 *(
-                    self._checked(claim, snapshots, logged, slots, judged)
-                    for claim in found
+                    self._checked(claim, failures, snapshots, logged, slots, judged)
+                    for claim, failures in zip(found, coded, strict=True)
                 )
             )
             fixable = [

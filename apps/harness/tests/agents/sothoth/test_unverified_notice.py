@@ -207,3 +207,29 @@ async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
     ticking.cancel()
 
     assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
+
+
+async def _many(scope_id: str) -> dict[int, dict[str, float]]:
+    """Stands in for a research call whose run 1 logged 200 metrics, 0 to 199"""
+    return {1: {f"m{index}": float(index) for index in range(200)}}
+
+
+async def test_other_tasks_keep_running_while_the_gate_checks_typed_numbers():
+    answer = f"Pods ran {' '.join(str(number) for number in range(1000, 3000))}."
+    ticks = [time.monotonic()]
+
+    async def tick() -> None:
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.005)
+
+    ticking = asyncio.create_task(tick())
+    gc.disable()
+    try:
+        await _gated(answer, results=_many)
+    finally:
+        gc.enable()
+    ticks.append(time.monotonic())
+    ticking.cancel()
+
+    assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
