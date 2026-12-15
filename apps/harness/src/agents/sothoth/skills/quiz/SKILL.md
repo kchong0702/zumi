@@ -23,4 +23,4 @@ Call `write_quiz` with check set to true and one choice question on the topic, t
 
 ## Marking
 
-When the user answers, call `mark_quiz` with the quiz's id and one answer for each question, by the numbers `write_quiz` gave them: the option's number for a choice question and the user's words for an open one. Then tell the user which they got right, and explain each one they got wrong from the lines its question cites.
+When the user answers, call `mark_quiz` with the quiz's id and one answer for each question, by the numbers `write_quiz` gave them: the option's number for a choice question and the user's words for an open one. The message may give the quiz's id and the user's answers by number without the quiz itself; mark them the same way. Then tell the user which they got right, and explain each one they got wrong from the lines its question cites, or from `mark_quiz`'s reason when you don't have the quiz.

@@ -11,7 +11,11 @@ from langgraph.runtime import Runtime
 
 from src.agents.enums import Mode
 from src.agents.zumi.errors import ResearchAgentFailed
-from src.agents.zumi.tools import OpenResearchAgent, run_research_agent
+from src.agents.zumi.tools import (
+    OpenResearchAgent,
+    run_research_agent,
+    written_quizzes,
+)
 
 
 class ModeState(AgentState):
@@ -43,8 +47,9 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Outside normal mode, adds the research agent's answer to the turn's message
-        to the thread, under the id it was sent with, and ends the turn before Zumi's
+        """Outside normal mode, adds each quiz the research agent wrote and its answer
+        to the turn's message to the thread, the answer under the id it was sent with
+        and last, and ends the turn before Zumi's
         model sees it; sends and keeps the research call's notes and saved notes as
         they change, none when it has no wiki, and when the call fails keeps the last
         saved notes it sent as both and ends the turn without an answer"""
@@ -58,6 +63,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         )
         shared: dict[str, Any] = {}
         answer = AIMessage("The research agent gave no answer.")
+        quizzes: list[str] = []
         try:
             async for research in run_research_agent(
                 self._open_research_agent,
@@ -75,6 +81,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                         CustomEventNames.ManuallyEmitState, shared
                     )
                 answer = research["messages"][-1]
+                quizzes = written_quizzes(research["messages"])
         except GraphBubbleUp:
             raise
         except Exception as error:
@@ -88,7 +95,10 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 "jump_to": "end",
             }
         return {
-            "messages": [AIMessage(answer.text, id=answer.id, name="research-agent")],
+            "messages": [
+                *(AIMessage(quiz, name="research-agent") for quiz in quizzes),
+                AIMessage(answer.text, id=answer.id, name="research-agent"),
+            ],
             "notes": shared.get("notes", {}),
             "saved_notes": shared.get("saved_notes", {}),
             "jump_to": "end",

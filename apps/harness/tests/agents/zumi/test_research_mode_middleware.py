@@ -17,7 +17,7 @@ from src.agents.zumi.research_mode_middleware import ModeState, ResearchModeMidd
 from src.app.agui import ServedAgent
 from src.app.agui.events import _SharedState
 from tests.agents.sothoth.test_notes import _shown
-from tests.agents.zumi.test_research_agent import _silent
+from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
 from tests.agents.zumi.test_zumi import UncallableChatModel
 from tests.app.agui.test_events import _run, _states
 
@@ -33,6 +33,18 @@ async def test_a_research_turn_whose_research_agent_streams_nothing_gives_a_fixe
         "The research agent gave no answer."
     ]
     assert update["notes"] == {}
+
+
+async def test_a_research_turn_keeps_each_quiz_it_wrote_in_the_thread_before_its_answer():
+    update = await ResearchModeMiddleware(quizzing).abefore_agent(
+        {"messages": [HumanMessage("Quiz me on pods")], "mode": Mode.research},
+        cast(Runtime, None),
+    )
+
+    assert update is not None
+    *quizzes, answer = update["messages"]
+    assert [QUIZ in quiz.text for quiz in quizzes] == [True]
+    assert answer.text == "Your quiz on pods is ready."
 
 
 class SavingGraph:
