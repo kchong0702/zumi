@@ -631,6 +631,7 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
         ]
 
     assert [(e["type"], e["metadata"]["agent"]) for e in events[2:]] == [
+        ("STATE_SNAPSHOT", "zumi"),
         ("SUBAGENT_STARTED", "research-agent"),
         ("TEXT_MESSAGE_START", "research-agent"),
         ("TEXT_MESSAGE_CONTENT", "research-agent"),
