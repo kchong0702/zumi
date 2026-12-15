@@ -124,6 +124,15 @@ curl -X POST http://127.0.0.1:8300/zumi/runs/$RUN_ID/feedback \
   -d '{"rating": "down", "comment": "It missed the question."}'
 ```
 
+The eval commands run with the `evals` dependency group, which `uv sync --all-packages --all-groups` installs, against the MLflow server at `MLFLOW_TRACKING_URI`. To start the online judges once `AIGW_BASE_URL` (an `https` address) and `AIGW_API_KEY` are set:
+
+```bash
+cd apps/harness
+uv run python -m src.evals judges sync
+```
+
+Run it again after changing a judge's prompt or `[[judges]]` table; `judges stop` stops them. Set `MLFLOW_CRYPTO_KEK_PASSPHRASE` in `.env` to your own passphrase before the first sync anywhere but your own machine, since the server encrypts the gateway key with it and can't read keys saved under another one.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.

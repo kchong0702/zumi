@@ -881,6 +881,19 @@ Each research call logs its own, so a run that asks the research agent twice has
 
 A trace whose feedback holds a `false`, such as a thumbs-down or a failed check, goes to the MLflow review queue `[evals] review_queue`, `failures` by default, which is made on first use. A thumbs-down goes there at once. When a run ends, `record_run` sends its trace once MLflow has it, if any feedback logged during the run is `false`. Failing to reach MLflow is logged as "the trace could not be sent to review" and doesn't touch the run. Feedback the MLflow server's online judges log later doesn't send a trace to the queue; read it in MLflow.
 
+### Judges
+
+Each `[[judges]]` table in `config.toml` names a judge, the model family and model it runs on, and, for glm, the OpenAI-compatible gateway it goes through, `AIGW_BASE_URL` unless `base_url` says otherwise. Settings refuse two judges of one name, a model `[models]` doesn't offer, and a judge of the same family as any `[[agents]]` agent, since a model grades its own family too kindly. `ZUMI_HARNESS_JUDGES` replaces the whole list with a JSON array, so a workflow can try other judges without editing `config.toml`.
+
+| Judge       | Asks                                                        | Grades                                       |
+| ----------- | ----------------------------------------------------------- | -------------------------------------------- |
+| `answered`  | Does the answer respond to the question asked?              | Real runs online, and every eval trial first |
+| `checklist` | Does the answer say what one checklist item of a case says? | Eval trials, once per item                   |
+
+`src/evals/judges.py` builds each one with MLflow's `make_judge` from its prompt in `src/evals/prompts/<name>.md`, read with `read_prompt`, with a `true` or `false` value. In the eval commands a glm judge posts to `<gateway>/chat/completions` with `AIGW_API_KEY` in its `Authorization` header; MLflow still needs `OPENAI_API_KEY` set to any value before it calls an `openai:/` model.
+
+A judge with `sample_rate` grades that share of real runs' traces on the MLflow server, which runs its online judges every minute. The server can only call a model through its own AI Gateway, so `python -m src.evals judges sync` first creates or updates the gateway endpoint `gateway_endpoint` names, on the judge's model at `AIGW_BASE_URL` with `AIGW_API_KEY` held encrypted by the server, then registers the judge on that endpoint as a new version and starts it on traces tagged `source = 'real'`. The server refuses a gateway address that isn't `https` or doesn't resolve. `judges stop` stops them. Online judges' `false` feedback doesn't send a trace to the review queue.
+
 ## Search
 
 The harness holds no search code or keys. `web_search` is a tool of the Zumi API's MCP hub (see [MCP hub](#mcp-hub)), which asks Exa, Brave, the self-hosted SearXNG and then the keyless site APIs (OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow) in turn, with the Exa and Brave keys in its own environment. Its text answer names the provider and marks SearXNG's results as fallback quality, and its structured content names the provider for the run's usage. When every provider fails, it answers "Search failed." as the tool's error. See the Zumi API's architecture overview for the order and the answer's shape.

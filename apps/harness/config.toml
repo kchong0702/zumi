@@ -129,3 +129,15 @@ name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[judges]]
+name = "answered"
+family = "glm"
+model = "glm-5.3"
+sample_rate = 1.0
+gateway_endpoint = "glm-5.3"
+
+[[judges]]
+name = "checklist"
+family = "glm"
+model = "glm-5.3"
