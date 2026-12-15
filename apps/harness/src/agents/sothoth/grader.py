@@ -21,13 +21,13 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.deep_research import DeepResearchState, ResearchPlan
-from src.agents.sothoth.sources_middleware import SourcesState
+from src.agents.sothoth.completion_gate import GateState, relisted
+from src.agents.sothoth.deep_research import ResearchPlan
 from src.agents.sothoth.untrusted import untrusted
 from src.infrastructure.sources import SourceReader
 
 
-class GraderState(RubricState, DeepResearchState, SourcesState):
+class GraderState(RubricState, GateState):
     pass
 
 
@@ -64,11 +64,13 @@ class GraderMiddleware(RubricMiddleware):
         model: Callable[[], BaseChatModel],
         name: str,
         max_grades: int,
+        max_answer_chars: int,
     ) -> None:
         """Grades a deep research report, once the completion gate let it through,
         against a rubric fixed when its plan started, with a new chat model from model
         on the question, the plan's marks, the ledger and the report, sending the
-        model back with what it misses at most max_grades - 1 times"""
+        model back with what it misses at most max_grades - 1 times, and lists in the
+        gate's first paragraph each item still missing when grading stops"""
         super().__init__(
             model=name, system_prompt=_grader_prompt(), max_iterations=max_grades
         )
@@ -78,6 +80,9 @@ class GraderMiddleware(RubricMiddleware):
         self._new_model = model
         """Makes the grader's chat model when it first grades, so one that can't be
         made fails the grade rather than the run"""
+
+        self._max_answer_chars = max_answer_chars
+        """The gate's max_answer_chars, which its first paragraph was built with"""
 
     @override
     def _ensure_grader(self) -> Any:
@@ -171,7 +176,8 @@ class GraderMiddleware(RubricMiddleware):
         self, state: GraderState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Grades a started deep research report against its plan's rubric, sending the
-        model back with what it misses while grades are left, and grades a research
+        model back with what it misses while grades are left, listing each item the
+        last grade found missing when grading stops unsatisfied, and grades a research
         call's report no more once a grade ended its grading"""
         plan = state.get("research_plan")
         if not state.get("deep_research") or plan is None:
@@ -194,8 +200,52 @@ class GraderMiddleware(RubricMiddleware):
             }
         elif state.get("_rubric_status") not in (None, "needs_revision"):
             return None
-        graded = await super().aafter_agent(
-            {**state, **started, "messages": await self._materials(state, plan)},
-            runtime,
+        graded = {
+            **started,
+            **(
+                await super().aafter_agent(
+                    {
+                        **state,
+                        **started,
+                        "messages": await self._materials(state, plan),
+                    },
+                    runtime,
+                )
+                or {}
+            ),
+        }
+        if graded.get("_rubric_status") in ("satisfied", "needs_revision"):
+            return graded
+        run = graded.get(
+            "_current_grading_run_id", state.get("_current_grading_run_id")
         )
-        return {**started, **(graded or {})}
+        missing = next(
+            (
+                [
+                    criterion["name"]
+                    for criterion in evaluation["criteria"]
+                    if not criterion["passed"]
+                ]
+                for evaluation in reversed(graded.get("_rubric_evaluations", []))
+                if evaluation["grading_run_id"] == run and evaluation["criteria"]
+            ),
+            [],
+        )
+        if not missing:
+            return graded
+        answer = state["messages"][-1]
+        return {
+            **graded,
+            "messages": [
+                answer.model_copy(
+                    update={
+                        "content": relisted(
+                            answer.text,
+                            state["completion_gate"][-1],
+                            missing,
+                            self._max_answer_chars,
+                        )
+                    }
+                )
+            ],
+        }

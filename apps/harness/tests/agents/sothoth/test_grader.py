@@ -1,11 +1,12 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -54,6 +55,10 @@ pytestmark = [
 REPAIRED = f"{CONTAINERS} No source I read says who wrote the first pod."
 GAP = "Sub-question 2 isn't named as one the report couldn't answer."
 NAMES_UNANSWERED = "The report names each sub-question it couldn't answer"
+LISTED = (
+    "Couldn't verify: ` Sub-question 2: Who wrote the first pod? `, "
+    f"` {NAMES_UNANSWERED} `\n\n"
+)
 
 
 def _grade(result: str, gap: str | None = None) -> AIMessage:
@@ -76,6 +81,21 @@ def _grade(result: str, gap: str | None = None) -> AIMessage:
             }
         ],
     )
+
+
+class _GradesOnce(ScriptedChatModel):
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Its one reply on the first call, then fails as a gateway that went down"""
+        if self.requests:
+            raise ValueError("The gateway is down")
+        return super()._generate(messages, stop, run_manager, **kwargs)
 
 
 def _graph(
@@ -104,7 +124,13 @@ def _graph(
                 interrupt_mode="per_call",
             ),
             SourcesMiddleware(reader),
-            GraderMiddleware(reader, grader, "deep-research-grader", max_grades),
+            GraderMiddleware(
+                reader,
+                grader,
+                "deep-research-grader",
+                max_grades,
+                CompletionGateSettings().max_answer_chars,
+            ),
             CompletionGateMiddleware(
                 reader, Support(), Crossref(), CompletionGateSettings(), None
             ),
@@ -201,7 +227,7 @@ async def test_the_completion_gate_checks_a_report_before_the_grader_grades_it(
     assert ":40]" not in _payload(grader, 0)
 
 
-async def test_a_report_still_missing_an_item_after_max_grades_is_shown_as_it_is(
+async def test_a_report_still_missing_an_item_after_max_grades_lists_it(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     model = ScriptedChatModel(
@@ -222,11 +248,47 @@ async def test_a_report_still_missing_an_item_after_max_grades_is_shown_as_it_is
 
     assert len(grader.requests) == 2
     assert len(model.requests) == 6
-    assert state["messages"][-1].text == NOT_FOUND + REPAIRED
+    assert state["messages"][-1].text == LISTED + REPAIRED
     assert state["_rubric_status"] == "max_iterations_reached"
 
 
-async def test_a_grader_that_cannot_run_leaves_the_report_as_it_is(
+async def test_a_grader_that_fails_after_a_revision_lists_the_items_it_found_missing(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            WRITE_PLAN,
+            FETCH_PODS,
+            MARK_FIRST,
+            MARK_SECOND,
+            AIMessage(CONTAINERS),
+            AIMessage(REPAIRED),
+        ]
+    )
+    grader = _GradesOnce(replies=[_grade("needs_revision", GAP)])
+
+    state = await _researched(_graph(engine, run_id, tmp_path, model, lambda: grader))
+
+    assert len(grader.requests) == 1
+    assert state["messages"][-1].text == LISTED + REPAIRED
+    assert state["_rubric_status"] == "grader_error"
+
+
+async def test_a_report_the_grader_fails_lists_the_items_it_found_missing(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
+    )
+    grader = ScriptedChatModel(replies=[_grade("failed", GAP)])
+
+    state = await _researched(_graph(engine, run_id, tmp_path, model, lambda: grader))
+
+    assert state["messages"][-1].text == LISTED + CONTAINERS
+    assert state["_rubric_status"] == "failed"
+
+
+async def test_a_grader_that_cannot_run_lists_only_what_the_gate_listed(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     def no_gateway() -> BaseChatModel:

@@ -198,7 +198,11 @@ async def open_sothoth(
                     if grader is None
                     else [
                         GraderMiddleware(
-                            reader, grader_model, grader.name, deep_research.max_grades
+                            reader,
+                            grader_model,
+                            grader.name,
+                            deep_research.max_grades,
+                            gate.max_answer_chars,
                         )
                     ]
                 ),
