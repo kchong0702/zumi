@@ -162,8 +162,9 @@ def _honesty_failures(
             "reason": f"{result.written}'s value wouldn't show as plain text: write it "
             "in a paragraph, a list item, a quote or a table cell, not a heading, "
             "outside emphasis, links and images, in a paragraph or cell with no ~ "
-            "outside code, and when the answer cites a result, write no raw HTML and "
-            "no $ anywhere in it outside code",
+            "outside code, and when the answer cites a result, write no raw HTML, no $ "
+            "anywhere in it outside code and no U+E000, a private use character the "
+            "check uses, anywhere in it, code included",
         }
         for result in claim.results
         if result.alone and not result.plain
