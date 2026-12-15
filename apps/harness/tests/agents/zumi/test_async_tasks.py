@@ -7,9 +7,10 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from typing import Any, override
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from ag_ui.core import RunAgentInput
 from fastapi.testclient import TestClient
 from langchain.tools import ToolRuntime
 from langchain_core.messages import (
@@ -34,6 +35,7 @@ from src.infrastructure.persistence import (
     ParentThread,
     RunExists,
     ThreadKind,
+    create_run,
     get_or_create_thread,
 )
 from tests.agents.zumi import test_zumi
@@ -1086,6 +1088,48 @@ def test_zumi_cancels_a_running_task(
     ]
 
 
+def test_a_task_on_a_full_harness_is_pending_until_it_starts_and_cancels_at_once(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = _TaskChatModel(
+        replies=[
+            _call(
+                "start_async_task", description=QUESTION, subagent_type="research-agent"
+            ),
+            _call("check_async_task", task_id="TASK"),
+            _call("list_async_tasks", status_filter="pending"),
+            _call("cancel_async_task", task_id="TASK"),
+            AIMessage("Cancelled."),
+        ]
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
+    get_settings.cache_clear()
+
+    with _app(zumi, ScriptedChatModel(replies=[]), browser) as client:
+        _run(client, realm, QUESTION)
+        _settled(database, 2)
+
+    [task] = _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")
+    assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
+        (
+            "Queued the task, which starts when the harness has a free worker."
+            f" task_id: {task['id']}"
+        ),
+        "Status: pending",
+        f"- task_id: {task['id']}  agent: research-agent  status: pending",
+        "Cancelled the task.",
+    ]
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "cancelled"},
+    ]
+
+
 def test_a_task_zumi_cancelled_after_a_sweep_listed_its_end_wakes_no_one(
     database: Engine,
     realm: Realm,
@@ -1794,12 +1838,24 @@ async def test_a_task_another_process_started_at_the_same_moment_counts_as_start
         engine, "zumi", uuid4(), ThreadKind.general, None
     )
 
-    async def start_run(*args: Any) -> bool:
-        raise RunExists(args[1])
+    async def start_run(
+        agent: str, thread: UUID, user_id: UUID, turn: RunAgentInput, text: str | None
+    ) -> None:
+        """Finds the run another process just queued"""
+        await create_run(
+            engine,
+            thread,
+            "harness",
+            turn,
+            text,
+            False,
+            agent,
+            events.run_started(agent, turn),
+        )
+        raise RunExists(thread)
 
     task = await async_tasks.start_research_task(
         engine, start_run, parent.id, "Who wrote the first program?", "run/call"
     )
 
-    assert task is not None
-    assert task["status"] == "running"
+    assert task["status"] == "pending"

@@ -282,9 +282,10 @@ async def delete_task_notifications(
 async def list_deep_research_runs(
     engine: AsyncEngine, agent: str, user_id: UUID
 ) -> list[DeepResearchRun]:
-    """The user's deep research threads with the agent whose latest run waits for them
-    or is running, newest first, each with its latest question, asked by the latest
-    run with the user's text, and the progress the runs since sent last"""
+    """The user's deep research threads with the agent whose latest run waits for them,
+    waits to start or is running, newest first, each with its latest question, asked
+    by the latest run with the user's text, and the progress the runs since sent
+    last"""
     latest = (
         select(runs.c.id, runs.c.status)
         .where(runs.c.thread_id == threads.c.id)
@@ -338,7 +339,9 @@ async def list_deep_research_runs(
                     threads.c.agent == agent,
                     threads.c.user_id == user_id,
                     threads.c.kind == ThreadKind.deep_research,
-                    latest.c.status.in_([RunStatus.running, RunStatus.interrupted]),
+                    latest.c.status.in_(
+                        [RunStatus.pending, RunStatus.running, RunStatus.interrupted]
+                    ),
                 )
                 .order_by(threads.c.created_at.desc())
             )
@@ -349,7 +352,7 @@ async def list_deep_research_runs(
             run_id=row.run_id,
             status="awaiting_approval"
             if row.status == RunStatus.interrupted
-            else "running",
+            else row.status,
             question=row.question,
             elapsed_s=float(row.elapsed_s),
             steps=None if row.progress is None else len(row.progress["steps"]),

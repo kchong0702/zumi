@@ -332,7 +332,7 @@ class Runner:
         user_id: UUID,
         turn: RunAgentInput,
         user_text: str | None,
-    ) -> bool:
+    ) -> None:
         """Queues user_id's run of the agent on the thread as the harness, with the
         user's text for the transcript"""
         await self.start(
@@ -344,7 +344,6 @@ class Runner:
             user_text,
             None,
         )
-        return True
 
     async def _wake(self, parent: ParentThread) -> None:
         """Queues a run on the parent thread that claims the news the thread is owed,
