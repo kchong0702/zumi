@@ -1,9 +1,11 @@
-from typing import Any, NotRequired, override
+from typing import Annotated, Any, NotRequired, override
 
 from ag_ui_langgraph import CustomEventNames
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import Runtime
 
@@ -23,6 +25,9 @@ class ModeState(AgentState):
     saved_notes: NotRequired[dict[str, list[str] | None]]
     """The notes as the last research mode turn's research call saved them"""
 
+    research_error: NotRequired[Annotated[Exception, UntrackedValue, PrivateStateAttr]]
+    """The error this run's research call failed with, never checkpointed"""
+
 
 class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     state_schema = ModeState
@@ -32,8 +37,6 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         deep research modes"""
         super().__init__()
         self._open_research_agent = open_research_agent
-        self._failed: Exception | None = None
-        """The error this run's research call failed with"""
 
     @override
     @hook_config(can_jump_to=["end"])
@@ -75,13 +78,13 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         except GraphBubbleUp:
             raise
         except Exception as error:
-            self._failed = error
             return {
                 **{
                     key: shared["saved_notes"]
                     for key in ("notes", "saved_notes")
                     if "saved_notes" in shared
                 },
+                "research_error": error,
                 "jump_to": "end",
             }
         return {
@@ -100,5 +103,5 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         if state.get("mode", Mode.normal) != Mode.normal and isinstance(
             state["messages"][-1], HumanMessage
         ):
-            raise self._failed or ResearchAgentFailed()
+            raise state.get("research_error") or ResearchAgentFailed()
         return None
