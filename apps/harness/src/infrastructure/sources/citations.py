@@ -30,8 +30,9 @@ _NUMBER = re.compile(
 number of its own, while a date such as 2026-12-01 and the digits after a letter and
 a hyphen, such as GPT-4's, are none"""
 
-_SENTENCE_GOES_ON = re.compile(r"[.,;!?]?(?:\s|\Z)")
-"""What may follow a result citation that stands alone in a sentence"""
+_SENTENCE_GOES_ON = re.compile(r"[.,;!?]?(?:[ \t\r\n]|\Z)")
+"""What may follow a result citation that stands alone in a sentence: a space, a
+tab, a line break or the text's end, with at most one of . , ; ! ? before it"""
 
 _CELL_STARTS = re.compile(r"\|[ \t]+\Z")
 """What a table cell's text holds before a result citation that is all of it"""
@@ -133,9 +134,9 @@ def _free(text: str) -> list[tuple[int, int]]:
 
 def _alone(text: str, start: int, end: int) -> bool:
     """Whether the result citation text holds from start to end stands alone: right
-    after one space after an upper, lower or title case letter, and right before
-    whitespace or text's end with at most one of . , ; ! ? between, or as all of a
-    table cell's text, with spaces or tabs and a | on each side"""
+    after one space after an upper, lower or title case letter, and right before a
+    space, a tab, a line break or text's end with at most one of . , ; ! ? between,
+    or as all of a table cell's text, with spaces or tabs and a | on each side"""
     return (
         start >= 2
         and unicodedata.category(text[start - 2]) in ("Lu", "Ll", "Lt")

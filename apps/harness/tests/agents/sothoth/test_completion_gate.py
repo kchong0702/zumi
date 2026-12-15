@@ -545,11 +545,11 @@ async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_
     assert (
         "[run_1:accuracy] doesn't stand alone: write it right after a letter that "
         "has case, such as a Latin, Greek or Cyrillic one, and one space, as in "
-        "Accuracy was [run_1:accuracy], and end it with whitespace or the answer's "
-        "end, with at most one of . , ; ! ? between; or write it as all of a table "
-        "cell's text, as in | [run_1:accuracy] |; its value from the run's log is "
-        "written before it, so never write it at a line's start, after a list "
-        "marker, a digit, a sign, : or =, or in brackets or emphasis" in told
+        "Accuracy was [run_1:accuracy], and end it with a space, a tab, a line break "
+        "or the answer's end, with at most one of . , ; ! ? between; or write it as "
+        "all of a table cell's text, as in | [run_1:accuracy] |; its value from the "
+        "run's log is written before it, so never write it at a line's start, after "
+        "a list marker, a digit, a sign, : or =, or in brackets or emphasis" in told
     )
     assert "[run_1:loss] doesn't stand alone" in told
     assert told.count("[run_1:accuracy] doesn't stand alone") == 2
