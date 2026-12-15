@@ -11,7 +11,6 @@ from src.core.config import SourcesSettings
 from src.infrastructure.persistence import SourceRead
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import download
-from src.infrastructure.sources.lines import flat
 from src.infrastructure.sources.types import FoundImage
 
 MEDIA = "media"
@@ -50,9 +49,12 @@ _ESCAPED = re.compile(r"([\\`*_\[\]<>|$%~])")
 them as written"""
 
 
-def _text(html: str) -> str:
-    """The text of a fragment of HTML, on one line"""
-    return flat(lxml.html.fragment_fromstring(html, create_parent="div").text_content())
+def _text(html: str) -> str | None:
+    """The text of a fragment of HTML, none when it has none"""
+    return (
+        lxml.html.fragment_fromstring(html, create_parent="div").text_content().strip()
+        or None
+    )
 
 
 async def _answer(
@@ -74,7 +76,7 @@ def _commons_image(page: Any) -> FoundImage:
     info = page["imageinfo"][0]
     meta = info.get("extmetadata", {})
     named = {
-        field: _text(meta[field]["value"]) or None
+        field: _text(meta[field]["value"])
         for field in ("Artist", "LicenseShortName", "ObjectName")
         if field in meta
     }
@@ -97,7 +99,7 @@ def _openverse_image(result: Any) -> FoundImage:
         library="openverse",
         image=result["id"],
         title=result.get("title") or result["id"],
-        author=result.get("creator") or None,
+        author=result.get("creator"),
         licence=None
         if not licence
         else " ".join(
