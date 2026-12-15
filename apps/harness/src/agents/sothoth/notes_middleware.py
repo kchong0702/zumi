@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, NotRequired, override
@@ -16,6 +17,9 @@ class NotesState(AgentState):
     """Each wiki page this research call wrote that is still there, by its path from
     the wiki's root, as its sentences, or None when it doesn't fit"""
 
+    saved_notes: NotRequired[dict[str, list[str] | None]]
+    """The notes as the thread's last save of the wiki left them"""
+
 
 class NotesMiddleware(AgentMiddleware[NotesState]):
     state_schema = NotesState
@@ -31,12 +35,11 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
 
     def _kept(
         self, notes: dict[str, list[str] | None], pages: set[str]
-    ) -> dict[str, Any]:
-        """The update that puts each of pages and of notes that is still a file into
-        notes as it is in the checkout now, cut after each sentence and fenced code
-        block as the completion gate splits an answer unless notes hold it so already,
-        each that doesn't fit in max_chars with those before it as None, empty when
-        none changed"""
+    ) -> dict[str, list[str] | None]:
+        """Each of pages and of notes that is still a file as it is in the checkout
+        now, cut after each sentence and fenced code block as the completion gate
+        splits an answer unless notes hold it so already, each that doesn't fit in
+        max_chars with those before it as None"""
         kept: dict[str, list[str] | None] = {}
         size = 0
         for page in [*notes, *sorted(pages - notes.keys())]:
@@ -59,7 +62,7 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
                 ]
             )
             size += len(text) if fits else 0
-        return {"notes": kept} if kept != notes else {}
+        return kept
 
     @override
     async def abefore_agent(
@@ -90,28 +93,26 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
             for message in messages[turn + 1 :]
             if isinstance(message, ToolMessage) and message.status == "success"
         }
-        return (
-            await asyncio.to_thread(
-                self._kept,
-                state.get("notes", {}),
-                {
-                    path.removeprefix("/wiki/")
-                    for call in messages[turn].tool_calls
-                    if call["id"] in succeeded
-                    and call["name"] in ("write_file", "edit_file")
-                    and (path := validate_path(call["args"]["file_path"])).startswith(
-                        "/wiki/"
-                    )
-                    and path.endswith(".md")
-                },
-            )
-            or None
-        )
-
-    @override
-    async def aafter_agent(
-        self, state: NotesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Keeps each page as the wiki's save left it"""
         notes = state.get("notes", {})
-        return await asyncio.to_thread(self._kept, notes, set(notes)) or None
+        kept = await asyncio.to_thread(
+            self._kept,
+            notes,
+            {
+                path.removeprefix("/wiki/")
+                for call in messages[turn].tool_calls
+                if call["id"] in succeeded
+                and call["name"] in ("write_file", "edit_file")
+                and (path := validate_path(call["args"]["file_path"])).startswith(
+                    "/wiki/"
+                )
+                and path.endswith(".md")
+            },
+        )
+        return {"notes": kept} if kept != notes else None
+
+    async def saved(self, state: Mapping[str, Any]) -> dict[str, Any]:
+        """The update that keeps each page of the notes in state as the wiki's save
+        left it, as the notes and as the saved notes"""
+        notes = state.get("notes", {})
+        kept = await asyncio.to_thread(self._kept, notes, set(notes))
+        return {"notes": kept, "saved_notes": kept}
