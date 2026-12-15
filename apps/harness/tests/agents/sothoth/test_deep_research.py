@@ -35,6 +35,7 @@ from tests.agents.sothoth.test_completion_gate import (
     CONTAINERS,
     FETCH_PODS,
     PODS,
+    Crossref,
     Support,
 )
 from tests.agents.sothoth.test_sources import _call, _reader
@@ -97,7 +98,7 @@ def _graph(
             ),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
-                reader, support, CompletionGateSettings(max_repairs=1), None
+                reader, support, Crossref(), CompletionGateSettings(max_repairs=1), None
             ),
             DeepResearchMiddleware(
                 DeepResearchSettings(max_rounds=rounds, max_plan_refusals=refusals),
