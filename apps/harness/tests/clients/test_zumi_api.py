@@ -93,7 +93,7 @@ def _uploads_api(
     of a file with that status"""
     app = _zumi_api(api)
 
-    @app.get("/api/sources/{sha256}")
+    @app.get("/api/uploads/{sha256}")
     async def upload(sha256: str, request: Request) -> Response:
         try:
             claims = jwt.decode(

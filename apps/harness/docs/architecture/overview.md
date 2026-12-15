@@ -684,7 +684,7 @@ A link in a message that started one of the thread's research calls counts as gi
 A user gives the research agent a file they have, such as a PDF of lecture slides or a paper behind a login, by uploading it to the Zumi API, which keeps it privately in R2 by its SHA-256 and hands the message a reference to it, `asset:<sha256>`, in place of the file. `fetch_source` reads that reference the way it reads a link: the same snapshot in `sources/`, the same ledger row, marked `from_user`, the same paging with `start`, and the same citations, which the completion gate checks.
 
 - **Only the conversation's files.** `fetch_source` reads an `asset:` reference only when it is noted with the user's links (see [From you](#from-you)): one in any of the thread's messages from the user, not only the latest, so "what does slide 5 say?" reads slides uploaded earlier in the thread. It refuses any other reference, "asset:… isn't a file the user gave in this conversation, so it can't be read", before it asks the Zumi API, so a web page or tool result that names a hash can't make the research agent read the user's other files. In Zumi's `normal` mode the message is the task Zumi wrote, so Zumi's `system.md` tells it to copy the reference into the task exactly.
-- **Fetching.** `SourceReader` fetches the file through `RunTokenAuth.read_upload`, which sends `GET /api/sources/<sha256>` to the Zumi API at `[mcp_hub] api_url` with the run's token, the same `httpx.Auth` that signs the hub's requests (see [Run tokens](#run-tokens)). The harness holds no credential for the file, and the run token says whose run it is, so the model can't name another user. A run without run tokens can't read uploads.
+- **Fetching.** `SourceReader` fetches the file through `RunTokenAuth.read_upload`, which sends `GET /api/uploads/<sha256>` to the Zumi API at `[mcp_hub] api_url` with the run's token, the same `httpx.Auth` that signs the hub's requests (see [Run tokens](#run-tokens)). The harness holds no credential for the file, and the run token says whose run it is, so the model can't name another user. A run without run tokens can't read uploads.
 - **Limits.** The Zumi API checks a file's kind and size when the user uploads it. The harness checks again: it stops reading a file bigger than `[sources] upload_max_bytes`, and the sandbox counts a PDF's pages with pypdfium2 before Docling reads it, so a PDF of more than `[sources] upload_max_pages` pages is refused without being converted. It also checks that the bytes it got hash to the reference.
 - **Kinds.** A PDF goes to Docling in the extraction sandbox, a web page to trafilatura, and code or plain text (`text/*`, JSON, JavaScript or XML) is read line by line. Any other media type is refused, such as "asset:… is image/png, which can't be read: only web pages, PDFs, code and plain text can". An uploaded page that shows no text is refused; it is never rendered, since it has no address to open.
 - **Refusals.** Every failure reaches the model as `fetch_source`'s error, as a link that can't be read does, and leaves no row: `403` or `404`, "asset:… isn't a file this user uploaded, or it was deleted"; a refused or missing run token, "asset:… could not be fetched:" and the run token's fixed reason; anything else, "The Zumi API could not hand over asset:…", with no URL or text from the Zumi API; too big, too many pages, a hash that doesn't match, or a kind it doesn't read, each with its own reason.
@@ -692,12 +692,12 @@ A user gives the research agent a file they have, such as a PDF of lecture slide
 The Zumi API's side of the contract, which #60 and #101 build there:
 
 ```http
-GET /api/sources/<sha256>
+GET /api/uploads/<sha256>
 Authorization: Bearer <the run's token>
 Run-Id: <runId>
 ```
 
-It takes the run token as the hub does, checks that the run is registered, running and the token's user's, and answers `200` with the file's bytes and its media type in `Content-Type` only when that user uploaded a file with that hash. A file another user uploaded, or a raw file the harness kept from the web, gets `404`, the same as no file, and a run that isn't the token's user's gets `403`. It refuses an upload bigger than its own limits or of a kind the harness doesn't read, with a clear reason, before any run starts. `tests/clients/test_zumi_api.py` checks the call against a stand-in.
+It takes the run token as the hub does and checks that the run is registered, running and the token's user's; a run that isn't gets `403`. It answers `200` with the file's bytes and its media type in `Content-Type` only when the token's user uploaded a file with that hash, and `404` for anything else, the same as no file: a file another user uploaded, or a raw file the harness kept with `PUT /api/sources/<sha256>` (see [Raw files](#raw-files)) that the user never uploaded, even one read from a link they gave. Uploads and kept raw files have separate paths, so a file the harness kept never counts as an upload. It refuses an upload bigger than its own limits or of a kind the harness doesn't read, with a clear reason, before any run starts. `tests/clients/test_zumi_api.py` checks the call against a stand-in.
 
 What the app and the Zumi API still need: the app's attach button in research and deep research modes and in subject chats, the Zumi API's upload endpoint with its type and size checks, R2 storage by user and hash (#60), and putting `asset:<sha256>` in the message it sends the harness.
 
@@ -711,7 +711,7 @@ sequenceDiagram
   A->>A: check kind and size, keep it in R2 by user and hash (not built)
   A->>H: the message, with asset:sha256 in place of the file
   H->>H: fetch_source(asset:sha256), named in the user's messages?
-  H->>A: GET /api/sources/sha256, Bearer run token, Run-Id
+  H->>A: GET /api/uploads/sha256, Bearer run token, Run-Id
   A-->>H: 200 the bytes, or 403 or 404
   H->>H: at most upload_max_bytes, hash matches
   H->>S: the PDF and upload_max_pages

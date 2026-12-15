@@ -237,7 +237,7 @@ class ZumiApi:
                     auth=run_tokens, timeout=self._hub.timeout_s
                 ) as client,
                 client.stream(
-                    "GET", f"{self._api_url}/api/sources/{sha256}"
+                    "GET", f"{self._api_url}/api/uploads/{sha256}"
                 ) as response,
             ):
                 if response.status_code in (
