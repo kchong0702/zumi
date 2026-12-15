@@ -370,6 +370,40 @@ async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
     assert [row["tool_call_id"] for row in _ledger(database)] == ["call-1", "call-3"]
 
 
+async def test_a_read_records_the_doi_its_address_or_page_names(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    reader = _reader(
+        engine,
+        run_id,
+        tmp_path,
+        {
+            "https://doi.org/10.1000/Pods": (301, "", b"https://example.org/pods"),
+            "https://example.org/pods": (200, "text/html", ARTICLE),
+            "https://example.org/nodes": (
+                200,
+                "text/html",
+                ARTICLE.replace(
+                    b"<title>",
+                    b'<meta name="citation_doi" content="doi:10.1000/nodes"><title>',
+                ).replace(b"Pods", b"Nodes"),
+            ),
+        },
+    )
+
+    by_address = await reader.read("https://doi.org/10.1000/Pods", SCOPE, "c-1", False)
+    by_page = await reader.read("https://example.org/nodes", SCOPE, "c-2", False)
+    without = await reader.read("https://example.org/pods", OTHER_SCOPE, "c-3", False)
+
+    assert by_address.doi == "10.1000/Pods"
+    assert by_page.doi == "10.1000/nodes"
+    assert without.doi is None
+    assert [read.doi for read in await reader.ledger(SCOPE)] == [
+        "10.1000/Pods",
+        "10.1000/nodes",
+    ]
+
+
 async def test_the_same_text_at_another_address_reuses_the_snapshot(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):

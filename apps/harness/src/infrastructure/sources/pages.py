@@ -1,3 +1,4 @@
+import re
 from importlib.metadata import version
 
 import trafilatura
@@ -7,6 +8,7 @@ from trafilatura.utils import load_html
 from src.infrastructure.persistence import SourceKind
 from src.infrastructure.sources.lines import file_lines, flat, sentences
 from src.infrastructure.sources.types import Extracted
+from src.infrastructure.sources.urls import DOI
 
 _TEX = "application/x-tex"
 """The encoding MathML annotations name their LaTeX with"""
@@ -51,6 +53,16 @@ def _with_latex(page: HtmlElement) -> HtmlElement:
     return page
 
 
+def _page_doi(page: HtmlElement) -> str | None:
+    """The DOI page's citation_doi meta tag names, with any doi: or doi.org prefix
+    taken off, none when it names none"""
+    for named in page.xpath("//meta[@name='citation_doi']/@content"):
+        doi = re.sub(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)", "", named.strip())
+        if DOI.match(doi):
+            return doi
+    return None
+
+
 def page_lines(content: bytes, url: str, split_chars: int) -> Extracted:
     """The text of the HTML page at url with its formulas as LaTeX, split into
     sentences, table rows and code lines, splitting at most split_chars characters
@@ -62,6 +74,7 @@ def page_lines(content: bytes, url: str, split_chars: int) -> Extracted:
     loaded = load_html(content)
     if loaded is None:
         return Extracted(kind=SourceKind.page, lines=(), extractor=extractor)
+    doi = _page_doi(loaded)
     page = _with_latex(loaded)
     found = trafilatura.bare_extraction(
         page,
@@ -99,4 +112,5 @@ def page_lines(content: bytes, url: str, split_chars: int) -> Extracted:
         lines=tuple(lines),
         extractor=extractor,
         title=None if found is None else found.title,
+        doi=doi,
     )

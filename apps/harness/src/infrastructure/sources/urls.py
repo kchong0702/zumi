@@ -1,5 +1,5 @@
 import re
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from src.infrastructure.sources.errors import SourceUnreadable
 
@@ -23,6 +23,9 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 _GITHUB_BLOB = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/blob/(?P<path>.+)$")
 """The path of a file's page on GitHub"""
+
+DOI = re.compile(r"^10\.\d{4,9}/\S+$")
+"""A DOI: 10., its registrant's digits, a slash and the item's suffix"""
 
 
 def canonical(url: str) -> str:
@@ -99,3 +102,12 @@ def github_raw(url: str) -> str | None:
     return (
         f"https://raw.githubusercontent.com/{found.group('repo')}/{found.group('path')}"
     )
+
+
+def address_doi(url: str) -> str | None:
+    """The DOI a doi.org address names in its path, none for another address"""
+    parts = urlsplit(url)
+    if (parts.hostname or "").removeprefix("www.") not in ("doi.org", "dx.doi.org"):
+        return None
+    doi = unquote(parts.path).removeprefix("/")
+    return doi if DOI.match(doi) else None
