@@ -14,6 +14,7 @@ Write each equation as LaTeX between `$` signs: `$x^2$` inside a sentence, or a 
 - Use LaTeX maths MathJax knows, such as `\frac`, `\sum`, `\int`, `\sqrt` and `\begin{aligned}`. A command MathJax doesn't know fails, such as KaTeX's `\Reals` or `\darr`; write `\mathbb{R}` and `\downarrow`.
 - Each equation is checked on its own, so define a command with `\newcommand`, or load an extension with `\require`, in each equation that uses it.
 - Write words inside `\text{}`.
+- Keep each equation short and a page's new equations few. A very long equation, or more new equations on one page than the limit, fails without being rendered, and so does every page's maths when MathJax takes too long; the message says which. Split a long equation into steps, or put some equations on another page.
 - Inside a sentence, put no space just inside either `$`, and no digit just before the opening `$` or just after the closing one. Otherwise the `$` signs are text, not maths.
 
 Copy an equation from a source as its LaTeX, and cite the source's line as you would for any fact.

@@ -30,7 +30,7 @@ from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import BrowserServer, SandboxSettings, WikiSettings, get_settings
 from src.infrastructure.persistence import create_engine
 from src.infrastructure.visuals import ScenePlan
-from src.infrastructure.wiki import PAGE_CHECKS, open_checkout, save_checkout
+from src.infrastructure.wiki import open_checkout, page_checks, save_checkout
 from tests.agents.sothoth.test_sources import _saved_nothing
 from tests.agents.sothoth.test_wiki import (
     RUN_ID,
@@ -194,12 +194,19 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
             recursion_limit=settings.recursion_limit,
             skill_tools=[
                 draw_plot_tool(_started(sandbox), checkout.path, settings.visuals),
-                animate_maths_tool(_started(sandbox), checkout.path, settings.visuals),
+                animate_maths_tool(
+                    _started(sandbox), checkout.path, settings.visuals, settings.maths
+                ),
             ],
             middleware=[
                 WikiMiddleware(
                     lambda: save_checkout(
-                        checkout, wiki, access, _no_redo, PAGE_CHECKS, "edits"
+                        checkout,
+                        wiki,
+                        access,
+                        _no_redo,
+                        page_checks(settings.maths),
+                        "edits",
                     ),
                     wiki.max_save_repairs,
                     _saved_nothing,
@@ -294,7 +301,9 @@ async def test_a_scene_plan_out_of_order_goes_back_to_the_model_before_drawing(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        tools=[animate_maths_tool(unstarted, tmp_path, settings.visuals)],
+        tools=[
+            animate_maths_tool(unstarted, tmp_path, settings.visuals, settings.maths)
+        ],
     ).ainvoke({"messages": [HumanMessage("Animate the power rule.")]})
 
     refused = model.requests[1][-1]
@@ -371,6 +380,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         visuals=settings.visuals,
+        maths=settings.maths,
     ) as graph:
         await graph.ainvoke(
             {"messages": [HumanMessage("Plot x squared.")]},

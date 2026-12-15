@@ -100,6 +100,11 @@ render_timeout_s = 300
 max_bytes = 20000000
 max_scene_s = 60
 
+[maths]
+timeout_s = 10
+max_chars = 4000
+max_per_page = 200
+
 [completion_gate]
 max_cited_lines = 3
 max_repairs = 2

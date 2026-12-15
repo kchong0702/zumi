@@ -259,6 +259,7 @@ def _open(
         gate=settings.completion_gate,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         visuals=settings.visuals,
+        maths=settings.maths,
     )
 
 

@@ -130,24 +130,8 @@ def test_a_plan_out_of_order_fails_naming_the_step(
         [{**OBJECTS[0], "colour": "pink"}],
         [{**OBJECTS[0], "shape": "round"}],
         [{"kind": "circle", "id": "c", "at": (0, 0), "radius": 0}],
-        [{**OBJECTS[0], "latex": "\\frac{1}{"}],
     ],
 )
 def test_an_object_outside_the_schema_fails(objects: list[dict[str, Any]]):
     with pytest.raises(ValidationError):
         ScenePlan.model_validate({"objects": objects, "steps": [{"action": "wait"}]})
-
-
-def test_maths_mathjax_cant_render_fails_with_mathjaxs_reason():
-    with pytest.raises(
-        ValidationError,
-        match=re.escape(
-            "MathJax can't render \\foo x: Undefined control sequence \\foo"
-        ),
-    ):
-        ScenePlan.model_validate(
-            {
-                "objects": [{**OBJECTS[0], "latex": "\\foo x"}],
-                "steps": [{"action": "wait"}],
-            }
-        )
