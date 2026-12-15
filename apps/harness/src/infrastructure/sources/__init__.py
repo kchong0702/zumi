@@ -3,7 +3,7 @@ from src.infrastructure.sources.citations import (
     decimal,
     fenced,
     numbers,
-    with_results,
+    result_values,
 )
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
@@ -39,6 +39,6 @@ __all__ = [
     "holds_snapshot",
     "links",
     "numbers",
-    "with_results",
+    "result_values",
     "youtube_transcript",
 ]

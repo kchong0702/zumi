@@ -139,23 +139,19 @@ def _alone(text: str, start: int, end: int) -> bool:
     )
 
 
-def with_results(text: str, values: Mapping[int, Mapping[str, str]]) -> str:
-    """text with the value values gives each result citation outside code and web
-    addresses that stands alone written before it"""
+def result_values(
+    text: str, values: Mapping[int, Mapping[str, str]]
+) -> list[tuple[int, str]]:
+    """Where text starts each result citation outside code and web addresses that
+    stands alone, with the value values gives it"""
     free = _free(text)
-    kept = ""
-    end = 0
-    for match in _RESULT.finditer(text):
-        value = values.get(int(match[1]), {}).get(match[2])
-        if (
-            value is None
-            or any(first <= match.start() < last for first, last in free)
-            or not _alone(text, match.start(), match.end())
-        ):
-            continue
-        kept += text[end : match.start()] + f"{value} " + match[0]
-        end = match.end()
-    return kept + text[end:]
+    return [
+        (match.start(), value)
+        for match in _RESULT.finditer(text)
+        if (value := values.get(int(match[1]), {}).get(match[2])) is not None
+        and not any(first <= match.start() < last for first, last in free)
+        and _alone(text, match.start(), match.end())
+    ]
 
 
 @cache

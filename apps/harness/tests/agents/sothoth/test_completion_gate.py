@@ -560,6 +560,31 @@ async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_
     assert _outcomes(state) == ["sent_back", "unverified"]
 
 
+async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a_value(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    answer = "Accuracy was [run_1:accuracy]!1"
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
+
+    state = await _ask(
+        _graph(
+            engine,
+            run_id,
+            tmp_path,
+            model,
+            Support(),
+            results=_logged({"accuracy": 0.912346}),
+        ),
+        "How accurate was it?",
+    )
+
+    assert state["messages"][-1].text == (
+        "Couldn't verify: ` Accuracy was [run_1:accuracy]! `\n\n"
+        "Accuracy was [run_1:accuracy]! [unverified]1"
+    )
+    assert _outcomes(state) == ["sent_back", "unverified"]
+
+
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [

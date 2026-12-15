@@ -5,7 +5,7 @@ from itertools import pairwise
 
 import pytest
 
-from src.infrastructure.sources import claims, with_results
+from src.infrastructure.sources import claims, result_values
 
 SOURCE = "src_7f3a9c2e81b4"
 
@@ -254,20 +254,16 @@ def test_a_result_citation_stands_alone_only_after_a_cased_letter_and_a_space_or
     assert found == [alone]
 
 
-def test_only_a_result_citation_standing_alone_gets_its_value_written():
-    values = {12: {"accuracy": "0.9"}}
+def test_only_a_result_citation_standing_alone_gets_its_value():
     answer = (
         "It was [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
         "or [run_3:accuracy].\n| accuracy | [run_12:accuracy] |"
     )
 
-    shown = with_results(answer, values)
-
-    assert shown == (
-        "It was 0.9 [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
-        "or [run_3:accuracy].\n| accuracy | 0.9 [run_12:accuracy] |"
-    )
-    assert with_results(shown, values) == shown
+    assert result_values(answer, {12: {"accuracy": "0.9"}}) == [
+        (answer.index("[run_12"), "0.9"),
+        (answer.rindex("[run_12"), "0.9"),
+    ]
 
 
 def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():

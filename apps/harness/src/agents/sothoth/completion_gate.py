@@ -33,7 +33,7 @@ from src.infrastructure.sources import (
     decimal,
     fenced,
     numbers,
-    with_results,
+    result_values,
 )
 
 UNVERIFIED = "[unverified]"
@@ -282,14 +282,29 @@ def _unmarked(answer: str, notice: str) -> str:
     return kept + _MARKER.sub("", answer[end:])
 
 
-def _marked(answer: str, failing: Sequence[Claim], max_chars: int) -> str:
-    """answer with UNVERIFIED after each failing claim but a fenced code block, and
-    when any fails, a first paragraph listing each one as inline code on one line, or
+def _shown(
+    answer: str,
+    failing: Sequence[Claim],
+    values: Sequence[tuple[int, str]],
+    max_chars: int,
+) -> str:
+    """answer with each value in values written before the result citation at its
+    position and UNVERIFIED after each failing claim but a fenced code block, and when
+    any fails, a first paragraph listing each one as inline code on one line, or
     TOO_LONG when one has more than max_chars characters"""
     blocks = fenced(answer)
-    for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
-        if not any(first < claim.end <= last for first, last in blocks):
-            answer = f"{answer[: claim.end]} {UNVERIFIED}{answer[claim.end :]}"
+    for at, added in sorted(
+        [
+            *((at, f"{value} ") for at, value in values),
+            *(
+                (claim.end, f" {UNVERIFIED}")
+                for claim in failing
+                if not any(first < claim.end <= last for first, last in blocks)
+            ),
+        ],
+        reverse=True,
+    ):
+        answer = f"{answer[:at]}{added}{answer[at:]}"
     return _notice([claim.text for claim in failing], max_chars) + answer
 
 
@@ -425,11 +440,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             ),
             [],
         )
-        logged = await self._results(state["scope_id"])
-        values = {
-            run: {metric: rendered(value) for metric, value in metrics.items()}
-            for run, metrics in logged.items()
-        }
         text = _unmarked(answer.text, _notice(listed, self._settings.max_answer_chars))
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
         if not text.strip() or answer.response_metadata.get(
@@ -491,6 +501,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 }
                 for claim in found
             ]
+            written: list[tuple[int, str]] = []
             if repairs < self._settings.max_repairs:
                 return {
                     "completion_gate": [
@@ -509,6 +520,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 }
         else:
             snapshots = await self._reader.snapshots(state["scope_id"])
+            logged = await self._results(state["scope_id"])
+            values = {
+                run: {metric: rendered(value) for metric, value in metrics.items()}
+                for run, metrics in logged.items()
+            }
             judged = {
                 claim["claim"]: claim["failures"]
                 for round_ in rounds
@@ -555,16 +571,14 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     ],
                     "jump_to": "model",
                 }
+            written = await asyncio.to_thread(result_values, text, values)
         failing = [
             claim
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
-        marked = with_results(
-            await asyncio.to_thread(
-                _marked, text, failing, self._settings.max_answer_chars
-            ),
-            values,
+        marked = await asyncio.to_thread(
+            _shown, text, failing, written, self._settings.max_answer_chars
         )
         return {
             "completion_gate": [
