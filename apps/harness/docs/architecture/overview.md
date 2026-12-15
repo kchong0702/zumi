@@ -862,7 +862,7 @@ With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/obse
 | `mlflow.trace.user`                | The user's id                                  |
 | `mlflow.trace.session`             | The thread's id                                |
 
-Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops, waiting at most `[evals] shutdown_grace_s`, 5 seconds by default, for MLflow. Each request to MLflow gives up after `[evals] mlflow_timeout_s`, 5 seconds by default, and is tried again `[evals] mlflow_retries` times, none by default, so MLflow being down never holds a run, its stream or the app.
+The app doesn't wait for MLflow as it starts: a thread of its own asks MLflow for the experiment, and runs are traced only once it answers. Without `MLFLOW_TRACKING_URI` nothing is traced. While MLflow doesn't answer, nothing is traced and runs go on as before; the app logs "runs are not traced until MLflow answers" once and asks again every `[evals] reconnect_s`, 30 seconds by default. Traces are sent in the background, and the app sends the ones still queued when it stops, waiting at most `[evals] shutdown_grace_s`, 5 seconds by default, for MLflow. Each request to MLflow gives up after `[evals] mlflow_timeout_s`, 5 seconds by default, and is tried again `[evals] mlflow_retries` times, none by default, so MLflow being down never holds a run, its stream or the app.
 
 ### Check feedback
 

@@ -1,4 +1,5 @@
 import os
+import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
@@ -30,6 +31,12 @@ _calls: ThreadPoolExecutor | None = None
 _pending: set[Future[None]] = set()
 """The MLflow calls those threads haven't finished"""
 
+_stopping = threading.Event()
+"""Set once tracing stops, which ends the wait for MLflow to answer"""
+
+_switch = threading.Lock()
+"""Held while tracing is turned on or off"""
+
 
 def _submit(call: Callable[[], None]) -> None:
     """Makes call on the MLflow threads when there are any"""
@@ -40,37 +47,64 @@ def _submit(call: Callable[[], None]) -> None:
     future.add_done_callback(_pending.discard)
 
 
-def configure_run_traces(settings: Settings) -> None:
+def _connect(settings: Settings, stopping: threading.Event) -> None:
+    """Traces runs once MLflow finds or makes the experiment, asking again every
+    [evals] reconnect_s and logging only the first failure, until stopping is set"""
+    global _review_queue
+    failed = False
+    while True:
+        try:
+            mlflow.set_experiment(settings.evals.experiment)
+            break
+        except (MlflowException, RequestException):
+            if not failed:
+                structlog.stdlib.get_logger().exception(
+                    "runs are not traced until MLflow answers"
+                )
+            failed = True
+        if stopping.wait(settings.evals.reconnect_s):
+            return
+    with _switch:
+        if stopping.is_set():
+            return
+        mlflow.langchain.autolog(silent=True, run_tracer_inline=True)
+        mlflow.tracing.enable()
+        _review_queue = settings.evals.review_queue
+
+
+def configure_run_traces(settings: Settings) -> threading.Thread | None:
     """Traces runs and their LangChain and LangGraph calls to the MLflow experiment
-    when a tracking URI is set and MLflow answers, else traces nothing"""
-    global _review_queue, _calls
-    _review_queue = None
-    mlflow.tracing.disable()
+    once MLflow answers, waiting for it on a thread of its own, which it returns;
+    traces nothing without a tracking URI"""
+    global _review_queue, _calls, _stopping
+    with _switch:
+        _stopping.set()
+        _stopping = threading.Event()
+        _review_queue = None
+        mlflow.tracing.disable()
     if settings.mlflow_tracking_uri is None:
-        return
+        return None
     os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"] = str(settings.evals.mlflow_timeout_s)
     os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"] = str(settings.evals.mlflow_retries)
     _calls = ThreadPoolExecutor(
         settings.evals.mlflow_workers, thread_name_prefix="mlflow"
     )
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-    try:
-        mlflow.set_experiment(settings.evals.experiment)
-    except (MlflowException, RequestException):
-        structlog.stdlib.get_logger().exception(
-            "runs are not traced: MLflow is unreachable"
-        )
-        return
-    mlflow.langchain.autolog(silent=True, run_tracer_inline=True)
-    mlflow.tracing.enable()
-    _review_queue = settings.evals.review_queue
+    mlflow.tracing.disable()
+    connecting = threading.Thread(
+        target=_connect, args=(settings, _stopping), name="mlflow-connect", daemon=True
+    )
+    connecting.start()
+    return connecting
 
 
 def shutdown_run_traces(grace_s: float) -> None:
     """Sends the traces still queued and stops tracing, waiting at most grace_s for
     MLflow"""
     global _review_queue, _calls
-    _review_queue = None
+    with _switch:
+        _stopping.set()
+        _review_queue = None
     _submit(mlflow.flush_trace_async_logging)
     wait(list(_pending), timeout=grace_s)
     if _calls is not None:

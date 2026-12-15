@@ -615,6 +615,9 @@ class EvalsSettings(BaseModel):
     shutdown_grace_s: float = Field(default=5, ge=0)
     """Longest the app waits as it stops for those threads and the queued traces"""
 
+    reconnect_s: float = Field(default=30, gt=0)
+    """Seconds between asking MLflow again while it doesn't answer"""
+
     dataset: str = "research-cases"
     """The MLflow evaluation dataset that holds the test cases"""
 

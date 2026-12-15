@@ -26,7 +26,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import Settings, get_settings
-from src.infrastructure import shutdown_run_traces
+from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.persistence import create_engine as create_async_engine
 from src.infrastructure.persistence import metadata
 
@@ -57,9 +57,25 @@ def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> str:
     return f"sqlite:///{tmp_path_factory.mktemp('mlflow') / 'mlflow.db'}"
 
 
+def _traced_at_once(settings: Settings) -> None:
+    """Configures run traces and waits until MLflow answered"""
+    connecting = configure_run_traces(settings)
+    if connecting is not None:
+        connecting.join()
+
+
+@pytest.fixture
+def traced_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Has the app trace runs from its start, rather than once MLflow answers"""
+    monkeypatch.setattr("src.app.app.configure_run_traces", _traced_at_once)
+
+
 @pytest.fixture
 def mlflow_experiment(
-    mlflow_store: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    mlflow_store: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    traced_at_once: None,
 ) -> str:
     """An MLflow experiment of the test's own in mlflow_store, keeping its artifacts in
     tmp_path, which the app's settings trace runs to"""
