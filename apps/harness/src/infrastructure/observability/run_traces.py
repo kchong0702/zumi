@@ -1,10 +1,12 @@
-from collections.abc import Iterator
+import os
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from typing import Literal
 
 import mlflow
 import structlog
-from mlflow.entities import AssessmentSource, Feedback, LiveSpan, SpanType
+from mlflow.entities import AssessmentSource, LiveSpan, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.genai import review_queues
 from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, ErrorCode
@@ -19,15 +21,38 @@ RunSource = Literal["real", "eval"]
 _review_queue: str | None = None
 """The review queue that failing traces go to, none while runs aren't traced"""
 
+_failed: set[str] = set()
+"""The traces of the runs going on that failed a check"""
+
+_calls: ThreadPoolExecutor | None = None
+"""The threads that make MLflow calls apart from the runs"""
+
+_pending: set[Future[None]] = set()
+"""The MLflow calls those threads haven't finished"""
+
+
+def _submit(call: Callable[[], None]) -> None:
+    """Makes call on the MLflow threads when there are any"""
+    if _calls is None:
+        return
+    future = _calls.submit(call)
+    _pending.add(future)
+    future.add_done_callback(_pending.discard)
+
 
 def configure_run_traces(settings: Settings) -> None:
     """Traces runs and their LangChain and LangGraph calls to the MLflow experiment
     when a tracking URI is set and MLflow answers, else traces nothing"""
-    global _review_queue
+    global _review_queue, _calls
     _review_queue = None
     mlflow.tracing.disable()
     if settings.mlflow_tracking_uri is None:
         return
+    os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"] = str(settings.evals.mlflow_timeout_s)
+    os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"] = str(settings.evals.mlflow_retries)
+    _calls = ThreadPoolExecutor(
+        settings.evals.mlflow_workers, thread_name_prefix="mlflow"
+    )
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     try:
         mlflow.set_experiment(settings.evals.experiment)
@@ -41,53 +66,18 @@ def configure_run_traces(settings: Settings) -> None:
     _review_queue = settings.evals.review_queue
 
 
-def shutdown_run_traces() -> None:
-    """Sends the traces still queued and stops tracing"""
-    global _review_queue
+def shutdown_run_traces(grace_s: float) -> None:
+    """Sends the traces still queued and stops tracing, waiting at most grace_s for
+    MLflow"""
+    global _review_queue, _calls
     _review_queue = None
-    mlflow.flush_trace_async_logging()
+    _submit(mlflow.flush_trace_async_logging)
+    wait(list(_pending), timeout=grace_s)
+    if _calls is not None:
+        _calls.shutdown(wait=False, cancel_futures=True)
+    _calls = None
     mlflow.langchain.autolog(disable=True, silent=True)
     mlflow.tracing.disable()
-
-
-@contextmanager
-def traced_run(
-    agent: str,
-    user_id: str,
-    thread_id: str,
-    run_id: str,
-    mode: str,
-    source: RunSource,
-    question: str,
-) -> Iterator[LiveSpan]:
-    """A trace of one run with the question as its input, tagged with the run, its
-    mode and source, its user and its thread as the session"""
-    with mlflow.start_span(name=agent, span_type=SpanType.AGENT) as span:
-        mlflow.update_current_trace(
-            tags={"agent": agent, "run_id": run_id, "mode": mode, "source": source},
-            user=user_id,
-            session_id=thread_id,
-            client_request_id=run_id,
-        )
-        span.set_inputs({"question": question, "mode": mode})
-        yield span
-
-
-def log_check(name: str, passed: bool, rationale: str, model: str | None) -> None:
-    """Logs whether the run passed a check, and why, as feedback on the run's trace,
-    from the model that judged it or else from code; nothing when untraced"""
-    trace_id = mlflow.get_active_trace_id()
-    if trace_id is None:
-        return
-    mlflow.log_feedback(
-        trace_id=trace_id,
-        name=name,
-        value=passed,
-        rationale=rationale,
-        source=AssessmentSource(source_type="CODE", source_id="harness")
-        if model is None
-        else AssessmentSource(source_type="LLM_JUDGE", source_id=model),
-    )
 
 
 def _review(queue: str, trace_id: str) -> None:
@@ -104,24 +94,66 @@ def _review(queue: str, trace_id: str) -> None:
     review_queues.add_items_to_review_queue(found.queue_id, item_ids=[trace_id])
 
 
-def review_failures(trace_id: str) -> None:
-    """Sends the ended trace to the review queue when any of its feedback is false;
-    logs MLflow failing instead of raising"""
-    queue = _review_queue
-    if queue is None:
-        return
+def _send_to_review(queue: str, trace_id: str) -> None:
+    """Sends the ended trace to the review queue once MLflow has it; logs MLflow
+    failing instead of raising"""
     try:
         mlflow.flush_trace_async_logging()
-        trace = mlflow.get_trace(trace_id)
-        if trace is not None and any(
-            isinstance(assessment, Feedback) and assessment.value is False
-            for assessment in trace.info.assessments
-        ):
-            _review(queue, trace_id)
+        _review(queue, trace_id)
     except (MlflowException, RequestException):
         structlog.stdlib.get_logger().exception(
             "the trace could not be sent to review", trace_id=trace_id
         )
+
+
+@contextmanager
+def traced_run(
+    agent: str,
+    user_id: str,
+    thread_id: str,
+    run_id: str,
+    mode: str,
+    source: RunSource,
+    question: str,
+) -> Iterator[LiveSpan]:
+    """A trace of one run with the question as its input, tagged with the run, its
+    mode and source, its user and its thread as the session; a real run that failed a
+    check sends it to review once it ends, apart from the run"""
+    with mlflow.start_span(name=agent, span_type=SpanType.AGENT) as span:
+        mlflow.update_current_trace(
+            tags={"agent": agent, "run_id": run_id, "mode": mode, "source": source},
+            user=user_id,
+            session_id=thread_id,
+            client_request_id=run_id,
+        )
+        span.set_inputs({"question": question, "mode": mode})
+        try:
+            yield span
+        finally:
+            failed = span.trace_id in _failed
+            _failed.discard(span.trace_id)
+    queue = _review_queue
+    if source == "real" and failed and queue is not None:
+        _submit(lambda: _send_to_review(queue, span.trace_id))
+
+
+def log_check(name: str, passed: bool, rationale: str, model: str | None) -> None:
+    """Logs whether the run passed a check, and why, as feedback on the run's trace,
+    from the model that judged it or else from code; nothing when untraced"""
+    trace_id = mlflow.get_active_trace_id()
+    if trace_id is None:
+        return
+    if not passed:
+        _failed.add(trace_id)
+    mlflow.log_feedback(
+        trace_id=trace_id,
+        name=name,
+        value=passed,
+        rationale=rationale,
+        source=AssessmentSource(source_type="CODE", source_id="harness")
+        if model is None
+        else AssessmentSource(source_type="LLM_JUDGE", source_id=model),
+    )
 
 
 def rate_run(run_id: str, user_id: str, helpful: bool, comment: str | None) -> None:

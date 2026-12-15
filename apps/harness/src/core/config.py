@@ -603,6 +603,18 @@ class EvalsSettings(BaseModel):
     max_comment_chars: int = Field(default=2_000, gt=0)
     """Most characters a user's comment on an answer may hold"""
 
+    mlflow_timeout_s: int = Field(default=5, gt=0)
+    """Seconds MLflow waits for its server to answer one request"""
+
+    mlflow_retries: int = Field(default=0, ge=0)
+    """Times MLflow tries a failed request to its server again"""
+
+    mlflow_workers: int = Field(default=2, gt=0)
+    """Threads that send ended runs' traces to review, apart from the runs"""
+
+    shutdown_grace_s: float = Field(default=5, ge=0)
+    """Longest the app waits as it stops for those threads and the queued traces"""
+
     dataset: str = "research-cases"
     """The MLflow evaluation dataset that holds the test cases"""
 

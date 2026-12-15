@@ -41,7 +41,7 @@ async def _lifespan(container: Container) -> AsyncIterator[None]:
     await container.upkeep_engine().dispose()
     shutdown_metrics()
     shutdown_tracing()
-    shutdown_run_traces()
+    shutdown_run_traces(container.settings().evals.shutdown_grace_s)
 
 
 def create_app(container: Container | None = None) -> FastAPI:

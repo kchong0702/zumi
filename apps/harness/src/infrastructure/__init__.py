@@ -9,7 +9,6 @@ from src.infrastructure.observability.run_traces import (
     configure_run_traces,
     log_check,
     rate_run,
-    review_failures,
     shutdown_run_traces,
     traced_run,
 )
@@ -28,7 +27,6 @@ __all__ = [
     "instrument",
     "log_check",
     "rate_run",
-    "review_failures",
     "shutdown_metrics",
     "shutdown_run_traces",
     "shutdown_tracing",

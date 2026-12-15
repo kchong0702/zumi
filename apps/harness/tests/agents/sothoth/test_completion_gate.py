@@ -28,7 +28,7 @@ from src.agents.sothoth.sources_middleware import (
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
-from src.infrastructure import configure_run_traces, review_failures, traced_run
+from src.infrastructure import configure_run_traces, shutdown_run_traces, traced_run
 from src.infrastructure.persistence import SourceRead
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
@@ -525,14 +525,14 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
 
 
 async def _traced_ask(graph: CompiledStateGraph, question: str) -> str:
-    """Asks question inside a traced run, then sends the trace to review if it
-    failed, as a real run does; the trace's id"""
+    """Asks question inside a real traced run, then stops tracing once the trace went
+    to review if it failed; the trace's id"""
     configure_run_traces(get_settings())
     with traced_run(
         "sothoth", "user", "t", "run", "research", "real", question
     ) as span:
         await _ask(graph, question)
-    await asyncio.to_thread(review_failures, span.trace_id)
+    shutdown_run_traces(get_settings().evals.shutdown_grace_s)
     return span.trace_id
 
 

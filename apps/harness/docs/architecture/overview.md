@@ -862,7 +862,7 @@ With `MLFLOW_TRACKING_URI` set, `configure_run_traces` (`src/infrastructure/obse
 | `mlflow.trace.user`                | The user's id                                  |
 | `mlflow.trace.session`             | The thread's id                                |
 
-Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops.
+Without `MLFLOW_TRACKING_URI`, or when MLflow doesn't answer as the app starts, nothing is traced and runs go on as before; the app logs "runs are not traced: MLflow is unreachable" in the second case. Traces are sent in the background, and the app sends the ones still queued when it stops, waiting at most `[evals] shutdown_grace_s`, 5 seconds by default, for MLflow. Each request to MLflow gives up after `[evals] mlflow_timeout_s`, 5 seconds by default, and is tried again `[evals] mlflow_retries` times, none by default, so MLflow being down never holds a run, its stream or the app.
 
 ### Check feedback
 
@@ -880,7 +880,7 @@ Each research call logs its own, so a run that asks the research agent twice has
 
 `POST /<agent>/runs/<run id>/feedback` records the user's thumbs up or down on one of their runs' answer, with an optional comment of at most `[evals] max_comment_chars` characters, 2,000 by default, as MLflow feedback named `user_rating` on the run's latest trace: `true` for up, `false` for down, the comment as its rationale and the user's id as its `HUMAN` source. Like every other route it takes only the run's own user, so another user's run gets 404. It answers 204, or 409 while the run is running, 404 when MLflow holds no trace of the run and 503 while runs aren't traced. A rating is added, not replaced, so a user who changes their mind leaves both; the latest counts.
 
-A trace whose feedback holds a `false`, such as a thumbs-down or a failed check, goes to the MLflow review queue `[evals] review_queue`, `failures` by default, which is made on first use. A thumbs-down goes there at once. When a run ends, `record_run` sends its trace once MLflow has it, if any feedback logged during the run is `false`. Failing to reach MLflow is logged as "the trace could not be sent to review" and doesn't touch the run. Feedback the MLflow server's online judges log later doesn't send a trace to the queue; read it in MLflow.
+A trace whose feedback holds a `false`, such as a thumbs-down or a failed check, goes to the MLflow review queue `[evals] review_queue`, `failures` by default, which is made on first use. A thumbs-down goes there at once. When a real run ends, `traced_run` sends its trace once MLflow has it, if any of its checks logged `false` during the run. It knows that from the checks themselves, so the run asks MLflow nothing as it ends; the trace is sent on `[evals] mlflow_workers` threads of its own, 2 by default, apart from the runs. Failing to reach MLflow is logged as "the trace could not be sent to review" and doesn't touch the run. Feedback the MLflow server's online judges log later doesn't send a trace to the queue; read it in MLflow.
 
 ### Judges
 
