@@ -56,6 +56,7 @@ GateCheck = Literal[
     "answer_unfinished",
     "answer_length",
     "citation_format",
+    "direction_control",
     "source_read",
     "quote_exists",
     "experiment_honesty",
@@ -198,8 +199,8 @@ def _code_failures(
     max_lines: int,
 ) -> list[ClaimFailure]:
     """Why claim fails the code checks: each source id written as a citation naming
-    at most max_lines lines, of a snapshot in snapshots, that has those lines, and
-    experiment honesty against the results in logged"""
+    at most max_lines lines, of a snapshot in snapshots, that has those lines, no
+    bidirectional control, and experiment honesty against the results in logged"""
     failures: list[ClaimFailure] = [
         {
             "check": "citation_format",
@@ -210,6 +211,17 @@ def _code_failures(
         }
         for stray in claim.stray_ids
     ]
+    if claim.direction_controls:
+        failures.append(
+            {
+                "check": "direction_control",
+                "reason": "bidirectional controls are written in or around it: "
+                f"{', '.join(claim.direction_controls)}; remove them, since they can "
+                "show the answer's text in another order than the one checked, and "
+                "write none anywhere in the answer, code included, as a character or "
+                "as a character reference such as &rlm;",
+            }
+        )
     for citation in claim.citations:
         lines = snapshots.get(citation.source_id)
         if citation.first < 1 or citation.last < citation.first:
@@ -478,6 +490,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     results=(),
                     numbers=(),
                     stray_ids=(),
+                    direction_controls=(),
                 )
             ]
             if len(text) > self._settings.max_answer_chars

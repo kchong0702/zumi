@@ -266,6 +266,23 @@ def test_only_a_result_citation_standing_alone_gets_its_value():
     ]
 
 
+def test_a_claim_holds_every_bidirectional_control_written_in_or_before_it():
+    answer = (
+        "\u202eAccuracy was high. It fell `\u2066x`.\n```\n&#X202e;\n```\n"
+        "&rlm;Then &#0008207; &#12345678; &#x2066 &#x202f; \u061cheld."
+    )
+
+    assert [(claim.text, claim.direction_controls) for claim in claims(answer)] == [
+        ("\u202eAccuracy was high.", ("U+202E",)),
+        ("It fell `\u2066x`.", ("U+2066",)),
+        ("```\n&#X202e;\n```", ("&#X202e;",)),
+        (
+            "&rlm;Then &#0008207; &#12345678; &#x2066 &#x202f; \u061cheld.",
+            ("&rlm;", "&#0008207;", "U+061C"),
+        ),
+    ]
+
+
 def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
     answer = (
         "It was .876543 or +3 or \u22122 or -0.5, in 0.90-0.95, near 0.93 (95% CI)."

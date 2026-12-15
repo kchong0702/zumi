@@ -56,6 +56,14 @@ follows; an address stops at a bracket, a parenthesis or an angle bracket"""
 _LEADING = re.compile(r"(?:\s*\[(?:src|run)_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
 
+_DIRECTION = re.compile(
+    r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|&(?:lrm|rlm);"
+    r"|&#(?:[xX](?=[0-9a-fA-F]{1,6};)0*(?:61[cC]|200[eEfF]|202[a-eA-E]|206[6-9])"
+    r"|(?=[0-9]{1,7};)0*(?:1564|820[67]|823[4-8]|829[4-7]));"
+)
+"""A bidirectional control, as a character or as a character reference that markdown
+shows as one"""
+
 _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
 """A line that opens or closes a fenced code block, indented as a list item may
 indent it"""
@@ -210,9 +218,18 @@ def _spans(answer: str) -> list[tuple[int, int]]:
 def claims(answer: str) -> list[Claim]:
     """Each sentence of answer, split by pySBD line by line, and each fenced code
     block, with the citations written in it outside inline code, web addresses and
-    fenced code, and the numbers it writes"""
+    fenced code, the numbers it writes and the bidirectional controls written from the
+    end of the claim before it, or the answer's start, to its end, or the answer's end
+    for the last"""
     found = []
-    for begin, end in _spans(answer):
+    spans = _spans(answer)
+    controls = [
+        (match.start(), f"U+{ord(match[0]):04X}" if len(match[0]) == 1 else match[0])
+        for match in _DIRECTION.finditer(answer)
+    ]
+    after = 0
+    for index, (begin, end) in enumerate(spans):
+        upto = len(answer) if index == len(spans) - 1 else end
         text = answer[begin:end].strip()
         offset = begin + len(answer[begin:end]) - len(answer[begin:end].lstrip())
         free = _free(text)
@@ -293,6 +310,10 @@ def claims(answer: str) -> list[Claim]:
                         ]
                     )
                 ),
+                direction_controls=tuple(
+                    control for at, control in controls if after <= at < upto
+                ),
             )
         )
+        after = upto
     return found
