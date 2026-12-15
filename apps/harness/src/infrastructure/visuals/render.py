@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 from collections.abc import Awaitable, Callable
@@ -8,10 +9,11 @@ from uuid import uuid4
 from deepagents.backends.protocol import SandboxBackendProtocol
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from src.core.config import VisualsSettings
+from src.core.config import MathsSettings, VisualsSettings
+from src.infrastructure.maths import MathJaxTimedOut, mathjax_errors
 from src.infrastructure.visuals.errors import VisualFailed
 from src.infrastructure.visuals.frames import frame_failures
-from src.infrastructure.visuals.types import ScenePlan, SceneRun
+from src.infrastructure.visuals.types import MathsObject, ScenePlan, SceneRun
 
 Sandbox = Callable[[], Awaitable[SandboxBackendProtocol]]
 """The run's visuals sandbox, started on first use"""
@@ -118,15 +120,45 @@ async def render_plot(
 
 
 async def render_scene(
-    sandbox: Sandbox, plan: ScenePlan, suffix: str, settings: VisualsSettings
+    sandbox: Sandbox,
+    plan: ScenePlan,
+    suffix: str,
+    settings: VisualsSettings,
+    maths: MathsSettings,
 ) -> bytes:
-    """The scene plan drawn by Manim in the sandbox as a .gif or .mp4, once every frame
-    passes frame_failures"""
+    """The scene plan drawn by Manim in the sandbox as a .gif or .mp4, once MathJax
+    renders its maths objects' LaTeX and every frame passes frame_failures"""
     seconds = sum(step.seconds for step in plan.steps)
     if seconds > settings.max_scene_s:
         raise VisualFailed(
             f"The scene lasts {seconds:g} s, longer than {settings.max_scene_s:g} s"
         )
+    labels = [thing for thing in plan.objects if isinstance(thing, MathsObject)]
+    if len(labels) > maths.max_per_page:
+        raise VisualFailed(
+            f"The scene has {len(labels)} maths objects, more than {maths.max_per_page}"
+        )
+    if long := [thing.id for thing in labels if len(thing.latex) > maths.max_chars]:
+        raise VisualFailed(
+            f"The LaTeX of {', '.join(long)} is longer than {maths.max_chars} "
+            "characters"
+        )
+    try:
+        errors = await asyncio.to_thread(
+            mathjax_errors,
+            [(thing.latex, True) for thing in labels],
+            maths.timeout_s,
+        )
+    except MathJaxTimedOut as error:
+        raise VisualFailed(
+            f"{error} to render the scene's maths; use fewer or shorter equations"
+        ) from error
+    if failures := [
+        f"- {thing.id}: MathJax can't render {thing.latex}: {error}"
+        for thing, error in zip(labels, errors, strict=True)
+        if error is not None
+    ]:
+        raise VisualFailed("The scene's maths fails its check:\n" + "\n".join(failures))
     backend, folder = await _run(
         sandbox,
         {

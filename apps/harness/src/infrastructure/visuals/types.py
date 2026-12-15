@@ -1,8 +1,6 @@
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from src.infrastructure.maths import mathjax_errors
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Point = tuple[float, float]
 """A point in the scene, x then y, with 0, 0 at its centre"""
@@ -63,14 +61,6 @@ class MathsObject(BaseModel):
 
     colour: Colour = "text"
     """The equation's colour"""
-
-    @field_validator("latex")
-    @classmethod
-    def _renders(cls, latex: str) -> str:
-        """Refuses LaTeX that MathJax can't render"""
-        if (error := mathjax_errors([(latex, True)])[0]) is not None:
-            raise ValueError(f"MathJax can't render {latex}: {error}")
-        return latex
 
 
 class CircleObject(BaseModel):

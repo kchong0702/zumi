@@ -557,6 +557,23 @@ class VisualsSettings(BaseModel):
     """Longest a maths animation may last"""
 
 
+class MathsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Longest MathJax may take to render the maths one save adds or one scene holds;
+    its process is killed then, and the maths fails"""
+
+    max_chars: int = Field(default=4000, gt=0)
+    """Longest one piece of maths may be; a longer one fails without being rendered"""
+
+    max_per_page: int = Field(default=200, gt=0)
+    """Most pieces of maths one page may add in a save, or one scene hold; past it the
+    page or scene fails without being rendered"""
+
+
 class CompletionGateSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -683,6 +700,9 @@ class Settings(BaseSettings):
 
     visuals: VisualsSettings = Field(default_factory=VisualsSettings)
     """How the research agent draws plots and maths animations"""
+
+    maths: MathsSettings = Field(default_factory=MathsSettings)
+    """How the maths a run writes is checked"""
 
     completion_gate: CompletionGateSettings = Field(
         default_factory=CompletionGateSettings

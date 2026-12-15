@@ -16,7 +16,7 @@ from src.agents.sothoth.tools import (
 )
 from src.app.app import create_app
 from src.clients.mcp_hub import hub_tool_error
-from src.core.config import VisualsSettings, get_settings
+from src.core.config import MathsSettings, VisualsSettings, get_settings
 from tests.conftest import Realm, ScriptedChatModel
 
 WIKI_TOOLS = {"search_wiki", "read_file", "write_file", "edit_file"}
@@ -53,7 +53,7 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
         tool.name: tool
         for tool in (
             draw_plot_tool(_unused, Path(), VisualsSettings()),
-            animate_maths_tool(_unused, Path(), VisualsSettings()),
+            animate_maths_tool(_unused, Path(), VisualsSettings(), MathsSettings()),
         )
     }
 

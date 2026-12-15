@@ -1,4 +1,4 @@
-from src.infrastructure.wiki.checks import PAGE_CHECKS, PageCheck
+from src.infrastructure.wiki.checks import PageCheck, page_checks
 from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
 from src.infrastructure.wiki.index import search
 from src.infrastructure.wiki.names import escaped
@@ -12,7 +12,6 @@ from src.infrastructure.wiki.repo import (
 from src.infrastructure.wiki.types import Checkout, Conflict, PageHit
 
 __all__ = [
-    "PAGE_CHECKS",
     "Access",
     "Checkout",
     "Conflict",
@@ -23,6 +22,7 @@ __all__ = [
     "WikiFailed",
     "escaped",
     "open_checkout",
+    "page_checks",
     "save_checkout",
     "search",
     "user_lines",

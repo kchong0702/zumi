@@ -54,6 +54,7 @@ from src.core.config import (
     BrowserServer,
     CompletionGateSettings,
     E2BBrowser,
+    MathsSettings,
     McpHubSettings,
     SandboxSettings,
     Settings,
@@ -63,10 +64,10 @@ from src.core.config import (
 )
 from src.infrastructure.sources import PublicTransport, SourceReader, youtube_transcript
 from src.infrastructure.wiki import (
-    PAGE_CHECKS,
     Checkout,
     WikiFailed,
     open_checkout,
+    page_checks,
     save_checkout,
     user_lines,
 )
@@ -91,6 +92,7 @@ async def open_sothoth(
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
     visuals: VisualsSettings,
+    maths: MathsSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     offered by skill, a checkout of the user's wiki that is saved when it ends, with
@@ -133,7 +135,7 @@ async def open_sothoth(
             )
             visual_tools = [
                 draw_plot_tool(drawing.backend, checkout.path, visuals),
-                animate_maths_tool(drawing.backend, checkout.path, visuals),
+                animate_maths_tool(drawing.backend, checkout.path, visuals, maths),
             ]
         reader = SourceReader(
             engine,
@@ -204,7 +206,7 @@ async def open_sothoth(
                                 wiki,
                                 run_tokens.wiki_access,
                                 partial(redo_edit, merge_model, checkout.path),
-                                PAGE_CHECKS,
+                                page_checks(maths),
                                 wiki.commit_message,
                             ),
                             wiki.max_save_repairs,
@@ -294,6 +296,7 @@ class SothothContainer(containers.DeclarativeContainer):
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
             visuals=settings.provided.visuals,
+            maths=settings.provided.maths,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

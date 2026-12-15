@@ -1,12 +1,14 @@
+import asyncio
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from src.core.config import VisualsSettings
+from src.core.config import MathsSettings, VisualsSettings
 from src.infrastructure.visuals import (
     ScenePlan,
     VisualFailed,
@@ -17,6 +19,7 @@ from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, st
 
 SANDBOX = Path(__file__).parents[3] / "sandbox"
 SETTINGS = VisualsSettings()
+MATHS = MathsSettings()
 PLAN = ScenePlan.model_validate(
     {
         "objects": [
@@ -49,7 +52,7 @@ async def test_a_scene_whose_frames_pass_comes_back_drawn_with_its_plan_and_styl
         }
     )
 
-    assert await render_scene(started(sandbox), PLAN, ".gif", SETTINGS) == GIF
+    assert await render_scene(started(sandbox), PLAN, ".gif", SETTINGS, MATHS) == GIF
     uploaded = {Path(path).name: content for path, content in sandbox.uploaded.items()}
     assert ScenePlan.model_validate_json(uploaded["plan.json"]) == PLAN
     assert uploaded["manim_scene.py"] == (SANDBOX / "manim_scene.py").read_bytes()
@@ -70,7 +73,7 @@ async def test_a_scene_whose_label_overlaps_another_fails_listing_the_overlap():
     )
 
     with pytest.raises(VisualFailed) as failed:
-        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS)
+        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS, MATHS)
 
     assert str(failed.value) == (
         "The scene fails its checks; change the plan so that no label overlaps "
@@ -87,7 +90,7 @@ async def test_a_scene_the_sandbox_couldnt_draw_fails_with_its_reason():
     )
 
     with pytest.raises(VisualFailed, match="^`eq` could not be drawn: ValueError"):
-        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS)
+        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS, MATHS)
 
 
 async def test_a_scene_longer_than_the_limit_fails_before_the_sandbox_starts():
@@ -95,7 +98,98 @@ async def test_a_scene_longer_than_the_limit_fails_before_the_sandbox_starts():
         raise AssertionError("the sandbox started")
 
     with pytest.raises(VisualFailed, match="^The scene lasts 1 s, longer than 0.5 s$"):
-        await render_scene(unstarted, PLAN, ".gif", VisualsSettings(max_scene_s=0.5))
+        await render_scene(
+            unstarted, PLAN, ".gif", VisualsSettings(max_scene_s=0.5), MATHS
+        )
+
+
+def _maths_plan(*latex: str) -> ScenePlan:
+    return ScenePlan.model_validate(
+        {
+            "objects": [
+                {"kind": "maths", "id": f"eq{number}", "latex": each, "at": (0, 0)}
+                for number, each in enumerate(latex)
+            ],
+            "steps": [{"action": "wait"}],
+        }
+    )
+
+
+async def _unstarted() -> FakeSandbox:
+    raise AssertionError("the sandbox started")
+
+
+async def test_a_scene_whose_maths_mathjax_cant_render_fails_before_the_sandbox_starts():
+    with pytest.raises(VisualFailed) as failed:
+        await render_scene(
+            _unstarted,
+            _maths_plan("x^2", "\\frac{1}{", "\\Reals"),
+            ".gif",
+            SETTINGS,
+            MATHS,
+        )
+
+    assert str(failed.value) == (
+        "The scene's maths fails its check:\n"
+        "- eq1: MathJax can't render \\frac{1}{: Missing close brace\n"
+        "- eq2: MathJax can't render \\Reals: Undefined control sequence \\Reals"
+    )
+
+
+@pytest.mark.parametrize(
+    ("maths", "reason"),
+    [
+        (
+            MathsSettings(max_chars=3),
+            "The LaTeX of eq1 is longer than 3 characters",
+        ),
+        (
+            MathsSettings(max_per_page=1),
+            "The scene has 2 maths objects, more than 1",
+        ),
+    ],
+)
+async def test_a_scene_with_too_long_or_too_many_maths_fails_before_mathjax_runs(
+    monkeypatch: pytest.MonkeyPatch, maths: MathsSettings, reason: str
+):
+    monkeypatch.setenv("PATH", "")
+
+    with pytest.raises(VisualFailed, match=f"^{re.escape(reason)}$"):
+        await render_scene(
+            _unstarted, _maths_plan("x", "x^2+1"), ".gif", SETTINGS, maths
+        )
+
+
+async def test_a_scene_whose_maths_mathjax_takes_too_long_on_fails_without_stalling():
+    ticks = 0
+
+    async def tick() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker = asyncio.create_task(tick())
+    began = time.monotonic()
+    with pytest.raises(
+        VisualFailed,
+        match=re.escape(
+            "MathJax took longer than 0.5 s to render the scene's maths; use fewer "
+            "or shorter equations"
+        ),
+    ):
+        await render_scene(
+            _unstarted,
+            _maths_plan("x+" * 20000),
+            ".gif",
+            SETTINGS,
+            MathsSettings(max_chars=100_000, timeout_s=0.5),
+        )
+    took = time.monotonic() - began
+    ticker.cancel()
+
+    assert took < 2
+    assert ticks > 20
 
 
 @pytest.mark.parametrize(
@@ -109,7 +203,7 @@ async def test_a_scene_whose_answer_cant_be_read_fails(result: bytes):
     sandbox = FakeSandbox({"result.json": result, "scene.gif": GIF})
 
     with pytest.raises(VisualFailed, match="^The sandbox's answer could not be read$"):
-        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS)
+        await render_scene(started(sandbox), PLAN, ".gif", SETTINGS, MATHS)
 
 
 async def test_a_drawing_bigger_than_the_limit_fails():
@@ -117,7 +211,7 @@ async def test_a_drawing_bigger_than_the_limit_fails():
 
     with pytest.raises(VisualFailed, match="^The drawing is bigger than 1000 bytes$"):
         await render_scene(
-            started(sandbox), PLAN, ".gif", VisualsSettings(max_bytes=1000)
+            started(sandbox), PLAN, ".gif", VisualsSettings(max_bytes=1000), MATHS
         )
 
 
@@ -177,7 +271,7 @@ async def test_manim_finds_a_real_label_overlap_and_draws_the_plan_once_moved_ap
     )
 
     with pytest.raises(VisualFailed) as failed:
-        await render_scene(started(sandbox), moving, ".gif", SETTINGS)
+        await render_scene(started(sandbox), moving, ".gif", SETTINGS, MATHS)
 
     assert re.search(
         r"^- In step 2 \(move\), 0\.\d+ s in, label label \(x -\d.*\) overlaps "
@@ -186,7 +280,7 @@ async def test_manim_finds_a_real_label_overlap_and_draws_the_plan_once_moved_ap
         re.MULTILINE,
     )
     apart = moving.model_copy(update={"steps": moving.steps[:1]})
-    drawn = await render_scene(started(sandbox), apart, ".gif", SETTINGS)
+    drawn = await render_scene(started(sandbox), apart, ".gif", SETTINGS, MATHS)
     assert drawn.startswith(b"GIF89a")
 
 
@@ -218,7 +312,7 @@ async def test_manim_names_an_object_it_cant_draw():
 
     with pytest.raises(VisualFailed) as failed:
         await render_scene(
-            started(DockerSandbox(VISUALS_CONTAINER)), plan, ".gif", SETTINGS
+            started(DockerSandbox(VISUALS_CONTAINER)), plan, ".gif", SETTINGS, MATHS
         )
 
     assert str(failed.value) == (
