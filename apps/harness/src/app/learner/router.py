@@ -21,4 +21,5 @@ async def topic_levels(
         None,
         datetime.now(UTC),
         request.app.state.learner,
+        thread_id=None,
     )
