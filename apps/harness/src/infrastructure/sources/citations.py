@@ -3,7 +3,7 @@ import re
 import unicodedata
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from functools import cache
 from itertools import pairwise
 
@@ -140,9 +140,13 @@ def numbers(text: str) -> list[str]:
     return [match["number"] for match in _NUMBER.finditer(text) if match["number"]]
 
 
-def decimal(number: str) -> Decimal:
-    """A number as prose writes it, with its sign"""
-    return Decimal(number.replace(",", "").replace("\u2212", "-"))
+def decimal(number: str) -> Decimal | None:
+    """A number as prose writes it, with its sign, none when its exponent is too large
+    for a Decimal"""
+    try:
+        return Decimal(number.replace(",", "").replace("\u2212", "-"))
+    except InvalidOperation:
+        return None
 
 
 def _free(text: str) -> list[tuple[int, int]]:
