@@ -36,12 +36,14 @@ class _Found(BaseModel):
 
 
 def crossref_client(settings: CrossrefSettings, user_agent: str) -> httpx.AsyncClient:
-    """A client of Crossref's REST API, which needs no key"""
+    """A client of Crossref's REST API, which needs no key, ignoring the proxy and
+    certificate settings of the environment"""
     return httpx.AsyncClient(
         base_url=str(settings.url),
         timeout=settings.timeout_s,
         limits=httpx.Limits(max_connections=settings.max_connections),
         headers={"User-Agent": user_agent},
+        trust_env=False,
     )
 
 
