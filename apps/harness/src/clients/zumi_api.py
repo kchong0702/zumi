@@ -1,3 +1,4 @@
+import hashlib
 import time
 from collections.abc import AsyncGenerator
 from contextlib import suppress
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from src.clients.errors import (
     RunTokenRefused,
     RunTokenUnavailable,
+    UploadUnreadable,
     WikiAccessUnavailable,
 )
 from src.clients.keycloak import IssuedToken, client_token, exchange_token
@@ -221,6 +223,56 @@ class ZumiApi:
             )
             return None
 
+    async def read_upload(
+        self, run_tokens: httpx.Auth, sha256: str, max_bytes: int
+    ) -> tuple[str, bytes]:
+        """The media type and bytes of the file with sha256 that the run's user
+        uploaded, fetched with the run's token; raises UploadUnreadable when the Zumi
+        API won't hand it over, it is bigger than max_bytes or doesn't match sha256"""
+        asset = f"asset:{sha256}"
+        content = bytearray()
+        try:
+            async with (
+                httpx.AsyncClient(
+                    auth=run_tokens, timeout=self._hub.timeout_s
+                ) as client,
+                client.stream(
+                    "GET", f"{self._api_url}/api/sources/{sha256}"
+                ) as response,
+            ):
+                if response.status_code in (
+                    httpx.codes.FORBIDDEN,
+                    httpx.codes.NOT_FOUND,
+                ):
+                    raise UploadUnreadable(
+                        f"{asset} isn't a file this user uploaded, or it was deleted"
+                    )
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    content += chunk
+                    if len(content) > max_bytes:
+                        raise UploadUnreadable(
+                            f"{asset} is bigger than {max_bytes} bytes, the most an "
+                            "uploaded file may be"
+                        )
+                media_type = (
+                    response.headers.get("content-type", "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+        except (RunTokenRefused, RunTokenUnavailable) as error:
+            raise UploadUnreadable(f"{asset} could not be fetched: {error}") from error
+        except httpx.HTTPError as error:
+            raise UploadUnreadable(
+                f"The Zumi API could not hand over {asset}"
+            ) from error
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise UploadUnreadable(
+                f"The file the Zumi API handed over doesn't match {asset}"
+            )
+        return media_type, bytes(content)
+
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
         try:
@@ -305,6 +357,11 @@ class RunTokenAuth(httpx.Auth):
         return await self._api.store_source(
             self._run_id, self._user_id, sha256, media_type, content, from_user
         )
+
+    async def read_upload(self, sha256: str, max_bytes: int) -> tuple[str, bytes]:
+        """The media type and bytes of the file with sha256 the run's user uploaded,
+        at most max_bytes; raises UploadUnreadable when it can't be read"""
+        return await self._api.read_upload(self, sha256, max_bytes)
 
     async def scope(self) -> frozenset[str]:
         """The scopes the run's token grants"""
