@@ -63,6 +63,7 @@ GateCheck = Literal[
     "plan_covered",
     "plan_answered",
     "note_written",
+    "rubric_met",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
 no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
@@ -70,7 +71,8 @@ more claims or characters than the gate checks, support_unchecked is the support
 check failing to run, not_retracted checks that Crossref records no cited DOI
 retracted and retraction_unchecked is Crossref failing to answer, plan_covered checks
 each sub-question of a deep research plan is marked, plan_answered that none is marked
-not_found and note_written that the run wrote the plan's note in the wiki"""
+not_found, note_written that the run wrote the plan's note in the wiki and rubric_met,
+which the grader adds, that the report's last grade found no rubric item missing"""
 
 Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
 """What Crossref says of a cited source's DOI: not_applicable for a source with no
@@ -286,13 +288,34 @@ def _failing(round_: GateRound) -> list[str]:
     return [claim["claim"] for claim in round_["claims"] if claim["failures"]]
 
 
-def relisted(answer: str, last: GateRound, more: Sequence[str], max_chars: int) -> str:
-    """answer, as the gate's round last left it, with more also listed in the first
-    paragraph"""
+def relisted(
+    answer: str, last: GateRound, missing: Sequence[str], max_chars: int
+) -> tuple[str, GateRound]:
+    """answer, as the gate's round last left it, with each rubric item of missing
+    listed after what last listed in its first paragraph, and last with them failing
+    rubric_met, so the gate's next round removes that paragraph whole"""
     failing = _failing(last) if last["outcome"] == "unverified" else []
-    return _notice([*failing, *more], max_chars) + answer.removeprefix(
+    return _notice([*failing, *missing], max_chars) + answer.removeprefix(
         _notice(failing, max_chars)
-    )
+    ), {
+        **last,
+        "outcome": "unverified",
+        "claims": [
+            *last["claims"],
+            *(
+                {
+                    "claim": item,
+                    "failures": [
+                        {
+                            "check": "rubric_met",
+                            "reason": "The report's last grade found it missing",
+                        }
+                    ],
+                }
+                for item in missing
+            ),
+        ],
+    }
 
 
 def _unmarked(answer: str, notice: str) -> str:
