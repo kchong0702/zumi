@@ -8,7 +8,7 @@ from deepagents.middleware.async_subagents import AsyncSubAgentState
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, get_notification_metadata
 from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.config import get_config
 from langgraph.errors import GraphBubbleUp
@@ -86,7 +86,16 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
             for message in reversed(state["messages"])
             if isinstance(message, HumanMessage)
         )
-        pasted = sorted({*state.get("pasted_links", ()), *links(message.text)})
+        pasted = sorted(
+            {
+                *state.get("pasted_links", ()),
+                *(
+                    links(message.text)
+                    if get_notification_metadata(message) is None
+                    else ()
+                ),
+            }
+        )
         mode = state.get("mode", Mode.normal)
         if mode == Mode.normal:
             return {"pasted_links": pasted}
