@@ -34,8 +34,9 @@ NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
 that failed it, listing each of them"""
 
-_MARKER = re.compile(rf"[ \t]*{re.escape(UNVERIFIED)}")
-"""UNVERIFIED in an answer, with the spaces and tabs before it"""
+_MARKER = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
+"""UNVERIFIED in an answer, with the spaces and tabs before it, matched only from the
+first of them, so a long run of them is read once"""
 
 GateCheck = Literal[
     "citation_format", "source_read", "quote_exists", "supported", "support_unchecked"

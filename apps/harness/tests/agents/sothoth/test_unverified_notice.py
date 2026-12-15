@@ -139,7 +139,8 @@ async def test_an_answer_that_only_looks_like_the_gates_list_is_checked_whole():
 
 
 @pytest.mark.parametrize(
-    "answer", ["Pods run, " * 3000, "x" * 30000, "`" * 6000, "[src_" * 6000]
+    "answer",
+    ["Pods run, " * 3000, "x" * 30000, "`" * 6000, "[src_" * 6000, " \t" * 50000],
 )
 async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
     answer: str,
