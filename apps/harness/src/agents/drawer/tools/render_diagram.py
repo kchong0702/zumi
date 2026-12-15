@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable
 from functools import partial, update_wrapper
 
 from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.types import Command
 from pydantic import ConfigDict, Field, create_model
@@ -18,7 +18,12 @@ async def _render_diagram(
 ) -> Command:
     """Draws xml with draw.io, shows the picture and lists every way it fails the
     spec's checks"""
-    renders = runtime.state.get("renders", 0)
+    turn = runtime.state["messages"][-1]
+    renders = runtime.state.get("renders", 0) + [
+        call["id"]
+        for call in (turn.tool_calls if isinstance(turn, AIMessage) else [])
+        if call["name"] == "render_diagram"
+    ].index(runtime.tool_call_id)
     if renders >= max_renders:
         content: str | list[str | dict] = (
             f"You rendered {max_renders} times, the most allowed. Stop now."
@@ -42,7 +47,7 @@ async def _render_diagram(
         ]
         update = {
             "drawing": None if failures else rendered.svg,
-            "renders": renders + 1,
+            "renders": 1,
         }
     return Command(
         update={
