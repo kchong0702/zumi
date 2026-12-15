@@ -916,6 +916,12 @@ The gate is recorded as an MLflow run tagged `kind = gate` and `decision`, with 
 
 `.github/workflows/evals-gate.yml` runs it only when started by hand (`workflow_dispatch`), through `reusable-evals.yml`, against the harness at the repository variable `EVALS_HARNESS_URL`, which must run the version being released.
 
+### Weekly rerun
+
+`python -m src.evals weekly` (`src/evals/weekly.py`) reruns the cases tagged `weekly = true`, about 10 that always pass and cover each output, `[evals] trials` times each, judged as the gate judges them, and records an MLflow run tagged `kind = weekly`. It alerts on a case that passed at least `[evals] weekly_passed_percent` of its trials at the last weekly run, 100 by default, and now passes at most `[evals] weekly_failed_percent`, 0 by default, so with 3 trials a case that went from 3 of 3 to 0 of 3. The alert goes to the Discord webhook `EVALS_DISCORD_WEBHOOK_URL`, or to standard output without one, and the command exits 1. Slips of one trial in three are left to this rerun rather than the gate.
+
+`.github/workflows/evals-weekly.yml` runs it every Monday at 06:00 UTC and by hand. It asks the harness at `EVALS_HARNESS_URL`, so the agents' dated model snapshots are those that harness is configured with; the judges' come from the `EVALS_JUDGES` variable when it is set. The Grafana to Discord alerting isn't built, so the command posts to the webhook itself.
+
 ## Search
 
 The harness holds no search code or keys. `web_search` is a tool of the Zumi API's MCP hub (see [MCP hub](#mcp-hub)), which asks Exa, Brave, the self-hosted SearXNG and then the keyless site APIs (OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow) in turn, with the Exa and Brave keys in its own environment. Its text answer names the provider and marks SearXNG's results as fallback quality, and its structured content names the provider for the run's usage. When every provider fails, it answers "Search failed." as the tool's error. See the Zumi API's architecture overview for the order and the answer's shape.

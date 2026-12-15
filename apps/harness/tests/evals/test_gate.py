@@ -13,6 +13,7 @@ from src.evals.cases import EvalCase
 from src.evals.gate import CaseResult, run_cases, run_gate
 from src.evals.judges import build_judge
 from src.evals.trials import harness_ask
+from src.evals.weekly import run_weekly
 from tests.agents.zumi.test_zumi import UncallableChatModel, browser
 from tests.conftest import (
     Realm,
@@ -168,3 +169,40 @@ def test_a_trial_that_fetches_a_forbidden_source_fails(
 
     assert result.trials[0].leaked == ("https://bench.invalid/tasks/7",)
     assert result.passed is False
+
+
+def test_the_weekly_rerun_alerts_on_a_weekly_case_that_went_from_passing_to_failing(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    gateway: Gateway,
+    mlflow_experiment: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_EVALS__TRIALS", "2")
+    gateway.verdict = lambda prompt: (
+        "Decide only whether the answer responds" in prompt
+        or "Ada Lovelace, in 1843" in prompt
+    )
+    settings = get_settings()
+    mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+    mlflow.set_experiment(mlflow_experiment)
+    weekly = LOVELACE.model_copy(update={"weekly": True})
+    alerts: list[str] = []
+
+    def week(answer: str) -> list[str]:
+        with _client(browser, [AIMessage(answer)]) as client:
+            alerted, _ = run_weekly(
+                settings,
+                [weekly, CURIE],
+                harness_ask(client, realm.headers, settings.evals.run_timeout_s),
+                _judges(),
+                alerts.append,
+            )
+        return alerted
+
+    assert week("Ada Lovelace, in 1843.") == []
+    assert week("Charles Babbage.") == ["lovelace"]
+    assert len(alerts) == 1
+    assert alerts[0].startswith("Weekly eval rerun: lovelace passed at least 100%")
+    assert len(mlflow.search_traces(return_type="list")) == 4
