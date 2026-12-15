@@ -244,3 +244,25 @@ async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_
         {"page": "pods.md", "claim": f"They share a network [{old}:2]."}
     ]
     assert (_landed(wiki_api.access, tmp_path) / "pods.md").read_text() == note
+    assert f"pages with lines you wrote still cite {old}" in state["messages"][-1].text
+
+
+async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    old = await _cite(engine, run_id, Site(OLD))
+    await _seed_note(
+        wiki_api.access, wiki, f"# Pods\n\nPods run containers [{old}:1].\n"
+    )
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert "lines you wrote" not in state["messages"][-1].text
