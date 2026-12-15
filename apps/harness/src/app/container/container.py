@@ -1,6 +1,7 @@
 from dependency_injector import containers, providers
 from jwt import PyJWKClient
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from src.agents import load_agents
 from src.agents.memory import retain_mission
@@ -8,6 +9,7 @@ from src.app.agui import Runner
 from src.app.container.sothoth import SothothContainer
 from src.app.container.zumi import ZumiContainer
 from src.clients.hindsight import hindsight_memory
+from src.clients.llm_providers import llm_provider
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.infrastructure.persistence import create_engine, create_pool
@@ -42,6 +44,21 @@ class Container(containers.DeclarativeContainer):
     """Where agents keep each user's lifelong conversation; made inside the running
     event loop, as AsyncPostgresSaver must be"""
 
+    learner_store = providers.Singleton(AsyncPostgresStore, pool)
+    """Where the learner model keeps what each user knows, one item per topic; made
+    inside the running event loop"""
+
+    topic_model = providers.Factory(
+        llm_provider,
+        settings.provided.learner.tag_family,
+        settings.provided.learner.tag_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.learner.tag_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that names the topics of a user's message"""
+
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
@@ -61,6 +78,8 @@ class Container(containers.DeclarativeContainer):
         checkpointer=checkpointer,
         engine=engine,
         memory=memory,
+        learner_store=learner_store,
+        topic_model=topic_model.provider,
     )
     """sothoth, the research agent"""
 
@@ -70,6 +89,8 @@ class Container(containers.DeclarativeContainer):
         registry=registry,
         checkpointer=checkpointer,
         memory=memory,
+        learner_store=learner_store,
+        topic_model=topic_model.provider,
         open_research_agent=sothoth.served.provided.open_graph,
     )
     """zumi, the orchestrator"""

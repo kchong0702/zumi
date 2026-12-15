@@ -21,6 +21,7 @@ from hindsight_client_api.models.update_memory_request import UpdateMemoryReques
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
@@ -46,6 +47,7 @@ from tests.conftest import (
     RememberingStore,
     ScriptedChatModel,
     support_verdict,
+    topic_tags,
 )
 
 pytestmark = [
@@ -408,10 +410,11 @@ def _app(
     research: ScriptedChatModel,
     browser: BrowserServer,
     memory: MemoryStore | None = None,
+    tagger: ScriptedChatModel | None = None,
 ) -> TestClient:
     """The app with Zumi and the research agent on scripted models, the research
-    agent's browser at browser, and memory as their memory store, Hindsight's when
-    the settings set one"""
+    agent's browser at browser, memory as their memory store, Hindsight's when the
+    settings set one, and tagger naming topics, none by default"""
     container = Container()
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
@@ -420,6 +423,9 @@ def _app(
     container.sothoth.model.override(providers.Object(research))
     container.sothoth.support_model.override(
         providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
+    )
+    container.topic_model.override(
+        providers.Object(tagger or ScriptedChatModel(replies=[topic_tags()]))
     )
     if memory is not None:
         container.memory.override(providers.Object(memory))
@@ -1399,6 +1405,9 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
                 replies=[support_verdict("supported")]
             ),
             memory=None,
+            learner_store=InMemoryStore,
+            topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
+            learner=settings.learner,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Open example.org")]},
@@ -1459,6 +1468,9 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
                 replies=[support_verdict("supported")]
             ),
             memory=None,
+            learner_store=InMemoryStore,
+            topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
+            learner=settings.learner,
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Find pods")]},
@@ -1623,6 +1635,26 @@ def test_what_the_user_tells_zumi_is_recalled_in_a_subject_chat_which_feeds_memo
         (run_id, "I know Kubernetes from work."),
         (subject_run, "What should I learn next?"),
     ]
+
+
+def test_a_topic_the_user_tells_zumi_they_know_reaches_the_research_agent_as_claimed(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
+    research = ScriptedChatModel(replies=[AIMessage("Start with Helm.")])
+    tagger = ScriptedChatModel(
+        replies=[
+            topic_tags([], ["Kubernetes"]),
+            topic_tags(["Kubernetes"]),
+        ]
+    )
+
+    with _app(zumi, research, browser, tagger=tagger) as client:
+        _run(client, realm, "I know Kubernetes from work.")
+        _run_subject(client, realm, "kubernetes", "What should I learn next?")
+
+    assert "- Kubernetes: claimed" in _system(research, 0)
+    assert "Kubernetes" in tagger.requests[1][0].text
 
 
 def test_the_research_agent_zumi_hands_a_question_recalls_for_it_and_keeps_nothing(

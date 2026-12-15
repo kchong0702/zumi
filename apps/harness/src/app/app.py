@@ -30,6 +30,7 @@ async def _lifespan(container: Container) -> AsyncIterator[None]:
         container.pool(),
         container.settings().database.schema_name,
         container.checkpointer(),
+        container.learner_store(),
     )
     async with container.runner().kept():
         yield
