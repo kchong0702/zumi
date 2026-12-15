@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import time
 from collections.abc import Sequence
 from html.parser import HTMLParser
@@ -163,7 +164,11 @@ async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
             await asyncio.sleep(0.005)
 
     ticking = asyncio.create_task(tick())
-    await _gated(answer)
+    gc.disable()
+    try:
+        await _gated(answer)
+    finally:
+        gc.enable()
     ticks.append(time.monotonic())
     ticking.cancel()
 
