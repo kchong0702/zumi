@@ -219,19 +219,20 @@ def _plan_failures(
 
 
 def _notice(failing: Sequence[str], max_chars: int) -> str:
-    """A first paragraph starting with NOTICE that lists each claim of failing as
-    inline code on one line, TOO_LONG when one has more than max_chars characters,
-    none when failing is empty"""
-    if not failing:
-        return ""
-    if any(len(claim) > max_chars for claim in failing):
-        return f"{TOO_LONG}\n\n"
+    """TOO_LONG as a first paragraph when a claim of failing has more than max_chars
+    characters, then a paragraph starting with NOTICE that lists each other claim of
+    failing as inline code on one line, none when there is none"""
+    too_long = any(len(claim) > max_chars for claim in failing)
     codes: list[str] = []
     for claim in failing:
+        if len(claim) > max_chars:
+            continue
         line = " ".join(claim.splitlines())
         fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
         codes.append(f"{fence} {line} {fence}")
-    return f"{NOTICE} {', '.join(codes)}\n\n"
+    return (f"{TOO_LONG}\n\n" if too_long else "") + (
+        f"{NOTICE} {', '.join(codes)}\n\n" if codes else ""
+    )
 
 
 def _unmarked(answer: str, notice: str) -> str:
@@ -251,8 +252,8 @@ def _marked(
 ) -> str:
     """answer with UNVERIFIED after each failing claim but a fenced code block, and
     when any fails or a part of the plan is uncovered, a first paragraph listing each
-    one as inline code on one line, or TOO_LONG when one has more than max_chars
-    characters"""
+    one as inline code on one line, after TOO_LONG in place of one with more than
+    max_chars characters"""
     blocks = fenced(answer)
     for claim in sorted(failing, key=lambda claim: claim.end, reverse=True):
         if not any(first < claim.end <= last for first, last in blocks):
