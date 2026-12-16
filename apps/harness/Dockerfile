@@ -16,12 +16,14 @@ COPY apps/harness ./apps/harness
 
 FROM node:24-bookworm-slim AS harness-mathjax
 
-WORKDIR /mathjax
+WORKDIR /workspace
 
-COPY apps/harness/mathjax/package.json apps/harness/mathjax/pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+
+COPY packages/mathjax-check ./packages/mathjax-check
 
 RUN npm install --global pnpm@11.15.1 \
-    && pnpm install --frozen-lockfile --prod
+    && pnpm --filter @zumi/mathjax-check deploy --legacy --prod --ignore-scripts /mathjax
 
 FROM python:3.13-slim-bookworm AS harness
 
@@ -41,7 +43,7 @@ COPY --from=harness-build /app/apps/harness /app/apps/harness
 
 COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
 
-COPY --from=harness-mathjax /mathjax/node_modules /app/apps/harness/mathjax/node_modules
+COPY --from=harness-mathjax /mathjax /app/packages/mathjax-check
 
 RUN useradd --create-home --uid 10001 zumi
 

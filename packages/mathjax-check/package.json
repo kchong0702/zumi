@@ -1,5 +1,5 @@
 {
-  "name": "@zumi/harness-mathjax",
+  "name": "@zumi/mathjax-check",
   "private": true,
   "type": "module",
   "dependencies": {
