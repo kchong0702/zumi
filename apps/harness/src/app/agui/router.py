@@ -39,6 +39,7 @@ from src.infrastructure.persistence import (
     ThreadKind,
     ThreadMessage,
     ThreadView,
+    get_answer_text,
     get_or_create_thread,
     get_run,
     get_thread,
@@ -123,6 +124,10 @@ class ForwardedProps(BaseModel):
     source: Literal["real", "eval"] = "real"
     """Whether a user asked, or an eval command, whose run's trace stays out of the
     online judges and the review queue; eval only from the eval commands' client"""
+
+    save: str | None = Field(default=None, min_length=1)
+    """The id of an earlier answer of the research agent's in the thread to save as a
+    note in the user's wiki"""
 
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
@@ -216,6 +221,41 @@ async def runs_thread(
     return await callers_thread(run.thread_id, claims, served, engine)
 
 
+async def answer_to_save(
+    message: Annotated[UserMessage | None, Depends(user_message)],
+    props: Annotated[ForwardedProps, Depends(forwarded_props)],
+    thread: Annotated[ThreadView, Depends(runs_thread)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> str | None:
+    """The text of the answer forwardedProps.save names, none without it; 422 for a
+    save on a resume, in deep research mode, on a deep research or refresh thread, or
+    naming no answer of the research agent's in the thread"""
+    if props.save is None:
+        return None
+    if (
+        message is None
+        or props.mode == Mode.deep_research
+        or thread.kind not in (ThreadKind.general, ThreadKind.subject)
+    ):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Only a new message on a general or subject thread, outside deep research "
+            "mode, saves an answer",
+        )
+    answer = (
+        None
+        if served.answer_name is None
+        else await get_answer_text(engine, thread.id, served.answer_name, props.save)
+    )
+    if answer is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"No answer {props.save} in this thread to save",
+        )
+    return answer
+
+
 async def started_run(
     run: RunAgentInput,
     claims: Annotated[Claims, Depends(verified_claims)],
@@ -223,11 +263,13 @@ async def started_run(
     message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
+    saving: Annotated[str | None, Depends(answer_to_save)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Queues the last user message or the resume as a run on the thread, or finds it;
+    """Queues the last user message, in research mode with the answer to save when
+    forwardedProps.save names one, or the resume, as a run on the thread, or finds it;
     422 for a non-UUID id or a refresh on the wrong thread, 409 for a taken id or busy
     thread"""
     try:
@@ -264,8 +306,10 @@ async def started_run(
         resume=run.resume or None,
         forwarded_props={
             **props.model_dump(mode="json", exclude_none=True),
+            **({} if saving is None else {"mode": Mode.research}),
             "deep_research": thread.kind == ThreadKind.deep_research,
             "subject": thread.subject,
+            "answer_to_save": saving,
         },
     )
     try:

@@ -19,13 +19,20 @@ OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]
 
 
 async def run_research_agent(
-    open_research_agent: OpenResearchAgent, task: str, pasted_links: list[str]
+    open_research_agent: OpenResearchAgent,
+    task: str,
+    pasted_links: list[str],
+    answer_to_save: str | None,
 ) -> AsyncIterator[dict[str, Any]]:
     """The research agent's state after each step as it answers task, given task as its
-    only message and the links the user gave as pasted_links"""
+    only message, the links the user gave as pasted_links and the answer to save"""
     async with open_research_agent() as graph:
         async for state in graph.astream(
-            {"messages": [HumanMessage(task)], "pasted_links": pasted_links},
+            {
+                "messages": [HumanMessage(task)],
+                "pasted_links": pasted_links,
+                "answer_to_save": answer_to_save,
+            },
             {"metadata": {"lc_agent_name": "research-agent"}},
             stream_mode="values",
         ):
@@ -52,7 +59,10 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
         answer = "The research agent gave no answer."
         quizzes: list[str] = []
         async for state in run_research_agent(
-            open_research_agent, task, pasted_links=[]
+            open_research_agent,
+            task,
+            pasted_links=[],
+            answer_to_save=None,
         ):
             answer = state["messages"][-1].text
             quizzes = written_quizzes(state["messages"])

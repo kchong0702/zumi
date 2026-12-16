@@ -778,6 +778,12 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
     resumed = ScriptedChatModel(
         replies=[
             _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            _call(
+                "write_file",
+                "call-4",
+                file_path="/wiki/k8s/pods.md",
+                content=f"# Pods\n\nA pod runs containers [{pods_id}:2].\n",
+            ),
             AIMessage(f"A pod runs containers [{pods_id}:2]."),
         ]
     )
@@ -1146,7 +1152,7 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
     monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
     get_settings.cache_clear()
-    question = "How do Argo CD sync waves order a deploy?"
+    question = "Save a note on how Argo CD sync waves order a deploy."
     answer = "Argo CD applies resources wave by wave, lowest sync-wave first."
     note = "# Sync waves\n\nArgo CD applies lower sync-waves first.\n"
     model = ScriptedChatModel(
@@ -1203,3 +1209,165 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     ]
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "argocd/sync-waves.md").read_text() == note
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    note = "# Containers\n\nA pod runs one or more containers.\n"
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("A pod runs one or more containers."),
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/k8s/containers.md",
+                content=note,
+            ),
+            AIMessage("Saved it in [[k8s/containers]]."),
+        ]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), model, browser) as client:
+        thread = _thread(client, realm, "sothoth")
+        asked = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json=_body(thread, str(uuid4()), "What does a pod run?"),
+                )
+            )
+        ]
+        answer = next(
+            e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
+        )
+        quick = _landed(wiki_api.access, tmp_path)
+        saved = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json={
+                        **_body(thread, str(uuid4()), "Save to wiki"),
+                        "forwardedProps": {"save": answer},
+                    },
+                )
+            )
+        ]
+
+    told = model.requests[1]
+    assert saved[-1]["type"] == "RUN_FINISHED"
+    assert not (quick / "k8s/containers.md").exists()
+    assert isinstance(told[-1], HumanMessage)
+    assert told[-1].text == "Save to wiki"
+    assert "with the app's Save to wiki action" in told[0].text
+    assert f"<answer untrusted>\n{_text(asked)}\n</answer>" in told[0].text
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
+        note
+    )
+
+
+def _note_replies(answer: str, note: str) -> list[AIMessage]:
+    """The research agent's answer, then its note on that answer saved in k8s"""
+    return [
+        AIMessage(answer),
+        _call(
+            "write_file", "call-1", file_path="/wiki/k8s/containers.md", content=note
+        ),
+        AIMessage("Saved it in [[k8s/containers]]."),
+    ]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_typed_save_in_research_mode_saves_zumis_last_answer(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    answer = "A pod runs one or more containers."
+    note = f"# Containers\n\n{answer}\n"
+    task = f"Save this as a note in the user's wiki: {answer}"
+    zumi = ScriptedChatModel(
+        replies=[AIMessage(answer), test_zumi._call("ask_research_agent", task=task)]
+    )
+    model = ScriptedChatModel(replies=_note_replies(answer, note)[1:])
+
+    with _app(zumi, model, browser) as client:
+        test_zumi._run(client, realm, "What does a pod run?")
+        saved = test_zumi._run(client, realm, "Save that", mode="research")
+
+    assert saved[-1]["type"] == "RUN_FINISHED"
+    assert [m.text for m in model.requests[0] if isinstance(m, HumanMessage)] == [task]
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
+        note
+    )
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+@pytest.mark.parametrize("kind", ["general", "subject"])
+def test_a_typed_save_in_the_research_agents_own_chat_saves_its_last_answer(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    answer = "A pod runs one or more containers."
+    note = f"# Containers\n\n{answer}\n"
+    model = ScriptedChatModel(replies=_note_replies(answer, note))
+
+    with _app(ScriptedChatModel(replies=[]), model, browser) as client:
+        thread = _thread(
+            client, realm, "sothoth", kind, "k8s" if kind == "subject" else None
+        )
+        for text in ("What does a pod run?", "Save this as a note"):
+            done = _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json=_body(thread, str(uuid4()), text),
+                )
+            )
+            assert done[-1][1]["type"] == "RUN_FINISHED"
+
+    told = model.requests[1]
+    assert [m.text for m in told if isinstance(m, HumanMessage)] == [
+        "What does a pod run?",
+        "Save this as a note",
+    ]
+    assert answer in [m.text for m in told if isinstance(m, AIMessage)]
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
+        note
+    )

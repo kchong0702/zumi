@@ -19,7 +19,11 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
-from src.agents.sothoth.tools import fetch_source_tool, write_quiz_tool
+from src.agents.sothoth.tools import (
+    fetch_source_tool,
+    reuse_source_tool,
+    write_quiz_tool,
+)
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import QuizSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
@@ -27,6 +31,7 @@ from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import PagesFailedChecks
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
+from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
     pytest.mark.postgres,
@@ -119,6 +124,7 @@ async def _run(
         recursion_limit=settings.recursion_limit,
         tools=[
             fetch_source_tool(reader, 80),
+            reuse_source_tool(reader, 80),
             StructuredTool.from_function(
                 web_search, response_format="content_and_artifact"
             ),
@@ -186,12 +192,15 @@ async def test_fetch_source_shows_numbered_lines_in_pages_and_keeps_only_cited_o
     assert nodes.status == "success"
 
 
-async def test_snapshots_the_answer_does_not_cite_are_dropped_when_the_agent_ends(
+async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 
-    await _run(
+    async def save() -> None:
+        pass
+
+    _, model = await _run(
         engine,
         run_id,
         tmp_path,
@@ -201,16 +210,85 @@ async def test_snapshots_the_answer_does_not_cite_are_dropped_when_the_agent_end
             _call("fetch_source", "call-2", url="https://example.org/nodes"),
             AIMessage(f"A pod runs containers [{pods_id}:2]."),
         ],
+        save,
     )
 
-    assert [path.stem for path in (tmp_path / "sources").iterdir()] == [pods_id]
+    assert (
+        "write or change a page only when the user's message asks you to save "
+        "something in it" in model.requests[0][0].text
+    )
+    assert not list(tmp_path.rglob("*.md"))
     assert [(row[0], row[2] == pods_id, row[4]) for row in _ledger(database)] == [
         ("page", True, True),
         ("page", False, False),
     ]
 
 
-async def test_a_snapshot_only_a_quiz_cites_is_kept(
+async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wiki(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    nodes_id = source_id(
+        text_sha256("\n".join(line.replace("Pods", "Nodes") for line in ARTICLE_LINES))
+    )
+    note = f"# Pods\n\nA pod runs containers [{pods_id}:2].\n"
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Save a note on pods, and tell me about nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/nodes"),
+            _call("write_file", "call-3", file_path="/wiki/k8s/pods.md", content=note),
+            AIMessage(f"Saved. A node shares a network [{nodes_id}:4]."),
+        ],
+    )
+
+    assert (tmp_path / "k8s/pods.md").read_text() == note
+    assert [path.stem for path in (tmp_path / "sources").iterdir()] == [pods_id]
+    assert [row[4] for row in _ledger(database)] == [True, True]
+
+
+async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    snapshot = tmp_path / "sources" / f"{pods_id}.md"
+    note = f"# Pods\n\nA pod runs containers [{pods_id}:2].\n"
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What does a pod run?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage(f"A pod runs containers [{pods_id}:2]."),
+        ],
+    )
+    left_out = not snapshot.exists()
+    state, _ = await _run(
+        engine,
+        _run_of(database, USER),
+        tmp_path,
+        "Save that as a note.",
+        [
+            _call("reuse_source", "call-2", source_id=pods_id),
+            _call("write_file", "call-3", file_path="/wiki/k8s/pods.md", content=note),
+            AIMessage(f"Saved it in [[k8s/pods]] [{pods_id}:2]."),
+        ],
+    )
+
+    reused = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert left_out
+    assert reused.status == "success"
+    assert "<reuse_source untrusted>" in reused.text
+    assert snapshot.exists()
+
+
+async def test_a_snapshot_only_a_quiz_cites_keeps_its_text_out_of_the_wiki(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -246,9 +324,7 @@ async def test_a_snapshot_only_a_quiz_cites_is_kept(
     assert [m.status for m in state["messages"] if isinstance(m, ToolMessage)] == [
         "success"
     ] * 3
-    assert sorted(path.stem for path in (tmp_path / "sources").iterdir()) == sorted(
-        [pods_id, nodes_id]
-    )
+    assert not list(tmp_path.rglob("*.md"))
     assert [row[4] for row in _ledger(database)] == [True, True]
 
 
@@ -445,7 +521,20 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
         "Read pods.",
         [
             _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call(
+                "write_file",
+                "call-2",
+                file_path="/wiki/k8s/pods.md",
+                content="Pods run containers.\n",
+            ),
             AIMessage("Pods run containers."),
+            _call(
+                "edit_file",
+                "call-3",
+                file_path="/wiki/k8s/pods.md",
+                old_string="containers.",
+                new_string=f"containers [{pods_id}:2].",
+            ),
             AIMessage(f"Pods run containers [{pods_id}:2]."),
         ],
         save,
@@ -455,7 +544,7 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
     assert [row[4] for row in _ledger(database)] == [True]
 
 
-async def test_a_snapshot_an_earlier_answer_of_the_call_cited_is_kept_when_the_last_does_not(
+async def test_a_snapshot_an_earlier_answer_of_the_call_cited_keeps_its_text(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -479,7 +568,7 @@ async def test_a_snapshot_an_earlier_answer_of_the_call_cited_is_kept_when_the_l
         save,
     )
 
-    assert (tmp_path / "sources" / f"{pods_id}.md").exists()
+    assert not (tmp_path / "sources" / f"{pods_id}.md").exists()
     assert [row[4] for row in _ledger(database)] == [True]
 
 

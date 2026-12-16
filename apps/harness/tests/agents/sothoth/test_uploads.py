@@ -3,7 +3,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx
@@ -24,9 +24,16 @@ from src.agents.sothoth.sources_middleware import (
     UncitedReadsMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import events
-from src.core.config import CompletionGateSettings, SourcesSettings, get_settings
+from src.core.config import (
+    CompletionGateSettings,
+    DeepResearchSettings,
+    SourcesSettings,
+    get_settings,
+)
 from src.infrastructure.persistence import (
     ThreadKind,
     create_run,
@@ -37,8 +44,8 @@ from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_completion_gate import Support
 from tests.agents.sothoth.test_sources import _call, _ledger
 from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
-from tests.agents.zumi.test_research_mode_middleware import _research_mode
-from tests.agents.zumi.test_zumi import UncallableChatModel
+from tests.agents.zumi.test_research_mode_middleware import _zumi
+from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.conftest import FakeSandbox, started
 from tests.infrastructure.sources.test_reader import BLOCKS, Uploads
@@ -182,11 +189,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
     async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
         yield _sothoth(engine, run_id, tmp_path, model, uploads, Support())
 
-    zumi = create_agent(
-        UncallableChatModel(replies=[]),
-        middleware=[_research_mode(open_research_agent)],
-        checkpointer=InMemorySaver(),
-    )
+    zumi = _zumi(open_research_agent)
     for prompt in [f"What do my slides say? {ASSET}", "What does slide 5 say?"]:
         state = await zumi.ainvoke(
             {"messages": [HumanMessage(prompt)], "mode": Mode.research},
@@ -235,9 +238,16 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
     parent = await get_or_create_thread(
         engine, "zumi", uuid4(), ThreadKind.general, None
     )
+    tasks = AsyncTasksMiddleware(
+        engine, start_run, cast(CancelRun, None), DeepResearchSettings()
+    )
     zumi = create_agent(
-        UncallableChatModel(replies=[]),
-        middleware=[ResearchModeMiddleware(open_research_agent, engine, start_run)],
+        HandingOverChatModel(replies=[]),
+        [research_agent_tool(open_research_agent)],
+        middleware=[
+            ResearchModeMiddleware(open_research_agent, engine, start_run),
+            tasks,
+        ],
         checkpointer=InMemorySaver(),
     )
     for prompt, mode in [

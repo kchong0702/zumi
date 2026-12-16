@@ -535,19 +535,19 @@ class SourceReader:
             if read.source_id is not None and read.text is not None
         }
 
-    async def keep_cited_snapshots(self, scope_id: str, answer: str) -> None:
-        """Leaves in the wiki only the snapshots and images this reader wrote that
-        answer or a wiki page names, and writes each snapshot the research call
-        scope_id read that one cites from the ledger when the wiki lacks it"""
+    async def keep_cited_snapshots(self, scope_id: str) -> None:
+        """Leaves in the wiki only the snapshots and images this reader wrote that a
+        wiki page names, and writes each snapshot the research call scope_id read that
+        one cites from the ledger when the wiki lacks it"""
         if self._wiki is None:
             return
-        kept = cited(self._wiki, answer)
+        kept = cited(self._wiki, "")
         for read in await list_scope_sources(self._engine, scope_id):
             if read.source_id in kept:
                 self._write(read)
         for written_id in self._written - kept:
             snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
-        shown = cited(self._wiki, answer, IMAGE_ID)
+        shown = cited(self._wiki, "", IMAGE_ID)
         for path in self._images:
             if path.stem not in shown:
                 path.unlink(missing_ok=True)

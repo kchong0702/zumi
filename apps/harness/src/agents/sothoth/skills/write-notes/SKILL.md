@@ -1,6 +1,6 @@
 ---
 name: write-notes
-description: Write or update a note in the user's wiki. Read this before you write or change a page in /wiki/.
+description: Write or update a note in the user's wiki. Read this before you write or change a page in /wiki/, which you do only when the user asks for a note or a save, or another instruction tells you to.
 metadata:
   include_tools: find_images save_image draw_diagram
 ---

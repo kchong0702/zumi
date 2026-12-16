@@ -166,8 +166,8 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Notes the user's links and takes the snapshots the agent read but left
-        uncited out of the wiki when it ends"""
+        """Notes the user's links and takes the snapshots the agent read that no wiki
+        page cites out of the wiki when it ends"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -194,9 +194,9 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Leaves in the wiki only the snapshots this research call wrote that its
-        answer or the wiki's pages cite"""
-        await self._reader.keep_cited_snapshots(state["scope_id"], _answer(state))
+        """Leaves in the wiki only the snapshots this research call wrote that the
+        wiki's pages cite"""
+        await self._reader.keep_cited_snapshots(state["scope_id"])
         return None
 
 

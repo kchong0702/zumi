@@ -23,6 +23,11 @@ class ServedAgent(BaseModel):
     """The keys of the graph's state the client gets as AG-UI shared state, such as
     notes, each with the key that holds its value as last saved, such as saved_notes"""
 
+    answer_name: str | None = None
+    """The agent the research agent's answers are sent as in the agent's runs, such as
+    research-agent, whose answer a run's forwardedProps.save may name; none when the
+    agent saves no answers"""
+
     open_graph: Callable[
         [str, RunTokenAuth | None, UUID],
         AbstractAsyncContextManager[CompiledStateGraph],
