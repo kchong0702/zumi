@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +17,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from e2b import AsyncSandbox
+from hindsight_client import Hindsight
 from langchain_core.language_models import BaseChatModel, LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.messages.tool import tool_call_chunk
@@ -27,7 +29,6 @@ from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from evals.memory.stores import hindsight_extraction
 from src.core.config import Settings, get_settings
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.persistence import create_engine as create_async_engine
@@ -46,8 +47,19 @@ def pytest_report_header() -> str:
     """Names the Hindsight the tests call and how it extracts what they retain"""
     if not HINDSIGHT_URL:
         return "hindsight: none, so the tests that need it are skipped"
+
+    async def extraction_mode() -> str:
+        bank = f"pytest-header-{uuid4()}"
+        async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
+            await client.acreate_bank(bank)
+            try:
+                config = await client.aget_bank_config(bank)
+            finally:
+                await client.adelete_bank(bank)
+        return config["config"]["retain_extraction_mode"]
+
     try:
-        mode = asyncio.run(hindsight_extraction(HINDSIGHT_URL))
+        mode = asyncio.run(extraction_mode())
     except OSError:
         return f"hindsight: {HINDSIGHT_URL}, unreachable"
     return f"hindsight: {HINDSIGHT_URL}, retain extraction mode {mode}"
