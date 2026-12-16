@@ -28,6 +28,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
 from src.agents.untrusted import untrusted
 from src.core.config import DeepResearchSettings
@@ -188,6 +189,16 @@ async def start_research_task(
     )
 
 
+def started_text(task: AsyncTask) -> str:
+    """What Zumi is told once it started task"""
+    return (
+        f"Started the task. task_id: {task['task_id']}"
+        if task["status"] == "running"
+        else "Queued the task, which starts when the harness has a free worker."
+        f" task_id: {task['task_id']}"
+    )
+
+
 def _seen(task: AsyncTask, run: LatestRun) -> AsyncTask:
     """task as its thread's latest run, run, shows it now"""
     status = task_status(run)
@@ -323,14 +334,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             [],
             f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
         )
-        return _told(
-            runtime,
-            f"Started the task. task_id: {task['task_id']}"
-            if task["status"] == "running"
-            else "Queued the task, which starts when the harness has a free worker."
-            f" task_id: {task['task_id']}",
-            {task["task_id"]: task},
-        )
+        return _told(runtime, started_text(task), {task["task_id"]: task})
 
     async def _known(self, task: AsyncTask) -> LatestRun:
         """The latest run of the task's thread, which Zumi now knows of, so it isn't
@@ -490,9 +494,12 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     async def abefore_agent(
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Tells Zumi of the tasks whose runs ended since it last looked, and ends
-        before the model a run that adds no message and whose last message isn't a
-        human one, such as a wake with no news"""
+        """Tells Zumi of the tasks whose runs ended since it last looked, outside the
+        research modes, where it can only hand the message over, and ends before the
+        model a run that adds no message and whose last message isn't a human one, such
+        as a wake with no news"""
+        if state.get("mode", Mode.normal) != Mode.normal:
+            return None
         pulled = await self._pulled(state) or {}
         if pulled.get("messages") or isinstance(state["messages"][-1], HumanMessage):
             return pulled
@@ -502,5 +509,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     async def abefore_model(
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Tells Zumi of the tasks whose runs ended while it works"""
+        """Tells Zumi of the tasks whose runs ended while it works, outside the
+        research modes"""
+        if state.get("mode", Mode.normal) != Mode.normal:
+            return None
         return await self._pulled(state)

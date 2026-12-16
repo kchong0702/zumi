@@ -3,10 +3,13 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 from uuid import uuid4
 
-import pytest
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage, add_notification_metadata
-from langchain_core.runnables import RunnableLambda
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    ToolMessage,
+    add_notification_metadata,
+)
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphInterrupt
 from langgraph.graph.state import CompiledStateGraph
@@ -15,13 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
 from src.agents.zumi.async_tasks import StartRun
-from src.agents.zumi.research_mode_middleware import ModeState, ResearchModeMiddleware
-from src.agents.zumi.tools import OpenResearchAgent
+from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.agents.zumi.tools import OpenResearchAgent, research_agent_tool
 from src.app.agui import ServedAgent
 from src.app.agui.events import _SharedState
 from tests.agents.sothoth.test_notes import _shown
 from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
-from tests.agents.zumi.test_zumi import UncallableChatModel
+from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.app.agui.test_events import _run, _states
 
 
@@ -29,6 +32,29 @@ def _research_mode(open_research_agent: OpenResearchAgent) -> ResearchModeMiddle
     """ResearchModeMiddleware for research mode turns, which start no task"""
     return ResearchModeMiddleware(
         open_research_agent, cast(AsyncEngine, None), cast(StartRun, None)
+    )
+
+
+def _zumi(
+    open_research_agent: OpenResearchAgent,
+    zumi: HandingOverChatModel | None = None,
+    checkpointer: InMemorySaver | None = None,
+) -> CompiledStateGraph:
+    """Zumi with only research mode and ask_research_agent, on zumi, a model that
+    hands each message over by default"""
+    return create_agent(
+        zumi or HandingOverChatModel(replies=[]),
+        [research_agent_tool(open_research_agent)],
+        middleware=[_research_mode(open_research_agent)],
+        checkpointer=checkpointer or InMemorySaver(),
+    )
+
+
+async def _research_turn(graph: CompiledStateGraph, text: str) -> dict[str, Any]:
+    """Zumi's state after a research mode turn of text on its one thread"""
+    return await graph.ainvoke(
+        {"messages": [HumanMessage(text)], "mode": Mode.research},
+        {"configurable": {"thread_id": "zumi"}},
     )
 
 
@@ -52,26 +78,35 @@ async def test_links_in_a_task_report_are_not_counted_as_links_the_user_gave():
 
 
 async def test_a_research_turn_whose_research_agent_streams_nothing_gives_a_fixed_answer():
-    update = await _research_mode(_silent).abefore_agent(
-        {"messages": [HumanMessage("What is Kamal?")], "mode": Mode.research},
-        cast(Runtime, None),
+    zumi = HandingOverChatModel(replies=[])
+
+    state = await _research_turn(_zumi(_silent, zumi), "What is Kamal?")
+
+    assert [(m.type, m.name, m.text) for m in state["messages"][1:]] == [
+        ("ai", None, ""),
+        ("tool", "ask_research_agent", "The research agent answered the user."),
+        ("ai", "research-agent", "The research agent gave no answer."),
+    ]
+    assert state["notes"] == {}
+    assert zumi.tool_choices == ["ask_research_agent"]
+
+
+async def test_a_normal_turn_leaves_zumis_model_free_to_answer_without_the_research_agent():
+    zumi = HandingOverChatModel(replies=[AIMessage("Hi.")])
+
+    state = await _zumi(_silent, zumi).ainvoke(
+        {"messages": [HumanMessage("Hi")], "mode": Mode.normal},
+        {"configurable": {"thread_id": "zumi"}},
     )
 
-    assert update is not None
-    assert [message.text for message in update["messages"]] == [
-        "The research agent gave no answer."
-    ]
-    assert update["notes"] == {}
+    assert state["messages"][-1].text == "Hi."
+    assert zumi.tool_choices == [None]
 
 
 async def test_a_research_turn_keeps_each_quiz_it_wrote_in_the_thread_before_its_answer():
-    update = await _research_mode(quizzing).abefore_agent(
-        {"messages": [HumanMessage("Quiz me on pods")], "mode": Mode.research},
-        cast(Runtime, None),
-    )
+    state = await _research_turn(_zumi(quizzing), "Quiz me on pods")
 
-    assert update is not None
-    *quizzes, answer = update["messages"]
+    *quizzes, answer = state["messages"][3:]
     assert [QUIZ in quiz.text for quiz in quizzes] == [True]
     assert answer.text == "Your quiz on pods is ready."
 
@@ -95,18 +130,10 @@ async def _saving() -> AsyncIterator[CompiledStateGraph]:
 
 
 async def test_a_research_turn_keeps_the_notes_its_research_call_saved():
-    async def research_turn(state: dict[str, Any]) -> dict[str, Any] | None:
-        return await _research_mode(_saving).abefore_agent(
-            cast(ModeState, state), cast(Runtime, None)
-        )
+    state = await _research_turn(_zumi(_saving), "What is Kamal?")
 
-    update = await RunnableLambda(research_turn).ainvoke(
-        {"messages": [HumanMessage("What is Kamal?")], "mode": Mode.research}
-    )
-
-    assert update is not None
-    assert update["notes"] == {"kamal.md": ["Saved."]}
-    assert update["saved_notes"] == {"kamal.md": ["Saved."]}
+    assert state["notes"] == {"kamal.md": ["Saved."]}
+    assert state["saved_notes"] == {"kamal.md": ["Saved."]}
 
 
 class FailingAfterSaveGraph:
@@ -130,11 +157,7 @@ def _served(checkpointer: InMemorySaver) -> ServedAgent:
 
     @asynccontextmanager
     async def open_graph(*_: object) -> AsyncIterator[CompiledStateGraph]:
-        yield create_agent(
-            UncallableChatModel(replies=[]),
-            middleware=[_research_mode(_failing_after_save)],
-            checkpointer=checkpointer,
-        )
+        yield _zumi(_failing_after_save, checkpointer=checkpointer)
 
     return ServedAgent(
         name="zumi",
@@ -159,6 +182,9 @@ async def test_a_research_call_that_fails_after_its_save_keeps_the_saved_notes()
 
     assert failed[-1] == {**failed[-1], "type": "RUN_ERROR"}
     assert "Listing the sources failed" in str(failed[-1]["message"])
+    assert [e.get("content") for e in failed if e["type"] == "TOOL_CALL_RESULT"] == [
+        "The research agent failed: Listing the sources failed"
+    ]
     assert _shown(failed) == shared.saved == SAVED
     assert _states(events)[0] == {"type": "STATE_SNAPSHOT", "snapshot": SAVED}
 
@@ -182,11 +208,7 @@ async def test_a_failed_research_call_taken_over_after_keeping_its_notes_fails()
 
 
 async def test_a_failed_research_call_taken_over_never_raises_another_runs_error():
-    graph = create_agent(
-        UncallableChatModel(replies=[]),
-        middleware=[_research_mode(_failing_after_save)],
-        checkpointer=InMemorySaver(),
-    )
+    graph = _zumi(_failing_after_save)
 
     @asynccontextmanager
     async def open_graph(*_: object) -> AsyncIterator[CompiledStateGraph]:
@@ -226,8 +248,10 @@ async def _interrupted() -> AsyncIterator[CompiledStateGraph]:
 
 
 async def test_an_interrupt_in_a_research_call_reaches_zumis_graph():
-    with pytest.raises(GraphInterrupt):
-        await _research_mode(_interrupted).abefore_agent(
-            {"messages": [HumanMessage("What is Kamal?")], "mode": Mode.research},
-            cast(Runtime, None),
-        )
+    graph = _zumi(_interrupted)
+
+    await _research_turn(graph, "What is Kamal?")
+
+    state = await graph.aget_state({"configurable": {"thread_id": "zumi"}})
+    assert state.next == ("tools",)
+    assert not any(isinstance(m, ToolMessage) for m in state.values["messages"])

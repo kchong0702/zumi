@@ -40,6 +40,7 @@ from src.infrastructure.persistence import (
 )
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
+    HandingOverChatModel,
     Hub,
     ZumiApiStandIn,
     _app,
@@ -108,20 +109,21 @@ class _HeldChatModel(ScriptedChatModel):
         return super()._generate(*args, **kwargs)
 
 
-class _HeldZumiModel(ScriptedChatModel):
+class _HeldZumiModel(HandingOverChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
-        ZUMI_CALLED.set()
-        assert ZUMI_MAY_ANSWER.wait(10)
+        if kwargs.get("tool_choice") is None:
+            ZUMI_CALLED.set()
+            assert ZUMI_MAY_ANSWER.wait(10)
         return super()._generate(*args, **kwargs)
 
 
-class _StallingZumiModel(ScriptedChatModel):
+class _StallingZumiModel(HandingOverChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
-        """Stalls on the first call until the test lets it go on, and answers the
-        next at once"""
-        if not ZUMI_CALLED.is_set():
+        """Stalls on the first call it isn't made to hand over until the test lets it
+        go on, and answers the next at once"""
+        if kwargs.get("tool_choice") is None and not ZUMI_CALLED.is_set():
             ZUMI_CALLED.set()
             assert ZUMI_MAY_ANSWER.wait(10)
         return super()._generate(*args, **kwargs)
@@ -150,7 +152,7 @@ class _StallingChatModel(ScriptedChatModel):
         return super()._generate(*args, **kwargs)
 
 
-class _TaskChatModel(ScriptedChatModel):
+class _TaskChatModel(HandingOverChatModel):
     @override
     def _generate(
         self, messages: list[BaseMessage], *args: Any, **kwargs: Any
@@ -253,7 +255,7 @@ def _decide(
 def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
     )
     research = _HeldChatModel(
@@ -281,6 +283,16 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
         _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")[0]["id"]
     )
     assert _text(events) == deep_research_started()
+    assert zumi.tool_choices == ["start_async_task", None, None]
+    assert [
+        (e["type"], e.get("toolCallName") or e.get("content"))
+        for e in events
+        if e["type"].startswith("TOOL_CALL")
+    ] == [
+        ("TOOL_CALL_START", "start_async_task"),
+        ("TOOL_CALL_END", None),
+        ("TOOL_CALL_RESULT", f"Started the task. task_id: {task_id}"),
+    ]
     assert isinstance(done, HumanMessage)
     assert get_notification_metadata(waiting)["data"]["status"] == "waiting"
     assert get_notification_metadata(done) == {
@@ -367,11 +379,11 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
     dying = _app(
-        ScriptedChatModel(replies=[AIMessage("Your plan is ready.")]),
+        HandingOverChatModel(replies=[AIMessage("Your plan is ready.")]),
         _StallingChatModel(replies=[WRITE_PLAN, MARK_FIRST]),
         browser,
     )
-    zumi = ScriptedChatModel(replies=[AIMessage("Your report is done.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your report is done.")])
     research = ScriptedChatModel(replies=[MARK_FIRST, MARK_SECOND, AIMessage(REPORT)])
 
     with dying as client, ThreadPoolExecutor() as pool:
@@ -414,7 +426,7 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
 def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
     )
     research = _HeldChatModel(
@@ -460,7 +472,7 @@ def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     woken = Runner._wake
     may_wake = threading.Event()
@@ -603,7 +615,7 @@ def test_a_wake_listed_before_zumis_run_heard_its_news_starts_no_run(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     woken = Runner._wake
     listed: list[ParentThread] = []
@@ -640,7 +652,7 @@ def test_a_parent_another_process_woke_is_not_woken_again(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Again.")]
     )
     research = ScriptedChatModel(replies=[WRITE_PLAN])
@@ -676,7 +688,7 @@ def test_a_task_and_its_wake_on_a_full_harness_wait_for_a_free_worker(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = _HeldChatModel(replies=[WRITE_PLAN])
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WORKERS", "1")
     get_settings.cache_clear()
@@ -804,7 +816,7 @@ def test_runs_the_harness_starts_neither_ask_the_zumi_api_for_a_run_token_nor_en
     api: ZumiApiStandIn,
     hub: Hub,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = _HeldChatModel(replies=[WRITE_PLAN])
 
     with _app(zumi, research, browser) as client:
@@ -824,8 +836,8 @@ def test_a_harness_run_taken_over_unreadable_ends_but_not_at_the_zumi_api(
     api: ZumiApiStandIn,
     hub: Hub,
 ):
-    dying = _app(ScriptedChatModel(replies=[]), _HeldChatModel(replies=[]), browser)
-    zumi = ScriptedChatModel(replies=[AIMessage("The research failed.")])
+    dying = _app(HandingOverChatModel(replies=[]), _HeldChatModel(replies=[]), browser)
+    zumi = HandingOverChatModel(replies=[AIMessage("The research failed.")])
 
     with dying as client:
         asked = str(_run(client, realm, QUESTION, mode="deep_research")[0]["runId"])
@@ -853,7 +865,7 @@ def test_a_harness_run_taken_over_unreadable_ends_but_not_at_the_zumi_api(
 def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[
             AIMessage("Your plan is ready."),
             _call("list_async_tasks"),
@@ -884,7 +896,7 @@ def test_research_whose_plans_keep_failing_reaches_zumi_as_an_error(
 ):
     monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_PLAN_REFUSALS", "0")
     get_settings.cache_clear()
-    zumi = ScriptedChatModel(replies=[AIMessage("The research found no plan.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("The research found no plan.")])
     research = ScriptedChatModel(
         replies=[
             _call(
@@ -914,7 +926,7 @@ def test_research_whose_plans_keep_failing_reaches_zumi_as_an_error(
 def test_a_report_that_reads_like_a_discarded_plan_reaches_zumi_as_a_success(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
     )
     research = _HeldChatModel(
@@ -1016,7 +1028,7 @@ def test_a_research_mode_question_is_researched_while_a_notification_waits(
         replies=[WRITE_PLAN, AIMessage("Charles Babbage designed it.")]
     )
 
-    with _app(ScriptedChatModel(replies=[]), research, browser) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(database, 2)
@@ -1196,7 +1208,7 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     worked = Runner._work
     dropped = threading.Event()
@@ -1273,8 +1285,8 @@ def test_a_wake_whose_process_died_after_zumi_answered_ends_with_that_answer(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
-    taking_over = ScriptedChatModel(replies=[])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
+    taking_over = HandingOverChatModel(replies=[])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     worked = Runner._work
     ended = events._end
@@ -1326,7 +1338,7 @@ def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     worked = Runner._work
     ended = events._end
@@ -1390,7 +1402,7 @@ def test_a_wake_whose_process_died_in_a_tool_call_goes_on_from_it(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[_call("list_async_tasks"), AIMessage("Your plan is ready.")]
     )
     research = ScriptedChatModel(replies=[WRITE_PLAN])
@@ -1433,14 +1445,15 @@ def test_a_wake_whose_process_died_in_a_tool_call_goes_on_from_it(
 
 
 def _stall_the_first_pull(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
-    """Makes the first look AsyncTasksMiddleware takes at Zumi's tasks hang, and
-    returns what is set once it does"""
+    """Makes the first look AsyncTasksMiddleware takes at Zumi's tasks once it has
+    one hang, and returns what is set once it does"""
     looked = async_tasks.moved_on
     stalled = threading.Event()
 
     async def moved_on(engine: Any, tasks: Any) -> Any:
-        """Looks as AsyncTasksMiddleware does, but hangs the first time"""
-        if not stalled.is_set():
+        """Looks as AsyncTasksMiddleware does, but hangs the first time it has a
+        task"""
+        if tasks and not stalled.is_set():
             stalled.set()
             await asyncio.Event().wait()
         return await looked(engine, tasks)
@@ -1455,7 +1468,7 @@ def test_a_wake_a_research_question_cancels_before_it_hears_its_news_wakes_zumi_
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(
         replies=[WRITE_PLAN, AIMessage("Charles Babbage designed it.")]
     )
@@ -1488,7 +1501,7 @@ def test_a_wake_that_died_too_long_ago_to_resume_before_it_heard_its_news_wakes_
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     stalled = _stall_the_first_pull(monkeypatch)
 
@@ -1536,7 +1549,7 @@ def test_a_wake_that_fails_before_it_hears_its_news_owes_it_again_until_the_swee
 
     monkeypatch.setattr(async_tasks, "moved_on", moved_on)
 
-    with _app(ScriptedChatModel(replies=[]), research, browser) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
         deadline = time.monotonic() + 10
         while not _rows(
@@ -1561,7 +1574,7 @@ def test_a_wake_that_keeps_failing_before_it_hears_its_news_leaves_it_to_zumis_n
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     looked = async_tasks.moved_on
     failing = threading.Event()
@@ -1619,7 +1632,7 @@ def test_a_wake_that_keeps_failing_before_it_hears_its_news_leaves_it_to_zumis_n
 def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_running(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
     )
     research = _StallingChatModel(
@@ -1737,7 +1750,7 @@ def test_a_task_start_a_takeover_runs_again_starts_no_second_task(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(
+    zumi = HandingOverChatModel(
         replies=[
             _call(
                 "start_async_task", description=QUESTION, subagent_type="research-agent"
@@ -1795,7 +1808,7 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    zumi = ScriptedChatModel(replies=[AIMessage("Your plan is ready.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     started = research_mode_middleware.start_research_task
     died = threading.Event()

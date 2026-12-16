@@ -17,7 +17,7 @@ from src.evals.gate import CaseResult, run_cases, run_gate
 from src.evals.judges import build_judge
 from src.evals.trials import eval_token, harness_ask
 from src.evals.weekly import run_weekly
-from tests.agents.zumi.test_zumi import UncallableChatModel, _call, browser
+from tests.agents.zumi.test_zumi import HandingOverChatModel, _call, browser
 from tests.conftest import (
     CLIENT_SECRET,
     DATABASE_URL,
@@ -66,7 +66,7 @@ def _client(browser: BrowserServer, replies: list[AIMessage]) -> TestClient:
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
     )
-    container.zumi.model.override(providers.Object(UncallableChatModel(replies=[])))
+    container.zumi.model.override(providers.Object(HandingOverChatModel(replies=[])))
     container.sothoth.model.override(
         providers.Object(ScriptedChatModel(replies=replies))
     )

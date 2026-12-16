@@ -27,7 +27,7 @@ from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
 from tests.agents.sothoth.test_wiki import _call, _landed, browser, wiki_repo
 from tests.agents.zumi.test_zumi import (
-    UncallableChatModel,
+    HandingOverChatModel,
     ZumiApiStandIn,
     _app,
     _harness,
@@ -108,7 +108,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         ]
     )
 
-    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
         response = client.post(
             f"/{agent}",
             headers=api.realm.headers(),
@@ -186,7 +186,7 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
         ]
     )
 
-    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
         thread = _thread(client, api.realm, "zumi")
         shown: list[object] = []
         for wiki in (wiki_repo, None):
@@ -242,7 +242,7 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
             AIMessage("Kamal deploys containers to Docker hosts."),
         ]
     )
-    zumi = ScriptedChatModel(replies=[AIMessage("You asked about Kamal.")])
+    zumi = HandingOverChatModel(replies=[AIMessage("You asked about Kamal.")])
 
     with _app(zumi, research, browser) as client:
         thread = _thread(client, api.realm, "zumi")
@@ -323,7 +323,7 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
     )
 
     with (
-        _app(UncallableChatModel(replies=[]), research, browser) as client,
+        _app(HandingOverChatModel(replies=[]), research, browser) as client,
         ThreadPoolExecutor(1) as pool,
     ):
         run_id = str(uuid4())
