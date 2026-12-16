@@ -1,7 +1,6 @@
 import os
 import tempfile
 from functools import lru_cache
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self, override
 
@@ -349,55 +348,6 @@ class BrowserSandbox(BaseModel):
     one's error page interrupted"""
 
 
-class SocksEgress(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    kind: Literal["socks5"]
-    """E2B tunnels each sandbox's TCP through the proxy from its own hosts, which E2B
-    Cloud supports; the sandbox never sees the proxy or its password"""
-
-    address: str
-    """The proxy's host:port, which E2B must reach, such as egress.example.com:1080"""
-
-    username: str = "sandbox"
-    """The user E2B signs in to the proxy as"""
-
-    password: SecretStr
-    """The password E2B signs in to the proxy with"""
-
-    tls: bool = True
-    """E2B reaches the proxy over TLS, which hides the password and the traffic on
-    the way; the proxy's certificate must be valid for its host and from a public
-    CA"""
-
-
-class HttpEgress(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    kind: Literal["http"]
-    """The sandbox may reach only the proxy, which HTTP_PROXY and HTTPS_PROXY name
-    inside it; a self-hosted E2B runtime supports this"""
-
-    url: HttpUrl
-    """The proxy's URL, such as http://10.0.0.5:3128; E2B matches names only on ports
-    80 and 443, so its host must be an IP address"""
-
-    @property
-    def ip(self) -> str:
-        """The proxy's IP address, without the brackets of an IPv6 URL"""
-        return (self.url.host or "").strip("[]")
-
-    @model_validator(mode="after")
-    def _host_is_an_ip(self) -> Self:
-        """Refuses a proxy named by a hostname"""
-        ip_address(self.ip)
-        return self
-
-
 class SandboxSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -450,9 +400,9 @@ class SandboxSettings(BaseModel):
     command_timeout_s: int = Field(default=300, gt=0)
     """Longest one command in a sandbox may run"""
 
-    egress: SocksEgress | HttpEgress | None = Field(default=None, discriminator="kind")
-    """The egress proxy that is a sandbox's only way to the internet; a sandbox has
-    no internet without one"""
+    internet: bool = False
+    """Whether a sandbox may reach public addresses; private, internal and reserved
+    ones stay blocked, and without it a sandbox reaches nothing"""
 
 
 class E2BBrowser(BaseModel):

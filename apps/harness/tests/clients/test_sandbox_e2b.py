@@ -1,5 +1,4 @@
 import os
-import socket
 
 import pytest
 from e2b import AsyncSandbox, NotFoundException
@@ -7,13 +6,7 @@ from pydantic import SecretStr
 
 from src.agents.sothoth.tools import open_browser, open_lean_proofs
 from src.clients.sandbox import open_sandbox
-from src.core.config import BrowserSandbox, E2BBrowser, SandboxSettings, SocksEgress
-
-EGRESS_ADDRESS = os.environ.get("ZUMI_HARNESS_TEST_EGRESS_ADDRESS", "")
-"""host:port of a SOCKS5 egress proxy behind TLS that E2B can reach"""
-
-EGRESS_PASSWORD = os.environ.get("ZUMI_HARNESS_TEST_EGRESS_PASSWORD", "")
-"""The egress proxy's password for its sandbox user"""
+from src.core.config import BrowserSandbox, E2BBrowser, SandboxSettings
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("E2B_API_KEY"),
@@ -50,39 +43,22 @@ def _fetch(url: str) -> str:
     )
 
 
-@pytest.mark.skipif(
-    not EGRESS_ADDRESS or not EGRESS_PASSWORD,
-    reason="ZUMI_HARNESS_TEST_EGRESS_ADDRESS and _PASSWORD are not set, so there is no egress proxy to check",
-)
-async def test_a_real_sandbox_reaches_the_internet_only_through_the_egress_proxy():
+async def test_a_real_sandbox_with_internet_reaches_public_sites_but_no_private_address():
     key = SecretStr(os.environ["E2B_API_KEY"])
-    settings = SandboxSettings(
-        timeout_s=120,
-        egress=SocksEgress(
-            kind="socks5", address=EGRESS_ADDRESS, password=SecretStr(EGRESS_PASSWORD)
-        ),
-    )
-    proxy_ip = socket.gethostbyname(EGRESS_ADDRESS.rsplit(":", 1)[0])
 
-    async with open_sandbox(settings, "base", key, "e2b-egress-test") as sandbox:
+    async with open_sandbox(
+        SandboxSettings(timeout_s=120, internet=True), "base", key, "e2b-net-test"
+    ) as sandbox:
         backend = await sandbox.backend()
-        seen_as = await backend.aexecute(_fetch("https://api.ipify.org"), timeout=30)
-        bare_ip = await backend.aexecute(_fetch("https://1.1.1.1"), timeout=30)
-        other_port = await backend.aexecute(
-            _fetch("http://portquiz.net:8080"), timeout=30
+        public = await backend.aexecute(_fetch("https://example.com"), timeout=30)
+        metadata = await backend.aexecute(
+            _fetch("http://169.254.169.254/latest/meta-data/"), timeout=30
         )
-        udp = await backend.aexecute(
-            'python3 -c "import socket; s = socket.socket(socket.AF_INET, '
-            "socket.SOCK_DGRAM); s.settimeout(5); "
-            "s.sendto(bytes.fromhex('abcd01000001000000000000076578616d706c6503636f6d0000010001'), "
-            "('1.1.1.1', 53)); print(s.recvfrom(512))\"",
-            timeout=30,
-        )
+        private = await backend.aexecute(_fetch("http://10.0.0.1/"), timeout=30)
 
-    assert (seen_as.exit_code, seen_as.output.strip()) == (0, proxy_ip)
-    assert bare_ip.exit_code != 0
-    assert other_port.exit_code != 0
-    assert udp.exit_code != 0
+    assert public.exit_code == 0
+    assert metadata.exit_code != 0
+    assert private.exit_code != 0
 
 
 async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(

@@ -35,7 +35,6 @@ from src.core.config import (
     BrowserCommand,
     MathsSettings,
     McpHubSettings,
-    SocksEgress,
     VisualsSettings,
     get_settings,
 )
@@ -303,15 +302,7 @@ async def _prove_in_sothoth(
             args=("-c", "from mcp.server.fastmcp import FastMCP; FastMCP('b').run()"),
         ),
         hub=McpHubSettings(),
-        sandbox=settings.sandbox.model_copy(
-            update={
-                "egress": SocksEgress(
-                    kind="socks5",
-                    address="egress.example.com:1080",
-                    password=SecretStr("egress-password"),
-                )
-            }
-        ),
+        sandbox=settings.sandbox.model_copy(update={"internet": True}),
         e2b_api_key=e2b_api_key,
         wiki=settings.wiki,
         merge_model=lambda: ScriptedChatModel(replies=[]),

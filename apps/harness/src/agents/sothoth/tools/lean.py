@@ -294,7 +294,7 @@ async def open_lean_proofs(
 ) -> AsyncIterator[BaseTool]:
     """Yields check_lean_proof for run_id, which builds proofs in one offline Lean
     sandbox and checks them in another that runs no proof's code"""
-    offline = settings.model_copy(update={"egress": None})
+    offline = settings.model_copy(update={"internet": False})
     async with (
         open_sandbox(offline, settings.lean_template, api_key, run_id) as builder,
         open_sandbox(offline, settings.lean_template, api_key, run_id) as checker,

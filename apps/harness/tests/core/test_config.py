@@ -5,10 +5,8 @@ from pydantic import ValidationError
 
 from src.core.config import (
     E2BBrowser,
-    HttpEgress,
     RunSettings,
     Settings,
-    SocksEgress,
 )
 
 
@@ -72,26 +70,6 @@ def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
     assert isinstance(browser, E2BBrowser)
     assert browser.api_key.get_secret_value() == "e2b-team-key"
     assert browser.sandbox.timeout_s == 60
-
-
-def test_an_http_egress_proxy_named_by_a_hostname_is_refused():
-    with pytest.raises(ValidationError, match="does not appear to be an IPv4 or IPv6"):
-        HttpEgress(kind="http", url="http://egress.internal:3128")
-
-
-def test_a_socks_egress_proxy_takes_its_password_from_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__EGRESS__KIND", "socks5")
-    monkeypatch.setenv(
-        "ZUMI_HARNESS_SANDBOX__EGRESS__ADDRESS", "egress.example.com:1080"
-    )
-    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD", "egress-password")
-
-    egress = Settings().sandbox.egress
-
-    assert isinstance(egress, SocksEgress)
-    assert egress.password.get_secret_value() == "egress-password"
 
 
 def test_a_support_model_the_config_does_not_offer_is_refused(

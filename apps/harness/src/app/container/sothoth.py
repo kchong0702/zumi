@@ -222,7 +222,7 @@ async def open_sothoth(
         if e2b_api_key is not None and checkout is not None:
             plotting = await stack.enter_async_context(
                 open_sandbox(
-                    sandbox.model_copy(update={"egress": None}),
+                    sandbox.model_copy(update={"internet": False}),
                     sandbox.visuals_template,
                     e2b_api_key,
                     run_id,

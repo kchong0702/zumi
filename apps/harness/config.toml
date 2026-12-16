@@ -73,6 +73,7 @@ lean_max_print_steps = 50000
 lean_max_declarations_bytes = 10000000
 timeout_s = 1800
 command_timeout_s = 300
+internet = false
 
 [mcp_hub]
 audience = "zumi-api"

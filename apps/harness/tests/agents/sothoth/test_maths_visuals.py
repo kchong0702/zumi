@@ -460,7 +460,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         )
 
     visuals = next(found for found in opened if found[1] == "zumi-visuals")
-    assert visuals[0].egress is None
+    assert visuals[0].internet is False
     assert "draw_plot" not in model.offered_tools[0]
     assert {"draw_plot", "animate_maths"} <= model.offered_tools[1]
     assert model.requests[2][-1].text == (

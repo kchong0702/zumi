@@ -9,7 +9,30 @@ from langchain_e2b import AsyncE2BSandbox
 from pydantic import SecretStr
 
 from src.clients.errors import SandboxClosed
-from src.core.config import HttpEgress, SandboxSettings, SocksEgress
+from src.core.config import SandboxSettings
+
+PRIVATE_RANGES = [
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/3",
+    "::/127",
+    "::ffff:0:0/96",
+    "64:ff9b::/96",
+    "100::/64",
+    "2001::/32",
+    "2002::/16",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+]
+"""The private, internal and reserved address ranges a sandbox never reaches"""
 
 
 class RunSandbox:
@@ -34,30 +57,11 @@ class RunSandbox:
         self._closed = False
 
     async def _create(self) -> AsyncSandbox:
-        """Starts the sandbox; it reaches the internet only through the egress proxy,
-        not at all without one, and its URLs need its token"""
-        egress = self._settings.egress
-        match egress:
-            case SocksEgress():
-                rules: SandboxNetworkOpts = {
-                    "allow_out": ["*"],
-                    "deny_out": [ALL_TRAFFIC],
-                    "egress_proxy": {
-                        "address": egress.address,
-                        "username": egress.username,
-                        "password": egress.password.get_secret_value(),
-                        "tls": egress.tls,
-                    },
-                }
-            case HttpEgress():
-                rules = {
-                    "allow_out": [egress.ip],
-                    "deny_out": [ALL_TRAFFIC, "::/0"]
-                    if ":" in egress.ip
-                    else [ALL_TRAFFIC],
-                }
-            case None:
-                rules = {"deny_out": [ALL_TRAFFIC]}
+        """Starts the sandbox, which reaches only public addresses with [sandbox]
+        internet and nothing without it, and whose URLs need its token"""
+        rules: SandboxNetworkOpts = {
+            "deny_out": PRIVATE_RANGES if self._settings.internet else [ALL_TRAFFIC]
+        }
         if self._serves_localhost:
             rules["mask_request_host"] = "localhost:${PORT}"
         rules["expose_localhost_ports"] = self._serves_localhost
@@ -65,12 +69,6 @@ class RunSandbox:
             template=self._template,
             timeout=self._settings.timeout_s,
             metadata={"run_id": self._run_id},
-            envs={
-                name: str(egress.url)
-                for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
-            }
-            if isinstance(egress, HttpEgress)
-            else {},
             network={**rules, "allow_public_traffic": False},
             lifecycle={"on_timeout": "kill"},
             api_key=self._api_key.get_secret_value(),

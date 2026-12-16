@@ -73,30 +73,11 @@ Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandbox
 
 1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
 2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`, or `lakefile.toml` or `lean-toolchain` in `src/clients/lean_project/`. `Axioms.lean` there needs no rebuild, since the harness hands it to the Lean sandbox with each proof. It builds the `zumi-code`, `zumi-browser`, `zumi-extract`, `zumi-draw`, `zumi-visuals` and `zumi-lean` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later. `zumi-lean` downloads Lean and about 7 GB of Mathlib's build cache, so it takes several minutes. Sothoth checks Lean proofs only when `E2B_API_KEY` is set.
-3. Without `[sandbox.egress]`, sandboxes have no internet. To give them the internet, run the egress proxy on a Linux host of its own, with a public address E2B can reach and a DNS name, such as `egress.example.com`:
-   1. Get a certificate for that name from a public CA, such as Let's Encrypt with certbot, and put it in a folder as `tls.crt`, with its chain, and `tls.key`. E2B checks it against the public CAs and never falls back to plain text.
-   2. Start 3proxy and ghostunnel, which ends TLS in front of 3proxy's SOCKS5 port, with a long random password:
+3. Sandboxes have no internet unless `[sandbox] internet = true`, and then they reach only public addresses (see [internet](../architecture/overview.md#internet)).
 
-      ```bash
-      ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD=<password> SANDBOX_EGRESS_TLS_DIR=<certificate folder> \
-        SANDBOX_EGRESS_SOCKS_BIND=0.0.0.0 docker compose -f apps/harness/egress/docker-compose.yaml up -d
-      ```
+A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain and build the templates there.
 
-      ghostunnel reads the certificate again every hour, so a renewed one needs no restart. On Docker Desktop for macOS, ghostunnel's landlock sandbox can't read a bind-mounted folder, so run it on Linux.
-
-   3. Point the harness at it, with the same password in its `.env` as `ZUMI_HARNESS_SANDBOX__EGRESS__PASSWORD`. E2B connects over TLS unless you set `tls = false`, which is only for a proxy E2B reaches over a private link:
-
-      ```toml
-      [sandbox.egress]
-      kind = "socks5"
-      address = "egress.example.com:1080"
-      ```
-
-   Give the proxy its host to itself. 3proxy refuses private addresses but not the host's own public one, so a sandbox can reach anything else the host serves on ports 80 and 443, and with `http` egress E2B lets a sandbox reach every port on the proxy's address.
-
-A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain, build the templates there, and use `kind = "http"` with the proxy's private IP address, such as `url = "http://10.0.0.5:3128"`, since the self-hosted runtime refuses `socks5`. Publish port 3128 only on that private network.
-
-The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first, and its Lean test the `zumi-lean` one. Its egress test also needs a running egress proxy, named by `ZUMI_HARNESS_TEST_EGRESS_ADDRESS` (`host:port`) and `ZUMI_HARNESS_TEST_EGRESS_PASSWORD`. It checks that a sandbox's HTTPS reaches the internet from the proxy host's address, and that a bare IP address, port 8080 and UDP to a server other than E2B's DNS server reach nothing.
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first, and its Lean test the `zumi-lean` one. Its internet test checks that a sandbox with the internet reaches a public site but no private address.
 
 `tests/agents/sothoth/tools/test_lean.py` checks real Lean proofs in a local container in place of the Lean sandbox. Those tests run only when `ZUMI_HARNESS_TEST_LEAN_IMAGE` names a Docker tag: it builds the Dockerfile E2B's SDK writes for the `zumi-lean` template under that tag, which downloads Mathlib the first time, and starts a container from it for each sandbox, named after the tag with a number added. Each proof loads Mathlib three times, so give Docker at least 4 GB of free memory, or each takes minutes:
 
@@ -106,7 +87,7 @@ ZUMI_HARNESS_TEST_LEAN_IMAGE=zumi-lean uv run pytest tests/agents/sothoth/tools/
 
 ### Sources
 
-The research agent reads sources with `fetch_source` (see [sources](../architecture/overview.md#sources)). Web pages, GitHub files, arXiv's HTML and YouTube captions are read in the harness's process and need nothing else. PDFs, and pages that show no text until JavaScript runs, are read in the `zumi-extract` sandbox, so they need `E2B_API_KEY` and that template; rendering a page also needs `[sandbox.egress]`. `[sources]` in `config.toml` sets the download timeout and size limit, which also bounds what the sandbox gives back, the User-Agent, how much of a source one answer shows, the longest piece of a paragraph pySBD splits at once, the sandbox's time limits, how long Chromium lets a page's scripts run, whether Docling reads formulas, the caption languages, and the most bytes and pages a file the user uploads may have (`upload_max_bytes` and `upload_max_pages`).
+The research agent reads sources with `fetch_source` (see [sources](../architecture/overview.md#sources)). Web pages, GitHub files, arXiv's HTML and YouTube captions are read in the harness's process and need nothing else. PDFs, and pages that show no text until JavaScript runs, are read in the `zumi-extract` sandbox, so they need `E2B_API_KEY` and that template; rendering a page also needs `[sandbox] internet = true`. `[sources]` in `config.toml` sets the download timeout and size limit, which also bounds what the sandbox gives back, the User-Agent, how much of a source one answer shows, the longest piece of a paragraph pySBD splits at once, the sandbox's time limits, how long Chromium lets a page's scripts run, whether Docling reads formulas, the caption languages, and the most bytes and pages a file the user uploads may have (`upload_max_bytes` and `upload_max_pages`).
 
 The ledger is the `source_reads` table, which `harness:migrate` creates. The raw files go to the Zumi API's `PUT /api/sources/<sha256>`, which is #60 and isn't built yet: until it is, snapshots have no `raw_url`, and with the Zumi API running each read logs "the source's raw file was not kept".
 
@@ -134,7 +115,7 @@ The tests draw with a stand-in sandbox that answers with drawings draw.io made, 
 
 ### Maths and plots
 
-The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and MathJax in `mathjax/node_modules`: `pnpm run bootstrap`, or `pnpm exec nx run harness:bootstrap`, installs it from `mathjax/pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the egress proxy. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and MathJax in `mathjax/node_modules`: `pnpm run bootstrap`, or `pnpm exec nx run harness:bootstrap`, installs it from `mathjax/pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the internet. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
 
 The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
 

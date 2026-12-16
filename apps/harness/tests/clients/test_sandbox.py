@@ -27,27 +27,18 @@ from src.app.agui import ServedAgent
 from src.app.app import create_app
 from src.app.container import Container
 from src.clients.errors import SandboxClosed
-from src.clients.sandbox import open_sandbox
+from src.clients.sandbox import PRIVATE_RANGES, open_sandbox
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     AgentSettings,
     BrowserSandbox,
     E2BBrowser,
-    HttpEgress,
     SandboxSettings,
-    SocksEgress,
 )
 from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
 
 E2B_KEY = SecretStr("e2b-team-key")
 RUN_ID = "run-1"
-PROXY_PASSWORD = "egress-password"
-SOCKS = SocksEgress(
-    kind="socks5",
-    address="egress.example.com:1080",
-    password=SecretStr(PROXY_PASSWORD),
-)
-HTTP = HttpEgress(kind="http", url="http://10.0.0.5:3128")
 GREETER = AgentSettings(
     name="greeter",
     path=Path(__file__).parents[1] / "agents/fixtures/greeter/profile.yaml",
@@ -268,94 +259,14 @@ async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
 
 
 @pytest.mark.parametrize(
-    ("egress", "network", "envs"),
-    [
-        (
-            None,
-            {
-                "deny_out": [ALL_TRAFFIC],
-                "allow_public_traffic": False,
-                "expose_localhost_ports": False,
-            },
-            {},
-        ),
-        (
-            SOCKS,
-            {
-                "allow_out": ["*"],
-                "deny_out": [ALL_TRAFFIC],
-                "egress_proxy": {
-                    "address": "egress.example.com:1080",
-                    "username": "sandbox",
-                    "password": PROXY_PASSWORD,
-                    "tls": True,
-                },
-                "allow_public_traffic": False,
-                "expose_localhost_ports": False,
-            },
-            {},
-        ),
-        (
-            SocksEgress(
-                kind="socks5",
-                address="10.0.0.5:1080",
-                password=SecretStr(PROXY_PASSWORD),
-                tls=False,
-            ),
-            {
-                "allow_out": ["*"],
-                "deny_out": [ALL_TRAFFIC],
-                "egress_proxy": {
-                    "address": "10.0.0.5:1080",
-                    "username": "sandbox",
-                    "password": PROXY_PASSWORD,
-                    "tls": False,
-                },
-                "allow_public_traffic": False,
-                "expose_localhost_ports": False,
-            },
-            {},
-        ),
-        (
-            HTTP,
-            {
-                "allow_out": ["10.0.0.5"],
-                "deny_out": [ALL_TRAFFIC],
-                "allow_public_traffic": False,
-                "expose_localhost_ports": False,
-            },
-            {
-                "HTTP_PROXY": "http://10.0.0.5:3128/",
-                "HTTPS_PROXY": "http://10.0.0.5:3128/",
-                "http_proxy": "http://10.0.0.5:3128/",
-                "https_proxy": "http://10.0.0.5:3128/",
-            },
-        ),
-        (
-            HttpEgress(kind="http", url="http://[fd00::5]:3128"),
-            {
-                "allow_out": ["fd00::5"],
-                "deny_out": [ALL_TRAFFIC, "::/0"],
-                "allow_public_traffic": False,
-                "expose_localhost_ports": False,
-            },
-            {
-                "HTTP_PROXY": "http://[fd00::5]:3128/",
-                "HTTPS_PROXY": "http://[fd00::5]:3128/",
-                "http_proxy": "http://[fd00::5]:3128/",
-                "https_proxy": "http://[fd00::5]:3128/",
-            },
-        ),
-    ],
+    ("internet", "blocked"),
+    [(False, [ALL_TRAFFIC]), (True, PRIVATE_RANGES)],
 )
-async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_holds_no_secret(
-    egress: SocksEgress | HttpEgress | None,
-    network: dict[str, object],
-    envs: dict[str, str],
-    e2b: FakeE2B,
+async def test_a_sandbox_reaches_only_public_addresses_and_only_with_internet(
+    internet: bool, blocked: list[str], e2b: FakeE2B
 ):
     settings = SandboxSettings(
-        domain="e2b.homelab.example", timeout_s=120, egress=egress
+        domain="e2b.homelab.example", timeout_s=120, internet=internet
     )
 
     async with open_sandbox(settings, "zumi-code", E2B_KEY, RUN_ID) as sandbox:
@@ -365,8 +276,11 @@ async def test_a_sandbox_reaches_the_internet_only_through_the_egress_proxy_and_
         "template": "zumi-code",
         "timeout": 120,
         "metadata": {"run_id": RUN_ID},
-        "envs": envs,
-        "network": network,
+        "network": {
+            "deny_out": blocked,
+            "allow_public_traffic": False,
+            "expose_localhost_ports": False,
+        },
         "lifecycle": {"on_timeout": "kill"},
         "api_key": "e2b-team-key",
         "domain": "e2b.homelab.example",
@@ -379,7 +293,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
     async with open_browser(
         E2BBrowser(
             browser=BrowserSandbox(transport="e2b"),
-            sandbox=SandboxSettings(egress=SOCKS),
+            sandbox=SandboxSettings(internet=True),
             api_key=E2B_KEY,
         ),
         RUN_ID,
@@ -394,16 +308,8 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
     [sandbox] = e2b.sandboxes
     assert sandbox.created_with["template"] == "zumi-browser"
     assert sandbox.created_with["metadata"] == {"run_id": RUN_ID}
-    assert sandbox.created_with["envs"] == {}
     assert sandbox.created_with["network"] == {
-        "allow_out": ["*"],
-        "deny_out": [ALL_TRAFFIC],
-        "egress_proxy": {
-            "address": "egress.example.com:1080",
-            "username": "sandbox",
-            "password": PROXY_PASSWORD,
-            "tls": True,
-        },
+        "deny_out": PRIVATE_RANGES,
         "mask_request_host": "localhost:${PORT}",
         "expose_localhost_ports": True,
         "allow_public_traffic": False,
