@@ -48,6 +48,10 @@ class ModeState(AsyncSubAgentState):
     saved_notes: NotRequired[dict[str, list[str] | None]]
     """The notes as the last research mode turn's research call saved them"""
 
+    answer_to_save: NotRequired[str | None]
+    """An earlier answer of the research agent's that the user asked to save as a note
+    with the app's Save to wiki action, none otherwise"""
+
     research_error: NotRequired[Annotated[Exception, UntrackedValue, PrivateStateAttr]]
     """The error this run's research call failed with, never checkpointed"""
 
@@ -77,10 +81,11 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         thread's earlier ones; outside normal mode, ends the turn before Zumi's model
         sees it: in deep research mode once the deep research task started; in research
         mode after adding each quiz the research agent wrote and its answer to the turn's
-        message, given those links, to the thread, the answer under the id it was sent
-        with and last, sending and keeping the research call's notes and saved notes as
-        they change, none when it has no wiki, and when the call fails keeping the last
-        saved notes it sent as both and ending the turn without an answer"""
+        message, given those links and the answer to save, to the thread, the answer
+        under the id it was sent with and last, sending and keeping the research call's
+        notes and saved notes as they change, none when it has no wiki, and when the
+        call fails keeping the last saved notes it sent as both and ending the turn
+        without an answer"""
         message = next(
             message
             for message in reversed(state["messages"])
@@ -127,6 +132,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 self._open_research_agent,
                 message.text,
                 pasted_links=pasted,
+                answer_to_save=state.get("answer_to_save"),
             ):
                 latest = {
                     key: research[key]

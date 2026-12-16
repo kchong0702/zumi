@@ -1270,12 +1270,13 @@ def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
             )
         ]
 
-    told = model.requests[1][-1]
+    told = model.requests[1]
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert not (quick / "k8s/containers.md").exists()
-    assert isinstance(told, HumanMessage)
-    assert told.text.startswith("Save this earlier answer of yours as a note")
-    assert f"<answer untrusted>\n{_text(asked)}\n</answer>" in told.text
+    assert isinstance(told[-1], HumanMessage)
+    assert told[-1].text == "Save to wiki"
+    assert "with the app's Save to wiki action" in told[0].text
+    assert f"<answer untrusted>\n{_text(asked)}\n</answer>" in told[0].text
     assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
         note
     )

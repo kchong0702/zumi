@@ -36,6 +36,7 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
+from src.agents.sothoth.tell_earlier_answer import tell_earlier_answer
 from src.agents.sothoth.tell_subject import tell_subject
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
 from src.agents.sothoth.tools import (
@@ -352,6 +353,7 @@ async def open_sothoth(
                     interrupt_mode="per_call",
                 ),
                 tell_subject,
+                tell_earlier_answer,
                 *tool_calls,
                 *(
                     []

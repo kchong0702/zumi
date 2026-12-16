@@ -1,9 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
-from functools import cache
-from pathlib import Path
-from string import Template
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -26,8 +23,6 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.prompt import read_prompt
-from src.agents.untrusted import untrusted
 from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
@@ -135,12 +130,6 @@ class ForwardedProps(BaseModel):
     note in the user's wiki"""
 
 
-@cache
-def _save_answer() -> str:
-    """The message of a research call that saves an earlier answer as a note"""
-    return read_prompt(Path(__file__).with_name("save_answer.md"))
-
-
 def served_agent(agent: str, request: Request) -> ServedAgent:
     """The agent the path names; 404 when the harness serves none by that name"""
     served = request.app.state.agents.get(agent)
@@ -232,16 +221,16 @@ async def runs_thread(
     return await callers_thread(run.thread_id, claims, served, engine)
 
 
-async def save_message(
+async def answer_to_save(
     message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> str | None:
-    """The message that saves the answer forwardedProps.save names as a note, none
-    without it; 422 for a save on a resume, in deep research mode, on a deep research
-    or refresh thread, or naming no answer of the research agent's in the thread"""
+    """The text of the answer forwardedProps.save names, none without it; 422 for a
+    save on a resume, in deep research mode, on a deep research or refresh thread, or
+    naming no answer of the research agent's in the thread"""
     if props.save is None:
         return None
     if (
@@ -264,7 +253,7 @@ async def save_message(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"No answer {props.save} in this thread to save",
         )
-    return Template(_save_answer()).substitute(answer=untrusted("answer", answer))
+    return answer
 
 
 async def started_run(
@@ -274,13 +263,13 @@ async def started_run(
     message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
-    saving: Annotated[str | None, Depends(save_message)],
+    saving: Annotated[str | None, Depends(answer_to_save)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Queues the last user message, or with forwardedProps.save the message saving
-    that answer in research mode, or the resume, as a run on the thread, or finds it;
+    """Queues the last user message, in research mode with the answer to save when
+    forwardedProps.save names one, or the resume, as a run on the thread, or finds it;
     422 for a non-UUID id or a refresh on the wrong thread, 409 for a taken id or busy
     thread"""
     try:
@@ -313,17 +302,14 @@ async def started_run(
         run_id=run.run_id,
         messages=[]
         if message is None
-        else [
-            UserMessage(
-                id=run.run_id, content=message.content if saving is None else saving
-            )
-        ],
+        else [UserMessage(id=run.run_id, content=message.content)],
         resume=run.resume or None,
         forwarded_props={
             **props.model_dump(mode="json", exclude_none=True),
             **({} if saving is None else {"mode": Mode.research}),
             "deep_research": thread.kind == ThreadKind.deep_research,
             "subject": thread.subject,
+            "answer_to_save": saving,
         },
     )
     try:

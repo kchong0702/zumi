@@ -22,6 +22,7 @@ from hindsight_client_api.models.update_memory_request import UpdateMemoryReques
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.memory import InMemoryStore
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
@@ -39,7 +40,7 @@ from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
 from src.infrastructure.experiments import ExperimentSlots
-from src.infrastructure.persistence import create_engine
+from src.infrastructure.persistence import create_engine, create_pool
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
@@ -1913,11 +1914,13 @@ def test_a_research_mode_answer_is_saved_as_a_note_by_the_research_agent(
         )
         saved = _run(client, realm, "Save to wiki", save=answer)
 
-    [told] = _humans(research, 1)
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert zumi.requests == []
-    assert told.startswith("Save this earlier answer of yours as a note in my wiki")
-    assert "<answer untrusted>\nAda Lovelace, in 1843.\n</answer>" in told
+    assert _humans(research, 1) == ["Save to wiki"]
+    assert "with the app's Save to wiki action" in _system(research, 1)
+    assert "<answer untrusted>\nAda Lovelace, in 1843.\n</answer>" in _system(
+        research, 1
+    )
     assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
         {"content": "Who wrote the first program?"},
         {"content": "Save to wiki"},
@@ -1951,3 +1954,55 @@ def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
     assert response.status_code == 422
     assert response.json()["detail"] == f"No answer {answer} in this thread to save"
     assert len(_rows(database, "SELECT id FROM runs")) == 1
+
+
+async def _checkpointed_links(thread: str) -> list[str]:
+    """The links the user gave that Zumi's checkpoint of the thread keeps"""
+    async with create_pool(get_settings().database) as pool:
+        saved = await AsyncPostgresSaver(pool).aget_tuple(
+            {"configurable": {"thread_id": thread}}
+        )
+    assert saved is not None
+    return saved.checkpoint["channel_values"]["pasted_links"]
+
+
+def test_a_saved_answer_is_never_taken_as_the_users_own_words(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    store = RememberingStore()
+    tagger = ScriptedChatModel(replies=[topic_tags()])
+    research = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                f"Ada Lovelace, says https://example.org/ada and asset:{'a' * 64}."
+            ),
+            AIMessage("Saved it in [[history/ada]]."),
+        ]
+    )
+    asking, saving = str(uuid4()), str(uuid4())
+
+    with _app(
+        UncallableChatModel(replies=[]), research, browser, store, tagger
+    ) as client:
+        asked = _run(
+            client, realm, "Who wrote the first program?", asking, mode="research"
+        )
+        answer = next(
+            e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
+        )
+        thread = _thread(client, realm, "zumi")
+        before = asyncio.run(_checkpointed_links(thread))
+        saved = _run(client, realm, "Save to wiki", saving, save=answer)
+        after = asyncio.run(_checkpointed_links(thread))
+
+    assert saved[-1]["type"] == "RUN_FINISHED"
+    assert before == after == []
+    assert store.retained == [
+        (asking, "Who wrote the first program?"),
+        (saving, "Save to wiki"),
+    ]
+    assert not any(
+        "Ada Lovelace" in message.text
+        for request in tagger.requests
+        for message in request
+    )
