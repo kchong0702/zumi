@@ -635,6 +635,38 @@ async def list_run_events(
     return running, [RecordedEvent.model_validate(row._asdict()) for row in rows]
 
 
+async def get_answer_text(
+    engine: AsyncEngine, thread_id: UUID, agent: str, message_id: str
+) -> str | None:
+    """The text of the message message_id that agent sent in a run of the thread, as
+    it was last sent, or None when agent sent no such text"""
+    async with engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(run_events.c.type, run_events.c.event)
+                .join(runs, runs.c.id == run_events.c.run_id)
+                .where(
+                    runs.c.thread_id == thread_id,
+                    run_events.c.agent == agent,
+                    run_events.c.type.in_(
+                        (
+                            EventType.TEXT_MESSAGE_START.value,
+                            EventType.TEXT_MESSAGE_CONTENT.value,
+                        )
+                    ),
+                    run_events.c.event["messageId"].astext == message_id,
+                )
+                .order_by(run_events.c.id)
+            )
+        ).all()
+    text = ""
+    for type_, event in rows:
+        text = (
+            "" if type_ == EventType.TEXT_MESSAGE_START.value else text + event["delta"]
+        )
+    return text or None
+
+
 async def update_cancel_requested(engine: AsyncEngine, run_id: str) -> bool:
     """Marks the running run as asked to be cancelled and notifies its owner; whether
     it was still running"""

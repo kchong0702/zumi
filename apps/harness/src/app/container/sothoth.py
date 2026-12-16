@@ -537,6 +537,7 @@ class SothothContainer(containers.DeclarativeContainer):
         name="sothoth",
         model_provider=registry.provided["sothoth"].model_provider,
         shared_state={"notes": "saved_notes"},
+        answer_name="sothoth",
         open_graph=providers.Factory(
             partial,
             open_sothoth,

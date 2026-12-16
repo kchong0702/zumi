@@ -1209,3 +1209,73 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     ]
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "argocd/sync-waves.md").read_text() == note
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
+    database: Engine,
+    realm: Realm,
+    wiki_api: WikiApi,
+    browser: BrowserServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
+    monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
+    get_settings.cache_clear()
+    note = "# Containers\n\nA pod runs one or more containers.\n"
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("A pod runs one or more containers."),
+            _call(
+                "write_file",
+                "call-1",
+                file_path="/wiki/k8s/containers.md",
+                content=note,
+            ),
+            AIMessage("Saved it in [[k8s/containers]]."),
+        ]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), model, browser) as client:
+        thread = _thread(client, realm, "sothoth")
+        asked = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json=_body(thread, str(uuid4()), "What does a pod run?"),
+                )
+            )
+        ]
+        answer = next(
+            e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
+        )
+        quick = _landed(wiki_api.access, tmp_path)
+        saved = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/sothoth",
+                    headers=realm.headers(),
+                    json={
+                        **_body(thread, str(uuid4()), "Save to wiki"),
+                        "forwardedProps": {"save": answer},
+                    },
+                )
+            )
+        ]
+
+    told = model.requests[1][-1]
+    assert saved[-1]["type"] == "RUN_FINISHED"
+    assert not (quick / "k8s/containers.md").exists()
+    assert isinstance(told, HumanMessage)
+    assert told.text.startswith("Save this earlier answer of yours as a note")
+    assert f"<answer untrusted>\n{_text(asked)}\n</answer>" in told.text
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
+        note
+    )

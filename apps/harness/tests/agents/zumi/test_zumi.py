@@ -1893,3 +1893,61 @@ def test_the_research_agents_checks_in_a_zumi_run_are_feedback_on_its_trace(
         for feedback in trace.info.assessments
         if isinstance(feedback, Feedback)
     } == {("code_checks", True), ("support_check", True)}
+
+
+def test_a_research_mode_answer_is_saved_as_a_note_by_the_research_agent(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = UncallableChatModel(replies=[])
+    research = ScriptedChatModel(
+        replies=[
+            AIMessage("Ada Lovelace, in 1843."),
+            AIMessage("Saved it in [[history/ada]]."),
+        ]
+    )
+
+    with _app(zumi, research, browser) as client:
+        asked = _run(client, realm, "Who wrote the first program?", mode="research")
+        answer = next(
+            e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
+        )
+        saved = _run(client, realm, "Save to wiki", save=answer)
+
+    [told] = _humans(research, 1)
+    assert saved[-1]["type"] == "RUN_FINISHED"
+    assert zumi.requests == []
+    assert told.startswith("Save this earlier answer of yours as a note in my wiki")
+    assert "<answer untrusted>\nAda Lovelace, in 1843.\n</answer>" in told
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
+        {"content": "Who wrote the first program?"},
+        {"content": "Save to wiki"},
+    ]
+
+
+@pytest.mark.parametrize("named", ["unknown", "zumis own answer"])
+def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
+    database: Engine, realm: Realm, browser: BrowserServer, named: str
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with _app(zumi, UncallableChatModel(replies=[]), browser) as client:
+        greeted = _run(client, realm, "Hi, I'm Ada")
+        answer = (
+            next(e["messageId"] for e in greeted if e["type"] == "TEXT_MESSAGE_START")
+            if named == "zumis own answer"
+            else "lc_unknown"
+        )
+        response = client.post(
+            "/zumi",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "zumi"),
+                "runId": RUN_ID,
+                "messages": [{"id": "m", "role": "user", "content": "Save to wiki"}],
+                "forwardedProps": {"save": answer},
+            },
+        )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == f"No answer {answer} in this thread to save"
+    assert len(_rows(database, "SELECT id FROM runs")) == 1
