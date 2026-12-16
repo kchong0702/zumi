@@ -174,7 +174,8 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
     upkeep_pool_size: int = Field(default=2, gt=0)
-    """Connections the engine that marks runs alive and sweeps keeps open"""
+    """Connections the engine that marks runs alive, sweeps, lists the parent threads
+    owed news and hands runs over keeps open"""
 
 
 class RunSettings(BaseModel):
@@ -205,14 +206,41 @@ class RunSettings(BaseModel):
     max_attempts: int = Field(default=3, ge=1)
     """Most times a run is taken over and resumed before it ends as a timeout"""
 
-    retry_after_s: int = Field(default=5, gt=0)
-    """The Retry-After a run refused by a process at max_workers gets"""
+    pending_timeout_s: float = Field(default=600, gt=0)
+    """A run that waits this long for a free worker on any process ends as a
+    timeout"""
+
+    wake_cancel_s: float = Field(default=20, gt=0)
+    """Longest a user's new run waits for the wake run on its thread it cancels to
+    end, before it is refused as the thread being busy"""
+
+    cancel_wait_s: float = Field(default=20, gt=0)
+    """Longest cancel_async_task waits for the task's run it cancels to end"""
+
+    max_wake_attempts: int = Field(default=3, ge=1)
+    """Most wake runs that may fail to tell a parent thread a task's news; after
+    them the thread's next run tells it"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
         """Refuses a dead_after_s shorter than two heartbeats"""
         if self.dead_after_s < 2 * self.heartbeat_s:
             raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
+        return self
+
+    @model_validator(mode="after")
+    def _cancel_waits_outlast_a_heartbeat_and_a_poll(self) -> Self:
+        """Refuses a wake_cancel_s or cancel_wait_s no longer than a heartbeat, which
+        sees every cancel a notification missed, and a poll, which sees every end one
+        missed"""
+        for field, wait_s in (
+            ("wake_cancel_s", self.wake_cancel_s),
+            ("cancel_wait_s", self.cancel_wait_s),
+        ):
+            if wait_s <= self.heartbeat_s + self.poll_s:
+                raise ValueError(
+                    f"runs.{field} must be longer than heartbeat_s and poll_s together"
+                )
         return self
 
 
@@ -270,6 +298,10 @@ class BrowserCommand(BaseModel):
     """Playwright MCP's arguments, which pick the browser it drives, such as
     --cdp-endpoint for a Chrome that is already running"""
 
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
 
 class BrowserServer(BaseModel):
     model_config = ConfigDict(
@@ -282,6 +314,110 @@ class BrowserServer(BaseModel):
 
     url: str
     """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
+
+class BrowserSandbox(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["e2b"]
+    """Start a Chromium sandbox on E2B for each run and drive it over CDP from a
+    Playwright MCP started for the run"""
+
+    command: str = "npx"
+    """The program that starts Playwright MCP"""
+
+    args: tuple[str, ...] = (
+        "-y",
+        "@playwright/mcp@0.0.85",
+        "--snapshot-mode",
+        "none",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
+    )
+    """Playwright MCP's arguments; the sandbox's CDP endpoint and token reach it
+    through its environment"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
+
+class SandboxSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    domain: str = "e2b.app"
+    """The E2B domain, whose API is api.<domain>; a self-hosted E2B sets its own"""
+
+    template: str = "zumi-code"
+    """The E2B template a run's code sandbox starts from"""
+
+    browser_template: str = "zumi-browser"
+    """The E2B template a run's browser sandbox starts from"""
+
+    extract_template: str = "zumi-extract"
+    """The E2B template a run reads PDFs and renders pages that need JavaScript in"""
+
+    draw_template: str = "zumi-draw"
+    """The E2B template a run draws its draw.io diagrams in"""
+
+    visuals_template: str = "zumi-visuals"
+    """The E2B template a run draws plots and maths animations in"""
+
+    lean_template: str = "zumi-lean"
+    """The E2B template a run's Lean sandboxes, which build and check proofs, start
+    from"""
+
+    lean_memory_mb: int = Field(default=4096, gt=0)
+    """Memory a Lean sandbox gets, which loading Mathlib needs a few GB of"""
+
+    lean_max_olean_bytes: int = Field(default=64_000_000, gt=0)
+    """The largest built proof the harness takes from the Lean sandbox that built it"""
+
+    lean_max_output_chars: int = Field(default=20_000, gt=0)
+    """How much of Lean's output and reasons a failed check gives the model, the
+    longest theorem list a pass gives it, and Lean's print width"""
+
+    lean_max_print_steps: int = Field(default=50_000, gt=0)
+    """Most steps Lean may take to print one statement, past which it leaves parts
+    out (⋯) and the check fails"""
+
+    lean_max_declarations_bytes: int = Field(default=10_000_000, gt=0)
+    """The most the harness reads of the check sandbox's list of a proof's
+    declarations"""
+
+    timeout_s: int = Field(default=1800, gt=0)
+    """E2B kills a sandbox this long after it starts, in case the harness never
+    does"""
+
+    command_timeout_s: int = Field(default=300, gt=0)
+    """Longest one command in a sandbox may run"""
+
+    internet: bool = False
+    """Whether a sandbox may reach public addresses; private, internal and reserved
+    ones stay blocked, and without it a sandbox reaches nothing"""
+
+
+class E2BBrowser(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    browser: BrowserSandbox
+    """The Playwright MCP that drives the sandbox's Chromium"""
+
+    sandbox: SandboxSettings
+    """The settings the browser sandbox starts with"""
+
+    api_key: SecretStr
+    """The E2B team's key, which starts and stops the sandbox"""
 
 
 class McpHubSettings(BaseModel):
@@ -327,6 +463,9 @@ class WikiSettings(BaseModel):
     author_email: str = "research-agent@zumi.invalid"
     """The author and committer email of every commit the research agent makes"""
 
+    commit_message: str = "Research agent edits"
+    """The message of the commit that holds a run's wiki edits"""
+
     lfs_patterns: tuple[str, ...] = (
         "*.png",
         "*.jpg",
@@ -340,6 +479,10 @@ class WikiSettings(BaseModel):
     )
     """The files a new wiki repo keeps in Git LFS, such as images and videos"""
 
+    git_env: tuple[str, ...] = ()
+    """The harness's environment variables git and git-lfs get besides PATH, HOME and
+    LANG, such as HTTPS_PROXY, NO_PROXY or SSL_CERT_FILE"""
+
     git_timeout_s: float = Field(default=60, gt=0)
     """Longest wait for one git command"""
 
@@ -347,8 +490,16 @@ class WikiSettings(BaseModel):
     """Most times a run pushes its edits, rebasing them on the edits that landed
     meanwhile after each rejected push"""
 
+    max_save_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the pages that fail a check of
+    the save before the save fails"""
+
     search_limit: int = Field(default=10, gt=0)
     """Most pages one wiki search returns"""
+
+    notes_max_chars: int = Field(default=100000, gt=0)
+    """Most characters of the pages a research call wrote that its notes show; each page
+    past it shows as None"""
 
     merge_family: Family = "openai"
     """Model family of the model that redoes a run's edit on a page another edit
@@ -365,6 +516,279 @@ class WikiSettings(BaseModel):
         return path if path.is_absolute() else _ROOT_PATH / path
 
 
+class SourcesSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    fetch_timeout_s: float = Field(default=30, gt=0)
+    """Longest wait for one source's download, redirects included"""
+
+    max_bytes: int = Field(default=50_000_000, gt=0)
+    """Largest file a source may be; a bigger one is refused"""
+
+    user_agent: str = "Mozilla/5.0 (compatible; zumi-research-agent)"
+    """The User-Agent the research agent fetches sources with"""
+
+    page_chars: int = Field(default=20_000, gt=0)
+    """Most characters of a source's text one fetch_source answer shows"""
+
+    split_chars: int = Field(default=10_000, gt=0)
+    """Longest piece of a paragraph pySBD splits into sentences at once; a longer
+    paragraph is cut at spaces into pieces this long first, since pySBD's time grows
+    with the square of a paragraph's sentences"""
+
+    render_timeout_s: int = Field(default=60, gt=0)
+    """Longest the sandbox's browser may take to render a page that needs
+    JavaScript"""
+
+    render_budget_s: int = Field(default=10, gt=0)
+    """How long, in the page's own time, Chromium lets a page's scripts run before it
+    reads the page"""
+
+    pdf_timeout_s: int = Field(default=900, gt=0)
+    """Longest Docling may take to read one PDF in the sandbox"""
+
+    pdf_formulas: bool = True
+    """Whether Docling reads a PDF's formulas into LaTeX, which is slower"""
+
+    transcript_languages: tuple[str, ...] = ("en",)
+    """The caption languages to prefer for a video, best first; another is taken
+    when none of them exists"""
+
+    video_url: str = "https://www.youtube.com/watch?v="
+    """The address of a YouTube video, without its id"""
+
+    embed_url: str = "https://www.youtube-nocookie.com/embed/"
+    """The address a note's video part plays a YouTube video from, without its id"""
+
+    oembed_url: str = "https://www.youtube.com/oembed"
+    """YouTube's oEmbed endpoint, which answers only for a video that exists and may
+    be embedded"""
+
+    commons_url: str = "https://commons.wikimedia.org/w/api.php"
+    """Wikimedia Commons' API, which finds and describes its files"""
+
+    openverse_url: str = "https://api.openverse.org/v1/images/"
+    """Openverse's image API, which finds and describes openly licensed images"""
+
+    image_results: int = Field(default=10, gt=0)
+    """Most images one search of an image library lists"""
+
+    max_video_parts: int = Field(default=5, gt=0)
+    """Most video parts one page may add in a run"""
+
+    upload_max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest file the user may upload for the research agent to read"""
+
+    upload_max_pages: int = Field(default=300, gt=0)
+    """Most pages a PDF the user uploads may have"""
+
+
+class VisualsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    render_timeout_s: int = Field(default=300, gt=0)
+    """Longest the sandbox may take to draw one plot or scene"""
+
+    max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest plot or animation the research agent may save to the wiki"""
+
+    max_scene_s: float = Field(default=60, gt=0)
+    """Longest a maths animation may last"""
+
+
+class MathsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Longest MathJax may take to render the maths one save adds or one scene holds;
+    its process is killed then, and the maths fails"""
+
+    max_chars: int = Field(default=4000, gt=0)
+    """Longest one piece of maths may be; a longer one fails without being rendered"""
+
+    max_per_page: int = Field(default=200, gt=0)
+    """Most pieces of maths one page may add in a save, or one scene hold; past it the
+    page or scene fails without being rendered"""
+
+
+class SourceRefreshSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    first_check_days: int = Field(default=7, gt=0)
+    """Days from a cited snapshot's latest fetch to the first check of its source, half
+    the wait after a first check that finds it unchanged"""
+
+    max_check_days: int = Field(default=180, gt=0)
+    """Most days between two checks of a source that keeps not changing"""
+
+    daily_repair_tokens: int = Field(default=200_000, ge=0)
+    """Most model tokens one user's refresh runs may use in a UTC day; past it, the
+    claims a changed source no longer supports wait for the next day"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a refresh run sends the model back to fix the claims still citing
+    the old snapshot on pages it may change"""
+
+
+class CompletionGateSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_cited_lines: int = Field(default=3, gt=0)
+    """Most snapshot lines one citation may name"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the claims that fail the gate
+    before they are marked unverified"""
+
+    max_concurrent_checks: int = Field(default=4, gt=0)
+    """Most support checks one answer runs at once"""
+
+    max_claims: int = Field(default=200, gt=0)
+    """Most claims an answer may hold to be checked; a longer one is sent back to
+    shorten, or else shown with every claim marked unverified"""
+
+    max_answer_chars: int = Field(default=40_000, gt=0)
+    """Most characters an answer may hold to be split into claims and checked; a
+    longer one is sent back to shorten, or else shown marked unverified after a
+    paragraph saying none of it is verified"""
+
+    support_family: Family = "glm"
+    """Model family of the model that checks whether the lines a claim cites support
+    it"""
+
+    support_model: str = "glm-5.3"
+    """The model that checks whether the lines a claim cites support it; one [models]
+    offers"""
+
+    support_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens one support check may write, its reasoning included; a verdict cut
+    there fails support_unchecked"""
+
+
+class CrossrefSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: HttpUrl = HttpUrl("https://api.crossref.org/")
+    """Crossref's REST API, which the completion gate asks whether a cited DOI is
+    retracted"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
+
+    max_connections: int = Field(default=4, gt=0)
+    """Most lookups that run at once; the rest wait"""
+
+    retraction_types: tuple[str, ...] = (
+        "retraction",
+        "partial_retraction",
+        "withdrawal",
+        "removal",
+    )
+    """The types of update, in a work's updated-by, that make it retracted"""
+
+
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_rounds: int = Field(default=3, ge=1)
+    """Most rounds deep research takes on its plan before its report is checked"""
+
+    resume_within_s: float = Field(default=14400, gt=0)
+    """A taken-over run on a deep research thread started this recently resumes, in
+    place of [runs] resume_within_s; an older one ends as a timeout"""
+
+    max_plan_refusals: int = Field(default=3, ge=0)
+    """Most times a research call sends a proposed plan back to the model; the next
+    plan that fails its checks ends the research with no plan"""
+
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there; less than [completion_gate]
+    max_answer_chars"""
+
+    grader: str | None = None
+    """The name of the [[judges]] table that grades each deep research report against
+    its rubric once the completion gate let it through; none leaves reports
+    ungraded"""
+
+    max_grades: int = Field(default=3, ge=1)
+    """Most times the grader grades one report; the report is sent back after each
+    grade but the last that finds a rubric item missing"""
+
+
+class ExperimentSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: int = Field(default=300, gt=0)
+    """Most seconds an experiment's script may run"""
+
+    max_code_bytes: int = Field(default=200_000, gt=0)
+    """Most bytes of code one experiment may hold, its files together"""
+
+    max_output_chars: int = Field(default=20_000, gt=0)
+    """Most characters of what a run printed that its log keeps, its last ones, and
+    that the editor's stream of it holds unsent"""
+
+    max_metrics_bytes: int = Field(default=10_000, gt=0)
+    """Most bytes of metrics.json a run reads"""
+
+    metrics_timeout_s: int = Field(default=30, gt=0)
+    """Most seconds reading a run's metrics.json may take"""
+
+    folder: str = "/tmp/zumi-experiments"
+    """The sandbox folder that holds each run's code, in a folder of the run's own"""
+
+    max_running: int = Field(default=8, gt=0)
+    """Most experiments this process runs at once, each in a sandbox of its own"""
+
+    max_running_per_user: int = Field(default=2, gt=0)
+    """Most experiments one user runs at once in this process, from the editor and
+    research calls together"""
+
+    max_running_per_call: int = Field(default=3, gt=0)
+    """Most experiments one research call runs at once"""
+
+    retry_after_s: int = Field(default=5, gt=0)
+    """The Retry-After an editor run refused at max_running or max_running_per_user
+    gets"""
+
+
+class DiagramSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    render_timeout_s: int = Field(default=120, gt=0)
+    """Longest one drawing or Graphviz layout may take in the sandbox"""
+
+    max_bytes: int = Field(default=5_000_000, gt=0)
+    """Largest drawing, its picture included, the sandbox may hand back"""
+
+    max_renders: int = Field(default=4, gt=0)
+    """Most drawings the drawer may render for one diagram before the fallbacks
+    take over"""
+
+    max_questions: int = Field(default=2, ge=0)
+    """Most questions the drawer may ask about one diagram's spec in a run, after
+    which it draws its best reading"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -375,6 +799,203 @@ class SummarizationSettings(BaseModel):
 
     keep_messages: int = Field(default=20, gt=0)
     """The latest messages a summary leaves as they are"""
+
+
+class LearnerSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    tag_family: Family = "glm"
+    """Model family of the model that names a message's topics"""
+
+    tag_model: str = "glm-5.3"
+    """The model that names a message's topics; one [models] offers"""
+
+    tag_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the topic model may write for one message"""
+
+    max_topics: int = Field(default=5, gt=0)
+    """Most topics one message is tagged with"""
+
+    max_listed_topics: int = Field(default=500, gt=0)
+    """Most of the user's topics the topic model is shown and the levels endpoint
+    lists"""
+
+    known_retrievability: float = Field(default=0.9, gt=0, lt=1)
+    """FSRS's chance the user still recalls a topic below which a known topic is
+    fading, and the retention its schedule aims for"""
+
+    repeat_gap_days: float = Field(default=14, gt=0)
+    """Days since a topic was last seen after which asking it again gets a recap"""
+
+    max_log: int = Field(default=20, gt=0)
+    """Most seen entries and repeats kept per topic, the latest"""
+
+
+class QuizSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_questions: int = Field(default=10, gt=0)
+    """Most questions one quiz may hold"""
+
+    pass_share: float = Field(default=0.8, gt=0, le=1)
+    """Share of a quiz's questions answered right at which it passes"""
+
+    mark_family: Family = "glm"
+    """Model family of the model that marks an open answer against its reference"""
+
+    mark_model: str = "glm-5.3"
+    """The model that marks an open answer against its reference; one [models]
+    offers"""
+
+    mark_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the marking model may write for one answer"""
+
+
+class MemorySettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """Hindsight's API, such as http://127.0.0.1:8890; the agents remember nothing
+    across chats when it is not set"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Longest one recall or one retain may take, with all its calls to Hindsight"""
+
+    recall_budget: Literal["low", "mid", "high"] = "low"
+    """How much searching Hindsight does to recall the memories that match a message"""
+
+    recall_max_tokens: int = Field(default=1024, gt=0)
+    """Most tokens of memories recalled for one message"""
+
+    retain_async: bool = True
+    """Whether Hindsight extracts a turn's memories after it answers the retain, so a
+    turn never waits on extraction"""
+
+
+class EvalsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: str = "zumi"
+    """The MLflow experiment that holds every run's trace, real and eval"""
+
+    review_queue: str = "failures"
+    """The MLflow review queue that gets each trace with false feedback, such as a
+    thumbs-down or a failed check"""
+
+    max_comment_chars: int = Field(default=2_000, gt=0)
+    """Most characters a user's comment on an answer may hold"""
+
+    mlflow_timeout_s: int = Field(default=5, gt=0)
+    """Seconds MLflow waits for its server to answer one request"""
+
+    mlflow_retries: int = Field(default=0, ge=0)
+    """Times MLflow tries a failed request to its server again"""
+
+    mlflow_workers: int = Field(default=2, gt=0)
+    """Threads that send ended runs' traces to review, apart from the runs"""
+
+    shutdown_grace_s: float = Field(default=5, ge=0)
+    """Longest the app waits as it stops for those threads and the queued traces"""
+
+    reconnect_s: float = Field(default=30, gt=0)
+    """Seconds between asking MLflow again while it doesn't answer"""
+
+    dataset: str = "research-cases"
+    """The MLflow evaluation dataset that holds the test cases"""
+
+    draft_family: Family = "glm"
+    """Model family that drafts the grid's questions"""
+
+    draft_model: str = "glm-5.3"
+    """Exact model that drafts the grid's questions"""
+
+    draft_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens the drafting model writes for one case"""
+
+    harness_url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
+    """The harness the eval commands ask, as the eval user"""
+
+    trace_wait_s: float = Field(default=60, gt=0)
+    """Longest an eval command waits for a run's trace to reach MLflow"""
+
+    run_timeout_s: float = Field(default=1_800, gt=0)
+    """Longest an eval command waits for one run to finish"""
+
+    trials: int = Field(default=3, gt=0)
+    """Times the gate and the weekly rerun run each case"""
+
+    case_pass_percent: float = Field(default=66, ge=0, le=100)
+    """A case passes when at least this percent of its trials pass; 66 passes 2 of
+    3"""
+
+    gate_max_regressed_percent: float = Field(default=0, ge=0, le=100)
+    """The gate fails when more than this percent of the cases that passed at the last
+    gate run now fail; 0 fails it on any"""
+
+    weekly_passed_percent: float = Field(default=100, ge=0, le=100)
+    """The weekly rerun alerts on a case that passed at least this percent of its
+    trials last week..."""
+
+    weekly_failed_percent: float = Field(default=0, ge=0, le=100)
+    """...and now passes at most this percent of them"""
+
+    calibration_agreement_percent: float = Field(default=90, ge=0, le=100)
+    """A judge is calibrated when it agrees with at least this percent of the user's
+    labels"""
+
+    calibration_min_labels: int = Field(default=50, gt=0)
+    """Fewest labels a judge is calibrated on"""
+
+
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered or deep_research_grader; an eval judge's names its
+    prompt file in src/evals/prompts and its registered MLflow judge"""
+
+    agent: str | None = None
+    """The agent whose answers it grades inside its runs, such as sothoth for the deep
+    research grader; none for an eval judge, which grades every agent's answers in
+    the eval workflows and online"""
+
+    family: Family
+    """Model family the judge's model belongs to; never the family of an agent it
+    grades"""
+
+    model: str
+    """Exact model the judge runs on, such as glm-5.3; one [models] offers"""
+
+    base_url: HttpUrl | None = None
+    """The OpenAI-compatible gateway the judge's model is reached through; glm models
+    default to AIGW_BASE_URL"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with the judge once it is
+    live; none for a judge only the eval workflows use"""
+
+    gateway_endpoint: str | None = None
+    """The MLflow AI Gateway endpoint that serves the judge's model to the MLflow
+    server, which grades with it online; needed with sample_rate"""
+
+    @model_validator(mode="after")
+    def _online_through_mlflows_gateway(self) -> Self:
+        """Refuses a judge graded online without an MLflow AI Gateway endpoint"""
+        if self.sample_rate is not None and self.gateway_endpoint is None:
+            raise ValueError(
+                f"judge {self.name} has a sample_rate but no gateway_endpoint"
+            )
+        return self
 
 
 class AgentSettings(BaseModel):
@@ -431,10 +1052,13 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
-    browser: BrowserCommand | BrowserServer = Field(
+    browser: BrowserCommand | BrowserServer | BrowserSandbox = Field(
         default_factory=BrowserCommand, discriminator="transport"
     )
     """How the agents reach Playwright MCP, which drives their browser"""
+
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    """The E2B sandboxes runs execute code and browse in"""
 
     mcp_hub: McpHubSettings = Field(default_factory=McpHubSettings)
     """The Zumi API's MCP hub, which holds the tools that need credentials, such as web
@@ -446,14 +1070,65 @@ class Settings(BaseSettings):
     wiki: WikiSettings = Field(default_factory=WikiSettings)
     """Where runs keep their checkouts of each user's wiki and how they save it"""
 
+    sources: SourcesSettings = Field(default_factory=SourcesSettings)
+    """How the research agent fetches and reads its sources"""
+
+    visuals: VisualsSettings = Field(default_factory=VisualsSettings)
+    """How the research agent draws plots and maths animations"""
+
+    maths: MathsSettings = Field(default_factory=MathsSettings)
+    """How the maths a run writes is checked"""
+
+    completion_gate: CompletionGateSettings = Field(
+        default_factory=CompletionGateSettings
+    )
+    """How the research agent's answers are checked before the user sees them"""
+
+    memory: MemorySettings = Field(default_factory=MemorySettings)
+    """Hindsight, which keeps what the user says about themselves across chats"""
+
+    learner: LearnerSettings = Field(default_factory=LearnerSettings)
+    """What the user knows, per topic, which shapes the research agent's answers"""
+
+    quiz: QuizSettings = Field(default_factory=QuizSettings)
+    """How quizzes and check questions are built and marked"""
+
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
+
+    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
+    """Where the completion gate looks up whether a cited DOI is retracted"""
+
+    experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
+    """How long the research agent's experiments may run and how much of them is
+    logged"""
+
+    diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
+    """How the research agent's drawer draws diagrams"""
+
+    source_refresh: SourceRefreshSettings = Field(default_factory=SourceRefreshSettings)
+    """How often cited sources are checked, and the model budget for fixing the notes
+    of those that changed"""
+
+    evals: EvalsSettings = Field(default_factory=EvalsSettings)
+    """Where runs are traced in MLflow"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
 
+    judges: tuple[JudgeSettings, ...] = ()
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
+    tables"""
+
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
+
+    max_tokens: int = Field(default=32_000, gt=0)
+    """Most tokens one model call may write, its reasoning included; an answer that
+    reaches it is cut there"""
 
     recursion_limit: int = Field(default=100, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
@@ -468,6 +1143,37 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    evals_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_ID", "evals_client_id"),
+    )
+    """The realm client the eval commands sign in to the harness as"""
+
+    evals_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_CLIENT_SECRET", "evals_client_secret"),
+    )
+    """That client's secret"""
+
+    evals_discord_webhook_url: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_DISCORD_WEBHOOK_URL", "evals_discord_webhook_url"
+        ),
+    )
+    """The Discord channel webhook the weekly eval rerun alerts"""
+
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
+    )
+    """The MLflow server every run is traced to; none traces nothing"""
+
+    e2b_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
+    )
+    """The E2B team's key, which starts and stops sandboxes"""
 
     client_secret: SecretStr | None = Field(
         default=None,
@@ -514,9 +1220,39 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _browser_sandbox_has_e2b_key(self) -> Self:
+        """Refuses a browser on E2B without the key that starts it"""
+        if isinstance(self.browser, BrowserSandbox) and self.e2b_api_key is None:
+            raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+        return self
+
+    @model_validator(mode="after")
+    def _report_cut_under_gate_limit(self) -> Self:
+        """Refuses a deep research report cap that isn't below the completion gate's
+        answer limit"""
+        if self.deep_research.max_report_chars >= self.completion_gate.max_answer_chars:
+            raise ValueError(
+                "deep_research.max_report_chars must be less than "
+                "completion_gate.max_answer_chars"
+            )
+        return self
+
+    @property
+    def browser_connection(self) -> BrowserCommand | BrowserServer | E2BBrowser:
+        """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
+        settings and key that start it"""
+        if isinstance(self.browser, BrowserSandbox):
+            if self.e2b_api_key is None:
+                raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+            return E2BBrowser(
+                browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
+            )
+        return self.browser
+
+    @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent, or the wiki's merge model, on a model [models] does not
-        offer"""
+        """Refuses an agent, the wiki's merge model or the completion gate's support
+        model on a model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models.get(agent.family, ()):
                 raise ValueError(
@@ -526,7 +1262,55 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"wiki merges run {self.wiki.merge_family} {self.wiki.merge_model}, which [models] does not offer"
             )
+        gate = self.completion_gate
+        if gate.support_model not in self.models.get(gate.support_family, ()):
+            raise ValueError(
+                f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
+            )
         return self
+
+    @model_validator(mode="after")
+    def _judges_grade_other_families(self) -> Self:
+        """Refuses two judges of one name, a judge on a model [models] does not offer,
+        of an agent no [[agents]] table builds or of the family of an agent it grades,
+        and a deep research grader that names no judge of sothoth"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
+        families = {agent.name: agent.family for agent in self.agents}
+        for judge in self.judges:
+            if judge.model not in self.models.get(judge.family, ()):
+                raise ValueError(
+                    f"judge {judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
+                )
+            if judge.agent is not None and judge.agent not in families:
+                raise ValueError(
+                    f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
+                )
+            if judge.family in (
+                families.values() if judge.agent is None else {families[judge.agent]}
+            ):
+                raise ValueError(
+                    f"judge {judge.name} is a {judge.family} model, the family of an agent it grades"
+                )
+        if self.deep_research.grader is not None and self.grader is None:
+            raise ValueError(
+                "deep_research.grader names no [[judges]] table of a judge of sothoth"
+            )
+        return self
+
+    @property
+    def grader(self) -> JudgeSettings | None:
+        """The judge that grades deep research reports, none when [deep_research]
+        grader names no judge of sothoth"""
+        return next(
+            (
+                judge
+                for judge in self.judges
+                if judge.name == self.deep_research.grader and judge.agent == "sothoth"
+            ),
+            None,
+        )
 
 
 @lru_cache(maxsize=1)

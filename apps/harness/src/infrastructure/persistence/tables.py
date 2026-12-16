@@ -1,13 +1,17 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
+    Double,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
     MetaData,
+    PrimaryKeyConstraint,
     Table,
     Text,
     UniqueConstraint,
@@ -15,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
 """The harness's own tables, which its Alembic migrations create"""
@@ -28,6 +32,7 @@ threads = Table(
     Column("user_id", Uuid, nullable=False),
     Column("kind", Text, nullable=False),
     Column("subject", Text),
+    Column("parent_thread_id", Uuid, ForeignKey("threads.id")),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
@@ -49,10 +54,17 @@ threads = Table(
         unique=True,
         postgresql_where=text("kind = 'subject'"),
     ),
+    Index(
+        "ix_threads_source_refresh",
+        "user_id",
+        "agent",
+        unique=True,
+        postgresql_where=text("kind = 'source_refresh'"),
+    ),
     Index("ix_threads_user_id_agent", "user_id", "agent"),
 )
-"""One conversation of a user with an agent: their general chat, their chat about a
-wiki subject, or one deep research run"""
+"""One conversation of a user with an agent: their general chat, a wiki subject's
+chat, or one deep research run, naming the thread that started it"""
 
 runs = Table(
     "runs",
@@ -73,17 +85,25 @@ runs = Table(
     Column("heartbeat_at", DateTime(timezone=True)),
     Column("cancel_requested_at", DateTime(timezone=True)),
     Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("started_at", DateTime(timezone=True)),
+    Column("registered", Boolean, nullable=False, server_default=text("true")),
     Index(
         "ix_runs_running_thread_id",
         "thread_id",
         unique=True,
-        postgresql_where=text("status = 'running'"),
+        postgresql_where=text("status IN ('pending', 'running')"),
+    ),
+    Index(
+        "ix_runs_pending_created_at",
+        "created_at",
+        postgresql_where=text("status = 'pending'"),
     ),
     Index(
         "ix_runs_running_heartbeat_at",
         "heartbeat_at",
         postgresql_where=text("status = 'running'"),
     ),
+    Index("ix_runs_thread_id_created_at", "thread_id", "created_at"),
 )
 """Each run of an agent on a thread, with the turn it ran and the process working
 on it"""
@@ -115,8 +135,33 @@ messages = Table(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
     Index("ix_messages_thread_id_created_at", "thread_id", "created_at"),
+    Index("ix_messages_run_id", "run_id"),
 )
 """The transcript: each run's user text and the agent's final answer"""
+
+task_notifications = Table(
+    "task_notifications",
+    metadata,
+    Column("run_id", Text, nullable=False),
+    Column("claimed_by", Text),
+    Column("wake_attempts", Integer, nullable=False, server_default=text("0")),
+    PrimaryKeyConstraint("run_id", name="pk_task_notifications"),
+    ForeignKeyConstraint(
+        ["run_id"],
+        ["runs.id"],
+        ondelete="CASCADE",
+        name="fk_task_notifications_run_id_runs",
+    ),
+    ForeignKeyConstraint(
+        ["claimed_by"],
+        ["runs.id"],
+        ondelete="SET NULL",
+        name="fk_task_notifications_claimed_by_runs",
+    ),
+)
+"""Each ended run of a thread another thread started, until that parent thread's
+agent hears how the run ended or the wake run that claimed it, claimed_by, finishes,
+with how many wake runs failed with it, wake_attempts"""
 
 run_model_usage = Table(
     "run_model_usage",
@@ -154,3 +199,143 @@ run_tool_usage = Table(
 )
 """How often each agent of a run called each tool, how often it failed and how
 long it took"""
+
+source_reads = Table(
+    "source_reads",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("scope_id", Text, nullable=False),
+    Column("tool_call_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("final_url", Text),
+    Column("canonical_url", Text, nullable=False),
+    Column("status", Integer),
+    Column("source_id", Text),
+    Column("sha256", Text),
+    Column("extractor", Text),
+    Column("title", Text),
+    Column("author", Text),
+    Column("licence", Text),
+    Column("from_user", Boolean, nullable=False),
+    Column("raw_url", Text),
+    Column("text", Text),
+    Column("machine_read", ARRAY(Integer), nullable=False, server_default="{}"),
+    Column("doi", Text),
+    Column(
+        "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    Column("reused", Boolean, nullable=False, server_default=text("false")),
+    Column("etag", Text),
+    Column("last_modified", Text),
+    Column("raw_sha256", Text),
+    CheckConstraint(
+        "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
+    ),
+    Index("ix_source_reads_run_id", "run_id"),
+    Index("ix_source_reads_scope_id_canonical_url", "scope_id", "canonical_url"),
+    Index("ix_source_reads_scope_id_source_id", "scope_id", "source_id"),
+    Index("ix_source_reads_source_id", "source_id"),
+    Index("ix_source_reads_canonical_url", "canonical_url"),
+)
+"""The ledger: every source a run read, with the snapshot its text became, or a search
+snippet it saw, which counts as read but partial and has no snapshot"""
+
+quiz_answers = Table(
+    "quiz_answers",
+    metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("quiz_id", Text, primary_key=True),
+    Column("marks", JSONB, nullable=False),
+    Column(
+        "answered_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)
+"""Each quiz's answers as marked, at most once per quiz"""
+
+experiment_declarations = Table(
+    "experiment_declarations",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("user_id", Uuid, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("hypothesis", Text, nullable=False),
+    Column("metric", Text, nullable=False),
+    Column("comparison", Text, nullable=False),
+    Column("threshold", Double, nullable=False),
+    Column("script", Text, nullable=False),
+    Column("files", JSONB, nullable=False),
+    Column("code_sha256", Text, nullable=False),
+    Column("declared_by", Text, nullable=False),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column("scope_id", Text),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    Index("ix_experiment_declarations_user_id_name", "user_id", "name"),
+)
+"""Each experiment declared before it runs: its hypothesis, prediction, metric and
+the code its runs execute, a new row whenever the code changes"""
+
+experiment_runs = Table(
+    "experiment_runs",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column(
+        "declaration_id",
+        BigInteger,
+        ForeignKey("experiment_declarations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column("scope_id", Text),
+    Column("started_by", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True), nullable=False),
+    Column("exit_code", Integer, nullable=False),
+    Column("output", Text, nullable=False),
+    Column("metrics", JSONB, nullable=False),
+    Column("verdict", Text, nullable=False),
+    Column("error", Text),
+    Index("ix_experiment_runs_declaration_id", "declaration_id"),
+    Index("ix_experiment_runs_scope_id", "scope_id"),
+)
+"""The log of every experiment run: what its code printed, the metrics it wrote and
+its verdict"""
+
+experiment_notes = Table(
+    "experiment_notes",
+    metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("name", Text, primary_key=True),
+    Column("note", Text, nullable=False),
+    Column(
+        "experiment_run_id",
+        BigInteger,
+        ForeignKey("experiment_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "added_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""The note each experiment the user added to one is in, and the run it shows"""
+
+source_checks = Table(
+    "source_checks",
+    metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("source_id", Text, primary_key=True),
+    Column("status", Text, nullable=False),
+    Column("interval_days", Integer, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
+    Column("next_check_at", DateTime(timezone=True), nullable=False),
+    Column("changed_to", Text),
+    Index("ix_source_checks_next_check_at", "next_check_at"),
+)
+"""When each snapshot a user's notes cite was last checked against its source, what
+the check found and when the next is due"""

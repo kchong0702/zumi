@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from uuid import UUID
 
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,8 +19,13 @@ class ServedAgent(BaseModel):
     model_provider: str
     """The provider the agent's models run on, which its usage names, such as openai"""
 
+    shared_state: dict[str, str] = {}
+    """The keys of the graph's state the client gets as AG-UI shared state, such as
+    notes, each with the key that holds its value as last saved, such as saved_notes"""
+
     open_graph: Callable[
-        [RunTokenAuth | None], AbstractAsyncContextManager[CompiledStateGraph]
+        [str, RunTokenAuth | None, UUID],
+        AbstractAsyncContextManager[CompiledStateGraph],
     ]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the run's tokens, none without an MCP hub"""
+    browser, given the run's id, its tokens, none without an MCP hub, and its user"""

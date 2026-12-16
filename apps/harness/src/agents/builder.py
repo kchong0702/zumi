@@ -4,8 +4,13 @@ from pathlib import Path
 
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
-from deepagents.middleware.filesystem import FilesystemMiddleware
+from deepagents.backends.utils import validate_path
+from deepagents.middleware.filesystem import (
+    FilesystemMiddleware,
+    _check_fs_permission,
+)
 from deepagents.middleware.skills import SkillsMiddleware
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -15,6 +20,45 @@ from langgraph.runtime import Runtime
 
 from src.agents.prompt import read_prompt
 from src.agents.registry import Agent
+
+WIKI_PERMISSIONS = [
+    FilesystemPermission(
+        operations=["read", "write"],
+        paths=["/wiki/**/.*", "/wiki/**/.*/**"],
+        mode="deny",
+    ),
+    FilesystemPermission(
+        operations=["write"],
+        paths=[
+            "/wiki/[sS][oO][uU][rR][cC][eE][sS]",
+            "/wiki/[sS][oO][uU][rR][cC][eE][sS]/**",
+            "/wiki/**/*.[sS][vV][gG]",
+        ],
+        mode="deny",
+    ),
+    FilesystemPermission(
+        operations=["write"],
+        paths=[
+            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]",
+            "/wiki/[eE][xX][pP][eE][rR][iI][mM][eE][nN][tT][sS]/**",
+        ],
+        mode="deny",
+    ),
+    FilesystemPermission(operations=["write"], paths=["/wiki/*/**"]),
+]
+"""What an agent may do in the wiki checkout at /wiki/: read and write no dot path,
+write nothing in sources/ or experiments/ and no .svg file, in any case, nor a file
+at /wiki/ itself, and write the rest"""
+
+
+def wiki_writable(page: str) -> bool:
+    """Whether an agent may write page, a path from the wiki's root, at that path"""
+    path = f"/wiki/{page}"
+    try:
+        normal = validate_path(path) == path
+    except ValueError:
+        return False
+    return normal and _check_fs_permission(WIKI_PERMISSIONS, "write", path) == "allow"
 
 
 def described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
@@ -37,11 +81,15 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    subagent_middleware: Sequence[AgentMiddleware] = (),
     checkpointer: BaseCheckpointSaver | None = None,
     wiki: Path | None = None,
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills, edits
-    the wiki checkout at /wiki/ when given one and is offered skill_tools by skill"""
+    the folders of the wiki checkout at /wiki/ when given one and is offered skill_tools
+    by skill, and
+    whose general-purpose task subagent has the same files and skills and
+    subagent_middleware"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -56,58 +104,44 @@ def build_agent(
     )
     descriptions = agent.profile.tool_description_overrides
 
+    files = FilesystemMiddleware(
+        backend=backend,
+        tools=[
+            "ls",
+            "read_file",
+            "glob",
+            "grep",
+            *([] if wiki is None else ["write_file", "edit_file"]),
+        ],
+    )
+    skill_middleware = (
+        [
+            SkillsMiddleware(
+                backend=skills,
+                sources=["/"],
+                tools=partial(
+                    _skill_tool,
+                    {tool.name: described(tool, descriptions) for tool in skill_tools},
+                ),
+            )
+        ]
+        if agent.skills.is_dir()
+        else []
+    )
+
     built = create_deep_agent(
         model=model,
         tools=[described(tool, descriptions) for tool in tools],
         system_prompt=read_prompt(agent.system_prompt),
-        middleware=[
-            FilesystemMiddleware(
-                backend=backend,
-                tools=[
-                    "ls",
-                    "read_file",
-                    "glob",
-                    "grep",
-                    *([] if wiki is None else ["write_file", "edit_file"]),
-                ],
-            ),
-            *middleware,
-            *(
-                [
-                    SkillsMiddleware(
-                        backend=skills,
-                        sources=["/"],
-                        tools=partial(
-                            _skill_tool,
-                            {
-                                tool.name: described(tool, descriptions)
-                                for tool in skill_tools
-                            },
-                        ),
-                    )
-                ]
-                if agent.skills.is_dir()
-                else []
-            ),
+        middleware=[files, *middleware, *skill_middleware],
+        subagents=[
+            {
+                **GENERAL_PURPOSE_SUBAGENT,
+                "middleware": [files, *subagent_middleware, *skill_middleware],
+            }
         ],
         permissions=[
-            *(
-                []
-                if wiki is None
-                else [
-                    FilesystemPermission(
-                        operations=["read", "write"],
-                        paths=["/wiki/**/.git", "/wiki/**/.git/**"],
-                        mode="deny",
-                    ),
-                    FilesystemPermission(
-                        operations=["write"],
-                        paths=["/wiki/**/.gitattributes"],
-                        mode="deny",
-                    ),
-                    FilesystemPermission(operations=["write"], paths=["/wiki/**"]),
-                ]
-            ),
+            *([] if wiki is None else WIKI_PERMISSIONS),
             FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
         ],
         backend=backend,

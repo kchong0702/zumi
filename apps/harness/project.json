@@ -4,11 +4,15 @@
   "projectType": "application",
   "sourceRoot": "apps/harness/src",
   "tags": ["type:app", "scope:backend"],
+  "implicitDependencies": ["mathjax-check"],
   "targets": {
     "bootstrap": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "commands": [
+          "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\""
+        ],
+        "parallel": false,
         "cwd": "apps/harness"
       }
     },
@@ -17,6 +21,13 @@
       "continuous": true,
       "options": {
         "command": "uv run python -m src.main",
+        "cwd": "apps/harness"
+      }
+    },
+    "sandbox-templates": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "uv run python -m src.clients.sandbox_templates",
         "cwd": "apps/harness"
       }
     },

@@ -2,8 +2,13 @@
 !pyproject.toml
 !uv.lock
 !apps/harness
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/mathjax-check
 apps/harness/.env
 apps/harness/tests
+packages/mathjax-check/node_modules
 apps/harness/docs
 **/__pycache__
 **/.pytest_cache

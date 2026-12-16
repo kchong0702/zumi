@@ -1,10 +1,10 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
+from ag_ui.core import RunAgentInput, UserMessage
 from fastapi import (
     APIRouter,
     Depends,
@@ -23,12 +23,17 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.app.agui.runner import Runner, RunnerFull
+from src.app.agui.events import user_text
+from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
 from src.app.types import Claims
+from src.core.config import EvalsSettings
+from src.infrastructure import MlflowUnreachable, RunsNotTraced, TraceNotFound, rate_run
 from src.infrastructure.persistence import (
+    DeepResearchRun,
     RunExists,
+    RunStatus,
     RunView,
     ThreadBusy,
     ThreadKind,
@@ -37,9 +42,9 @@ from src.infrastructure.persistence import (
     get_or_create_thread,
     get_run,
     get_thread,
+    list_deep_research_runs,
     list_thread_messages,
     list_threads,
-    update_cancel_requested,
 )
 
 router = APIRouter()
@@ -70,9 +75,15 @@ class NewThread(BaseModel):
     kind: ThreadKind
     """What the conversation is for"""
 
-    subject: str | None = Field(default=None, min_length=1, max_length=255)
+    subject: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^/\\\p{Cc}\p{Zl}\p{Zp}.][^/\\\p{Cc}\p{Zl}\p{Zp}]*$",
+    )
     """The wiki subject folder the conversation is about, given only for a subject
-    thread"""
+    thread: one folder name, with no slash or backslash, no control character or
+    line break, and no leading dot"""
 
     @model_validator(mode="after")
     def subject_only_on_subject_threads(self) -> Self:
@@ -84,6 +95,19 @@ class NewThread(BaseModel):
         return self
 
 
+class AnswerRating(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    rating: Literal["up", "down"]
+    """Whether the user found the run's answer helpful"""
+
+    comment: str | None = Field(default=None, min_length=1)
+    """What the user says about the answer, at most [evals] max_comment_chars
+    characters"""
+
+
 class ForwardedProps(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -91,6 +115,14 @@ class ForwardedProps(BaseModel):
 
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
+
+    refresh: str | None = Field(default=None, pattern=r"^src_[0-9a-f]{12}$")
+    """The cited snapshot a run on a source refresh thread refreshes, given on those
+    threads only"""
+
+    source: Literal["real", "eval"] = "real"
+    """Whether a user asked, or an eval command, whose run's trace stays out of the
+    online judges and the review queue; eval only from the eval commands' client"""
 
 
 def served_agent(agent: str, request: Request) -> ServedAgent:
@@ -111,9 +143,11 @@ def runner(request: Request) -> Runner:
     return request.app.state.runner
 
 
-def user_message(run: RunAgentInput) -> UserMessage:
-    """The client's last user message, the only one a run takes; 422 when it sent
-    none"""
+def user_message(run: RunAgentInput) -> UserMessage | None:
+    """The client's last user message, the only one a run takes, none for a run that
+    resumes the thread with the user's decision; 422 when it sent neither"""
+    if run.resume:
+        return None
     message = next(
         (
             message
@@ -129,10 +163,15 @@ def user_message(run: RunAgentInput) -> UserMessage:
     return message
 
 
-def forwarded_props(run: RunAgentInput) -> ForwardedProps:
-    """The run's forwardedProps; 422 for anything but a known mode"""
+def forwarded_props(
+    run: RunAgentInput,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    request: Request,
+) -> ForwardedProps:
+    """The run's forwardedProps; 422 for anything but a known mode and source, 403
+    for an eval source from any client but EVALS_CLIENT_ID"""
     try:
-        return ForwardedProps.model_validate(run.forwarded_props or {})
+        props = ForwardedProps.model_validate(run.forwarded_props or {})
     except ValidationError as error:
         raise RequestValidationError(
             [
@@ -140,15 +179,11 @@ def forwarded_props(run: RunAgentInput) -> ForwardedProps:
                 for detail in error.errors()
             ]
         ) from error
-
-
-def user_text(message: UserMessage) -> str:
-    """The text of a user message, without its other content such as images"""
-    if isinstance(message.content, str):
-        return message.content
-    return "".join(
-        part.text for part in message.content if isinstance(part, TextInputContent)
-    )
+    if props.source == "eval" and claims.client_id != request.app.state.evals_client_id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the eval commands may run an eval"
+        )
+    return props
 
 
 async def callers_thread(
@@ -185,15 +220,16 @@ async def started_run(
     run: RunAgentInput,
     claims: Annotated[Claims, Depends(verified_claims)],
     served: Annotated[ServedAgent, Depends(served_agent)],
-    message: Annotated[UserMessage, Depends(user_message)],
+    message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadView, Depends(runs_thread)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     engine: Annotated[AsyncEngine, Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> str:
-    """Starts the last user message as a run on the named thread, or finds its run with
-    the id; 422 for a non-UUID id, 409 for a taken id or busy thread, 503 when full"""
+    """Queues the last user message or the resume as a run on the thread, or finds it;
+    422 for a non-UUID id or a refresh on the wrong thread, 409 for a taken id or busy
+    thread"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -213,11 +249,24 @@ async def started_run(
                 by_alias=True
             ),
         )
+    if (thread.kind == ThreadKind.source_refresh) != (props.refresh is not None):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "A run on a source refresh thread needs forwardedProps.refresh, and no "
+            "other run takes it",
+        )
     turn = RunAgentInput(
         thread_id=str(thread.id),
         run_id=run.run_id,
-        messages=[UserMessage(id=run.run_id, content=message.content)],
-        forwarded_props=props.model_dump(mode="json"),
+        messages=[]
+        if message is None
+        else [UserMessage(id=run.run_id, content=message.content)],
+        resume=run.resume or None,
+        forwarded_props={
+            **props.model_dump(mode="json", exclude_none=True),
+            "deep_research": thread.kind == ThreadKind.deep_research,
+            "subject": thread.subject,
+        },
     )
     try:
         await runs.start(
@@ -226,15 +275,9 @@ async def started_run(
             claims.user_id,
             claims.client_id,
             turn,
-            user_text(message),
+            None if message is None else user_text(message),
             credentials.credentials,
         )
-    except RunnerFull as error:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "The harness is busy, try again later",
-            headers={"Retry-After": str(error.retry_after_s)},
-        ) from error
     except RunExists as error:
         if error.thread_id == thread.id:
             return run.run_id
@@ -306,11 +349,12 @@ async def run_events(
 )
 async def cancel_run(
     run: Annotated[RunView, Depends(callers_run)],
-    engine: Annotated[AsyncEngine, Depends(database)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    runs: Annotated[Runner, Depends(runner)],
 ) -> None:
-    """Asks the process working on one of the caller's runs to cancel it; 409 when it
-    already ended"""
-    if not await update_cancel_requested(engine, run.id):
+    """Ends one of the caller's runs that waits to start as cancelled, or asks the
+    process working on it to cancel it; 409 when it already ended"""
+    if not await runs.cancel(served.name, str(run.thread_id), run.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Run {run.id} already ended")
 
 
@@ -345,6 +389,17 @@ async def thread_list(
     )
 
 
+@router.get("/{agent}/deep-research")
+async def deep_research_list(
+    claims: Annotated[Claims, Depends(verified_claims)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    engine: Annotated[AsyncEngine, Depends(database)],
+) -> list[DeepResearchRun]:
+    """The caller's deep research with the agent that waits for them or is running,
+    newest first"""
+    return await list_deep_research_runs(engine, served.name, claims.user_id)
+
+
 @router.get("/{agent}/threads/{thread_id}/messages")
 async def thread_transcript(
     thread: Annotated[ThreadView, Depends(callers_thread)],
@@ -355,3 +410,41 @@ async def thread_transcript(
     """The latest messages of one of the caller's threads with the agent, oldest
     first, written before before when given"""
     return await list_thread_messages(engine, thread.id, before, limit)
+
+
+@router.post(
+    "/{agent}/runs/{run_id}/feedback",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def rate_answer(
+    rating: AnswerRating,
+    run: Annotated[RunView, Depends(callers_run)],
+    claims: Annotated[Claims, Depends(verified_claims)],
+    request: Request,
+) -> None:
+    """Records the caller's thumbs up or down, and comment, on one of their ended runs'
+    answer in MLflow, replacing their earlier one; 409 while it runs, 404 without its
+    trace, 503 untraced or when MLflow doesn't answer in [evals] mlflow_timeout_s"""
+    evals: EvalsSettings = request.app.state.evals
+    if rating.comment is not None and len(rating.comment) > evals.max_comment_chars:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"A comment holds at most {evals.max_comment_chars} characters",
+        )
+    if run.status == RunStatus.running:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Run {run.id} has no answer to rate yet"
+        )
+    try:
+        await rate_run(
+            run.id,
+            str(claims.user_id),
+            rating.rating == "up",
+            rating.comment,
+            evals.mlflow_timeout_s,
+        )
+    except (RunsNotTraced, MlflowUnreachable) as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+    except TraceNotFound as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error

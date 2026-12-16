@@ -14,6 +14,17 @@ RUN uv sync --frozen --no-dev --package harness
 
 COPY apps/harness ./apps/harness
 
+FROM node:24-bookworm-slim AS harness-mathjax
+
+WORKDIR /workspace
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+
+COPY packages/mathjax-check ./packages/mathjax-check
+
+RUN npm install --global pnpm@11.15.1 \
+    && pnpm --filter @zumi/mathjax-check deploy --legacy --prod --ignore-scripts /mathjax
+
 FROM python:3.13-slim-bookworm AS harness
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -29,6 +40,10 @@ RUN apt-get update \
 COPY --from=harness-build /app/.venv /app/.venv
 
 COPY --from=harness-build /app/apps/harness /app/apps/harness
+
+COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
+
+COPY --from=harness-mathjax /mathjax /app/packages/mathjax-check
 
 RUN useradd --create-home --uid 10001 zumi
 

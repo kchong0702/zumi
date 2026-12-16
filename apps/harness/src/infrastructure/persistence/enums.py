@@ -2,6 +2,9 @@ from enum import StrEnum
 
 
 class RunStatus(StrEnum):
+    pending = "pending"
+    """The run waits for a process with a free worker to start it"""
+
     running = "running"
     """The run is recording its events"""
 
@@ -14,6 +17,10 @@ class RunStatus(StrEnum):
     error = "error"
     """The run ended with RUN_ERROR"""
 
+    interrupted = "interrupted"
+    """The run stopped to wait for the user's decision, ending with RUN_FINISHED's
+    interrupt outcome; a run that resumes the thread carries the decision"""
+
 
 class ThreadKind(StrEnum):
     general = "general"
@@ -24,6 +31,9 @@ class ThreadKind(StrEnum):
 
     deep_research = "deep_research"
     """One deep research run, a new thread each time"""
+
+    source_refresh = "source_refresh"
+    """The user's one thread of runs that refresh the sources their notes cite"""
 
 
 class RunErrorCode(StrEnum):
@@ -42,6 +52,14 @@ class RunErrorCode(StrEnum):
     storage_error = "storage_error"
     """Recording one of the run's events in Postgres failed"""
 
+    plan_refused = "plan_refused"
+    """The research agent's proposed plans kept failing their checks, so deep research
+    ended with no plan"""
+
+    invalid_resume = "invalid_resume"
+    """The decision the run resumed with doesn't fit what the agent waits for, which
+    still waits"""
+
 
 class RunChannel(StrEnum):
     events = "run_events"
@@ -50,6 +68,9 @@ class RunChannel(StrEnum):
     cancels = "run_cancels"
     """Notified with a run's id when someone asks to cancel the run"""
 
+    pending = "run_pending"
+    """Notified with a run's id when the run waits for a free worker"""
+
 
 class MessageRole(StrEnum):
     user = "user"
@@ -57,3 +78,75 @@ class MessageRole(StrEnum):
 
     assistant = "assistant"
     """The agent's final answer"""
+
+
+class SourceKind(StrEnum):
+    page = "page"
+    """A web page, its text read by trafilatura"""
+
+    pdf = "pdf"
+    """A PDF, read by Docling in the run's sandbox"""
+
+    transcript = "transcript"
+    """A video's captions, one line each with its time"""
+
+    code = "code"
+    """A code or plain text file, one line each"""
+
+    snippet = "snippet"
+    """A search result's text, which counts as read but partial and has no snapshot"""
+
+    image = "image"
+    """An image saved into the wiki from an image library, with no text"""
+
+
+class ExperimentAuthor(StrEnum):
+    research_agent = "research_agent"
+    """The research agent, through its experiment tools"""
+
+    user = "user"
+    """The user, by editing an experiment's code or running it from the editor"""
+
+
+class Comparison(StrEnum):
+    above = ">"
+    """The metric is above the threshold"""
+
+    at_least = ">="
+    """The metric is at least the threshold"""
+
+    below = "<"
+    """The metric is below the threshold"""
+
+    at_most = "<="
+    """The metric is at most the threshold"""
+
+
+class Verdict(StrEnum):
+    supported = "supported"
+    """The run logged the metric, and it meets the prediction"""
+
+    refuted = "refuted"
+    """The run logged the metric, and it misses the prediction"""
+
+    failed = "failed"
+    """The run exited with an error or logged no number for the metric"""
+
+
+class SourceCheckStatus(StrEnum):
+    unchanged = "unchanged"
+    """The last check found the cited text as it was; the next waits twice as long"""
+
+    changed = "changed"
+    """The source's text changed; a refresh run is due"""
+
+    unreadable = "unreadable"
+    """The last check couldn't read the source; the next waits as long as the last"""
+
+    refreshed = "refreshed"
+    """A refresh run moved the wiki to a newer snapshot, which is checked instead, and
+    no page cites this one any more"""
+
+    outdated = "outdated"
+    """Only pages with lines the user wrote still cite it after a refresh run to
+    changed_to; the next check looks for a change from changed_to"""

@@ -10,6 +10,7 @@ dependencies = [
     "deepagents>=0.7.45",
     "dependency-injector>=4.49.1",
     "fastapi>=0.142.2",
+    "hindsight-client>=1.3.2",
     "httpx>=0.28.1",
     "langchain>=1.5.0",
     "anthropic>=2.12.0",
@@ -32,15 +33,33 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
+    "langchain-e2b>=0.0.7",
+    "trafilatura>=2.4.0",
+    "pysbd>=0.3.4",
+    "youtube-transcript-api>=1.2.6",
+    "anyio>=4.16.0",
+    "httpcore>=1.0.9",
+    "lxml>=6.2.1",
+    "markdown-it-py>=4.3.0",
+    "jsonpatch>=1.48",
+    "mdit-py-plugins>=0.7.0",
+    "fsrs>=6",
+    "mlflow-skinny>=3.18.1",
 ]
 
 [dependency-groups]
 dev = [
+    "langchain-protocol>=0.0.22",
+    "markdown-it-py[linkify]>=4.3.0",
     "pyright>=1.1.414",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.10",
     "types-pyyaml>=6.0.12.20261113",
+]
+evals = [
+    "mlflow-skinny[genai]>=3.18.1",
+    "pandas>=3.1.2",
 ]
 
 [tool.pytest.ini_options]
@@ -54,9 +73,13 @@ markers = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"src/agents/zumi/research_mode_middleware.py" = ["BLE001"]
 "src/clients/mcp_hub.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/app/agui/runner.py" = ["BLE001"]
+"src/infrastructure/experiments/run.py" = ["BLE001"]
+"src/agents/sothoth/tools/draw_diagram.py" = ["BLE001"]
+"sandbox/matplotlib_plot.py" = ["BLE001", "S102"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]
@@ -66,3 +89,4 @@ venvPath = "../.."
 venv = ".venv"
 typeCheckingMode = "off"
 reportImplicitOverride = "error"
+ignore = ["sandbox"]

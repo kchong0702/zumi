@@ -1,58 +1,182 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from pathlib import Path
+from uuid import UUID
 
 import structlog
 from dependency_injector import containers, providers
-from langchain.agents.middleware import ToolErrorMiddleware
+from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.store.base import BaseStore
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import Agent, build_agent
+from src.agents.learner import LearnerMiddleware
+from src.agents.memory import (
+    MemoryRecallMiddleware,
+    MemoryRetainMiddleware,
+    MemoryStore,
+)
+from src.agents.sothoth.check_support import check_support
+from src.agents.sothoth.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.deep_research import DeepResearchMiddleware
+from src.agents.sothoth.grader import GraderMiddleware
+from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
-from src.agents.sothoth.require_deep_research import require_deep_research
+from src.agents.sothoth.release_answer import release_answer
+from src.agents.sothoth.source_refresh_middleware import SourceRefreshMiddleware
+from src.agents.sothoth.sources_middleware import (
+    SnippetsMiddleware,
+    SourceListMiddleware,
+    SourcesMiddleware,
+    UncitedReadsMiddleware,
+)
+from src.agents.sothoth.tell_subject import tell_subject
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
-from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser, search_wiki_tool
+from src.agents.sothoth.tools import (
+    BROWSER_TOOLS,
+    EXPERIMENT_TOOLS,
+    SOURCE_TOOLS,
+    animate_maths_tool,
+    declare_experiment_tool,
+    draw_diagram_tool,
+    draw_plot_tool,
+    experiment_error,
+    fetch_source_tool,
+    find_images_tool,
+    mark_quiz_tool,
+    open_browser,
+    open_lean_proofs,
+    reuse_source_tool,
+    run_experiment_tool,
+    save_image_tool,
+    search_wiki_tool,
+    source_tool_error,
+    write_quiz_tool,
+)
 from src.agents.sothoth.untrusted import untrusted_results
-from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.visuals import visual_error
+from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
+from src.agents.sothoth.wiki_middleware import (
+    UntrustedWikiMiddleware,
+    WikiMiddleware,
+)
 from src.app.agui import ServedAgent
+from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp_hub import hub_tool_error, load_hub_tools
+from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     BrowserCommand,
     BrowserServer,
+    CompletionGateSettings,
+    CrossrefSettings,
+    DeepResearchSettings,
+    DiagramSettings,
+    E2BBrowser,
+    ExperimentSettings,
+    JudgeSettings,
+    LearnerSettings,
+    MathsSettings,
     McpHubSettings,
+    QuizSettings,
+    SandboxSettings,
     Settings,
+    SourceRefreshSettings,
+    SourcesSettings,
+    VisualsSettings,
     WikiSettings,
 )
+from src.infrastructure.experiments import ExperimentSlots
+from src.infrastructure.persistence import list_scope_results
+from src.infrastructure.sources import (
+    PublicTransport,
+    SourceReader,
+    visuals_traced,
+    youtube_transcript,
+)
 from src.infrastructure.wiki import (
-    PAGE_CHECKS,
     Checkout,
     WikiFailed,
     open_checkout,
+    page_checks,
     save_checkout,
+    unsaved_page,
+    user_lines,
+    written_pages,
 )
 
 
 @asynccontextmanager
 async def open_sothoth(
+    run_id: str,
     run_tokens: RunTokenAuth | None,
+    user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int,
     checkpointer: Callable[[], BaseCheckpointSaver],
-    browser: BrowserCommand | BrowserServer,
+    browser: BrowserCommand | BrowserServer | E2BBrowser,
     hub: McpHubSettings,
     wiki: WikiSettings,
     merge_model: Callable[[], BaseChatModel],
+    engine: AsyncEngine,
+    sources: SourcesSettings,
+    sandbox: SandboxSettings,
+    e2b_api_key: SecretStr | None,
+    gate: CompletionGateSettings,
+    support_model: Callable[[], BaseChatModel],
+    memory: MemoryStore | None,
+    learner_store: Callable[[], BaseStore],
+    topic_model: Callable[[], BaseChatModel],
+    learner: LearnerSettings,
+    mark_model: Callable[[], BaseChatModel],
+    quiz: QuizSettings,
+    crossref: CrossrefSettings,
+    deep_research: DeepResearchSettings,
+    grader: JudgeSettings | None,
+    grader_model: Callable[[], BaseChatModel],
+    experiments: ExperimentSettings,
+    slots: ExperimentSlots,
+    drawer: Agent,
+    drawer_model: Callable[[], BaseChatModel],
+    diagrams: DiagramSettings,
+    visuals: VisualsSettings,
+    maths: MathsSettings,
+    refresh: SourceRefreshSettings,
+    retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, the hub's read-only tools offered by skill,
-    and a checkout of the user's wiki that is saved when the agent ends"""
+    """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
+    and the experiment tools offered by skill, a checkout of the user's wiki that is
+    saved when it ends, the drawer, offered by skill with a wiki and E2B, draw_plot
+    and animate_maths offered by skill when E2B can draw, deep research, the
+    completion gate, whose answer the client gets whole once it ends, and, when there
+    is a grader, the grading of deep research reports, and the user's memories that
+    match the question, kept from the turn only when it retains, and how well they
+    know the question's topics, whose claims it records only then, the quiz skill's
+    tools and, with an E2B key, Lean proofs, offered by skill"""
     hub_tools = await load_hub_tools(
-        hub, run_tokens, BROWSER_TOOLS, [untrusted_results]
+        hub,
+        run_tokens,
+        {
+            *BROWSER_TOOLS,
+            *EXPERIMENT_TOOLS,
+            "fetch_source",
+            "reuse_source",
+            "find_images",
+            "save_image",
+            "draw_plot",
+            "animate_maths",
+            "check_lean_proof",
+        },
+        [untrusted_results],
     )
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
@@ -65,49 +189,252 @@ async def open_sothoth(
                 structlog.stdlib.get_logger().warning(
                     "the run runs without the wiki: cloning it failed", exc_info=True
                 )
-        browser_tools = await stack.enter_async_context(open_browser(browser))
+        browser_tools = await stack.enter_async_context(open_browser(browser, run_id))
+        extraction = (
+            None
+            if e2b_api_key is None
+            else await stack.enter_async_context(
+                open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
+            )
+        )
+        transport = PublicTransport()
+        crossref_api = await stack.enter_async_context(
+            crossref_client(crossref, sources.user_agent)
+        )
+        experiment_tools = (
+            []
+            if e2b_api_key is None
+            else [
+                declare_experiment_tool(engine, experiments, wiki, checkout, run_id),
+                run_experiment_tool(
+                    engine, experiments, sandbox, e2b_api_key, slots, run_id
+                ),
+            ]
+        )
+        drawing = (
+            None
+            if e2b_api_key is None or checkout is None
+            else await stack.enter_async_context(
+                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id)
+            )
+        )
+        visual_tools: list[BaseTool] = []
+        if e2b_api_key is not None and checkout is not None:
+            plotting = await stack.enter_async_context(
+                open_sandbox(
+                    sandbox.model_copy(update={"internet": False}),
+                    sandbox.visuals_template,
+                    e2b_api_key,
+                    run_id,
+                )
+            )
+            written: set[Path] = set()
+            visual_tools = [
+                draw_plot_tool(plotting.backend, checkout.path, visuals, written),
+                animate_maths_tool(
+                    plotting.backend, checkout.path, visuals, maths, written
+                ),
+            ]
+        lean_proofs = (
+            None
+            if e2b_api_key is None
+            else await stack.enter_async_context(
+                open_lean_proofs(sandbox, e2b_api_key, run_id)
+            )
+        )
+        reader = SourceReader(
+            engine,
+            run_id,
+            sources,
+            transport,
+            youtube_transcript,
+            None if extraction is None else extraction.backend,
+            None if run_tokens is None else run_tokens.store_source,
+            None if run_tokens is None else run_tokens.read_upload,
+            None if checkout is None else checkout.path,
+        )
+        tool_calls = [
+            ToolErrorMiddleware(
+                lambda error, request: {
+                    **dict.fromkeys(SOURCE_TOOLS, source_tool_error),
+                    **dict.fromkeys(EXPERIMENT_TOOLS, experiment_error),
+                    "draw_plot": visual_error,
+                    "animate_maths": visual_error,
+                }.get(request.tool_call["name"], hub_tool_error)(error, request),
+                tools=[*hub_tools, *experiment_tools, *SOURCE_TOOLS, *visual_tools],
+            ),
+            *(
+                []
+                if run_tokens is None
+                else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
+            ),
+            *(
+                []
+                if checkout is None
+                else [
+                    WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
+                    UntrustedWikiMiddleware(),
+                ]
+            ),
+            SnippetsMiddleware(reader),
+        ]
+        notes = (
+            None
+            if checkout is None
+            else NotesMiddleware(checkout.path, wiki.notes_max_chars)
+        )
         yield build_agent(
             agent,
             model=model(),
             recursion_limit=recursion_limit,
             tools=[
                 *browser_tools,
+                fetch_source_tool(reader, sources.page_chars),
+                reuse_source_tool(reader, sources.page_chars),
                 *(
                     []
                     if checkout is None
                     else [search_wiki_tool(checkout, wiki.search_limit)]
                 ),
             ],
-            skill_tools=hub_tools,
-            middleware=[
-                require_deep_research,
-                ToolErrorMiddleware(hub_tool_error, tools=hub_tools),
+            skill_tools=[
+                *hub_tools,
+                *experiment_tools,
                 *(
                     []
-                    if run_tokens is None
-                    else [ToolScopeMiddleware("browse", BROWSER_TOOLS, run_tokens)]
+                    if checkout is None
+                    else [find_images_tool(reader), save_image_tool(reader)]
                 ),
                 *(
                     []
-                    if run_tokens is None or checkout is None
+                    if drawing is None or checkout is None
                     else [
+                        draw_diagram_tool(
+                            drawer,
+                            drawer_model,
+                            recursion_limit,
+                            drawing.backend,
+                            checkout.path,
+                            diagrams,
+                        )
+                    ]
+                ),
+                *visual_tools,
+                *([] if lean_proofs is None else [lean_proofs]),
+                write_quiz_tool(
+                    learner_store, user_id, reader, quiz, gate.max_cited_lines
+                ),
+                mark_quiz_tool(
+                    engine, learner_store, user_id, mark_model, quiz, learner, memory
+                ),
+            ],
+            middleware=[
+                release_answer,
+                SourceListMiddleware(reader),
+                UncitedReadsMiddleware(reader),
+                SourceRefreshMiddleware(
+                    reader,
+                    engine,
+                    run_id,
+                    wiki,
+                    None if checkout is None else checkout.path,
+                    None if notes is None else notes.shown,
+                    refresh,
+                ),
+                HumanInTheLoopMiddleware(
+                    {
+                        "write_research_plan": {
+                            "allowed_decisions": ["approve", "edit", "reject"],
+                            "description": "Start the research with this plan, edit "
+                            "it first, or discard it",
+                        }
+                    },
+                    interrupt_mode="per_call",
+                ),
+                tell_subject,
+                *tool_calls,
+                *(
+                    []
+                    if run_tokens is None or checkout is None or notes is None
+                    else [
+                        notes,
                         WikiMiddleware(
                             partial(
                                 save_checkout,
                                 checkout,
                                 wiki,
                                 run_tokens.wiki_access,
-                                partial(redo_edit, merge_model),
-                                PAGE_CHECKS,
-                                "Research agent edits",
-                            )
+                                partial(redo_edit, merge_model, checkout.path),
+                                (
+                                    *page_checks(maths),
+                                    partial(
+                                        visuals_traced,
+                                        engine,
+                                        run_id,
+                                        sources,
+                                        transport,
+                                    ),
+                                ),
+                                wiki.commit_message,
+                            ),
+                            wiki.max_save_repairs,
+                            notes.saved,
+                            notes.unsaved,
+                        ),
+                    ]
+                ),
+                SourcesMiddleware(reader),
+                *(
+                    []
+                    if grader is None
+                    else [
+                        GraderMiddleware(
+                            reader,
+                            grader_model,
+                            grader.name,
+                            deep_research.max_grades,
+                            gate.max_answer_chars,
                         )
                     ]
                 ),
+                CompletionGateMiddleware(
+                    reader,
+                    partial(check_support, support_model),
+                    partial(
+                        crossref_retracted,
+                        crossref_api,
+                        crossref.retraction_types,
+                        crossref.timeout_s,
+                    ),
+                    partial(list_scope_results, engine),
+                    gate,
+                    None
+                    if checkout is None
+                    else partial(written_pages, checkout, wiki),
+                ),
+                DeepResearchMiddleware(
+                    deep_research,
+                    None if checkout is None else partial(unsaved_page, checkout, wiki),
+                ),
+                *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
+                *(
+                    [MemoryRetainMiddleware(memory, user_id)]
+                    if memory is not None and retains
+                    else []
+                ),
+                LearnerMiddleware(
+                    learner_store(),
+                    user_id,
+                    topic_model,
+                    learner,
+                    claims=retains,
+                    explains=True,
+                ),
             ],
+            subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        )
+        ).with_config(metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):
@@ -120,11 +447,38 @@ class SothothContainer(containers.DeclarativeContainer):
     checkpointer = providers.Dependency()
     """Where the agent keeps its conversations"""
 
+    engine = providers.Dependency(instance_of=AsyncEngine)
+    """The engine on the harness's own tables, which hold the sources ledger"""
+
+    memory = providers.Dependency()
+    """Where the agent recalls and keeps what the user says about themselves"""
+
+    learner_store = providers.Dependency()
+    """Where the learner model keeps what each user knows"""
+
+    topic_model = providers.Dependency()
+    """Makes the chat model that names a message's topics"""
+
+    mark_model = providers.Factory(
+        llm_provider,
+        settings.provided.quiz.mark_family,
+        settings.provided.quiz.mark_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.quiz.mark_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that marks an open quiz answer against its reference"""
+
+    experiment_slots = providers.Dependency(instance_of=ExperimentSlots)
+    """The experiments this process runs, by who runs them"""
+
     model = providers.Factory(
         llm_provider,
         registry.provided["sothoth"].family,
         registry.provided["sothoth"].model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )
@@ -135,16 +489,54 @@ class SothothContainer(containers.DeclarativeContainer):
         settings.provided.wiki.merge_family,
         settings.provided.wiki.merge_model,
         reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
         gateway_url=settings.provided.gateway_url,
         gateway_key=settings.provided.gateway_key,
     )
     """A new chat model that redoes a run's wiki edit on a page another edit changed on
     the same lines"""
 
+    support_model = providers.Factory(
+        llm_provider,
+        settings.provided.completion_gate.support_family,
+        settings.provided.completion_gate.support_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.completion_gate.support_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that checks whether the source lines a claim cites support
+    it"""
+
+    grader_model = providers.Factory(
+        llm_provider,
+        settings.provided.grader.family,
+        settings.provided.grader.model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=providers.Callable(
+            lambda settings: settings.grader.base_url or settings.gateway_url, settings
+        ),
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model of the judge that grades deep research reports"""
+
+    drawer_model = providers.Factory(
+        llm_provider,
+        registry.provided["drawer"].family,
+        registry.provided["drawer"].model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model for the drawer, which draws the research agent's diagrams"""
+
     served = providers.Singleton(
         ServedAgent,
         name="sothoth",
         model_provider=registry.provided["sothoth"].model_provider,
+        shared_state={"notes": "saved_notes"},
         open_graph=providers.Factory(
             partial,
             open_sothoth,
@@ -152,10 +544,34 @@ class SothothContainer(containers.DeclarativeContainer):
             model=model.provider,
             recursion_limit=settings.provided.recursion_limit,
             checkpointer=checkpointer.provider,
-            browser=settings.provided.browser,
+            browser=settings.provided.browser_connection,
             hub=settings.provided.mcp_hub,
             wiki=settings.provided.wiki,
             merge_model=merge_model.provider,
+            engine=engine,
+            sources=settings.provided.sources,
+            sandbox=settings.provided.sandbox,
+            e2b_api_key=settings.provided.e2b_api_key,
+            gate=settings.provided.completion_gate,
+            support_model=support_model.provider,
+            memory=memory,
+            learner_store=learner_store.provider,
+            topic_model=topic_model,
+            learner=settings.provided.learner,
+            mark_model=mark_model.provider,
+            quiz=settings.provided.quiz,
+            crossref=settings.provided.crossref,
+            deep_research=settings.provided.deep_research,
+            grader=settings.provided.grader,
+            grader_model=grader_model.provider,
+            experiments=settings.provided.experiments,
+            slots=experiment_slots,
+            drawer=registry.provided["drawer"],
+            drawer_model=drawer_model.provider,
+            diagrams=settings.provided.diagrams,
+            visuals=settings.provided.visuals,
+            maths=settings.provided.maths,
+            refresh=settings.provided.source_refresh,
         ),
     )
     """sothoth served over AG-UI, built for each run"""

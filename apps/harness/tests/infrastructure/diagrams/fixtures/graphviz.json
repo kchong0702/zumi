@@ -1,0 +1,71 @@
+{
+  "name": "diagram",
+  "directed": true,
+  "strict": false,
+  "bb": "0,0,434.6,43.8",
+  "nodesep": "0.6",
+  "rankdir": "LR",
+  "ranksep": "1.2",
+  "_subgraph_cnt": 0,
+  "objects": [
+    {
+      "_gvid": 0,
+      "name": "user",
+      "fontname": "Helvetica",
+      "fontsize": "12",
+      "height": "0.60833",
+      "label": "User",
+      "margin": "0.3,0.2",
+      "pos": "33.6,21.9",
+      "shape": "box",
+      "width": "0.93333"
+    },
+    {
+      "_gvid": 1,
+      "name": "ingress",
+      "fontname": "Helvetica",
+      "fontsize": "12",
+      "height": "0.60833",
+      "label": "Ingress",
+      "margin": "0.3,0.2",
+      "pos": "226.55,21.9",
+      "shape": "box",
+      "width": "1.1208"
+    },
+    {
+      "_gvid": 2,
+      "name": "service",
+      "fontname": "Helvetica",
+      "fontsize": "12",
+      "height": "0.60833",
+      "label": "Service",
+      "margin": "0.3,0.2",
+      "pos": "394.25,21.9",
+      "shape": "box",
+      "width": "1.1208"
+    }
+  ],
+  "edges": [
+    {
+      "_gvid": 0,
+      "tail": 0,
+      "head": 1,
+      "fontname": "Helvetica",
+      "fontsize": "11",
+      "id": "sends",
+      "label": "HTTPS",
+      "lp": "126.7,29.025",
+      "pos": "e,185.89,21.9 67.425,21.9 96.932,21.9 140.73,21.9 174.76,21.9"
+    },
+    {
+      "_gvid": 1,
+      "tail": 1,
+      "head": 2,
+      "fontname": "Helvetica",
+      "fontsize": "11",
+      "id": "routes",
+      "label": "",
+      "pos": "e,353.6,21.9 267.24,21.9 289.7,21.9 318.04,21.9 342.15,21.9"
+    }
+  ]
+}

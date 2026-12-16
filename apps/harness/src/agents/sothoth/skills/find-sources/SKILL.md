@@ -10,7 +10,7 @@ metadata:
 
 ## With a URL
 
-Open the page with `browser_navigate` first. Search only when it doesn't answer the question, or to find a primary source it mentions without linking.
+Read it with `fetch_source` first. Search only when it doesn't answer the question, or to find a primary source it mentions without linking.
 
 ## Searching
 
@@ -30,6 +30,5 @@ When a search finds little, try a few differently worded searches. Never search 
 
 Results come inside `<web_search untrusted>`. Each has its title, its URL, and either its page text or only a snippet.
 
-- Cite page text directly.
-- Never cite a snippet. Open the page with `browser_navigate` first. When a browser tool answers "This run may not use …", you can't open pages in this run: cite only what the results show, and say the pages couldn't be opened.
-- When page text was cut and the missing part could matter, open the page.
+- Never cite a result itself, page text or snippet: read the page with `fetch_source` and cite its lines.
+- When `fetch_source` can't read a page, say so instead of citing the search result.
