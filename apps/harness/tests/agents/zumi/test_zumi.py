@@ -1975,7 +1975,7 @@ def test_a_research_mode_answer_is_saved_as_a_note_by_the_research_agent(
         saved = _run(client, realm, "Save to wiki", save=answer)
 
     assert saved[-1]["type"] == "RUN_FINISHED"
-    assert zumi.tool_choices == ["ask_research_agent"] * 2
+    assert len(zumi.handed_over) == 1
     assert _humans(research, 1) == ["Save to wiki"]
     assert "with the app's Save to wiki action" in _system(research, 1)
     assert "<answer untrusted>\nAda Lovelace, in 1843.\n</answer>" in _system(

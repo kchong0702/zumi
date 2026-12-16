@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 from uuid import uuid4
 
+import httpx
 from langchain.agents import create_agent
 from langchain_core.messages import (
     AIMessage,
@@ -14,6 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphInterrupt
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
+from openai import RateLimitError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
@@ -143,7 +145,13 @@ class FailingAfterSaveGraph:
             "notes": {"kamal.md": ["Saved."]},
             "saved_notes": {"kamal.md": ["Saved."]},
         }
-        raise RuntimeError("Listing the sources failed")
+        raise RateLimitError(
+            "Listing the sources failed",
+            response=httpx.Response(
+                429, request=httpx.Request("POST", "https://api.openai.com")
+            ),
+            body=None,
+        )
 
 
 @asynccontextmanager

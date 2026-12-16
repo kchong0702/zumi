@@ -52,6 +52,17 @@ def deep_research_started() -> str:
     return read_prompt(Path(__file__).with_name("deep_research_started.md"))
 
 
+class Raised:
+    def __init__(self, error: Exception) -> None:
+        """Holds error in the state, since LangGraph deep-copies a tool's Command and
+        many errors, such as OpenAI's, can't be copied"""
+        self.error = error
+
+    def __deepcopy__(self, memo: dict[int, object]) -> "Raised":
+        """Itself, keeping the error as raised"""
+        return self
+
+
 class ModeState(AsyncSubAgentState):
     mode: NotRequired[Mode]
     """How the user asked for the turn's message to be answered"""
@@ -71,7 +82,7 @@ class ModeState(AsyncSubAgentState):
     """An earlier answer of the research agent's that the user asked to save as a note
     with the app's Save to wiki action, none otherwise"""
 
-    research_error: NotRequired[Annotated[Exception, UntrackedValue, PrivateStateAttr]]
+    research_error: NotRequired[Annotated[Raised, UntrackedValue, PrivateStateAttr]]
     """The error this run's research call failed with, never checkpointed"""
 
 
@@ -142,10 +153,33 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        """Makes Zumi's model call the mode's hand-off tool outside normal mode"""
-        tool = HAND_OFFS.get(request.state.get("mode", Mode.normal))
+        """Makes Zumi's model call the mode's hand-off tool outside normal mode, and
+        hands the user's own message to the research agent without calling it when
+        they save an answer"""
+        mode = request.state.get("mode", Mode.normal)
+        tool = HAND_OFFS.get(mode)
         if tool is None:
             return await handler(request)
+        if mode == Mode.research and request.state.get("answer_to_save") is not None:
+            message = next(
+                message
+                for message in reversed(request.state["messages"])
+                if isinstance(message, HumanMessage)
+            )
+            return ModelResponse(
+                result=[
+                    AIMessage(
+                        "",
+                        tool_calls=[
+                            {
+                                "name": tool,
+                                "args": {"task": message.text},
+                                "id": f"call_{uuid4().hex}",
+                            }
+                        ],
+                    )
+                ]
+            )
         return await handler(request.override(tool_choice=tool))
 
     async def _research(self, state: ModeState, call_id: str, task: str) -> Command:
@@ -194,7 +228,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                         for key in ("notes", "saved_notes")
                         if "saved_notes" in shared
                     },
-                    "research_error": error,
+                    "research_error": Raised(error),
                 }
             )
         return Command(
@@ -273,12 +307,17 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     async def aafter_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Raises the error a research mode turn's research call failed with, or
-        ResearchAgentFailed in a run taken over that no longer holds it, when the turn
-        ended without the research agent's answer"""
+        """Raises the error this run's research call failed with, or ResearchAgentFailed,
+        when a research mode turn ended without the research agent's answer or a deep
+        research mode turn without the task started"""
         last = state["messages"][-1]
-        if state.get("mode", Mode.normal) == Mode.research and not (
-            isinstance(last, AIMessage) and last.name == "research-agent"
-        ):
-            raise state.get("research_error") or ResearchAgentFailed()
+        ended = {
+            Mode.research: isinstance(last, AIMessage)
+            and last.name == "research-agent",
+            Mode.deep_research: isinstance(last, AIMessage)
+            and last.text == deep_research_started(),
+        }
+        if not ended.get(state.get("mode", Mode.normal), True):
+            raised = state.get("research_error")
+            raise ResearchAgentFailed() if raised is None else raised.error
         return None
