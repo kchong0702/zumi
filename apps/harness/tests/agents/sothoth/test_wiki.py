@@ -778,6 +778,12 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
     resumed = ScriptedChatModel(
         replies=[
             _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            _call(
+                "write_file",
+                "call-4",
+                file_path="/wiki/k8s/pods.md",
+                content=f"# Pods\n\nA pod runs containers [{pods_id}:2].\n",
+            ),
             AIMessage(f"A pod runs containers [{pods_id}:2]."),
         ]
     )

@@ -594,7 +594,7 @@ async def test_a_link_the_user_gave_is_marked_theirs_and_kept_private(
     assert kept.files[0][3] is True
 
 
-async def test_snapshots_no_note_or_answer_cites_are_dropped_after_the_run(
+async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_the_answers_in_the_ledger(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     other = ARTICLE.replace(b"Pods", b"Nodes").replace(b'href="/pods"', b"")
@@ -618,11 +618,11 @@ async def test_snapshots_no_note_or_answer_cites_are_dropped_after_the_run(
     )
     (tmp_path / "sources/index.md").write_text(f"{nodes.source_id}")
 
-    await reader.keep_cited_snapshots(SCOPE, f"Jobs finish [{jobs.source_id}:2-3].")
+    await reader.keep_cited_snapshots(SCOPE)
     await reader.drop_uncited(SCOPE, f"Jobs finish [{jobs.source_id}:2-3].")
 
     assert sorted(path.name for path in (tmp_path / "sources").iterdir()) == sorted(
-        ["index.md", f"{pods.source_id}.md", f"{jobs.source_id}.md"]
+        ["index.md", f"{pods.source_id}.md"]
     )
     assert [(row["source_id"], row["kept"]) for row in _ledger(database)] == [
         (pods.source_id, True),
@@ -896,7 +896,7 @@ async def test_dropping_uncited_reads_keeps_snapshots_the_run_did_not_write(
     reader = _reader(engine, run_id, tmp_path, pages)
     await reader.read("https://example.org/pods", SCOPE, "call-2", False)
 
-    await reader.keep_cited_snapshots(SCOPE, "No citations.")
+    await reader.keep_cited_snapshots(SCOPE)
     await reader.drop_uncited(SCOPE, "No citations.")
 
     assert (tmp_path / "sources" / f"{earlier.source_id}.md").exists()

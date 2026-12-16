@@ -214,10 +214,10 @@ async def test_a_saved_image_no_page_shows_is_taken_out_of_the_wiki(
     )
 
     (tmp_path / "pods.md").write_text(f"![[{path.name}]]\n{SOURCE}\n")
-    await reader.keep_cited_snapshots("scope-1", "")
+    await reader.keep_cited_snapshots("scope-1")
     assert path.exists()
     (tmp_path / "pods.md").write_text("# Pods\n")
-    await reader.keep_cited_snapshots("scope-1", "")
+    await reader.keep_cited_snapshots("scope-1")
     assert not path.exists()
 
 
