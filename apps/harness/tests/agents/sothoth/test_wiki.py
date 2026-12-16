@@ -1152,7 +1152,7 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
     monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
     get_settings.cache_clear()
-    question = "How do Argo CD sync waves order a deploy?"
+    question = "Save a note on how Argo CD sync waves order a deploy."
     answer = "Argo CD applies resources wave by wave, lowest sync-wave first."
     note = "# Sync waves\n\nArgo CD applies lower sync-waves first.\n"
     model = ScriptedChatModel(

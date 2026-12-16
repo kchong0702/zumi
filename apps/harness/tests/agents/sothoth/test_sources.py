@@ -197,7 +197,10 @@ async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 
-    await _run(
+    async def save() -> None:
+        pass
+
+    _, model = await _run(
         engine,
         run_id,
         tmp_path,
@@ -207,8 +210,13 @@ async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki
             _call("fetch_source", "call-2", url="https://example.org/nodes"),
             AIMessage(f"A pod runs containers [{pods_id}:2]."),
         ],
+        save,
     )
 
+    assert (
+        "write or change a page only when the user's message asks you to save "
+        "something in it" in model.requests[0][0].text
+    )
     assert not list(tmp_path.rglob("*.md"))
     assert [(row[0], row[2] == pods_id, row[4]) for row in _ledger(database)] == [
         ("page", True, True),
