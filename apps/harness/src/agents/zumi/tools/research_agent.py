@@ -23,18 +23,15 @@ async def run_research_agent(
     task: str,
     pasted_links: list[str],
     answer_to_save: str | None,
-    last_answer: str | None,
 ) -> AsyncIterator[dict[str, Any]]:
     """The research agent's state after each step as it answers task, given task as its
-    only message, the links the user gave as pasted_links, the answer to save and its
-    last answer in the chat"""
+    only message, the links the user gave as pasted_links and the answer to save"""
     async with open_research_agent() as graph:
         async for state in graph.astream(
             {
                 "messages": [HumanMessage(task)],
                 "pasted_links": pasted_links,
                 "answer_to_save": answer_to_save,
-                "last_answer": last_answer,
             },
             {"metadata": {"lc_agent_name": "research-agent"}},
             stream_mode="values",
@@ -66,7 +63,6 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
             task,
             pasted_links=[],
             answer_to_save=None,
-            last_answer=None,
         ):
             answer = state["messages"][-1].text
             quizzes = written_quizzes(state["messages"])

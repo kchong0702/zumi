@@ -81,8 +81,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         thread's earlier ones; outside normal mode, ends the turn before Zumi's model
         sees it: in deep research mode once the deep research task started; in research
         mode after adding each quiz the research agent wrote and its answer to the turn's
-        message, given those links, the answer to save and the thread's last answer
-        when the research agent gave it, to the thread, the answer under the id it was
+        message, given those links and the answer to save, to the thread, the answer under the id it was
         sent with and last, sending and keeping the research call's notes and saved
         notes as they change, none when it has no wiki, and when the call fails keeping
         the last saved notes it sent as both and ending the turn without an answer"""
@@ -124,14 +123,6 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 "pasted_links": pasted,
                 "jump_to": "end",
             }
-        last = next(
-            (
-                message
-                for message in reversed(state["messages"])
-                if isinstance(message, AIMessage)
-            ),
-            None,
-        )
         shared: dict[str, Any] = {}
         answer = AIMessage("The research agent gave no answer.")
         quizzes: list[str] = []
@@ -141,9 +132,6 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
                 message.text,
                 pasted_links=pasted,
                 answer_to_save=state.get("answer_to_save"),
-                last_answer=None
-                if last is None or last.name != "research-agent"
-                else last.text,
             ):
                 latest = {
                     key: research[key]

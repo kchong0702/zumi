@@ -21,15 +21,13 @@ class EarlierAnswerState(AgentState):
     """An earlier answer of the agent's that the user asked to save as a note with the
     app's Save to wiki action, none otherwise"""
 
-    last_answer: NotRequired[str | None]
-    """The agent's last answer in the user's chat with Zumi, which Zumi hands over in
-    research mode, none otherwise"""
-
 
 @cache
-def _prompt(name: str) -> Template:
-    """What the model is told with an earlier answer, from the prompt file name"""
-    return Template(read_prompt(Path(__file__).with_name(f"{name}.md")))
+def _save_prompt() -> Template:
+    """What the model is told when the user asks to save an earlier answer"""
+    return Template(
+        read_prompt(Path(__file__).with_name("tell_earlier_answer_save.md"))
+    )
 
 
 @wrap_model_call(state_schema=EarlierAnswerState)
@@ -37,20 +35,12 @@ async def tell_earlier_answer(
     request: ModelRequest,
     handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
 ) -> ModelResponse:
-    """Adds the earlier answer the user asked to save, else the last answer Zumi handed
-    over, to the system prompt inside <answer untrusted>"""
-    saving = request.state.get("answer_to_save")
-    last = request.state.get("last_answer")
-    if saving is not None:
-        told = _prompt("tell_earlier_answer_save").substitute(
-            answer=untrusted("answer", saving)
-        )
-    elif last is not None:
-        told = _prompt("tell_earlier_answer").substitute(
-            answer=untrusted("answer", last)
-        )
-    else:
+    """Adds the earlier answer the user asked to save to the system prompt, inside
+    <answer untrusted>"""
+    answer = request.state.get("answer_to_save")
+    if answer is None:
         return await handler(request)
+    told = _save_prompt().substitute(answer=untrusted("answer", answer))
     return await handler(
         request.override(
             system_message=SystemMessage(
