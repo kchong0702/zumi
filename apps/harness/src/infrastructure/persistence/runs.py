@@ -38,6 +38,8 @@ from src.infrastructure.persistence.enums import (
 )
 from src.infrastructure.persistence.tables import (
     messages,
+    quiz_citations,
+    quizzes,
     research_reads,
     run_events,
     run_model_usage,
@@ -671,7 +673,14 @@ async def update_run_end(
             update(research_reads)
             .where(
                 research_reads.c.run_id == run_id,
-                research_reads.c.snapshot_id.in_(end.cited),
+                or_(
+                    research_reads.c.snapshot_id.in_(end.cited),
+                    research_reads.c.snapshot_id.in_(
+                        select(quiz_citations.c.snapshot_id)
+                        .join(quizzes, quizzes.c.id == quiz_citations.c.quiz_id)
+                        .where(quizzes.c.run_id == run_id)
+                    ),
+                ),
             )
             .values(cited=True)
         )

@@ -12,7 +12,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -193,7 +192,7 @@ async def _run(
             StructuredTool.from_function(
                 web_search, response_format="content_and_artifact"
             ),
-            write_quiz_tool(InMemoryStore, UUID(USER), reader, QuizSettings(), 3),
+            write_quiz_tool(engine, UUID(USER), run_id, reader, QuizSettings(), 3),
         ],
         middleware=[
             CitedReadsMiddleware(reader),
@@ -601,7 +600,14 @@ async def test_a_snapshot_only_a_quiz_cites_keeps_its_text_out_of_the_wiki(
         "success"
     ] * 3
     assert not list(tmp_path.rglob("*.md"))
-    assert [row[4] for row in _ledger(database)] == [True, True]
+    assert [row[4] for row in _ledger(database)] == [True, False]
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT quizzes.run_id, snapshot_id, line_start, line_end "
+                "FROM quiz_citations JOIN quizzes ON quizzes.id = quiz_id"
+            )
+        ).all() == [(run_id, nodes_id, 4, 4)]
 
 
 async def test_web_search_results_are_recorded_as_partial_reads(

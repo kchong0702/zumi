@@ -11,7 +11,6 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.agents.learner.quizzes import WRITE_QUIZ
 from src.infrastructure.sources import (
     CITATION,
     SourceReader,
@@ -24,7 +23,7 @@ from src.infrastructure.sources import (
 
 SOURCES_CITED = "sources_cited"
 """The custom event the research agent sends when it ends, listing the snapshot ids
-its answers, quizzes and the wiki's pages cite, which the run's end marks cited"""
+its answers and the wiki's pages cite, which the run's end marks cited"""
 
 _SOURCE_LIST = "\n\nSources, as fetched:\n"
 """What starts the list of the sources an answer cites, after it"""
@@ -120,7 +119,7 @@ def without_source_list(answer: str) -> str:
 
 def _answer(state: SourcesState) -> str:
     """The text, without source lists, of every message the agent wrote since the
-    message it started on, and the citations of each quiz it wrote since"""
+    message it started on"""
     messages = state["messages"]
     start = next(
         (
@@ -130,27 +129,10 @@ def _answer(state: SourcesState) -> str:
         ),
         0,
     )
-    written = {
-        message.tool_call_id
-        for message in messages[start:]
-        if isinstance(message, ToolMessage) and message.status == "success"
-    }
     return "\n".join(
-        [
-            *(
-                without_source_list(message.text)
-                for message in messages[start:]
-                if isinstance(message, AIMessage)
-            ),
-            *(
-                question["citations"]
-                for message in messages[start:]
-                if isinstance(message, AIMessage)
-                for call in message.tool_calls
-                if call["name"] == WRITE_QUIZ and call["id"] in written
-                for question in call["args"]["questions"]
-            ),
-        ]
+        without_source_list(message.text)
+        for message in messages[start:]
+        if isinstance(message, AIMessage)
     )
 
 

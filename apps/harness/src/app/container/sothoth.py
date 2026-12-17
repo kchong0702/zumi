@@ -360,7 +360,7 @@ async def open_sothoth(
                 *visual_tools,
                 *([] if lean_proofs is None else [lean_proofs]),
                 write_quiz_tool(
-                    learner_store, user_id, reader, quiz, gate.max_cited_lines
+                    engine, user_id, run_id, reader, quiz, gate.max_cited_lines
                 ),
                 mark_quiz_tool(
                     engine, learner_store, user_id, mark_model, quiz, learner, memory

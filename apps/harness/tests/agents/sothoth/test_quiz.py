@@ -7,6 +7,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.learner import Level, get_levels
@@ -29,6 +30,19 @@ class _Reader:
     async def snapshots(self) -> dict[str, list[str]]:
         """Two lines of one snapshot the run read"""
         return {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
+
+
+@pytest.fixture
+def snapshot(database: Engine) -> None:
+    """Keeps the snapshot _Reader holds in the ledger"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_snapshots (id, hash, kind, text) "
+                "VALUES (:id, :id, 'page', 'Pods run containers.')"
+            ),
+            {"id": SOURCE},
+        )
 
 
 def _call(name: str, **args: object) -> AIMessage:
@@ -57,6 +71,7 @@ OPEN = {
 
 def _graph(
     engine: AsyncEngine,
+    run_id: str,
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
     store: InMemoryStore,
@@ -65,7 +80,7 @@ def _graph(
     return create_agent(
         model,
         [
-            write_quiz_tool(lambda: store, UUID(USER), _Reader(), QuizSettings(), 3),
+            write_quiz_tool(engine, UUID(USER), run_id, _Reader(), QuizSettings(), 3),
             mark_quiz_tool(
                 engine,
                 lambda: store,
@@ -85,8 +100,9 @@ def _tool_results(result: dict) -> list[str]:
     return [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
 
 
+@pytest.mark.usefixtures("snapshot")
 async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model(
-    engine: AsyncEngine,
+    engine: AsyncEngine, run_id: str
 ):
     store = InMemoryStore()
     memory = RememberingStore()
@@ -108,7 +124,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It says the pod gets an IP.", right=True)]
     )
-    graph = _graph(engine, model, marker, store, memory)
+    graph = _graph(engine, run_id, model, marker, store, memory)
     config = {"configurable": {"thread_id": "t"}}
 
     first = await graph.ainvoke({"messages": [HumanMessage("Quiz me on pods")]}, config)
@@ -177,8 +193,9 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     assert f"Quiz {shown['quiz_id']} was already answered." in _tool_results(third)[-1]
 
 
+@pytest.mark.usefixtures("snapshot")
 async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
-    engine: AsyncEngine,
+    engine: AsyncEngine, run_id: str
 ):
     store = InMemoryStore()
     model = ScriptedChatModel(
@@ -193,7 +210,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         ]
     )
     graph = _graph(
-        engine, model, ScriptedChatModel(replies=[]), store, RememberingStore()
+        engine, run_id, model, ScriptedChatModel(replies=[]), store, RememberingStore()
     )
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke({"messages": [HumanMessage("What is a pod?")]}, config)

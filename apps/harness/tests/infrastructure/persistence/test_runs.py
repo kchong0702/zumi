@@ -232,12 +232,18 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     assert (len(made) == 1) == unique
 
 
-async def test_a_runs_end_marks_cited_the_reads_of_the_snapshots_it_cites(
+async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
     engine: AsyncEngine, database: Engine
 ):
     run = await _pending(engine)
+    quiz = uuid4()
     with database.begin() as connection:
-        for snapshot in ("src_aaaaaaaaaaaa", "src_bbbbbbbbbbbb", "src_cccccccccccc"):
+        for snapshot in (
+            "src_aaaaaaaaaaaa",
+            "src_bbbbbbbbbbbb",
+            "src_cccccccccccc",
+            "src_eeeeeeeeeeee",
+        ):
             connection.execute(
                 text(
                     "INSERT INTO research_snapshots (id, hash, kind, text) "
@@ -252,6 +258,27 @@ async def test_a_runs_end_marks_cited_the_reads_of_the_snapshots_it_cites(
                 ),
                 {"run": run, "id": snapshot},
             )
+        connection.execute(
+            text(
+                "INSERT INTO quizzes (id, user_id, run_id, topic, type) "
+                "VALUES (:quiz, gen_random_uuid(), :run, 'Pods', 'quick')"
+            ),
+            {"quiz": quiz, "run": run},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO quiz_questions (quiz_id, question_number, format, "
+                "question) VALUES (:quiz, 1, 'multiple_choice', 'What runs?')"
+            ),
+            {"quiz": quiz},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO quiz_citations (quiz_id, question_number, snapshot_id, "
+                "line_start, line_end) VALUES (:quiz, 1, 'src_eeeeeeeeeeee', 1, 1)"
+            ),
+            {"quiz": quiz},
+        )
 
     async with engine.connect() as connection:
         await update_run_end(
@@ -280,4 +307,5 @@ async def test_a_runs_end_marks_cited_the_reads_of_the_snapshots_it_cites(
             ("src_aaaaaaaaaaaa", True),
             ("src_bbbbbbbbbbbb", False),
             ("src_cccccccccccc", True),
+            ("src_eeeeeeeeeeee", True),
         ]

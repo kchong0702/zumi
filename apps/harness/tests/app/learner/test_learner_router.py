@@ -1,20 +1,22 @@
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
-from src.agents.learner.quizzes import (
-    ChoiceQuestion,
-    OpenQuestion,
-    Option,
-    Quiz,
-    save_quiz,
-)
 from src.app.app import create_app
 from src.app.container import Container
+from src.infrastructure.persistence import (
+    QuestionFormat,
+    Quiz,
+    QuizCitation,
+    QuizOption,
+    QuizQuestion,
+    QuizType,
+    create_quiz,
+)
 from tests.conftest import DATABASE_URL, USER, Realm, RememberingStore
 
 pytestmark = [
@@ -24,55 +26,79 @@ pytestmark = [
     ),
 ]
 
+SOURCE = "src_aaaaaaaaaaaa"
 
-def _check(quiz_id: str) -> Quiz:
+CITATIONS = (QuizCitation(snapshot_id=SOURCE, line_start=1, line_end=1),)
+
+
+@pytest.fixture
+def snapshot(database: Engine) -> None:
+    """Keeps the snapshot the quizzes cite in the ledger"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_snapshots (id, hash, kind, text) "
+                "VALUES (:id, :id, 'page', 'Pods run containers.')"
+            ),
+            {"id": SOURCE},
+        )
+
+
+def _check(quiz_id: UUID) -> Quiz:
     return Quiz(
         id=quiz_id,
+        user_id=UUID(USER),
+        run_id=None,
         topic="Pods",
-        check=True,
+        type=QuizType.quick,
         questions=(
-            ChoiceQuestion(
-                kind="choice",
+            QuizQuestion(
+                format=QuestionFormat.multiple_choice,
                 question="What does a pod run?",
-                options=[
-                    Option(text="Containers", correct=True),
-                    Option(text="VMs", correct=False),
-                ],
-                citations="[src_aaaaaaaaaaaa:1]",
+                reference_answer=None,
+                options=(
+                    QuizOption(text="Containers", correct=True),
+                    QuizOption(text="VMs", correct=False),
+                ),
+                citations=CITATIONS,
             ),
         ),
     )
 
 
+@pytest.mark.usefixtures("snapshot")
 def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_level(
-    database: Engine, realm: Realm
+    realm: Realm,
 ):
+    check = uuid4()
     open_quiz = Quiz(
-        id="open",
+        id=uuid4(),
+        user_id=UUID(USER),
+        run_id=None,
         topic="Pods",
-        check=False,
+        type=QuizType.full,
         questions=(
-            OpenQuestion(
-                kind="open",
+            QuizQuestion(
+                format=QuestionFormat.free_text,
                 question="Why pods?",
                 reference_answer="They group containers.",
-                citations="[src_aaaaaaaaaaaa:1]",
+                options=(),
+                citations=CITATIONS,
             ),
         ),
     )
     with TestClient(create_app(Container())) as client:
-        store = client.app.state.learner_store
-        for quiz in (_check("check"), open_quiz):
-            client.portal.call(save_quiz, store, UUID(USER), quiz)
+        for quiz in (_check(check), open_quiz):
+            client.portal.call(create_quiz, client.app.state.engine, quiz)
 
         answered = client.post(
-            "/learner/quizzes/check/answers",
+            f"/learner/quizzes/{check}/answers",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         )
         levels = client.get("/learner/topics", headers=realm.headers())
         again = client.post(
-            "/learner/quizzes/check/answers",
+            f"/learner/quizzes/{check}/answers",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         )
@@ -82,11 +108,11 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
             json=[{"question": 1, "choice": 1}],
         )
         opened = client.post(
-            "/learner/quizzes/open/answers",
+            f"/learner/quizzes/{open_quiz.id}/answers",
             headers=realm.headers(),
             json=[{"question": 1, "text": "To group containers"}],
         )
-        unanswered = client.post("/learner/quizzes/check/answers", json=[])
+        unanswered = client.post(f"/learner/quizzes/{check}/answers", json=[])
 
     assert answered.status_code == 200
     assert answered.json() == [{"question": 1, "right": True, "reason": "Right."}]
@@ -100,10 +126,12 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
     assert unanswered.status_code in (401, 403)
 
 
+@pytest.mark.usefixtures("snapshot")
 def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Realm):
     memory = RememberingStore()
     container = Container()
     container.memory.override(memory)
+    check = uuid4()
 
     async def answer_twice(app: object) -> list[int]:
         async with httpx.AsyncClient(
@@ -112,7 +140,7 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
             responses = await asyncio.gather(
                 *(
                     client.post(
-                        "/learner/quizzes/check/answers",
+                        f"/learner/quizzes/{check}/answers",
                         headers=realm.headers(),
                         json=[{"question": 1, "choice": choice}],
                     )
@@ -122,10 +150,13 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
         return sorted(response.status_code for response in responses)
 
     with TestClient(create_app(container)) as client:
-        client.portal.call(
-            save_quiz, client.app.state.learner_store, UUID(USER), _check("check")
-        )
+        client.portal.call(create_quiz, client.app.state.engine, _check(check))
         statuses = client.portal.call(answer_twice, client.app)
 
     assert statuses == [200, 409]
     assert len(memory.retained) == 1
+    with database.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM quiz_responses")).scalar_one()
+            == 1
+        )

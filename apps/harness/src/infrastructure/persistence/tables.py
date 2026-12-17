@@ -254,20 +254,119 @@ research_reads = Table(
 """Each snapshot a run read, with the address it was read from and whether the run
 cited it"""
 
-quiz_answers = Table(
-    "quiz_answers",
+quizzes = Table(
+    "quizzes",
     metadata,
-    Column("user_id", Uuid, primary_key=True),
-    Column("quiz_id", Text, primary_key=True),
-    Column("marks", JSONB, nullable=False),
+    Column("id", Uuid, primary_key=True),
+    Column("user_id", Uuid, nullable=False),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column("topic", Text, nullable=False),
+    Column("type", Text, nullable=False),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""Each quiz a run wrote for a user, on the topic its result goes to"""
+
+quiz_questions = Table(
+    "quiz_questions",
+    metadata,
+    Column(
+        "quiz_id",
+        Uuid,
+        ForeignKey("quizzes.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("question_number", Integer, primary_key=True),
+    Column("format", Text, nullable=False),
+    Column("question", Text, nullable=False),
+    Column("reference_answer", Text),
+    CheckConstraint(
+        "(format = 'free_text') = (reference_answer IS NOT NULL)",
+        name="ck_quiz_questions_reference_answer",
+    ),
+)
+"""Each question of a quiz, numbered from 1"""
+
+quiz_options = Table(
+    "quiz_options",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column("option_number", Integer, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("correct", Boolean, nullable=False),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    Index(
+        "ix_quiz_options_correct",
+        "quiz_id",
+        "question_number",
+        unique=True,
+        postgresql_where=text("correct"),
+    ),
+)
+"""Each option of a multiple-choice question, numbered from 1, exactly one correct"""
+
+quiz_citations = Table(
+    "quiz_citations",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column(
+        "snapshot_id",
+        Text,
+        ForeignKey("research_snapshots.id"),
+        primary_key=True,
+    ),
+    Column("line_start", Integer, primary_key=True),
+    Column("line_end", Integer, nullable=False),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
+)
+"""The source lines that answer each question"""
+
+quiz_responses = Table(
+    "quiz_responses",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column("option_number", Integer),
+    Column("text", Text),
+    Column("correct", Boolean, nullable=False),
+    Column("reason", Text, nullable=False),
     Column(
         "answered_at",
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
     ),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number", "option_number"],
+        [
+            "quiz_options.quiz_id",
+            "quiz_options.question_number",
+            "quiz_options.option_number",
+        ],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "num_nonnulls(option_number, text) = 1", name="ck_quiz_responses_answer"
+    ),
 )
-"""Each quiz's answers as marked, at most once per quiz"""
+"""The user's answer to each question, as marked, once per question"""
 
 experiments = Table(
     "experiments",
