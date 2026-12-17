@@ -743,10 +743,6 @@ class QuickResearchSettings(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    max_tokens: int = Field(default=50_000, gt=0)
-    """Most tokens the research agent's model calls may read and write answering one
-    question; past it, the agent answers from what it has"""
-
     max_searches: int = Field(default=3, ge=0)
     """Most web_search calls answering one question"""
 
@@ -1190,7 +1186,7 @@ class Settings(BaseSettings):
     """Most tokens one model call may write, its reasoning included; an answer that
     reaches it is cut there"""
 
-    recursion_limit: int = Field(default=100, gt=0)
+    recursion_limit: int = Field(default=250, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
     tool call is a step"""
 

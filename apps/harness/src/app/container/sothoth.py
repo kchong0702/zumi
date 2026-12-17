@@ -7,6 +7,7 @@ from uuid import UUID
 import structlog
 from dependency_injector import containers, providers
 from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -294,6 +295,7 @@ async def open_sothoth(
             if checkout is None
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
+        usage = UsageMetadataCallbackHandler()
         yield build_agent(
             agent,
             model=model(),
@@ -442,14 +444,14 @@ async def open_sothoth(
                     claims=retains,
                     explains=True,
                 ),
-                ResearchLimitsMiddleware(quick_research, deep_research),
+                ResearchLimitsMiddleware(quick_research, deep_research, usage),
                 QuickSearchLimitMiddleware(quick_research),
                 SpendLimitMiddleware(engine, user_id, spend),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        ).with_config(metadata={"emit-messages": False})
+        ).with_config(callbacks=[usage], metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):

@@ -1,9 +1,9 @@
 ---
-version: "1.0"
-description: "Added to the research agent's system prompt once quick research reached its token or time limit: answer now from what it read"
+version: "1.1"
+description: "Added to the research agent's system prompt once quick research reached its time limit: answer now from what it read"
 author: "kchong0702"
 date: "2026-12-17"
 status: "active"
 ---
 
-Quick research reached its token or time limit. Call no tool: every call fails now. Answer from the sources you already read, and say what you couldn't cover.
+Quick research reached its time limit. Call no tool but the file tools, `write_quiz` and `mark_quiz`: every other call fails now. Answer from the sources you already read, and say what you couldn't cover.
