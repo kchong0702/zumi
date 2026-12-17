@@ -18,7 +18,7 @@ from src.agents.builder import wiki_writable
 from src.agents.sothoth.write_note_section import write_note_section
 from src.agents.untrusted import untrusted
 from src.core.config import WikiSettings
-from src.infrastructure.sources import SourceReader, claims, fenced
+from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
 
 class PlannedSection(TypedDict):
@@ -214,6 +214,49 @@ def _write_section(page: Path, title: str, heading: str, text: str) -> None:
     )
 
 
+def _text_problems(
+    found: list[Claim],
+    blocks: list[tuple[int, int]],
+    lines: dict[tuple[str, int], str],
+    heading: str,
+    max_cited_lines: int,
+) -> list[str]:
+    """Why the writer's claims, found in a text whose fenced code blocks span blocks,
+    can't go on the page as the section headed heading, which rests on lines: a claim
+    outside fenced code that cites no line, a source id written outside a citation,
+    and a citation that names no line, more than max_cited_lines lines, or a line
+    outside lines"""
+    problems = []
+    for claim in found:
+        if not claim.citations and not any(
+            first < claim.end <= last for first, last in blocks
+        ):
+            problems.append(f"{claim.text!r} cites no line.")
+        problems.extend(
+            f"{stray} isn't written as [src_<id>:<line>] or [src_<id>:<first>-<last>]."
+            for stray in claim.stray_ids
+        )
+        for citation in claim.citations:
+            if citation.first < 1 or citation.last < citation.first:
+                problems.append(
+                    f"{citation.written} names no line: lines count from 1, and a "
+                    "range ends after it starts."
+                )
+            elif citation.last - citation.first >= max_cited_lines:
+                problems.append(
+                    f"{citation.written} names {citation.last - citation.first + 1} "
+                    f"lines, more than {max_cited_lines}."
+                )
+            elif any(
+                (citation.source_id, number) not in lines
+                for number in range(citation.first, citation.last + 1)
+            ):
+                problems.append(
+                    f"{citation.written} names lines outside the plan of {heading!r}."
+                )
+    return problems
+
+
 class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
     state_schema = NotePlanState
 
@@ -394,20 +437,18 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                     f"The writer failed to write {heading!r}, so nothing was added. "
                     "Call write_section again to retry."
                 )
-            outside = [
-                citation.written
-                for claim in await asyncio.to_thread(claims, text)
-                for citation in claim.citations
-                if any(
-                    (citation.source_id, number) not in lines
-                    for number in range(citation.first, citation.last + 1)
-                )
-            ]
-            if outside:
+            problems = _text_problems(
+                await asyncio.to_thread(claims, text),
+                fenced(text),
+                lines,
+                heading,
+                self._max_cited_lines,
+            )
+            if problems:
                 raise ToolException(
-                    f"The writer cited lines outside the plan of {heading!r}, "
-                    f"{', '.join(outside)}, so nothing was added. Call write_section "
-                    "again to retry."
+                    f"The writer's text for {heading!r} wasn't added:\n"
+                    + "".join(f"- {problem}\n" for problem in problems)
+                    + "Call write_section again to retry."
                 )
             await asyncio.to_thread(_write_section, page, plan["title"], heading, text)
         finally:

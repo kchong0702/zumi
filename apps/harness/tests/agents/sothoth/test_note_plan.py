@@ -442,13 +442,98 @@ async def test_a_writer_failure_is_told_to_the_agent_and_the_section_retried(
         results["call-down"].text
     )
     assert results["call-outside"].status == "error"
-    assert (
-        f"The writer cited lines outside the plan of {RUNS!r}, [{PODS}:4], so "
-        "nothing was added." in results["call-outside"].text
+    assert results["call-outside"].text == (
+        f"The writer's text for {RUNS!r} wasn't added:\n"
+        f"- [{PODS}:4] names lines outside the plan of {RUNS!r}.\n"
+        "Call write_section again to retry."
     )
     assert results["call-runs"].status == "success"
     assert (tmp_path / "k8s/pods.md").read_text() == (
         f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
+    )
+
+
+async def test_a_section_with_a_claim_citing_no_planned_lines_is_refused(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    wide = "How it is told"
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            _call(
+                "plan_note",
+                "call-plan",
+                path="k8s/pods.md",
+                title="Pods",
+                sections=[
+                    {
+                        "heading": RUNS,
+                        "brief": "What it runs.",
+                        "evidence": [f"{PODS}:2"],
+                    },
+                    {
+                        "heading": wide,
+                        "brief": "Its lines.",
+                        "evidence": [f"{PODS}:3-6"],
+                    },
+                ],
+            ),
+            _write(RUNS, "call-uncited"),
+            _write(RUNS, "call-reversed"),
+            _write(RUNS, "call-runs"),
+            _write(wide, "call-wide"),
+            AIMessage(RUNS_TEXT),
+        ]
+    )
+    code = "```yaml\nkind: Pod\n```"
+    graph = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        model,
+        _writers(
+            ScriptedChatModel(
+                replies=[
+                    AIMessage(
+                        f"{RUNS_TEXT} It is small. It runs [{PODS}: 2] containers."
+                    )
+                ]
+            ),
+            ScriptedChatModel(
+                replies=[AIMessage(f"A pod runs containers [{PODS}:2-1].")]
+            ),
+            ScriptedChatModel(replies=[AIMessage(f"{RUNS_TEXT}\n\n{code}")]),
+            ScriptedChatModel(
+                replies=[AIMessage(f"It is told in four lines [{PODS}:3-6].")]
+            ),
+        ),
+    )
+
+    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    results = _results(state)
+    assert results["call-uncited"].text == (
+        f"The writer's text for {RUNS!r} wasn't added:\n"
+        "- 'It is small.' cites no line.\n"
+        f"- 'It runs [{PODS}: 2] containers.' cites no line.\n"
+        f"- [{PODS}: 2] isn't written as [src_<id>:<line>] or "
+        "[src_<id>:<first>-<last>].\n"
+        "Call write_section again to retry."
+    )
+    assert results["call-reversed"].text == (
+        f"The writer's text for {RUNS!r} wasn't added:\n"
+        f"- [{PODS}:2-1] names no line: lines count from 1, and a range ends after "
+        "it starts.\n"
+        "Call write_section again to retry."
+    )
+    assert results["call-runs"].status == "success"
+    assert results["call-wide"].text == (
+        f"The writer's text for {wide!r} wasn't added:\n"
+        f"- [{PODS}:3-6] names 4 lines, more than 3.\n"
+        "Call write_section again to retry."
+    )
+    assert (tmp_path / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n\n{code}\n"
     )
 
 

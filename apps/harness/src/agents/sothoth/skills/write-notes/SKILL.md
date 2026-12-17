@@ -14,7 +14,7 @@ A note is a page in the user's wiki at /wiki/, which the user reads in Obsidian.
 You write a note from a plan, a section at a time; `write_file` refuses a markdown page in the wiki.
 
 1. Read the sources first. Then call `plan_note` with the page's path from the wiki's root, such as k8s/pods.md, its title, and its sections in order. Give each section a heading, a brief and its evidence: the brief says in a sentence or two what the section says and names the wiki pages it links, such as [[k8s/pods]]; the evidence lists the snapshot lines it rests on, each as src_7f3a9c2e81b4:12-14, or src_7f3a9c2e81b4:12 for one line, from sources you read in this turn. When `plan_note` says what is wrong, fix the plan and call it again.
-2. Call `write_section` with the path and the next section's heading, one section at a time, in the plan's order. A writer writes the section from only its evidence lines and the page so far, citing them, and adds it to the page under its heading. When it fails, call `write_section` again.
+2. Call `write_section` with the path and the next section's heading, one section at a time, in the plan's order. A writer writes the section from only its evidence lines and the page so far, and adds it to the page under its heading. Every sentence and list item it writes must cite those lines, or nothing is added. When it fails, call `write_section` again.
 3. To add to a page that exists, plan just the new sections: they go after what the page holds, and its title stays. To rewrite a section, plan a section with its heading: it replaces that section in place. A new plan for a page replaces its old one.
 4. Change a sentence already on a page, such as one the gate or a check asks you to fix, with `edit_file`. Add a visual or a diagram the same way, right after the section it belongs to, once that section is written.
 
@@ -56,7 +56,7 @@ Choose whether the note needs a diagram, and which kind:
 
 - A draw.io diagram, drawn with `draw_diagram`, for how the parts of a system connect, such as an architecture with its services, stores and cloud icons. The user can open and edit it.
 - A Mermaid diagram in a mermaid code block, which Obsidian draws, for a flow, steps in order or calls between parts, or how parts connect when you have no `draw_diagram`. Add it with `edit_file` after the section it shows, and put no `%%` comment in it.
-- A markdown table to compare two or more things on the same points, which a section's brief asks the writer for.
+- To compare two or more things on the same points, a list a section's brief asks the writer for, one item per point. The writer writes no table, since each of its lines would have to cite source lines.
 - No diagram when a sentence or a short list says it as well.
 
 For an equation, a plot or a maths animation, read `maths-visuals` too.
