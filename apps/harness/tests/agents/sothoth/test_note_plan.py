@@ -101,7 +101,7 @@ def _graph(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000)],
+        tools=[fetch_source_tool(reader, 2000, 100)],
         middleware=[
             HumanInTheLoopMiddleware(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
