@@ -85,10 +85,10 @@ def researcher_subagent(
         "skills": ["/find-sources/"],
         "middleware": [
             *middleware,
+            ResearcherLimitsMiddleware(deep, spend, tokens, spent_today),
             ToolCallLimitMiddleware(
                 tool_name="web_search", run_limit=deep.subagent_max_searches
             ),
-            ResearcherLimitsMiddleware(deep, spend, tokens, spent_today),
         ],
         "response_format": ToolStrategy(Findings),
     }

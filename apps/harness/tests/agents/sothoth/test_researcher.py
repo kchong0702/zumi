@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, override
@@ -377,6 +378,47 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
         in researchers.asked["What does a pod run?"][1][0].text
     )
     assert state["research_limit"] == "spend"
+
+
+async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    ran: list[tuple[str, str]] = []
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            AIMessage("", tool_calls=_research("What does a pod run?")),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={
+            "What does a pod run?": [
+                _calls("web_search", 11, tokens=100, query="pods"),
+                _findings(),
+            ]
+        }
+    )
+    graph, _ = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        tools=_stand_ins(ran),
+        spent_today=0.9,
+    )
+
+    await _researched(graph)
+
+    answered = Counter(
+        message.tool_call_id
+        for message in researchers.asked["What does a pod run?"][-1]
+        if isinstance(message, ToolMessage)
+    )
+    assert answered == {f"web_search-{number}": 1 for number in range(11)}
+    assert ran == []
 
 
 async def test_a_researcher_at_the_spend_limit_can_only_return_its_findings(
