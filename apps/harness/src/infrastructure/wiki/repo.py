@@ -20,7 +20,7 @@ from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
 from src.infrastructure.sources import SOURCES
 from src.infrastructure.wiki.checks import PageCheck
-from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
+from src.infrastructure.wiki.errors import MediaTooLarge, PagesFailedChecks, WikiFailed
 from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.types import Checkout, Conflict, Unsaved
 
@@ -518,6 +518,41 @@ async def open_checkout(
     finally:
         with anyio.CancelScope(shield=True):
             await asyncio.to_thread(shutil.rmtree, folder, True)
+
+
+async def fetch_media(
+    checkout: Checkout, settings: WikiSettings, access: Access, page: str
+) -> None:
+    """Downloads the Git LFS file at page, by its path from the wiki's root, when the
+    checkout holds only its pointer; raises MediaTooLarge over max_media_bytes"""
+    code, _ = await _git(
+        settings,
+        checkout.path,
+        "lfs",
+        "pointer",
+        "--check",
+        f"--file={page}",
+        check=False,
+    )
+    if code:
+        return
+    size = int(
+        dict(
+            line.split(" ", 1)
+            for line in (checkout.path / page).read_text().splitlines()
+        )["size"]
+    )
+    if size > settings.max_media_bytes:
+        raise MediaTooLarge(page, size, settings.max_media_bytes)
+    await _git(
+        settings,
+        checkout.path,
+        "lfs",
+        "pull",
+        f"--include=/{page}",
+        token=(await access()).access_token,
+        literal=False,
+    )
 
 
 async def unsaved_page(

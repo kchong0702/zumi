@@ -22,3 +22,12 @@ class PagesFailedChecks(Exception):
         )
         self.failures = failures
         """Why each failing page failed, by its path from the wiki's root"""
+
+
+class MediaTooLarge(Exception):
+    def __init__(self, page: str, size: int, limit: int) -> None:
+        """Says that the Git LFS file at page is over the limit a run downloads"""
+        super().__init__(
+            f"{escaped(page)} is {size} bytes, over the {limit}-byte limit on opening "
+            "a wiki file kept in Git LFS"
+        )

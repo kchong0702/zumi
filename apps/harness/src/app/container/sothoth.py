@@ -121,6 +121,7 @@ from src.infrastructure.sources import (
 from src.infrastructure.wiki import (
     Checkout,
     WikiFailed,
+    fetch_media,
     open_checkout,
     page_checks,
     save_checkout,
@@ -294,10 +295,12 @@ async def open_sothoth(
             ),
             *(
                 []
-                if checkout is None
+                if run_tokens is None or checkout is None
                 else [
                     WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
-                    UntrustedWikiMiddleware(),
+                    UntrustedWikiMiddleware(
+                        partial(fetch_media, checkout, wiki, run_tokens.wiki_access)
+                    ),
                     NotePlanMiddleware(
                         reader,
                         checkout.path,

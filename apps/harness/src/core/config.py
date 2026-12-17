@@ -479,6 +479,9 @@ class WikiSettings(BaseModel):
     )
     """The files a new wiki repo keeps in Git LFS, such as images and videos"""
 
+    max_media_bytes: int = Field(default=5_000_000, gt=0)
+    """Largest Git LFS file of the wiki a run downloads to open with read_file"""
+
     git_env: tuple[str, ...] = ()
     """The harness's environment variables git and git-lfs get besides PATH, HOME and
     LANG, such as HTTPS_PROXY, NO_PROXY or SSL_CERT_FILE"""
