@@ -166,6 +166,10 @@ impl Search {
                 "search.rerank.depth must be at least search.max_results",
             ),
             (
+                self.rerank.depth > 20,
+                "search.rerank.depth must be at most 20, the most results Tavily and Brave return",
+            ),
+            (
                 self.rerank.max_chars == 0,
                 "search.rerank.max_chars must be positive",
             ),

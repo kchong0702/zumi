@@ -87,7 +87,7 @@ services:
   reranker:
     profiles: ["rerank"]
     image: "${RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10}"
-    restart: always
+    restart: on-failure:3
     command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
     volumes:
       - reranker-data:/data

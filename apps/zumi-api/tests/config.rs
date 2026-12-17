@@ -201,6 +201,11 @@ const BAD_CONFIGS: &[BadConfig] = &[
         "search.rerank.depth must be at least search.max_results",
     ),
     (
+        "a rerank depth above what Tavily and Brave return",
+        Some(("ZUMI_API_SEARCH__RERANK__DEPTH", "21")),
+        "search.rerank.depth must be at most 20",
+    ),
+    (
         "a zero rerank timeout",
         Some(("ZUMI_API_SEARCH__RERANK__TIMEOUT", "0s")),
         "search.rerank.timeout must be positive",
