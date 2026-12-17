@@ -5,7 +5,6 @@ from typing import Any, override
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
@@ -714,14 +713,6 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
     assert state["messages"][-1].text == RUNS_TEXT
 
 
-class _WriterModel(ScriptedChatModel):
-    @override
-    def _get_ls_params(
-        self, stop: list[str] | None = None, **kwargs: Any
-    ) -> LangSmithParams:
-        return LangSmithParams(ls_provider="openai", ls_model_name="gpt-6-luna")
-
-
 async def test_the_writers_tokens_count_toward_the_research_calls_spend(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
@@ -729,7 +720,7 @@ async def test_the_writers_tokens_count_toward_the_research_calls_spend(
     model = ScriptedChatModel(
         replies=[FETCH_PODS, PLAN, _write(RUNS, "call-runs"), AIMessage(RUNS_TEXT)]
     )
-    writer = _WriterModel(
+    writer = ScriptedChatModel(
         replies=[
             AIMessage(
                 RUNS_TEXT,

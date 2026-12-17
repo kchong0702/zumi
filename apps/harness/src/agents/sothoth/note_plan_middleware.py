@@ -30,7 +30,7 @@ from src.infrastructure.sources import (
 _CITING = re.compile(r"src_[0-9a-f]{12}(?::[0-9]+(?:-[0-9]+)?)?", re.IGNORECASE)
 """A source id, with the lines it cites when it has them"""
 
-_SECTION = re.compile(r"^ {0,3}##[ \t].*?(?=[ \t]*$)", re.MULTILINE)
+_SECTION = re.compile(r"^ {0,3}##[ \t].*$", re.MULTILINE)
 """A section's heading line"""
 
 
@@ -196,7 +196,7 @@ def _plan_problems(
     return problems
 
 
-def _section_start(page: str, heading: str) -> tuple[int, int] | None:
+def _section_span(page: str, heading: str) -> tuple[int, int] | None:
     """Where the section of page headed heading, outside fenced code, starts and where
     the heading after it of its level or above starts, or the page ends; none when page
     has no such section"""
@@ -219,7 +219,7 @@ def _write_section(page: Path, title: str, heading: str, text: str) -> None:
     has under heading or after what it holds, a new page starting with title"""
     note = page.read_text() if page.is_file() else f"# {title}\n"
     section = f"## {heading}\n\n{text}\n"
-    span = _section_start(note, heading)
+    span = _section_span(note, heading)
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(
         f"{note.rstrip()}\n\n{section}"
@@ -448,7 +448,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 if await asyncio.to_thread(page.is_file)
                 else f"# {plan['title']}\n"
             )
-            span = _section_start(note, heading)
+            span = _section_span(note, heading)
             text = await write_note_section(
                 self._writer,
                 "\n".join(

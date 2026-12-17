@@ -71,12 +71,12 @@ def _call(name: str, call_id: str, **args: Any) -> AIMessage:
     )
 
 
-def _planned(pods_id: str, plan_id: str, write_id: str) -> list[AIMessage]:
+def _planned(pods_id: str) -> list[AIMessage]:
     """Plans k8s/pods.md with one section on pods_id's line 2 and writes it"""
     return [
         _call(
             "plan_note",
-            plan_id,
+            "call-plan",
             path="k8s/pods.md",
             title="Pods",
             sections=[
@@ -87,7 +87,7 @@ def _planned(pods_id: str, plan_id: str, write_id: str) -> list[AIMessage]:
                 }
             ],
         ),
-        _call("write_section", write_id, path="k8s/pods.md", heading="Containers"),
+        _call("write_section", "call-write", path="k8s/pods.md", heading="Containers"),
     ]
 
 
@@ -477,7 +477,7 @@ async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wi
         [
             _call("fetch_source", "call-1", url="https://example.org/pods"),
             _call("fetch_source", "call-2", url="https://example.org/nodes"),
-            *_planned(pods_id, "call-3", "call-4"),
+            *_planned(pods_id),
             AIMessage(f"Saved. A node shares a network [{nodes_id}:4]."),
         ],
         section=section,
@@ -514,7 +514,7 @@ async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later
         "Save that as a note.",
         [
             _call("reuse_source", "call-2", source_id=pods_id),
-            *_planned(pods_id, "call-3", "call-4"),
+            *_planned(pods_id),
             AIMessage(f"Saved it in [[k8s/pods]] [{pods_id}:2]."),
         ],
         section=f"A pod runs containers [{pods_id}:2].",
@@ -844,7 +844,7 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
                 new_string="run many containers.",
             ),
             AIMessage("Pods run containers."),
-            *_planned(pods_id, "call-3", "call-4"),
+            *_planned(pods_id),
             AIMessage(f"Pods run containers [{pods_id}:2]."),
         ],
         save,
