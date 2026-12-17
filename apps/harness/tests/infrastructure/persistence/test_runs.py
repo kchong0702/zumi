@@ -230,3 +230,54 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     }
 
     assert (len(made) == 1) == unique
+
+
+async def test_a_runs_end_marks_cited_the_reads_of_the_snapshots_it_cites(
+    engine: AsyncEngine, database: Engine
+):
+    run = await _pending(engine)
+    with database.begin() as connection:
+        for snapshot in ("src_aaaaaaaaaaaa", "src_bbbbbbbbbbbb", "src_cccccccccccc"):
+            connection.execute(
+                text(
+                    "INSERT INTO research_snapshots (id, hash, kind, text) "
+                    "VALUES (:id, :id, 'page', 'A line.')"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_reads (run_id, snapshot_id, url, "
+                    "normalized_url, found_by) VALUES (:run, :id, :id, :id, 'agent')"
+                ),
+                {"run": run, "id": snapshot},
+            )
+
+    async with engine.connect() as connection:
+        await update_run_end(
+            connection,
+            run,
+            None,
+            "greeter",
+            RunEnd(
+                status=RunStatus.finished,
+                error_code=None,
+                error=None,
+                event=RunFinishedEvent(thread_id="t", run_id=run),
+                first_token_at=None,
+                finished_at=datetime.now(UTC),
+                answer="",
+                model_usage=[],
+                tool_usage=[],
+                cited=["src_aaaaaaaaaaaa", "src_cccccccccccc", "src_dddddddddddd"],
+            ),
+        )
+
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT snapshot_id, cited FROM research_reads ORDER BY snapshot_id")
+        ).all() == [
+            ("src_aaaaaaaaaaaa", True),
+            ("src_bbbbbbbbbbbb", False),
+            ("src_cccccccccccc", True),
+        ]

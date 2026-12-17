@@ -153,7 +153,6 @@ async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandI
             code_sha256=code_sha256("score.py", files),
             declared_by=ExperimentAuthor.research_agent,
             run_id=run_id,
-            scope_id="scope-1",
         ),
     )
     async with open_sandbox(
@@ -165,8 +164,6 @@ async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandI
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
 

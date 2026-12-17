@@ -158,9 +158,7 @@ async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
 ):
     reader = _reader(engine, run_id, tmp_path, _libraries([]))
 
-    read, path = await reader.save_image(
-        "commons", "File:Tcp-handshake.svg", "scope-1", "call-1"
-    )
+    read, path = await reader.save_image("commons", "File:Tcp-handshake.svg")
 
     assert path == tmp_path / "media" / f"{SVG_ID}.svg"
     assert path.read_bytes() == SVG
@@ -170,17 +168,18 @@ async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
             dict(row._mapping)
             for row in connection.execute(
                 text(
-                    "SELECT kind, url, final_url, source_id, sha256, title, author, "
-                    "licence, text FROM source_reads"
+                    "SELECT kind, url, fetched_url, snapshot_id, hash, title, author, "
+                    "licence, text FROM research_reads JOIN research_snapshots ON "
+                    "research_snapshots.id = snapshot_id"
                 )
             )
         ] == [
             {
                 "kind": "image",
                 "url": "https://commons.wikimedia.org/wiki/File:Tcp-handshake.svg",
-                "final_url": FILE_URL,
-                "source_id": SVG_ID,
-                "sha256": hashlib.sha256(SVG).hexdigest(),
+                "fetched_url": FILE_URL,
+                "snapshot_id": SVG_ID,
+                "hash": hashlib.sha256(SVG).hexdigest(),
                 "title": "Tcp-handshake",
                 "author": "300px-Tcp-handshake.png: ??? derivative work: Snubcube "
                 "(talk)",
@@ -196,9 +195,7 @@ async def test_a_file_that_is_no_image_is_not_saved(
     reader = _reader(engine, run_id, tmp_path, _libraries([], file_type="text/html"))
 
     with pytest.raises(SourceUnreadable) as failed:
-        await reader.save_image(
-            "openverse", "451d5f0a-e12a-4e67-ba5e-49f79c2a167b", "scope-1", "call-1"
-        )
+        await reader.save_image("openverse", "451d5f0a-e12a-4e67-ba5e-49f79c2a167b")
 
     assert str(failed.value).endswith(
         "is text/html, which isn't an image a note can show"
@@ -210,15 +207,13 @@ async def test_a_saved_image_no_page_shows_is_taken_out_of_the_wiki(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     reader = _reader(engine, run_id, tmp_path, _libraries([]))
-    _, path = await reader.save_image(
-        "commons", "File:Tcp-handshake.svg", "scope-1", "call-1"
-    )
+    _, path = await reader.save_image("commons", "File:Tcp-handshake.svg")
 
     (tmp_path / "pods.md").write_text(f"![[{path.name}]]\n{SOURCE}\n")
-    await reader.keep_cited_snapshots("scope-1")
+    await reader.keep_cited_snapshots()
     assert path.exists()
     (tmp_path / "pods.md").write_text("# Pods\n")
-    await reader.keep_cited_snapshots("scope-1")
+    await reader.keep_cited_snapshots()
     assert not path.exists()
 
 
@@ -241,7 +236,7 @@ async def test_a_saved_image_shown_with_its_source_line_passes(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     reader = _reader(engine, run_id, tmp_path, _libraries([]))
-    await reader.save_image("commons", "File:Tcp-handshake.svg", "scope-1", "call-1")
+    await reader.save_image("commons", "File:Tcp-handshake.svg")
 
     assert (
         await _check(
@@ -258,7 +253,7 @@ async def test_a_saved_image_without_its_source_line_fails(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     reader = _reader(engine, run_id, tmp_path, _libraries([]))
-    await reader.save_image("commons", "File:Tcp-handshake.svg", "scope-1", "call-1")
+    await reader.save_image("commons", "File:Tcp-handshake.svg")
 
     failures = await _check(
         engine,
@@ -331,7 +326,7 @@ async def test_an_image_whose_library_wrote_line_breaks_passes_with_its_source_l
 
     reader = _reader(engine, run_id, tmp_path, httpx.MockTransport(answer))
     read, path = await reader.save_image(
-        "openverse", "451d5f0a-e12a-4e67-ba5e-49f79c2a167b", "scope-1", "call-1"
+        "openverse", "451d5f0a-e12a-4e67-ba5e-49f79c2a167b"
     )
 
     assert source_line(read) == (

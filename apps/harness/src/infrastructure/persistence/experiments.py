@@ -5,6 +5,7 @@ from sqlalchemy import Row, Select, insert, select
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.infrastructure.persistence.enums import ExperimentAuthor
 from src.infrastructure.persistence.tables import (
     experiment_declarations,
     experiment_notes,
@@ -128,15 +129,21 @@ async def list_experiment_runs(
     return [_run(row) for row in rows]
 
 
-async def list_scope_results(
-    engine: AsyncEngine, scope_id: str
+async def list_run_results(
+    engine: AsyncEngine, run_id: str
 ) -> dict[int, dict[str, float]]:
-    """The metrics each experiment run of the research call scope_id logged, by run
-    id"""
+    """The metrics each experiment run the research agent started in run_id logged, by
+    experiment run id"""
     async with engine.connect() as connection:
         rows = await connection.execute(
-            select(experiment_runs.c.id, experiment_runs.c.metrics).where(
-                experiment_runs.c.scope_id == scope_id
+            select(experiment_runs.c.id, experiment_runs.c.metrics)
+            .join(
+                experiment_declarations,
+                experiment_declarations.c.id == experiment_runs.c.declaration_id,
+            )
+            .where(
+                experiment_declarations.c.run_id == run_id,
+                experiment_runs.c.started_by == ExperimentAuthor.research_agent,
             )
         )
     return {row.id: row.metrics for row in rows}

@@ -120,8 +120,6 @@ async def run_declaration(
     settings: ExperimentSettings,
     declaration: Declaration,
     started_by: ExperimentAuthor,
-    run_id: str | None,
-    scope_id: str | None,
     on_output: Callable[[str], None] | None = None,
 ) -> ExperimentRun:
     """Runs the declaration's script in the sandbox start starts, handing on_output
@@ -160,8 +158,6 @@ async def run_declaration(
             engine,
             NewExperimentRun(
                 declaration_id=declaration.id,
-                run_id=run_id,
-                scope_id=scope_id,
                 started_by=started_by,
                 started_at=started_at,
                 finished_at=finished_at,

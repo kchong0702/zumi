@@ -23,28 +23,30 @@ from src.agents import build_agent, load_agents
 from src.agents.sothoth.check_support import SupportVerdict
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware, Results
 from src.agents.sothoth.sources_middleware import (
+    CitedReadsMiddleware,
     SourceListMiddleware,
     SourcesMiddleware,
-    UncitedReadsMiddleware,
     without_source_list,
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.core.config import CompletionGateSettings, get_settings
 from src.infrastructure import configure_run_traces, shutdown_run_traces, traced_run
-from src.infrastructure.persistence import SourceRead, list_scope_results
+from src.infrastructure.persistence import SourceRead, list_run_results
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import PagesFailedChecks
 from tests.agents.sothoth.test_sources import (
     PAGES,
     _call,
+    _Cited,
     _ledger,
     _reader,
     _saved_nothing,
 )
-from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
+from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
     pytest.mark.postgres,
@@ -123,7 +125,7 @@ def _graph(
         tools=[fetch_source_tool(reader, 2000, 100), *tools],
         middleware=[
             *([SourceListMiddleware(reader)] if listed else []),
-            UncitedReadsMiddleware(reader),
+            CitedReadsMiddleware(reader),
             *(
                 []
                 if save is None
@@ -134,7 +136,7 @@ def _graph(
                 reader,
                 support,
                 crossref or Crossref(),
-                results or partial(list_scope_results, engine),
+                results or partial(list_run_results, engine, run_id),
                 gate,
                 None,
             ),
@@ -242,8 +244,8 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
     ]
 
 
-async def test_a_citation_of_a_source_read_in_an_earlier_turn_fails_until_read_again(
-    engine: AsyncEngine, run_id: str, tmp_path: Path
+async def test_a_citation_of_a_source_read_in_an_earlier_run_fails_until_read_again(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -254,10 +256,13 @@ async def test_a_citation_of_a_source_read_in_an_earlier_turn_fails_until_read_a
             AIMessage(CONTAINERS),
         ]
     )
-    graph = _graph(engine, run_id, tmp_path, model, Support())
-
-    first = await _ask(graph, "What is a pod?")
-    second = await _ask(graph, "And again?")
+    first = await _ask(
+        _graph(engine, run_id, tmp_path, model, Support()), "What is a pod?"
+    )
+    second = await _ask(
+        _graph(engine, _run_of(database, USER), tmp_path, model, Support()),
+        "And again?",
+    )
 
     assert _outcomes(first) == ["passed"]
     assert f"{PODS} wasn't read with fetch_source in this turn" in _sent_back(
@@ -310,7 +315,7 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
     )
 
 
-async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_fetched(
+async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_read(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     model = ScriptedChatModel(
@@ -334,7 +339,7 @@ async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_fetch
     assert _outcomes(state) == ["passed"]
     assert re.fullmatch(
         rf"{re.escape(CONTAINERS)}\n\nSources, as fetched:\n- {PODS}: Pods, "
-        r"https://example\.org/pods, fetched \d{4}-\d\d-\d\d \d\d:\d\d UTC",
+        r"https://example\.org/pods, read \d{4}-\d\d-\d\d \d\d:\d\d UTC",
         state["messages"][-1].text,
     )
 
@@ -380,7 +385,7 @@ async def test_a_source_list_a_crlf_answer_ends_with_is_replaced(
 
     assert re.fullmatch(
         rf"{re.escape(CONTAINERS)}\n\nSources, as fetched:\n- {PODS}: Pods, "
-        r"https://example\.org/pods, fetched \d{4}-\d\d-\d\d \d\d:\d\d UTC",
+        r"https://example\.org/pods, read \d{4}-\d\d-\d\d \d\d:\d\d UTC",
         state["messages"][-1].text,
     )
 
@@ -395,10 +400,10 @@ async def test_a_title_cannot_add_a_line_to_the_source_list(
     graph = _graph(engine, run_id, tmp_path, model, Support(), listed=True)
     reads = SourceReader.reads
 
-    async def titled(self: SourceReader, scope_id: str) -> list[SourceRead]:
+    async def titled(self: SourceReader) -> list[SourceRead]:
         return [
             read.model_copy(update={"title": "Pods\n- src_000000000000:\tforged"})
-            for read in await reads(self, scope_id)
+            for read in await reads(self)
         ]
 
     monkeypatch.setattr(SourceReader, "reads", titled)
@@ -409,7 +414,7 @@ async def test_a_title_cannot_add_a_line_to_the_source_list(
     assert text.split("\n")[:3] == [CONTAINERS, "", "Sources, as fetched:"]
     assert re.fullmatch(
         rf"- {PODS}: Pods - src_000000000000: forged, https://example\.org/pods, "
-        r"fetched [^\n]+ UTC",
+        r"read [^\n]+ UTC",
         text.split("\n", 3)[3],
     )
 
@@ -429,11 +434,11 @@ async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_droppe
         ]
     )
 
-    await _ask(
-        _graph(
-            engine, run_id, tmp_path, model, Support(unsupported=("2014",)), listed=True
-        ),
-        "What is a pod?",
+    await _graph(
+        engine, run_id, tmp_path, model, Support(unsupported=("2014",)), listed=True
+    ).ainvoke(
+        {"messages": [HumanMessage("What is a pod?")]},
+        {"configurable": {"thread_id": "t"}, "callbacks": [_Cited(engine, run_id)]},
     )
 
     assert [(row[1], row[4]) for row in _ledger(database)] == [
@@ -658,7 +663,7 @@ async def test_crossref_is_asked_about_a_doi_once_a_run(
 
 
 def _logged(metrics: dict[str, float]) -> Results:
-    async def results(scope_id: str) -> dict[int, dict[str, float]]:
+    async def results() -> dict[int, dict[str, float]]:
         return {1: metrics}
 
     return results

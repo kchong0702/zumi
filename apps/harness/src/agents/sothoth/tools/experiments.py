@@ -2,7 +2,6 @@ from functools import partial, update_wrapper
 
 import structlog
 from langchain.agents.middleware import ToolCallRequest
-from langchain.tools import ToolRuntime
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, SecretStr, create_model
@@ -58,7 +57,6 @@ async def _declare_experiment(
     threshold: float,
     script: str,
     files: dict[str, str],
-    runtime: ToolRuntime,
 ) -> str:
     """Declares an experiment before it runs: the claim it tests, the prediction that
     decides its verdict, and its code, saved in the user's wiki"""
@@ -89,7 +87,6 @@ async def _declare_experiment(
             code_sha256=code_sha256(script, files),
             declared_by=ExperimentAuthor.research_agent,
             run_id=run_id,
-            scope_id=runtime.state["scope_id"],
         ),
     )
     if checkout is not None:
@@ -118,7 +115,7 @@ def declare_experiment_tool(
         name="declare_experiment",
         args_schema=create_model(
             "DeclareExperimentArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             name=(
                 str,
                 Field(
@@ -150,7 +147,6 @@ def declare_experiment_tool(
                 dict[str, str],
                 Field(description="Every file of its code, by path in its folder"),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )
@@ -164,19 +160,18 @@ async def _run_experiment(
     slots: ExperimentSlots,
     run_id: str,
     declaration: int,
-    runtime: ToolRuntime,
 ) -> str:
     """Runs a declared experiment's code in a sandbox of its own, while slots has room
-    for it, its user and its research call, and logs its output, metrics and verdict;
-    the user sees the result as a card"""
+    for it, its user and its run, and logs its output, metrics and verdict; the user
+    sees the result as a card"""
     found = await get_declaration(engine, declaration)
-    if found is None or found.scope_id != runtime.state["scope_id"]:
+    if found is None or found.run_id != run_id:
         raise ToolException(
             f"No declaration {declaration} in this turn: declare the experiment "
             "with declare_experiment first"
         )
     try:
-        with slots.held(found.user_id, found.scope_id):
+        with slots.held(found.user_id, run_id):
             async with open_sandbox(
                 sandbox, sandbox.template, e2b_api_key, run_id
             ) as opened:
@@ -186,8 +181,6 @@ async def _run_experiment(
                     settings,
                     found,
                     ExperimentAuthor.research_agent,
-                    run_id,
-                    found.scope_id,
                 )
     except ExperimentUnrunnable as error:
         raise ToolException(str(error)) from error
@@ -234,12 +227,11 @@ def run_experiment_tool(
         name="run_experiment",
         args_schema=create_model(
             "RunExperimentArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             declaration=(
                 int,
                 Field(description="The id declare_experiment gave the declaration"),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )

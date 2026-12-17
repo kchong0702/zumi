@@ -4,7 +4,6 @@ import binascii
 import shlex
 from collections.abc import Awaitable, Callable
 from functools import cache
-from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -39,11 +38,8 @@ class _Block(BaseModel):
 
 class _Read(BaseModel):
     model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
+        extra="ignore", frozen=True, use_attribute_docstrings=True
     )
-
-    extractor: str
-    """Docling and its version"""
 
     pages: int
     """How many pages the PDF has"""
@@ -128,7 +124,6 @@ def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
     return Extracted(
         kind=SourceKind.pdf,
         lines=tuple(lines),
-        extractor=f"{read.extractor}, pysbd {version('pysbd')}, split_chars {split_chars}",
         machine_read=tuple(machine_read),
     )
 

@@ -26,13 +26,9 @@ SOURCE = "src_aaaaaaaaaaaa"
 
 
 class _Reader:
-    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
-        """Two lines of one snapshot, read by the research call scope"""
-        return (
-            {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
-            if scope_id == "scope"
-            else {}
-        )
+    async def snapshots(self) -> dict[str, list[str]]:
+        """Two lines of one snapshot the run read"""
+        return {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
 
 
 def _call(name: str, **args: object) -> AIMessage:
@@ -115,9 +111,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     graph = _graph(engine, model, marker, store, memory)
     config = {"configurable": {"thread_id": "t"}}
 
-    first = await graph.ainvoke(
-        {"messages": [HumanMessage("Quiz me on pods")], "scope_id": "scope"}, config
-    )
+    first = await graph.ainvoke({"messages": [HumanMessage("Quiz me on pods")]}, config)
     refused, saved = _tool_results(first)
     assert "The quiz isn't sound:" in refused
     assert "Question 1 has 2 correct options; give it exactly one." in refused
@@ -147,7 +141,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
         ]
     )
     second = await graph.ainvoke(
-        {"messages": [HumanMessage("1: Containers, 2: an IP")], "scope_id": "scope"},
+        {"messages": [HumanMessage("1: Containers, 2: an IP")]},
         config,
     )
     marks = _tool_results(second)[-1]
@@ -179,9 +173,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
             AIMessage("Done."),
         ]
     )
-    third = await graph.ainvoke(
-        {"messages": [HumanMessage("Again")], "scope_id": "scope"}, config
-    )
+    third = await graph.ainvoke({"messages": [HumanMessage("Again")]}, config)
     assert f"Quiz {shown['quiz_id']} was already answered." in _tool_results(third)[-1]
 
 
@@ -204,9 +196,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         engine, model, ScriptedChatModel(replies=[]), store, RememberingStore()
     )
     config = {"configurable": {"thread_id": "t"}}
-    first = await graph.ainvoke(
-        {"messages": [HumanMessage("What is a pod?")], "scope_id": "scope"}, config
-    )
+    first = await graph.ainvoke({"messages": [HumanMessage("What is a pod?")]}, config)
     quiz_id = json.loads(_tool_results(first)[0])["quiz_id"]
     model.replies.extend(
         [
@@ -214,9 +204,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
             AIMessage("Not quite."),
         ]
     )
-    second = await graph.ainvoke(
-        {"messages": [HumanMessage("Containers")], "scope_id": "scope"}, config
-    )
+    second = await graph.ainvoke({"messages": [HumanMessage("Containers")]}, config)
     assert _tool_results(second)[-1].splitlines() == [
         "1. wrong: The right option is 2: VMs",
         "Recorded: not passed, on Pods.",

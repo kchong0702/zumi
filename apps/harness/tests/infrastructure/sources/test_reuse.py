@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.core.config import SourcesSettings
 from src.infrastructure.sources import SourceUnreadable
 from tests.conftest import DATABASE_URL, USER
-from tests.infrastructure.sources.test_reader import ARTICLE, SCOPE, _reader
+from tests.infrastructure.sources.test_reader import ARTICLE, _reader
 
 pytestmark = [
     pytest.mark.postgres,
@@ -49,96 +49,91 @@ async def test_a_snapshot_an_earlier_run_fetched_is_reused_without_the_web(
     for wiki in ("a", "b"):
         (tmp_path / wiki).mkdir()
     fetched = await _reader(engine, run_id, tmp_path / "a", PAGES, asked).read(
-        PODS, SCOPE, "call-1", from_user=True
+        PODS, from_user=True
     )
     later = _run_of(database, USER)
 
     read, latest = await _reader(engine, later, tmp_path / "b", PAGES, asked).reuse(
-        fetched.source_id or "", "scope-b", "call-2"
+        fetched.snapshot_id
     )
 
     assert asked == [PODS]
-    assert read == fetched.model_copy(
-        update={
-            "run_id": later,
-            "scope_id": "scope-b",
-            "tool_call_id": "call-2",
-            "reused": True,
-        }
-    )
-    assert latest == fetched
-    assert (tmp_path / f"b/sources/{fetched.source_id}.md").exists()
+    assert read == latest == fetched
+    assert (tmp_path / f"b/sources/{fetched.snapshot_id}.md").exists()
+    with database.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT snapshot_id FROM research_reads WHERE run_id = :run"),
+                {"run": later},
+            ).scalar_one()
+            == fetched.snapshot_id
+        )
 
 
-async def test_a_source_reused_then_fetched_is_fetched_again(
+async def test_a_source_reused_then_asked_for_again_is_not_fetched_again(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     asked: list[str] = []
     fetched = await _reader(engine, run_id, tmp_path, PAGES, asked).read(
-        PODS, SCOPE, "call-1", from_user=False
+        PODS, from_user=False
     )
     reader = _reader(engine, _run_of(database, USER), tmp_path, PAGES, asked)
 
-    await reader.reuse(fetched.source_id or "", "scope-b", "call-2")
-    again = await reader.read(PODS, "scope-b", "call-3", from_user=False)
+    await reader.reuse(fetched.snapshot_id)
+    again = await reader.read(PODS, from_user=False)
 
-    assert asked == [PODS, PODS]
-    assert not again.reused
-    assert again.fetched_at > fetched.fetched_at
+    assert asked == [PODS]
+    assert again.snapshot_id == fetched.snapshot_id
+    assert again.read_at > fetched.read_at
 
 
 async def test_another_users_snapshot_is_never_reused(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
-    fetched = await _reader(engine, run_id, tmp_path, PAGES).read(
-        PODS, SCOPE, "call-1", from_user=False
-    )
+    fetched = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, from_user=False)
     reader = _reader(engine, _run_of(database, str(uuid4())), tmp_path, PAGES)
 
     with pytest.raises(SourceUnreadable):
-        await reader.reuse(fetched.source_id or "", "scope-b", "call-2")
+        await reader.reuse(fetched.snapshot_id)
 
 
 async def test_a_later_read_of_the_address_that_found_other_text_is_reported(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
-    fetched = await _reader(engine, run_id, tmp_path, PAGES).read(
-        PODS, SCOPE, "call-1", from_user=False
-    )
+    fetched = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, from_user=False)
     changed = await _reader(
         engine,
         _run_of(database, USER),
         tmp_path,
         {PODS: (200, "text/html", ARTICLE.replace(b"2015", b"2014"))},
-    ).read(PODS, "scope-b", "call-2", from_user=False)
+    ).read(PODS, from_user=False)
 
     read, latest = await _reader(
         engine, _run_of(database, USER), tmp_path, PAGES
-    ).reuse(fetched.source_id or "", "scope-c", "call-3")
+    ).reuse(fetched.snapshot_id)
 
     assert read.text == fetched.text
     assert latest == changed
 
 
-async def test_a_later_read_of_the_same_text_that_was_left_uncited_is_reported(
+async def test_the_latest_read_of_a_snapshot_is_the_one_reused(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     for wiki in ("a", "b", "c"):
         (tmp_path / wiki).mkdir()
     fetched = await _reader(engine, run_id, tmp_path / "a", PAGES).read(
-        PODS, SCOPE, "call-1", from_user=False
+        PODS, from_user=False
     )
-    again = _reader(engine, _run_of(database, USER), tmp_path / "b", PAGES)
-    later = await again.read(PODS, "scope-b", "call-2", from_user=False)
-    await again.drop_uncited("scope-b", "")
+    later = await _reader(engine, _run_of(database, USER), tmp_path / "b", PAGES).read(
+        PODS, from_user=False
+    )
 
     read, latest = await _reader(
         engine, _run_of(database, USER), tmp_path / "c", PAGES
-    ).reuse(fetched.source_id or "", "scope-c", "call-3")
+    ).reuse(fetched.snapshot_id)
 
-    assert read.fetched_at == fetched.fetched_at
-    assert latest.source_id == read.source_id
-    assert latest.fetched_at == later.fetched_at > read.fetched_at
+    assert read == latest == later
+    assert later.read_at > fetched.read_at
 
 
 async def test_page_notes_are_written_once_and_reused_without_the_note_model(
@@ -156,7 +151,7 @@ async def test_page_notes_are_written_once_and_reused_without_the_note_model(
 
     fetched = await _reader(
         engine, run_id, tmp_path, PAGES, settings=settings, write_note=write_note
-    ).read(PODS, SCOPE, "call-1", from_user=True)
+    ).read(PODS, from_user=True)
     reader = _reader(
         engine,
         _run_of(database, USER),
@@ -165,14 +160,14 @@ async def test_page_notes_are_written_once_and_reused_without_the_note_model(
         settings=settings,
         write_note=never,
     )
-    reused, _ = await reader.reuse(fetched.source_id or "", "scope-b", "call-2")
-    fetched_again = await reader.read(PODS, "scope-c", "call-3", from_user=False)
+    reused, _ = await reader.reuse(fetched.snapshot_id)
+    fetched_again = await reader.read(PODS, from_user=False)
 
     assert len(noted) == 3
-    assert [page.note for page in fetched.pages] == [
+    assert [page.note for page in fetched.page_notes] == [
         "Covers Pods.",
         "Covers It.",
         "Covers spec.",
     ]
-    assert reused.pages == fetched.pages
-    assert fetched_again.pages == fetched.pages
+    assert reused.page_notes == fetched.page_notes
+    assert fetched_again.page_notes == fetched.page_notes

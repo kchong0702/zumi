@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
-from http import HTTPStatus
 from pathlib import Path
 from typing import Literal
 
@@ -14,15 +13,15 @@ from youtube_transcript_api import FetchedTranscript
 from src.core.config import SourcesSettings
 from src.infrastructure.persistence import (
     PageNote,
+    SourceFinder,
     SourceKind,
     SourceRead,
     create_source_read,
-    get_scope_source,
+    get_run_read,
+    get_snapshot_notes,
     get_user_latest_read,
     get_user_source,
-    list_scope_hashes,
-    list_scope_sources,
-    update_uncited_sources,
+    list_run_sources,
 )
 from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
@@ -109,12 +108,6 @@ class _Fetched(BaseModel):
 
     status: int | None = None
     """The HTTP status of that fetch"""
-
-    etag: str | None = None
-    """The ETag that fetch's server sent"""
-
-    last_modified: str | None = None
-    """The Last-Modified that fetch's server sent"""
 
 
 class SourceReader:
@@ -207,7 +200,6 @@ class SourceReader:
             return Extracted(
                 kind=SourceKind.code,
                 lines=tuple(file_lines(content.decode(errors="replace"))),
-                extractor="lines",
             )
         raise SourceUnreadable(
             f"{url} is {media_type or 'of no media type'}, which can't be read: only "
@@ -300,8 +292,6 @@ class SourceReader:
             media_type=downloaded.media_type,
             final_url=downloaded.final_url,
             status=downloaded.status,
-            etag=downloaded.etag,
-            last_modified=downloaded.last_modified,
         )
 
     async def _page_note(
@@ -321,16 +311,15 @@ class SourceReader:
         return None if note is None else flat(note.replace("\x00", "")) or None
 
     async def _pages(self, sha256: str, lines: tuple[str, ...]) -> tuple[PageNote, ...]:
-        """The pages of lines, the text with sha256, with the notes of the user's last
-        fetch of it, the first max_noted_pages noted where it has none"""
+        """The pages of lines, the text with sha256, with the notes its snapshot has,
+        the first max_noted_pages noted where it has none"""
         ranges = line_ranges(lines, self._settings.page_chars)
         if len(ranges) == 1:
             return ()
-        known = await get_user_source(self._engine, self._run_id, source_id(sha256))
         notes = {
             (page.start, page.end): page.note
-            for page in (
-                known.pages if known is not None and known.sha256 == sha256 else ()
+            for page in await get_snapshot_notes(
+                self._engine, source_id(sha256), sha256
             )
         }
         if self._write_note is not None:
@@ -355,15 +344,13 @@ class SourceReader:
     def _write(self, read: SourceRead) -> None:
         """Writes read's snapshot into the wiki, noting it when it made a new file"""
         if self._wiki is not None and write_snapshot(self._wiki, read):
-            self._written.add(read.source_id)
+            self._written.add(read.snapshot_id)
 
-    async def read(
-        self, url: str, scope_id: str, tool_call_id: str, from_user: bool
-    ) -> SourceRead:
-        """The snapshot of url that tool_call_id of the research call scope_id read, or
-        its earlier read of url, pages noted; raises SourceUnreadable for no text"""
+    async def read(self, url: str, from_user: bool) -> SourceRead:
+        """The snapshot of url the run read, or its earlier read of url, pages noted;
+        raises SourceUnreadable for no text or when another text has its id"""
         asked = canonical(url)
-        earlier = await get_scope_source(self._engine, scope_id, asked)
+        earlier = await get_run_read(self._engine, self._run_id, asked)
         if earlier is not None:
             self._write(earlier)
             return earlier
@@ -373,82 +360,58 @@ class SourceReader:
             raise SourceUnreadable(f"No text could be read from {url}")
         text = snapshot_text(lines)
         sha256 = text_sha256(text)
-        held = await list_scope_hashes(self._engine, scope_id, source_id(sha256))
-        if self._wiki is not None:
-            held.add(held_sha256(self._wiki, source_id(sha256)) or sha256)
-        if held - {sha256}:
-            raise SourceUnreadable(
-                f"Another text has the id {source_id(sha256)} that {url}'s text gets, "
-                "so it can't be cited"
-            )
+        clash = SourceUnreadable(
+            f"Another text has the id {source_id(sha256)} that {url}'s text gets, so "
+            "it can't be cited"
+        )
+        if self._wiki is not None and held_sha256(
+            self._wiki, source_id(sha256)
+        ) not in (None, sha256):
+            raise clash
         noting = self._noting.get(sha256)
         if noting is None:
             noting = asyncio.create_task(self._pages(sha256, lines))
             self._noting[sha256] = noting
-        read = SourceRead(
-            run_id=self._run_id,
-            scope_id=scope_id,
-            tool_call_id=tool_call_id,
-            kind=fetched.extracted.kind,
-            url=url,
-            final_url=fetched.final_url,
-            canonical_url=asked,
-            status=fetched.status,
-            source_id=source_id(sha256),
-            sha256=sha256,
-            extractor=fetched.extracted.extractor,
-            title=fetched.extracted.title,
-            author=None,
-            licence=None,
-            from_user=from_user,
-            raw_url=None
-            if self._store_raw is None or upload_sha256(url) is not None
-            else await self._store_raw(
+        if self._store_raw is not None and upload_sha256(url) is None:
+            await self._store_raw(
                 hashlib.sha256(fetched.raw).hexdigest(),
                 fetched.media_type,
                 fetched.raw,
                 from_user,
-            ),
-            text=text,
-            machine_read=fetched.extracted.machine_read,
+            )
+        read = SourceRead(
+            run_id=self._run_id,
+            snapshot_id=source_id(sha256),
+            hash=sha256,
+            kind=fetched.extracted.kind,
+            url=url,
+            normalized_url=asked,
+            fetched_url=fetched.final_url,
+            http_status=fetched.status,
+            found_by=SourceFinder.user if from_user else SourceFinder.agent,
+            title=fetched.extracted.title,
+            author=None,
+            licence=None,
             doi=address_doi(url)
             or address_doi(fetched.final_url or url)
             or fetched.extracted.doi,
-            fetched_at=datetime.now(UTC),
-            reused=False,
-            etag=fetched.etag,
-            last_modified=fetched.last_modified,
-            raw_sha256=hashlib.sha256(fetched.raw).hexdigest(),
-            pages=await asyncio.shield(noting),
+            text=text,
+            page_notes=await asyncio.shield(noting),
+            ocr_lines=fetched.extracted.machine_read,
+            read_at=datetime.now(UTC),
         )
-        await create_source_read(self._engine, read)
+        if not await create_source_read(self._engine, read):
+            raise clash
         self._write(read)
         return read
 
     async def check(self, read: SourceRead) -> Freshness:
-        """Whether read's source still has read's text, reading it again only when its
-        address pins no version, its server doesn't answer that it is not modified and
-        it sends another raw file; records nothing, and raises SourceUnreadable when
-        the source can't be read"""
+        """Whether read's source still has read's text, reading it again unless its
+        address pins a version; records nothing, and raises SourceUnreadable when the
+        source can't be read"""
         if pinned(read.url):
             return Freshness(decided_by=CheckMethod.pinned, changed_to=None)
-        if youtube_video(read.url) is None and arxiv_paper(read.url) is None:
-            downloaded = await download(
-                github_raw(read.url) or read.url,
-                self._settings,
-                self._transport,
-                read.etag,
-                read.last_modified,
-            )
-            if downloaded.status == HTTPStatus.NOT_MODIFIED:
-                return Freshness(decided_by=CheckMethod.not_modified, changed_to=None)
-            if hashlib.sha256(downloaded.content).hexdigest() == read.raw_sha256:
-                return Freshness(decided_by=CheckMethod.same_file, changed_to=None)
-            fetched = await self._downloaded(read.url, downloaded)
-        else:
-            fetched = await self._fetch(read.url)
-            if hashlib.sha256(fetched.raw).hexdigest() == read.raw_sha256:
-                return Freshness(decided_by=CheckMethod.same_file, changed_to=None)
+        fetched = await self._fetch(read.url)
         changed_to = source_id(
             text_sha256(
                 snapshot_text(
@@ -458,19 +421,18 @@ class SourceReader:
         )
         return Freshness(
             decided_by=CheckMethod.text,
-            changed_to=None if changed_to == read.source_id else changed_to,
+            changed_to=None if changed_to == read.snapshot_id else changed_to,
         )
 
-    async def reuse(
-        self, snapshot_id: str, scope_id: str, tool_call_id: str
-    ) -> tuple[SourceRead, SourceRead]:
-        """The user's last fetch of snapshot_id, recorded as read by tool_call_id, and
-        their latest fetch of its address; raises SourceUnreadable when none is kept"""
+    async def reuse(self, snapshot_id: str) -> tuple[SourceRead, SourceRead]:
+        """The run's read of snapshot_id, else the user's latest, recorded as read by
+        the run, and the user's latest read of its address before that; raises
+        SourceUnreadable when the user read no such source"""
         held = next(
             (
                 read
-                for read in await list_scope_sources(self._engine, scope_id)
-                if read.source_id == snapshot_id
+                for read in await list_run_sources(self._engine, self._run_id)
+                if read.snapshot_id == snapshot_id
             ),
             None,
         )
@@ -480,50 +442,38 @@ class SourceReader:
                 f"No text of {snapshot_id} is kept, so read its address with "
                 "fetch_source"
             )
-        if held is None:
-            read = read.model_copy(
-                update={
-                    "run_id": self._run_id,
-                    "scope_id": scope_id,
-                    "tool_call_id": tool_call_id,
-                    "reused": True,
-                }
-            )
-            await create_source_read(self._engine, read)
-            self._write(read)
         latest = await get_user_latest_read(
-            self._engine, self._run_id, read.canonical_url
+            self._engine, self._run_id, read.normalized_url
         )
+        if held is None:
+            reused = read.model_copy(
+                update={"run_id": self._run_id, "read_at": datetime.now(UTC)}
+            )
+            await create_source_read(self._engine, reused)
+            self._write(reused)
         return read, latest or read
 
-    async def record_snippet(
-        self, scope_id: str, tool_call_id: str, url: str, title: str, text: str
-    ) -> None:
-        """Records a search result's text as read but partial, with no snapshot"""
+    async def record_snippet(self, url: str, title: str, text: str) -> None:
+        """Records a search result's text as read but partial"""
+        sha256 = text_sha256(text)
         await create_source_read(
             self._engine,
             SourceRead(
                 run_id=self._run_id,
-                scope_id=scope_id,
-                tool_call_id=tool_call_id,
+                snapshot_id=source_id(sha256),
+                hash=sha256,
                 kind=SourceKind.snippet,
                 url=url,
-                final_url=None,
-                canonical_url=canonical(url),
-                status=None,
-                source_id=None,
-                sha256=None,
-                extractor=None,
+                normalized_url=canonical(url),
+                fetched_url=None,
+                http_status=None,
+                found_by=SourceFinder.agent,
                 title=title,
                 author=None,
                 licence=None,
-                from_user=False,
-                raw_url=None,
-                text=text,
-                machine_read=(),
                 doi=None,
-                fetched_at=datetime.now(UTC),
-                reused=False,
+                text=text,
+                read_at=datetime.now(UTC),
             ),
         )
 
@@ -538,8 +488,6 @@ class SourceReader:
         self,
         library: Literal["commons", "openverse"],
         image: str,
-        scope_id: str,
-        tool_call_id: str,
     ) -> tuple[SourceRead, Path]:
         """Saves the image whose id in library is image into the wiki, named by its
         file's hash, recording it with its author and licence as library describes
@@ -558,58 +506,54 @@ class SourceReader:
         sha256 = hashlib.sha256(downloaded.content).hexdigest()
         read = SourceRead(
             run_id=self._run_id,
-            scope_id=scope_id,
-            tool_call_id=tool_call_id,
+            snapshot_id=f"img_{sha256[:12]}",
+            hash=sha256,
             kind=SourceKind.image,
             url=found.page_url,
-            final_url=downloaded.final_url,
-            canonical_url=canonical(found.page_url),
-            status=downloaded.status,
-            source_id=f"img_{sha256[:12]}",
-            sha256=sha256,
-            extractor=None,
+            normalized_url=canonical(found.page_url),
+            fetched_url=downloaded.final_url,
+            http_status=downloaded.status,
+            found_by=SourceFinder.agent,
             title=found.title,
             author=found.author,
             licence=found.licence,
-            from_user=False,
-            raw_url=None,
-            text=None,
-            machine_read=(),
             doi=None,
-            fetched_at=datetime.now(UTC),
-            reused=False,
+            text=None,
+            read_at=datetime.now(UTC),
         )
-        path = self._wiki / MEDIA / f"{read.source_id}.{extension}"
+        if not await create_source_read(self._engine, read):
+            raise SourceUnreadable(
+                f"Another image has the id {read.snapshot_id} that this one gets, so "
+                "it can't be saved"
+            )
+        path = self._wiki / MEDIA / f"{read.snapshot_id}.{extension}"
         if not path.exists():
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(downloaded.content)
             self._images.add(path)
-        await create_source_read(self._engine, read)
         return read, path
 
-    async def reads(self, scope_id: str) -> list[SourceRead]:
-        """The reads of snapshots by the research call scope_id whose text the ledger
-        still keeps, oldest first"""
-        return await list_scope_sources(self._engine, scope_id)
+    async def reads(self) -> list[SourceRead]:
+        """The sources the run read, oldest first, without search results and
+        images"""
+        return await list_run_sources(self._engine, self._run_id)
 
-    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
-        """The lines of each snapshot the research call scope_id read, by id, from the
-        ledger"""
+    async def snapshots(self) -> dict[str, list[str]]:
+        """The lines of each source snapshot the run read, by id"""
         return {
-            read.source_id: read.text.split("\n")
-            for read in await list_scope_sources(self._engine, scope_id)
-            if read.source_id is not None and read.text is not None
+            read.snapshot_id: (read.text or "").split("\n")
+            for read in await self.reads()
         }
 
-    async def keep_cited_snapshots(self, scope_id: str) -> None:
+    async def keep_cited_snapshots(self) -> None:
         """Leaves in the wiki only the snapshots and images this reader wrote that a
-        wiki page names, and writes each snapshot the research call scope_id read that
-        one cites from the ledger when the wiki lacks it"""
+        wiki page names, and writes each snapshot the run read that one cites when
+        the wiki lacks it"""
         if self._wiki is None:
             return
         kept = cited(self._wiki, "")
-        for read in await list_scope_sources(self._engine, scope_id):
-            if read.source_id in kept:
+        for read in await self.reads():
+            if read.snapshot_id in kept:
                 self._write(read)
         for written_id in self._written - kept:
             snapshot_path(self._wiki, written_id).unlink(missing_ok=True)
@@ -618,7 +562,7 @@ class SourceReader:
             if path.stem not in shown:
                 path.unlink(missing_ok=True)
 
-    async def drop_uncited(self, scope_id: str, answer: str) -> None:
-        """Drops the text of the research call scope_id's reads that neither answer nor
-        any wiki page cites"""
-        await update_uncited_sources(self._engine, scope_id, cited(self._wiki, answer))
+    def cited_ids(self, answer: str) -> set[str]:
+        """The snapshot ids answer or any wiki page cites, and the ids of the images
+        any wiki page shows"""
+        return cited(self._wiki, answer) | cited(self._wiki, "", IMAGE_ID)

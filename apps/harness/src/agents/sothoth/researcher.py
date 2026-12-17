@@ -150,7 +150,7 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
                     ],
                 }
             )
-        snapshots = await self._reader.snapshots(request.state["scope_id"])
+        snapshots = await self._reader.snapshots()
         shown: list[str] = []
         kept: list[str] = []
         left_out: list[str] = []

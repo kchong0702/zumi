@@ -23,7 +23,7 @@ from src.infrastructure.persistence import (
     NewDeclaration,
     Verdict,
     create_declaration,
-    list_scope_results,
+    list_run_results,
 )
 from tests.clients.local_e2b import LocalE2B, LocalSandbox
 from tests.conftest import DATABASE_URL, USER
@@ -65,7 +65,6 @@ async def _declare(
             code_sha256=code_sha256("score.py", files),
             declared_by=ExperimentAuthor.research_agent,
             run_id=run_id,
-            scope_id="scope-1",
         ),
     )
 
@@ -91,8 +90,6 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
     assert (run.verdict, run.metrics, run.exit_code) == (
@@ -101,7 +98,7 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
         0,
     )
     assert run.output == "trials 200\n"
-    assert await list_scope_results(engine, "scope-1") == {
+    assert await list_run_results(engine, run_id) == {
         run.id: {"accuracy": 0.9, "trials": 200}
     }
     assert local_e2b.sandboxes[0].created_with["template"] == "zumi-code"
@@ -165,8 +162,6 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
     assert (run.verdict, run.error) == (Verdict.failed, error)
@@ -191,8 +186,6 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
                 ExperimentSettings(timeout_s=2, max_output_chars=1000),
                 declaration,
                 ExperimentAuthor.research_agent,
-                run_id,
-                "scope-1",
                 lambda chunk: streamed.append(len(chunk)),
             )
         _, peak = tracemalloc.get_traced_memory()
@@ -226,8 +219,6 @@ async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
             ExperimentSettings(folder=str(tmp_path.resolve() / folder)),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
     assert Path(run.output.strip()).parent == tmp_path.resolve() / folder
@@ -256,8 +247,6 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
             ExperimentSettings(),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
     assert run.finished_at - run.started_at < timedelta(seconds=0.5)
@@ -282,8 +271,6 @@ async def test_a_metrics_json_not_read_in_time_fails_the_run(
             ExperimentSettings(metrics_timeout_s=1),
             declaration,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
     assert (run.verdict, run.error) == (

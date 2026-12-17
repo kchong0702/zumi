@@ -6,6 +6,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
@@ -18,9 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.sources_middleware import (
+    SOURCES_CITED,
+    CitedReadsMiddleware,
     SnippetsMiddleware,
     SourcesMiddleware,
-    UncitedReadsMiddleware,
 )
 from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.sothoth.tools import (
@@ -140,6 +142,28 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
+class _Cited(AsyncCallbackHandler):
+    """Marks cited the run's reads of the snapshots the agent says it cites, as the
+    run's end does"""
+
+    def __init__(self, engine: AsyncEngine, run_id: str) -> None:
+        self._engine = engine
+        self._run_id = run_id
+
+    @override
+    async def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
+        if name != SOURCES_CITED:
+            return
+        async with self._engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "UPDATE research_reads SET cited = true "
+                    "WHERE run_id = :run AND snapshot_id = ANY(:ids)"
+                ),
+                {"run": self._run_id, "ids": data},
+            )
+
+
 async def _run(
     engine: AsyncEngine,
     run_id: str,
@@ -172,7 +196,7 @@ async def _run(
             write_quiz_tool(InMemoryStore, UUID(USER), reader, QuizSettings(), 3),
         ],
         middleware=[
-            UncitedReadsMiddleware(reader),
+            CitedReadsMiddleware(reader),
             snippets,
             *(
                 []
@@ -201,7 +225,10 @@ async def _run(
         {"messages": [HumanMessage(prompt)]},
         {
             "configurable": {"thread_id": "t"},
-            "callbacks": [] if tokens is None else [tokens],
+            "callbacks": [
+                _Cited(engine, run_id),
+                *([] if tokens is None else [tokens]),
+            ],
         },
     )
     return state, model
@@ -213,8 +240,9 @@ def _ledger(database: Engine) -> list[tuple[Any, ...]]:
             tuple(row)
             for row in connection.execute(
                 text(
-                    "SELECT kind, canonical_url, source_id, from_user, "
-                    "text IS NOT NULL FROM source_reads ORDER BY id"
+                    "SELECT kind, normalized_url, snapshot_id, found_by = 'user', "
+                    "cited FROM research_reads JOIN research_snapshots ON "
+                    "research_snapshots.id = snapshot_id ORDER BY research_reads.id"
                 )
             )
         ]
@@ -275,7 +303,7 @@ async def test_a_source_that_fits_one_page_is_shown_whole(
     assert "for the rest" not in shown.text
 
 
-async def test_a_long_sources_pages_are_noted_once_and_a_cited_page_keeps_them(
+async def test_a_long_sources_pages_are_noted_once_and_kept_with_its_snapshot(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -303,8 +331,9 @@ async def test_a_long_sources_pages_are_noted_once_and_a_cited_page_keeps_them(
     with database.connect() as connection:
         kept = connection.execute(
             text(
-                "SELECT source_id, text IS NOT NULL, pages FROM source_reads "
-                "ORDER BY id"
+                "SELECT snapshot_id, cited, page_notes FROM research_reads JOIN "
+                "research_snapshots ON research_snapshots.id = snapshot_id "
+                "ORDER BY research_reads.id"
             )
         ).all()
     assert "Lines 1 to 3: Covers Pods." in listed.text
@@ -322,7 +351,15 @@ async def test_a_long_sources_pages_are_noted_once_and_a_cited_page_keeps_them(
                 {"start": 7, "end": 9, "note": None},
             ],
         ),
-        (kept[1][0], False, []),
+        (
+            kept[1][0],
+            False,
+            [
+                {"start": 1, "end": 3, "note": "Covers Nodes."},
+                {"start": 4, "end": 6, "note": "Covers It."},
+                {"start": 7, "end": 9, "note": None},
+            ],
+        ),
     ]
 
 
@@ -579,7 +616,13 @@ async def test_web_search_results_are_recorded_as_partial_reads(
     )
 
     assert _ledger(database) == [
-        ("snippet", "https://example.org/pods", None, False, True)
+        (
+            "snippet",
+            "https://example.org/pods",
+            source_id(text_sha256("A pod runs one or more containers.")),
+            False,
+            False,
+        )
     ]
 
 
@@ -780,7 +823,7 @@ async def test_a_link_the_task_subagent_reads_is_the_users_and_dropped_uncited(
     ]
 
 
-async def test_research_calls_in_one_run_neither_reuse_nor_drop_each_others_reads(
+async def test_research_calls_in_one_run_share_its_reads(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -812,7 +855,6 @@ async def test_research_calls_in_one_run_neither_reuse_nor_drop_each_others_read
     assert [(row[2] == pods_id, row[4]) for row in _ledger(database)] == [
         (True, True),
         (False, False),
-        (True, False),
     ]
 
 
@@ -883,7 +925,7 @@ async def test_a_snapshot_an_earlier_answer_of_the_call_cited_keeps_its_text(
     assert [row[4] for row in _ledger(database)] == [True]
 
 
-async def test_a_later_message_on_the_thread_is_a_research_call_of_its_own(
+async def test_a_later_run_on_the_thread_reads_its_sources_again(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -902,7 +944,7 @@ async def test_a_later_message_on_the_thread_is_a_research_call_of_its_own(
     )
     await _run(
         engine,
-        run_id,
+        _run_of(database, USER),
         tmp_path,
         "Read pods and nodes again.",
         [

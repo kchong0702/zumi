@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -44,22 +43,14 @@ NEW = (
 
 
 class Site:
-    def __init__(self, page: bytes, etag: str | None = None) -> None:
+    def __init__(self, page: bytes) -> None:
         self.page = page
-        self.etag = etag
         self.asked: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.asked.append(request)
-        if self.etag is not None and request.headers.get("if-none-match") == self.etag:
-            return httpx.Response(304, headers={"ETag": self.etag})
         return httpx.Response(
-            200,
-            headers={
-                "Content-Type": "text/html",
-                **({} if self.etag is None else {"ETag": self.etag}),
-            },
-            content=self.page,
+            200, headers={"Content-Type": "text/html"}, content=self.page
         )
 
 
@@ -79,8 +70,10 @@ async def _cite(engine: AsyncEngine, run_id: str, site: Site, url: str = PAGE) -
         None,
         None,
         None,
-    ).read(url, "scope-1", "call-1", from_user=False)
-    return str(read.source_id)
+    ).read(url, from_user=False)
+    async with engine.begin() as connection:
+        await connection.execute(text("UPDATE research_reads SET cited = true"))
+    return read.snapshot_id
 
 
 def _checker(engine: AsyncEngine, site: Site) -> SourceChecker:
@@ -110,21 +103,8 @@ async def test_an_unchanged_source_waits_twice_as_long_for_each_next_check(
     ] * 3
     assert [check.interval_days for check, _ in (first, second, third)] == [14, 20, 20]
     check, decided_by = first
-    assert decided_by == CheckMethod.same_file
+    assert decided_by == CheckMethod.text
     assert check.next_check_at - check.checked_at == timedelta(days=14)
-
-
-async def test_a_server_that_answers_not_modified_is_not_read_again(
-    engine: AsyncEngine, run_id: str
-):
-    site = Site(OLD, etag='"v1"')
-    source_id = await _cite(engine, run_id, site)
-
-    checked = await _checker(engine, site).check(UUID(USER), source_id)
-
-    assert checked is not None
-    assert checked[1] == CheckMethod.not_modified
-    assert site.asked[-1].headers["if-none-match"] == '"v1"'
 
 
 async def test_a_new_file_with_the_same_text_is_unchanged(
@@ -139,23 +119,6 @@ async def test_a_new_file_with_the_same_text_is_unchanged(
     assert checked is not None
     assert checked[0].status == SourceCheckStatus.unchanged
     assert checked[1] == CheckMethod.text
-
-
-async def test_the_same_file_is_unchanged_whatever_read_its_text(
-    engine: AsyncEngine, run_id: str, database: Engine
-):
-    site = Site(OLD)
-    source_id = await _cite(engine, run_id, site)
-    with database.begin() as connection:
-        connection.execute(
-            text("UPDATE source_reads SET extractor = 'trafilatura 0.1'")
-        )
-
-    checked = await _checker(engine, site).check(UUID(USER), source_id)
-
-    assert checked is not None
-    assert checked[0].status == SourceCheckStatus.unchanged
-    assert checked[1] == CheckMethod.same_file
 
 
 async def test_a_changed_source_is_due_a_refresh_now_with_its_new_id(
@@ -189,7 +152,7 @@ async def test_a_version_the_address_pins_is_never_fetched(
     site = Site(OLD)
     source_id = await _cite(engine, run_id, site)
     with database.begin() as connection:
-        connection.execute(text("UPDATE source_reads SET url = :url"), {"url": url})
+        connection.execute(text("UPDATE research_reads SET url = :url"), {"url": url})
     asked = len(site.asked)
 
     checked = await _checker(engine, site).check(UUID(USER), source_id)
@@ -229,7 +192,7 @@ async def test_a_cited_source_is_first_due_a_week_after_its_fetch(
 
     with database.begin() as connection:
         connection.execute(
-            text("UPDATE source_reads SET fetched_at = :at"),
+            text("UPDATE research_reads SET read_at = :at"),
             {"at": datetime.now(UTC) - timedelta(days=8)},
         )
     due = await checker.due(UUID(USER), 10)
@@ -239,29 +202,15 @@ async def test_a_cited_source_is_first_due_a_week_after_its_fetch(
     ]
 
 
-async def test_a_source_no_note_cites_is_never_checked(
+async def test_a_snapshot_with_no_text_is_never_checked(
     engine: AsyncEngine, run_id: str, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(engine, run_id, site)
     with database.begin() as connection:
-        connection.execute(text("UPDATE source_reads SET text = NULL"))
+        connection.execute(text("UPDATE research_snapshots SET text = NULL"))
 
     assert await _checker(engine, site).check(UUID(USER), source_id) is None
-
-
-async def test_a_read_keeps_its_servers_validators_and_its_raw_files_hash(
-    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
-):
-    await _cite(engine, run_id, Site(OLD, etag='"v1"'))
-
-    with database.connect() as connection:
-        kept = connection.execute(
-            text("SELECT etag, raw_sha256 FROM source_reads")
-        ).one()
-
-    assert kept.etag == '"v1"'
-    assert kept.raw_sha256 is not None
 
 
 def test_a_citation_moves_only_when_its_lines_are_still_there_word_for_word():

@@ -20,8 +20,8 @@ from src.agents import build_agent, load_agents
 from src.agents.enums import Mode
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.sources_middleware import (
+    CitedReadsMiddleware,
     SourcesMiddleware,
-    UncitedReadsMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun
@@ -96,7 +96,7 @@ def _sothoth(
         recursion_limit=settings.recursion_limit,
         tools=[fetch_source_tool(reader, 2000, 100)],
         middleware=[
-            UncitedReadsMiddleware(reader),
+            CitedReadsMiddleware(reader),
             SourcesMiddleware(reader),
             CompletionGateMiddleware(
                 reader,
@@ -147,7 +147,7 @@ async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
     assert state["messages"][-1].text == ANSWER
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
     assert support.asked == [(ANSWER, [f"[{SLIDES_ID}:1] Attention is all you need."])]
-    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)]
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
 async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
@@ -170,7 +170,7 @@ async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
     )
 
     assert state["messages"][-1].text == later
-    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
 async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
@@ -199,7 +199,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
         )
 
     assert state["messages"][-1].text == later
-    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
 async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
@@ -271,7 +271,7 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
     )
 
     assert state["messages"][-1].text == later
-    assert _ledger(database) == [("pdf", ASSET, SLIDES_ID, True, True)] * 2
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
 @pytest.mark.parametrize(

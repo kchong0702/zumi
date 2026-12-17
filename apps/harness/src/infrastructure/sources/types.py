@@ -43,9 +43,6 @@ class Extracted(BaseModel):
     """The source's text split once: sentences, table rows, code lines or captions,
     each on one line"""
 
-    extractor: str
-    """The libraries and their versions that read the text"""
-
     title: str | None = None
     """The source's title, when it has one"""
 

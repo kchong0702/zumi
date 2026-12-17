@@ -13,6 +13,7 @@ from src.infrastructure.persistence.enums import (
     RunErrorCode,
     RunStatus,
     SourceCheckStatus,
+    SourceFinder,
     SourceKind,
     ThreadKind,
     Verdict,
@@ -161,6 +162,9 @@ class RunEnd(BaseModel):
 
     tool_usage: list[ToolUsage]
     """Each agent's calls to each tool"""
+
+    cited: list[str]
+    """The ids of the snapshots the run's answers, notes and quizzes cite"""
 
 
 class RunView(BaseModel):
@@ -410,14 +414,14 @@ class SourceRead(BaseModel):
     )
 
     run_id: str
-    """The run that read the source"""
+    """The run that read the snapshot"""
 
-    scope_id: str
-    """The research call that read it: the research agent's work on one message, which
-    its task subagent and a run that took it over share"""
+    snapshot_id: str
+    """The snapshot's id, src_ and the first 12 hex digits of hash, or an image's,
+    img_ and those digits"""
 
-    tool_call_id: str
-    """The tool call that read it"""
+    hash: str
+    """The SHA-256 of text, or of an image's file, in hex"""
 
     kind: SourceKind
     """What the source is, which says how its text was read"""
@@ -425,25 +429,17 @@ class SourceRead(BaseModel):
     url: str
     """The address the agent asked for"""
 
-    final_url: str | None
+    normalized_url: str
+    """The address asked for, with its fragment and tracking parameters stripped"""
+
+    fetched_url: str | None
     """The address the source was read from after redirects, none for a snippet"""
 
-    canonical_url: str
-    """The address asked for, normalized, with its fragment and tracking parameters
-    stripped"""
-
-    status: int | None
+    http_status: int | None
     """The HTTP status the source's server answered, none when no HTTP fetch read it"""
 
-    source_id: str | None
-    """The snapshot's id, src_ and the first 12 hex digits of sha256, or an image's,
-    img_ and those digits; none for a snippet"""
-
-    sha256: str | None
-    """The SHA-256 of text, or of an image's file, in hex"""
-
-    extractor: str | None
-    """The libraries and their versions that read the text"""
+    found_by: SourceFinder
+    """Who found the source: the user, by giving its link or file, or the agent"""
 
     title: str | None
     """The source's title, when it has one"""
@@ -456,43 +452,26 @@ class SourceRead(BaseModel):
     """An image's licence, as its library names it, none when it names none and for
     every other source"""
 
-    from_user: bool
-    """Whether the user gave the source, by pasting its link or uploading it"""
-
-    raw_url: str | None
-    """The Zumi API's link to the raw file, kept by its content hash"""
-
-    text: str | None
-    """The snapshot's numbered lines joined by newlines, the first line being 1; none
-    once the run ended without citing it"""
-
-    machine_read: tuple[int, ...]
-    """The lines, counted from 1, whose maths a model read from the original's
-    picture"""
-
     doi: str | None
     """The DOI its doi.org address or the source itself names, none when neither
     names one"""
 
-    fetched_at: datetime
-    """When the source was fetched; for a reused read, when the read it repeats was"""
+    text: str | None
+    """The snapshot's lines joined by newlines, the first line being 1; none for an
+    image"""
 
-    reused: bool
-    """Whether the read repeats an earlier read's snapshot from the ledger instead of
-    fetching the source"""
+    page_notes: tuple[PageNote, ...] = ()
+    """The snapshot's pages, each with its note, empty when its text fits one page"""
 
-    etag: str | None = None
-    """The ETag the source's server sent, none when it sent none"""
+    ocr_lines: tuple[int, ...] = ()
+    """The lines, counted from 1, whose maths a model read from the original's
+    picture"""
 
-    last_modified: str | None = None
-    """The Last-Modified the source's server sent, none when it sent none"""
+    file_id: str | None = None
+    """The original file in R2, none until the Zumi API keeps it there"""
 
-    raw_sha256: str | None = None
-    """The SHA-256 of the raw file the text was read from, in hex"""
-
-    pages: tuple[PageNote, ...] = ()
-    """The snapshot's pages, each with its note, empty when its text fits one page or
-    once the text is dropped"""
+    read_at: datetime
+    """When the run read it"""
 
 
 class SourceCheck(BaseModel):
@@ -580,10 +559,8 @@ class NewDeclaration(BaseModel):
     """Who declared it: the research agent, or the user by running edited code"""
 
     run_id: str | None
-    """The research agent's run that declared it, none for the user's"""
-
-    scope_id: str | None
-    """The research call that declared it, none for the user's"""
+    """The research agent's run that declared it, the only run that may run it, none
+    for the user's"""
 
 
 class Declaration(NewDeclaration):
@@ -601,12 +578,6 @@ class NewExperimentRun(BaseModel):
 
     declaration_id: int
     """The declaration whose code ran"""
-
-    run_id: str | None
-    """The research agent's run that ran it, none when the user ran it"""
-
-    scope_id: str | None
-    """The research call that ran it, none when the user ran it"""
 
     started_by: ExperimentAuthor
     """Who ran it"""

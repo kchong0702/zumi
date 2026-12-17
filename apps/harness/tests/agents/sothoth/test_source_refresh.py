@@ -32,6 +32,7 @@ from tests.agents.sothoth.test_wiki import (
 from tests.agents.zumi.test_zumi import _ActingChatModel
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_refresh import NEW, OLD, Site, _cite
+from tests.infrastructure.sources.test_reuse import _run_of
 
 __all__ = ["browser", "wiki_api", "wiki_repo"]
 
@@ -73,9 +74,9 @@ async def _seed_note(access: WikiAccess, wiki: WikiSettings, note: str) -> None:
 
 
 async def _cited(
-    engine: AsyncEngine, run_id: str, access: WikiAccess, wiki: WikiSettings
+    engine: AsyncEngine, database: Engine, access: WikiAccess, wiki: WikiSettings
 ) -> str:
-    old = await _cite(engine, run_id, Site(OLD))
+    old = await _cite(engine, _run_of(database, USER), Site(OLD))
     await _seed_note(
         access,
         wiki,
@@ -141,7 +142,7 @@ async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = ScriptedChatModel(
@@ -184,7 +185,7 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "0")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     model = ScriptedChatModel(replies=[])
 
@@ -216,7 +217,7 @@ async def test_an_unchanged_source_doubles_its_wait_without_a_model(
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, OLD)
     model = ScriptedChatModel(replies=[])
 
@@ -241,7 +242,7 @@ async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "0")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, run_id, Site(OLD))
+    old = await _cite(engine, _run_of(database, USER), Site(OLD))
     note = f"# Pods\n\nPods run containers [{old}:1]. They share a network [{old}:2].\n"
     _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
     _serve(monkeypatch, NEW)
@@ -256,6 +257,7 @@ async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_
 
 
 async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them(
+    database: Engine,
     engine: AsyncEngine,
     run_id: str,
     wiki_api: WikiApi,
@@ -264,7 +266,7 @@ async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, run_id, Site(OLD))
+    old = await _cite(engine, _run_of(database, USER), Site(OLD))
     await _seed_note(
         wiki_api.access, wiki, f"# Pods\n\nPods run containers [{old}:1].\n"
     )
@@ -295,7 +297,7 @@ async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_stays_d
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     sent_back = get_settings().source_refresh.max_repairs
     model = ScriptedChatModel(
@@ -330,7 +332,7 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = ScriptedChatModel(
@@ -355,6 +357,7 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
 
 
 async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_due(
+    database: Engine,
     engine: AsyncEngine,
     run_id: str,
     wiki_api: WikiApi,
@@ -363,7 +366,7 @@ async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = _ActingChatModel(
@@ -396,7 +399,7 @@ async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_liste
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, run_id, Site(OLD))
+    old = await _cite(engine, _run_of(database, USER), Site(OLD))
     note = f"# Pods\n\nPods run containers [{old}:1].\n"
     _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
     _serve(monkeypatch, NEW)
@@ -424,7 +427,7 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "100")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, run_id, wiki_api.access, wiki)
+    old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     read = _call("read_file", "call-1", file_path="/wiki/k8s/pods.md")
     read.usage_metadata = {"input_tokens": 90, "output_tokens": 20, "total_tokens": 110}

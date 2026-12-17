@@ -794,14 +794,13 @@ def web(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _ledger(database: Engine) -> list[tuple[Any, ...]]:
+def _ledger(database: Engine) -> list[str]:
     with database.connect() as connection:
-        return [
-            tuple(row)
-            for row in connection.execute(
-                text("SELECT source_id, text IS NOT NULL FROM source_reads ORDER BY id")
-            )
-        ]
+        return list(
+            connection.execute(
+                text("SELECT snapshot_id FROM research_reads ORDER BY id")
+            ).scalars()
+        )
 
 
 @pytest.mark.postgres
@@ -858,10 +857,7 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
     assert (landed / "k8s/pods.md").read_text() == (
         f"# Containers\n\n## {SECTION}\n\n{CONTAINERS}\n"
     )
-    assert [(row[0] == ARTICLE_ID, row[1]) for row in _ledger(database)] == [
-        (True, True),
-        (False, False),
-    ]
+    assert [snapshot == ARTICLE_ID for snapshot in _ledger(database)] == [True, False]
 
 
 @pytest.mark.postgres

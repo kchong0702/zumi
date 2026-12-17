@@ -109,6 +109,14 @@ class SourceKind(StrEnum):
     """An image saved into the wiki from an image library, with no text"""
 
 
+class SourceFinder(StrEnum):
+    user = "user"
+    """The user, by pasting the source's link or uploading it"""
+
+    agent = "agent"
+    """The research agent, by searching or reading on its own"""
+
+
 class ExperimentAuthor(StrEnum):
     research_agent = "research_agent"
     """The research agent, through its experiment tools"""

@@ -40,6 +40,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.agents.learner.quizzes import WRITE_QUIZ
+from src.agents.sothoth.sources_middleware import SOURCES_CITED
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, ZumiApi
@@ -285,6 +286,7 @@ class _RunTally:
         self._subagents: dict[str, str] = {}
         self._texts: dict[str, str] = {}
         self._last_text_id = ""
+        self.cited: set[str] = set()
 
     def _ms_since_start(self, at: datetime) -> int:
         """Milliseconds from the run's start to at"""
@@ -361,6 +363,7 @@ class _RunTally:
             answer=self.answer if status == RunStatus.finished else "",
             model_usage=self.usage.model_usage(),
             tool_usage=self.usage.tool_usage(),
+            cited=sorted(self.cited),
         )
 
 
@@ -514,6 +517,8 @@ async def _record(
                     )
                     finished = True
                     ended()
+                elif isinstance(event, CustomEvent) and event.name == SOURCES_CITED:
+                    tally.cited.update(event.value)
                 else:
                     agent, stamped = tally.stamped(event)
                     await create_run_event(

@@ -37,10 +37,10 @@ from src.agents.sothoth.research_limits_middleware import (
 from src.agents.sothoth.researcher import FindingsMiddleware, researcher_subagent
 from src.agents.sothoth.source_refresh_middleware import SourceRefreshMiddleware
 from src.agents.sothoth.sources_middleware import (
+    CitedReadsMiddleware,
     SnippetsMiddleware,
     SourceListMiddleware,
     SourcesMiddleware,
-    UncitedReadsMiddleware,
 )
 from src.agents.sothoth.spend_limit_middleware import (
     SpendCounter,
@@ -111,7 +111,7 @@ from src.core.config import (
     WikiSettings,
 )
 from src.infrastructure.experiments import ExperimentSlots
-from src.infrastructure.persistence import ThreadKind, list_scope_results
+from src.infrastructure.persistence import ThreadKind, list_run_results
 from src.infrastructure.sources import (
     PublicTransport,
     SourceReader,
@@ -369,7 +369,7 @@ async def open_sothoth(
             middleware=[
                 release_answer,
                 SourceListMiddleware(reader),
-                UncitedReadsMiddleware(reader),
+                CitedReadsMiddleware(reader),
                 SourceRefreshMiddleware(
                     reader,
                     engine,
@@ -446,7 +446,7 @@ async def open_sothoth(
                         crossref.retraction_types,
                         crossref.timeout_s,
                     ),
-                    partial(list_scope_results, engine),
+                    partial(list_run_results, engine, run_id),
                     gate,
                     None
                     if checkout is None

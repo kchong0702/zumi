@@ -2,7 +2,7 @@
 
 Revision ID: 631259c5bdf5
 Revises:
-Create Date: 2026-12-18 01:03:29.197661
+Create Date: 2026-12-18 02:26:40.636874
 
 """
 
@@ -34,6 +34,38 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("user_id", "quiz_id"),
+    )
+    op.create_table(
+        "research_snapshots",
+        sa.Column("id", sa.Text(), nullable=False),
+        sa.Column("hash", sa.Text(), nullable=False),
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.Column("title", sa.Text(), nullable=True),
+        sa.Column("author", sa.Text(), nullable=True),
+        sa.Column("licence", sa.Text(), nullable=True),
+        sa.Column("doi", sa.Text(), nullable=True),
+        sa.Column("text", sa.Text(), nullable=True),
+        sa.Column(
+            "page_notes",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "ocr_lines",
+            postgresql.ARRAY(sa.Integer()),
+            server_default="{}",
+            nullable=False,
+        ),
+        sa.Column("file_id", sa.Text(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("hash"),
     )
     op.create_table(
         "source_checks",
@@ -157,7 +189,6 @@ def upgrade() -> None:
         sa.Column("code_sha256", sa.Text(), nullable=False),
         sa.Column("declared_by", sa.Text(), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=True),
-        sa.Column("scope_id", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -199,6 +230,39 @@ def upgrade() -> None:
         "ix_messages_thread_id_created_at",
         "messages",
         ["thread_id", "created_at"],
+        unique=False,
+    )
+    op.create_table(
+        "research_reads",
+        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("run_id", sa.Text(), nullable=True),
+        sa.Column("snapshot_id", sa.Text(), nullable=False),
+        sa.Column("url", sa.Text(), nullable=False),
+        sa.Column("normalized_url", sa.Text(), nullable=False),
+        sa.Column("fetched_url", sa.Text(), nullable=True),
+        sa.Column("http_status", sa.Integer(), nullable=True),
+        sa.Column("found_by", sa.Text(), nullable=False),
+        sa.Column(
+            "cited", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
+        sa.Column(
+            "read_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["snapshot_id"],
+            ["research_snapshots.id"],
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("run_id", "snapshot_id"),
+    )
+    op.create_index(
+        "ix_research_reads_run_id_normalized_url",
+        "research_reads",
+        ["run_id", "normalized_url"],
         unique=False,
     )
     op.create_table(
@@ -276,76 +340,6 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
-        "source_reads",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("run_id", sa.Text(), nullable=False),
-        sa.Column("scope_id", sa.Text(), nullable=False),
-        sa.Column("tool_call_id", sa.Text(), nullable=False),
-        sa.Column("kind", sa.Text(), nullable=False),
-        sa.Column("url", sa.Text(), nullable=False),
-        sa.Column("final_url", sa.Text(), nullable=True),
-        sa.Column("canonical_url", sa.Text(), nullable=False),
-        sa.Column("status", sa.Integer(), nullable=True),
-        sa.Column("source_id", sa.Text(), nullable=True),
-        sa.Column("sha256", sa.Text(), nullable=True),
-        sa.Column("extractor", sa.Text(), nullable=True),
-        sa.Column("title", sa.Text(), nullable=True),
-        sa.Column("author", sa.Text(), nullable=True),
-        sa.Column("licence", sa.Text(), nullable=True),
-        sa.Column("from_user", sa.Boolean(), nullable=False),
-        sa.Column("raw_url", sa.Text(), nullable=True),
-        sa.Column("text", sa.Text(), nullable=True),
-        sa.Column(
-            "machine_read",
-            postgresql.ARRAY(sa.Integer()),
-            server_default="{}",
-            nullable=False,
-        ),
-        sa.Column("doi", sa.Text(), nullable=True),
-        sa.Column(
-            "fetched_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "reused", sa.Boolean(), server_default=sa.text("false"), nullable=False
-        ),
-        sa.Column("etag", sa.Text(), nullable=True),
-        sa.Column("last_modified", sa.Text(), nullable=True),
-        sa.Column("raw_sha256", sa.Text(), nullable=True),
-        sa.Column(
-            "pages",
-            postgresql.JSONB(astext_type=sa.Text()),
-            server_default=sa.text("'[]'::jsonb"),
-            nullable=False,
-        ),
-        sa.CheckConstraint(
-            "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
-        ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(
-        "ix_source_reads_canonical_url", "source_reads", ["canonical_url"], unique=False
-    )
-    op.create_index("ix_source_reads_run_id", "source_reads", ["run_id"], unique=False)
-    op.create_index(
-        "ix_source_reads_scope_id_canonical_url",
-        "source_reads",
-        ["scope_id", "canonical_url"],
-        unique=False,
-    )
-    op.create_index(
-        "ix_source_reads_scope_id_source_id",
-        "source_reads",
-        ["scope_id", "source_id"],
-        unique=False,
-    )
-    op.create_index(
-        "ix_source_reads_source_id", "source_reads", ["source_id"], unique=False
-    )
-    op.create_table(
         "task_notifications",
         sa.Column("run_id", sa.Text(), nullable=False),
         sa.Column("claimed_by", sa.Text(), nullable=True),
@@ -370,8 +364,6 @@ def upgrade() -> None:
         "experiment_runs",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("declaration_id", sa.BigInteger(), nullable=False),
-        sa.Column("run_id", sa.Text(), nullable=True),
-        sa.Column("scope_id", sa.Text(), nullable=True),
         sa.Column("started_by", sa.Text(), nullable=False),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=False),
@@ -383,7 +375,6 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["declaration_id"], ["experiment_declarations.id"], ondelete="CASCADE"
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -391,9 +382,6 @@ def upgrade() -> None:
         "experiment_runs",
         ["declaration_id"],
         unique=False,
-    )
-    op.create_index(
-        "ix_experiment_runs_scope_id", "experiment_runs", ["scope_id"], unique=False
     )
     op.create_table(
         "experiment_notes",
@@ -419,22 +407,19 @@ def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
     op.drop_table("experiment_notes")
-    op.drop_index("ix_experiment_runs_scope_id", table_name="experiment_runs")
     op.drop_index("ix_experiment_runs_declaration_id", table_name="experiment_runs")
     op.drop_table("experiment_runs")
     op.drop_table("task_notifications")
-    op.drop_index("ix_source_reads_source_id", table_name="source_reads")
-    op.drop_index("ix_source_reads_scope_id_source_id", table_name="source_reads")
-    op.drop_index("ix_source_reads_scope_id_canonical_url", table_name="source_reads")
-    op.drop_index("ix_source_reads_run_id", table_name="source_reads")
-    op.drop_index("ix_source_reads_canonical_url", table_name="source_reads")
-    op.drop_table("source_reads")
     op.drop_table("run_tool_usage")
     op.drop_index("ix_run_owners_heartbeat_at", table_name="run_owners")
     op.drop_table("run_owners")
     op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")
+    op.drop_index(
+        "ix_research_reads_run_id_normalized_url", table_name="research_reads"
+    )
+    op.drop_table("research_reads")
     op.drop_index("ix_messages_thread_id_created_at", table_name="messages")
     op.drop_index("ix_messages_run_id", table_name="messages")
     op.drop_table("messages")
@@ -469,5 +454,6 @@ def downgrade() -> None:
     op.drop_table("threads")
     op.drop_index("ix_source_checks_next_check_at", table_name="source_checks")
     op.drop_table("source_checks")
+    op.drop_table("research_snapshots")
     op.drop_table("quiz_answers")
     # ### end Alembic commands ###

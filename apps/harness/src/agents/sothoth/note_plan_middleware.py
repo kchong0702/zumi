@@ -391,7 +391,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         state = runtime.state
         problems = _plan_problems(
             sections,
-            await self._reader.snapshots(state["scope_id"]),
+            await self._reader.snapshots(),
             self._settings.max_section_chars,
             state.get("found_lines", [])
             if state.get("deep_research") and state.get("research_plan") is not None
@@ -473,7 +473,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             section = plan["sections"][done]
             lines = evidence_lines(
                 section["evidence"],
-                await self._reader.snapshots(runtime.state["scope_id"]),
+                await self._reader.snapshots(),
             )
             if lines is None:
                 raise ToolException(
@@ -599,11 +599,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             flagged = Counter(_CITING.findall("\n".join(_FLAG.findall(new)))) - Counter(
                 _CITING.findall("\n".join(_FLAG.findall(old)))
             )
-            snapshots = (
-                await self._reader.snapshots(request.state["scope_id"])
-                if flagged
-                else {}
-            )
+            snapshots = await self._reader.snapshots() if flagged else {}
             returned = (
                 {
                     (source_id, number)

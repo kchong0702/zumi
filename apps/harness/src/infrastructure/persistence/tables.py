@@ -207,48 +207,52 @@ run_tool_usage = Table(
 """How often each agent of a run called each tool, how often it failed and how
 long it took"""
 
-source_reads = Table(
-    "source_reads",
+research_snapshots = Table(
+    "research_snapshots",
     metadata,
-    Column("id", BigInteger, Identity(), primary_key=True),
-    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
-    Column("scope_id", Text, nullable=False),
-    Column("tool_call_id", Text, nullable=False),
+    Column("id", Text, primary_key=True),
+    Column("hash", Text, nullable=False, unique=True),
     Column("kind", Text, nullable=False),
-    Column("url", Text, nullable=False),
-    Column("final_url", Text),
-    Column("canonical_url", Text, nullable=False),
-    Column("status", Integer),
-    Column("source_id", Text),
-    Column("sha256", Text),
-    Column("extractor", Text),
     Column("title", Text),
     Column("author", Text),
     Column("licence", Text),
-    Column("from_user", Boolean, nullable=False),
-    Column("raw_url", Text),
-    Column("text", Text),
-    Column("machine_read", ARRAY(Integer), nullable=False, server_default="{}"),
     Column("doi", Text),
+    Column("text", Text),
+    Column("page_notes", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("ocr_lines", ARRAY(Integer), nullable=False, server_default="{}"),
+    Column("file_id", Text),
     Column(
-        "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    Column("reused", Boolean, nullable=False, server_default=text("false")),
-    Column("etag", Text),
-    Column("last_modified", Text),
-    Column("raw_sha256", Text),
-    Column("pages", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
-    CheckConstraint(
-        "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
-    ),
-    Index("ix_source_reads_run_id", "run_id"),
-    Index("ix_source_reads_scope_id_canonical_url", "scope_id", "canonical_url"),
-    Index("ix_source_reads_scope_id_source_id", "scope_id", "source_id"),
-    Index("ix_source_reads_source_id", "source_id"),
-    Index("ix_source_reads_canonical_url", "canonical_url"),
 )
-"""The ledger: every source a run read, with the snapshot its text became, or a search
-snippet it saw, which counts as read but partial and has no snapshot"""
+"""Each distinct content a run read, stored once: a source's text, a search result's
+text or a saved image, by the id citations name"""
+
+research_reads = Table(
+    "research_reads",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column(
+        "snapshot_id",
+        Text,
+        ForeignKey("research_snapshots.id"),
+        nullable=False,
+    ),
+    Column("url", Text, nullable=False),
+    Column("normalized_url", Text, nullable=False),
+    Column("fetched_url", Text),
+    Column("http_status", Integer),
+    Column("found_by", Text, nullable=False),
+    Column("cited", Boolean, nullable=False, server_default=text("false")),
+    Column(
+        "read_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    UniqueConstraint("run_id", "snapshot_id"),
+    Index("ix_research_reads_run_id_normalized_url", "run_id", "normalized_url"),
+)
+"""Each snapshot a run read, with the address it was read from and whether the run
+cited it"""
 
 quiz_answers = Table(
     "quiz_answers",
@@ -280,7 +284,6 @@ experiment_declarations = Table(
     Column("code_sha256", Text, nullable=False),
     Column("declared_by", Text, nullable=False),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
-    Column("scope_id", Text),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
@@ -299,8 +302,6 @@ experiment_runs = Table(
         ForeignKey("experiment_declarations.id", ondelete="CASCADE"),
         nullable=False,
     ),
-    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
-    Column("scope_id", Text),
     Column("started_by", Text, nullable=False),
     Column("started_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True), nullable=False),
@@ -310,7 +311,6 @@ experiment_runs = Table(
     Column("verdict", Text, nullable=False),
     Column("error", Text),
     Index("ix_experiment_runs_declaration_id", "declaration_id"),
-    Index("ix_experiment_runs_scope_id", "scope_id"),
 )
 """The log of every experiment run: what its code printed, the metrics it wrote and
 its verdict"""

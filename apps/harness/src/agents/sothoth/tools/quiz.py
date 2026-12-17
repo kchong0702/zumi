@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from functools import partial, update_wrapper
 from uuid import UUID, uuid4
 
-from langchain.tools import ToolRuntime
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.store.base import BaseStore
@@ -45,11 +44,10 @@ async def _write_quiz(
     topic: str,
     questions: list[Question],
     check: bool,
-    runtime: ToolRuntime,
 ) -> str:
     """Saves a quiz, or a check question, on topic once it is sound and answers with
     its id and questions for the user, without the answers"""
-    snapshots = await reader.snapshots(runtime.state["scope_id"])
+    snapshots = await reader.snapshots()
     failures = sound_failures(questions, check)
     for number, question in enumerate(questions, 1):
         cited = claims(question.citations)
@@ -93,7 +91,7 @@ def write_quiz_tool(
     max_cited_lines: int,
 ) -> BaseTool:
     """write_quiz, which checks a quiz is sound against the snapshots reader holds for
-    the research call and keeps it in store for user_id"""
+    the run and keeps it in store for user_id"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(_write_quiz, store, user_id, reader, max_cited_lines), _write_quiz
@@ -101,7 +99,7 @@ def write_quiz_tool(
         name=WRITE_QUIZ,
         args_schema=create_model(
             "WriteQuizArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             topic=(str, Field(min_length=1, description="The topic the quiz tests")),
             questions=(
                 list[Question],
@@ -118,7 +116,6 @@ def write_quiz_tool(
                     description="True for one check question ending an answer",
                 ),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )

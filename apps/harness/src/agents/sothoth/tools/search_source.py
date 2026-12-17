@@ -1,7 +1,6 @@
 import asyncio
 from functools import partial, update_wrapper
 
-from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
@@ -15,16 +14,11 @@ async def _search_source(
     limit: int,
     source_id: str,
     query: str,
-    runtime: ToolRuntime,
 ) -> str:
     """Finds the passages of a snapshot this research read that best match any word of
     query, ranked by BM25, and shows their numbered lines, which you can cite"""
     read = next(
-        (
-            read
-            for read in await reader.reads(runtime.state["scope_id"])
-            if read.source_id == source_id
-        ),
+        (read for read in await reader.reads() if read.snapshot_id == source_id),
         None,
     )
     if read is None or read.text is None:
@@ -59,7 +53,7 @@ def search_source_tool(
     reader: SourceReader, passage_chars: int, limit: int
 ) -> BaseTool:
     """search_source, which finds the best passages of at most passage_chars characters,
-    at most limit, in a snapshot the research call read with reader"""
+    at most limit, in a snapshot the run read with reader"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(_search_source, reader, passage_chars, limit), _search_source
@@ -67,7 +61,7 @@ def search_source_tool(
         name="search_source",
         args_schema=create_model(
             "SearchSourceArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             source_id=(
                 str,
                 Field(
@@ -82,7 +76,6 @@ def search_source_tool(
                     description="The words to look for, such as a term or a name",
                 ),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )

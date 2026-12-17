@@ -334,14 +334,12 @@ async def run_experiment(
                                 "code_sha256",
                                 "declared_by",
                                 "run_id",
-                                "scope_id",
                             }
                         ),
                         files=files,
                         code_sha256=code_sha256(latest.script, files),
                         declared_by=ExperimentAuthor.user,
                         run_id=None,
-                        scope_id=None,
                     ),
                 )
             output = ""
@@ -362,8 +360,6 @@ async def run_experiment(
                         setup.settings,
                         declaration,
                         ExperimentAuthor.user,
-                        None,
-                        None,
                         printed,
                     )
 

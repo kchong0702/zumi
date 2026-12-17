@@ -1,6 +1,5 @@
 import json
 from collections.abc import Sequence
-from importlib.metadata import version
 
 from youtube_transcript_api import (
     CouldNotRetrieveTranscript,
@@ -49,7 +48,6 @@ def caption_lines(fetched: FetchedTranscript) -> tuple[Extracted, bytes]:
                 for caption in fetched
                 if flat(caption.text)
             ),
-            extractor=f"youtube-transcript-api {version('youtube-transcript-api')}",
             title=f"YouTube video {fetched.video_id}, captions in {fetched.language}",
         ),
         json.dumps(fetched.to_raw_data()).encode(),

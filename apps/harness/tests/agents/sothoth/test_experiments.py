@@ -273,7 +273,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
     ("settings", "refused"),
     [
         (
-            ExperimentSettings(max_running=8, max_running_per_call=2),
+            ExperimentSettings(max_running=8, max_running_per_run=2),
             (
                 "As many of your experiments as may run at once are running: run this "
                 "one once one of them ends"
@@ -281,7 +281,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
         ),
         (
             ExperimentSettings(
-                max_running=8, max_running_per_call=3, max_running_per_user=2
+                max_running=8, max_running_per_run=3, max_running_per_user=2
             ),
             (
                 "As many of your experiments as may run at once are running: run this "
@@ -290,7 +290,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
         ),
         (
             ExperimentSettings(
-                max_running=2, max_running_per_call=3, max_running_per_user=3
+                max_running=2, max_running_per_run=3, max_running_per_user=3
             ),
             (
                 "As many experiments as the harness runs at once are running: try "

@@ -38,6 +38,7 @@ from src.infrastructure.persistence.enums import (
 )
 from src.infrastructure.persistence.tables import (
     messages,
+    research_reads,
     run_events,
     run_model_usage,
     run_owners,
@@ -601,8 +602,9 @@ async def update_run_end(
     agent: str,
     end: RunEnd,
 ) -> EndedRun | None:
-    """Ends the run in one transaction with its terminal event, answer and usage, and
-    the news its thread's parent thread is owed, if any and unless LangGraph refused
+    """Ends the run in one transaction with its terminal event, answer and usage, its
+    reads of the snapshots its agents said they cite marked cited, and the news its
+    thread's parent thread is owed, if any and unless LangGraph refused
     its resume: only while owner holds the run and it is running, or, with no owner,
     while it is registering or pending. The news a wake run claimed and its agent
     hasn't heard is dropped once it finished, and is owed again otherwise, counting the
@@ -665,6 +667,14 @@ async def update_run_end(
                     ),
                 )
             )
+        await connection.execute(
+            update(research_reads)
+            .where(
+                research_reads.c.run_id == run_id,
+                research_reads.c.snapshot_id.in_(end.cited),
+            )
+            .values(cited=True)
+        )
         if end.answer:
             await connection.execute(
                 insert(messages).values(

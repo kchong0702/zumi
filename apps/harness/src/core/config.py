@@ -885,10 +885,10 @@ class ExperimentSettings(BaseModel):
 
     max_running_per_user: int = Field(default=2, gt=0)
     """Most experiments one user runs at once in this process, from the editor and
-    research calls together"""
+    runs together"""
 
-    max_running_per_call: int = Field(default=3, gt=0)
-    """Most experiments one research call runs at once"""
+    max_running_per_run: int = Field(default=3, gt=0)
+    """Most experiments one run runs at once"""
 
     retry_after_s: int = Field(default=5, gt=0)
     """The Retry-After an editor run refused at max_running or max_running_per_user

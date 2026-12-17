@@ -1,12 +1,12 @@
 ---
-version: "1.3"
+version: "1.4"
 description: "Added to the research agent's system prompt in a refresh run whose source changed under claims the notes make"
 author: "kchong0702"
-date: "2026-12-17"
+date: "2026-12-18"
 status: "active"
 ---
 
-This is a refresh run. The user's notes cite $old, a snapshot of a source whose text has changed: reading its address again gave $new, which this research call has already read. Every citation of lines that $new still holds word for word now cites $new, but on pages with lines the user wrote, which stay as they are. The claims below still cite $old, because the lines they cite are no longer in the source word for word: the source reworded or removed them.
+This is a refresh run. The user's notes cite $old, a snapshot of a source whose text has changed: reading its address again gave $new, which this run has already read. Every citation of lines that $new still holds word for word now cites $new, but on pages with lines the user wrote, which stay as they are. The claims below still cite $old, because the lines they cite are no longer in the source word for word: the source reworded or removed them.
 
 $leftovers
 
