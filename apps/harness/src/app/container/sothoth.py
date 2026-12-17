@@ -310,8 +310,8 @@ async def open_sothoth(
             recursion_limit=recursion_limit,
             tools=[
                 *browser_tools,
-                fetch_source_tool(reader, sources.page_chars),
-                reuse_source_tool(reader, sources.page_chars),
+                fetch_source_tool(reader, sources.page_chars, sources.max_listed_pages),
+                reuse_source_tool(reader, sources.page_chars, sources.max_listed_pages),
                 search_source_tool(
                     reader, sources.passage_chars, sources.search_results
                 ),

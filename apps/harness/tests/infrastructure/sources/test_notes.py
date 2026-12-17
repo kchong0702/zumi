@@ -55,3 +55,55 @@ async def test_a_later_fetch_notes_only_the_pages_an_earlier_one_has_no_note_on(
         "Covers It.",
         "Covers spec.",
     ]
+
+
+async def test_only_the_first_max_noted_pages_are_noted_even_by_a_later_fetch(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    noted: list[str] = []
+    settings = SourcesSettings(page_chars=80, max_noted_pages=2)
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        return f"Covers {page.split()[0]}."
+
+    fetched = await _reader(
+        engine, run_id, tmp_path, PAGES, settings=settings, write_note=write_note
+    ).read(PODS, SCOPE, "call-1", from_user=True)
+    await _reader(
+        engine,
+        _run_of(database, USER),
+        tmp_path,
+        PAGES,
+        settings=settings,
+        write_note=write_note,
+    ).read(PODS, "scope-b", "call-2", from_user=False)
+
+    assert [(page.start, page.note) for page in fetched.pages] == [
+        (1, "Covers Pods."),
+        (4, "Covers It."),
+        (7, None),
+    ]
+    assert len(noted) == 2
+
+
+async def test_a_page_note_is_written_from_at_most_page_chars_characters(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    noted: list[str] = []
+    notes = "https://example.org/notes.txt"
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        return "Covers letters."
+
+    await _reader(
+        engine,
+        run_id,
+        tmp_path,
+        {notes: (200, "text/plain", b"a" * 200 + b"\nb\nc\n")},
+        settings=SETTINGS,
+        write_note=write_note,
+    ).read(notes, SCOPE, "call-1", from_user=True)
+
+    assert noted == ["a" * 80, "b\nc"]

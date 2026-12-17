@@ -6,10 +6,15 @@ from src.infrastructure.sources import line_ranges, page_end
 
 
 def _page_list(
-    tool: str, read: SourceRead, lines: list[str], page_chars: int, about: str
+    tool: str,
+    read: SourceRead,
+    lines: list[str],
+    page_chars: int,
+    listed_pages: int,
+    about: str,
 ) -> str:
-    """read's pages, each its line range and note, inside <tool untrusted>, after how
-    to open one and how to cite"""
+    """read's first listed_pages pages, each its line range and note, inside <tool
+    untrusted>, after how to open one and how to cite"""
     pages = read.pages or tuple(
         PageNote(start=start, end=end, note=None)
         for start, end in line_ranges(lines, page_chars)
@@ -17,30 +22,43 @@ def _page_list(
     return (
         f"Source {read.source_id}, {len(lines)} lines, "
         f"{sum(len(line) for line in lines)} characters, in {len(pages)} pages.{about} "
-        "Each page is listed with a note a model wrote on it, which you can't cite. "
-        f"Open a page by calling {tool} again with its first line as start, or find "
-        f"lines with search_source. Cite one line as [{read.source_id}:12] and several "
-        f"as [{read.source_id}:12-14].\n"
+        "Each page is listed with a note a model wrote on it, which you can't cite, or "
+        "with (no note) when it has none. Open a page by calling "
+        f"{tool} again with its first line as start, and find lines on a term or a "
+        "name with search_source, in pages with no note too."
+        + (
+            f" Only the first {listed_pages} pages are listed: the rest start at line "
+            f"{pages[listed_pages].start}."
+            if len(pages) > listed_pages
+            else ""
+        )
+        + f" Cite one line as [{read.source_id}:12] and several as "
+        f"[{read.source_id}:12-14].\n"
         + untrusted(
             tool,
             f"Title: {read.title or 'none'}\nURL: {read.canonical_url}\n"
             + "\n".join(
                 f"Lines {page.start} to {page.end}: {page.note or '(no note)'}"
-                for page in pages
+                for page in pages[:listed_pages]
             ),
         )
     )
 
 
 def numbered_lines(
-    tool: str, read: SourceRead, start: int | None, page_chars: int, about: str
+    tool: str,
+    read: SourceRead,
+    start: int | None,
+    page_chars: int,
+    listed_pages: int,
+    about: str,
 ) -> str:
     """read's snapshot lines from start, numbered, at most page_chars characters, inside
     <tool untrusted>, after which lines they are, about and how to cite them; with no
     start, the whole snapshot when it fits one page, else its pages' notes"""
     lines = (read.text or "").split("\n")
     if start is None and page_end(lines, 1, page_chars) < len(lines):
-        return _page_list(tool, read, lines, page_chars, about)
+        return _page_list(tool, read, lines, page_chars, listed_pages, about)
     start = start or 1
     if start > len(lines):
         raise ToolException(f"{read.source_id} has only {len(lines)} lines")

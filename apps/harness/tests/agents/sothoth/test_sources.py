@@ -125,6 +125,7 @@ async def _run(
     checkpointer: BaseCheckpointSaver | None = None,
     write_note: WriteNote | None = None,
     page_chars: int = 80,
+    listed_pages: int = 100,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki, write_note, page_chars)
@@ -135,8 +136,8 @@ async def _run(
         model=model,
         recursion_limit=settings.recursion_limit,
         tools=[
-            fetch_source_tool(reader, page_chars),
-            reuse_source_tool(reader, page_chars),
+            fetch_source_tool(reader, page_chars, listed_pages),
+            reuse_source_tool(reader, page_chars, listed_pages),
             search_source_tool(reader, 60, 2),
             StructuredTool.from_function(
                 web_search, response_format="content_and_artifact"
@@ -279,6 +280,30 @@ async def test_a_long_sources_pages_are_noted_once_and_a_cited_page_keeps_them(
         ),
         (kept[1][0], False, []),
     ]
+
+
+async def test_a_page_list_shows_at_most_listed_pages_and_where_the_rest_start(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What is https://example.org/pods?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Done."),
+        ],
+        listed_pages=2,
+    )
+
+    listed = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert "in 3 pages." in listed.text
+    assert "Only the first 2 pages are listed: the rest start at line 7." in (
+        listed.text
+    )
+    assert "Lines 4 to 6: (no note)" in listed.text
+    assert "Lines 7 to 9" not in listed.text
 
 
 async def test_search_source_shows_the_best_passages_with_their_line_numbers(
@@ -511,7 +536,7 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
         ),
         recursion_limit=get_settings().recursion_limit,
         tools=[
-            fetch_source_tool(reader, 80),
+            fetch_source_tool(reader, 80, 100),
             StructuredTool.from_function(
                 _hub_search, name="web_search", response_format="content_and_artifact"
             ),

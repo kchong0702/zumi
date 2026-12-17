@@ -12,6 +12,7 @@ from src.infrastructure.sources import SourceReader, SourceUnreadable
 async def _reuse_source(
     reader: SourceReader,
     page_chars: int,
+    listed_pages: int,
     source_id: str,
     start: int | None,
     runtime: ToolRuntime,
@@ -33,6 +34,7 @@ async def _reuse_source(
         read,
         start,
         page_chars,
+        listed_pages,
         f" Fetched {fetched:%Y-%m-%d %H:%M} UTC, shown as fetched then, without the "
         "web. "
         + (
@@ -48,12 +50,14 @@ async def _reuse_source(
     )
 
 
-def reuse_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
+def reuse_source_tool(
+    reader: SourceReader, page_chars: int, listed_pages: int
+) -> BaseTool:
     """reuse_source, which reads snapshots the run's user fetched before from the
-    ledger with reader and shows at most page_chars characters of one at a time"""
+    ledger with reader, at most page_chars characters or listed_pages pages at once"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_reuse_source, reader, page_chars), _reuse_source
+            partial(_reuse_source, reader, page_chars, listed_pages), _reuse_source
         ),
         name="reuse_source",
         args_schema=create_model(

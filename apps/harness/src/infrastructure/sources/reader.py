@@ -310,23 +310,29 @@ class SourceReader:
         start: int,
         end: int,
     ) -> str | None:
-        """The note write_note writes on the page of lines from start to end, on one
-        line, once notes lets it; none when it couldn't be written"""
+        """The note write_note writes on at most [sources] page_chars characters of the
+        page of lines from start to end, on one line, once notes lets it"""
         async with notes:
-            note = await write_note("\n".join(lines[start - 1 : end]))
+            note = await write_note(
+                "\n".join(lines[start - 1 : end])[: self._settings.page_chars]
+            )
         return None if note is None else flat(note.replace("\x00", "")) or None
 
     async def _pages(
         self, lines: tuple[str, ...], known: tuple[PageNote, ...]
     ) -> tuple[PageNote, ...]:
-        """The pages of lines with known's notes, the missing ones written at most
-        [sources] max_concurrent_notes at once; none when they fit one page"""
+        """The pages of lines with known's notes, the first [sources] max_noted_pages
+        noted where known has none; none when they fit one page"""
         ranges = line_ranges(lines, self._settings.page_chars)
         if len(ranges) == 1:
             return ()
         notes = {(page.start, page.end): page.note for page in known}
         if self._write_note is not None:
-            missing = [page for page in ranges if notes.get(page) is None]
+            missing = [
+                page
+                for page in ranges[: self._settings.max_noted_pages]
+                if notes.get(page) is None
+            ]
             semaphore = asyncio.Semaphore(self._settings.max_concurrent_notes)
             written = await asyncio.gather(
                 *(

@@ -17,6 +17,7 @@ from src.infrastructure.sources import (
 async def _fetch_source(
     reader: SourceReader,
     page_chars: int,
+    listed_pages: int,
     url: str,
     start: int | None,
     runtime: ToolRuntime,
@@ -35,15 +36,17 @@ async def _fetch_source(
         )
     except (SourceUnreadable, UploadUnreadable) as error:
         raise ToolException(str(error)) from error
-    return numbered_lines("fetch_source", read, start, page_chars, "")
+    return numbered_lines("fetch_source", read, start, page_chars, listed_pages, "")
 
 
-def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
+def fetch_source_tool(
+    reader: SourceReader, page_chars: int, listed_pages: int
+) -> BaseTool:
     """fetch_source, which reads sources into snapshots with reader and shows at most
-    page_chars characters of one at a time"""
+    page_chars characters of one, or its first listed_pages pages, at a time"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_fetch_source, reader, page_chars), _fetch_source
+            partial(_fetch_source, reader, page_chars, listed_pages), _fetch_source
         ),
         name="fetch_source",
         args_schema=create_model(

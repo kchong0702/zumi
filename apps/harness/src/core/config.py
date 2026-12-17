@@ -546,6 +546,12 @@ class SourcesSettings(BaseModel):
     max_concurrent_notes: int = Field(default=4, gt=0)
     """Most pages of one source noted at once"""
 
+    max_noted_pages: int = Field(default=20, gt=0)
+    """Most pages of one source noted, its first; the rest are listed with no note"""
+
+    max_listed_pages: int = Field(default=100, gt=0)
+    """Most pages of one source a page list shows, its first"""
+
     passage_chars: int = Field(default=1_000, gt=0)
     """Most characters of one passage search_source shows"""
 
