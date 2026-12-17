@@ -162,15 +162,14 @@ async def start_research_task(
     user_id = await get_thread_user(engine, parent_thread_id)
     thread = await get_or_create_thread(
         engine,
-        "sothoth",
         user_id,
-        ThreadKind.deep_research,
+        ThreadKind.research,
         None,
         parent_thread_id,
         uuid5(parent_thread_id, key),
     )
     turn = _turn(thread.id, description, str(thread.id), pasted_links=pasted_links)
-    if await get_run(engine, "sothoth", user_id, turn.run_id) is None:
+    if await get_run(engine, [ThreadKind.research], user_id, turn.run_id) is None:
         try:
             await start_run("sothoth", thread.id, user_id, turn, description)
         except RunExists as error:

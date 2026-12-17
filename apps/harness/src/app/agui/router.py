@@ -74,7 +74,7 @@ class NewThread(BaseModel):
     )
 
     kind: ThreadKind
-    """What the conversation is for"""
+    """What the conversation is for, which decides the agent it is with"""
 
     subject: str | None = Field(
         default=None,
@@ -82,17 +82,15 @@ class NewThread(BaseModel):
         max_length=255,
         pattern=r"^[^/\\\p{Cc}\p{Zl}\p{Zp}.][^/\\\p{Cc}\p{Zl}\p{Zp}]*$",
     )
-    """The wiki subject folder the conversation is about, given only for a subject
-    thread: one folder name, with no slash or backslash, no control character or
-    line break, and no leading dot"""
+    """The wiki folder the conversation is about, given only for a note thread: one
+    folder name, with no slash or backslash, no control character or line break, and
+    no leading dot"""
 
     @model_validator(mode="after")
-    def subject_only_on_subject_threads(self) -> Self:
-        """Refuses a subject thread without a subject, and a subject on another kind"""
-        if (self.kind == ThreadKind.subject) != (self.subject is not None):
-            raise ValueError(
-                "A subject thread needs a subject, and no other kind has one"
-            )
+    def subject_only_on_note_threads(self) -> Self:
+        """Refuses a note thread without a subject, and a subject on another kind"""
+        if (self.kind == ThreadKind.note) != (self.subject is not None):
+            raise ValueError("A note thread needs a subject, and no other kind has one")
         return self
 
 
@@ -197,14 +195,15 @@ async def callers_thread(
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> ThreadView:
-    """One of the caller's threads with the agent; 404 when it has none by that id"""
+    """One of the caller's threads of a kind the agent runs on; 404 when it has none
+    by that id"""
     try:
         parsed_id = UUID(thread_id)
     except ValueError as error:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No thread {thread_id}"
         ) from error
-    found = await get_thread(engine, served.name, claims.user_id, parsed_id)
+    found = await get_thread(engine, served.thread_kinds, claims.user_id, parsed_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
     return found
@@ -216,8 +215,8 @@ async def runs_thread(
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> ThreadView:
-    """The caller's thread with the agent that the run's threadId names; 404 when it
-    names none of theirs"""
+    """The caller's thread of a kind the agent runs on that the run's threadId names;
+    404 when it names none of theirs"""
     return await callers_thread(run.thread_id, claims, served, engine)
 
 
@@ -229,18 +228,18 @@ async def answer_to_save(
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> str | None:
     """The text of the answer forwardedProps.save names, none without it; 422 for a
-    save on a resume, in deep research mode, on a deep research or refresh thread, or
+    save on a resume, in deep research mode, on a research or refresh thread, or
     naming no answer of the research agent's in the thread"""
     if props.save is None:
         return None
     if (
         message is None
         or props.mode == Mode.deep_research
-        or thread.kind not in (ThreadKind.general, ThreadKind.subject)
+        or thread.kind not in (ThreadKind.general, ThreadKind.note)
     ):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "Only a new message on a general or subject thread, outside deep research "
+            "Only a new message on a general or note thread, outside deep research "
             "mode, saves an answer",
         )
     answer = (
@@ -281,7 +280,7 @@ async def started_run(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "A run id must be a UUID, lowercase with hyphens",
         )
-    found = await get_run(engine, served.name, claims.user_id, run.run_id)
+    found = await get_run(engine, served.thread_kinds, claims.user_id, run.run_id)
     if found is not None and found.thread_id == thread.id:
         return run.run_id
     if found is not None:
@@ -307,7 +306,7 @@ async def started_run(
         forwarded_props={
             **props.model_dump(mode="json", exclude_none=True),
             **({} if saving is None else {"mode": Mode.research}),
-            "deep_research": thread.kind == ThreadKind.deep_research,
+            "deep_research": thread.kind == ThreadKind.research,
             "subject": thread.subject,
             "answer_to_save": saving,
         },
@@ -348,8 +347,9 @@ async def callers_run(
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> RunView:
-    """One of the caller's runs with the agent; 404 when it has none by that id"""
-    found = await get_run(engine, served.name, claims.user_id, run_id)
+    """One of the caller's runs on a thread of a kind the agent runs on; 404 when it
+    has none by that id"""
+    found = await get_run(engine, served.thread_kinds, claims.user_id, run_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No run {run_id}")
     return found
@@ -409,11 +409,15 @@ async def open_thread(
     served: Annotated[ServedAgent, Depends(served_agent)],
     engine: Annotated[AsyncEngine, Depends(database)],
 ) -> ThreadView:
-    """The caller's general thread with the agent, or their thread on the subject, made
-    on first use; a new thread every time for deep research"""
-    return await get_or_create_thread(
-        engine, served.name, claims.user_id, new.kind, new.subject
-    )
+    """The caller's thread of the kind, on the subject for a note thread, made on
+    first use; a new thread every time for research; 422 for a kind the agent doesn't
+    run on"""
+    if new.kind not in served.thread_kinds:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{served.name} runs on no {new.kind} thread",
+        )
+    return await get_or_create_thread(engine, claims.user_id, new.kind, new.subject)
 
 
 @router.get("/{agent}/threads")
@@ -426,10 +430,10 @@ async def thread_list(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ThreadView]:
-    """A page of the caller's threads with the agent, newest first, only of kind and
-    on subject when given"""
+    """A page of the caller's threads of the kinds the agent runs on, newest first,
+    only of kind and on subject when given"""
     return await list_threads(
-        engine, served.name, claims.user_id, kind, subject, limit, offset
+        engine, served.thread_kinds, claims.user_id, kind, subject, limit, offset
     )
 
 
@@ -441,7 +445,7 @@ async def deep_research_list(
 ) -> list[DeepResearchRun]:
     """The caller's deep research with the agent that waits for them or is running,
     newest first"""
-    return await list_deep_research_runs(engine, served.name, claims.user_id)
+    return await list_deep_research_runs(engine, served.thread_kinds, claims.user_id)
 
 
 @router.get("/{agent}/threads/{thread_id}/messages")
@@ -451,8 +455,8 @@ async def thread_transcript(
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ThreadMessage]:
-    """The latest messages of one of the caller's threads with the agent, oldest
-    first, written before before when given"""
+    """The latest messages of one of the caller's threads of a kind the agent runs
+    on, oldest first, written before before when given"""
     return await list_thread_messages(engine, thread.id, before, limit)
 
 

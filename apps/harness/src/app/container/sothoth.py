@@ -111,7 +111,7 @@ from src.core.config import (
     WikiSettings,
 )
 from src.infrastructure.experiments import ExperimentSlots
-from src.infrastructure.persistence import list_scope_results
+from src.infrastructure.persistence import ThreadKind, list_scope_results
 from src.infrastructure.sources import (
     PublicTransport,
     SourceReader,
@@ -626,6 +626,9 @@ class SothothContainer(containers.DeclarativeContainer):
         ServedAgent,
         name="sothoth",
         model_provider=registry.provided["sothoth"].model_provider,
+        thread_kinds=frozenset(
+            {ThreadKind.note, ThreadKind.research, ThreadKind.source_refresh}
+        ),
         shared_state={"notes": "saved_notes"},
         answer_name="sothoth",
         open_graph=providers.Factory(

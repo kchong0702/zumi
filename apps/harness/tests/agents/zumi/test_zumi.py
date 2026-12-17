@@ -37,6 +37,7 @@ from structlog.testing import capture_logs
 
 from src.agents import load_agents
 from src.agents.memory import MemoryStore
+from src.app.agui.runner import TOOLS_UNAVAILABLE
 from src.app.app import create_app
 from src.app.container import Container
 from src.app.container.sothoth import open_sothoth
@@ -149,6 +150,7 @@ class ZumiApiStandIn:
     asked: list[str] = field(default_factory=list)
     refusal: str | None = None
     registration_refused: bool = False
+    registration_failures: int = 0
 
 
 def _claims(realm: Realm, request: Request) -> dict[str, str] | None:
@@ -183,6 +185,9 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
             return JSONResponse(
                 {"code": "sign_in_needed", "message": "Sign in again"}, 409
             )
+        if api.registration_failures:
+            api.registration_failures -= 1
+            return Response(status_code=503)
         if api.runs.get(str(run_id), (claims["sub"],))[0] != claims["sub"]:
             return JSONResponse({"code": "not_found", "message": "No run"}, 404)
         agent = (await request.json())["agent"]
@@ -403,6 +408,7 @@ def api(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[ZumiApiStandI
     found = ZumiApiStandIn(realm)
     for url in _serve(_zumi_api(found), path=""):
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
+        monkeypatch.setenv("ZUMI_HARNESS_ZUMI_API__REGISTER_BACKOFF_S", "0")
         get_settings.cache_clear()
         yield found
 
@@ -603,7 +609,12 @@ def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
             f"/{agent}",
             headers=realm.headers(),
             json={
-                "threadId": _thread(client, realm, agent),
+                "threadId": _thread(
+                    client,
+                    realm,
+                    agent,
+                    *(["general"] if agent == "zumi" else ["note", "computing"]),
+                ),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Who?"}],
                 "forwardedProps": {"mode": "research"},
@@ -662,7 +673,7 @@ def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
             "/sothoth",
             headers=realm.headers(),
             json={
-                "threadId": _thread(client, realm, "sothoth"),
+                "threadId": _thread(client, realm, "sothoth", "note", "computing"),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Who?"}],
             },
@@ -700,10 +711,7 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
         connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
         connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
         connection.execute(
-            text(
-                "UPDATE runs SET status = 'running', finished_at = NULL,"
-                " heartbeat_at = NULL"
-            )
+            text("UPDATE runs SET status = 'running', finished_at = NULL")
         )
     with _app(UncallableChatModel(replies=[]), research, browser) as other:
         events = [
@@ -1137,7 +1145,20 @@ def test_zumi_answers_without_hub_tools_when_the_hub_is_down(
     assert _text(events).endswith("Hi!" if mode == "normal" else "Ada Lovelace.")
 
 
-def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
+def _ends_as_tools_unavailable(events: list[Event], database: Engine) -> None:
+    """Checks the run ended as tools_unavailable before its agent ran, with the fixed
+    message kept in its history"""
+    assert [e["type"] for e in events] == ["RUN_STARTED", "RUN_ERROR"]
+    assert (events[-1]["code"], events[-1]["message"]) == (
+        "tools_unavailable",
+        TOOLS_UNAVAILABLE,
+    )
+    assert _rows(database, "SELECT status, error_code FROM runs") == [
+        {"status": "error", "error_code": "tools_unavailable"}
+    ]
+
+
+def test_a_run_whose_exchange_is_refused_ends_as_tools_unavailable(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -1152,13 +1173,11 @@ def test_zumi_answers_without_hub_tools_when_the_exchange_is_refused(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "hi")
 
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert _text(events) == "Hi!"
-    assert (api.registered, hub.seen) == ([], [])
-    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
+    _ends_as_tools_unavailable(events, database)
+    assert (api.registered, hub.seen, zumi.requests) == ([], [], [])
 
 
-def test_zumi_answers_without_hub_tools_when_the_zumi_api_refuses_the_run(
+def test_a_run_the_zumi_api_refuses_each_try_ends_as_tools_unavailable(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -1171,13 +1190,30 @@ def test_zumi_answers_without_hub_tools_when_the_zumi_api_refuses_the_run(
     with _app(zumi, zumi, browser) as client, capture_logs() as logs:
         events = _run(client, realm, "hi")
 
+    _ends_as_tools_unavailable(events, database)
+    assert (api.issued, hub.seen, zumi.requests) == ([], [], [])
+    assert [
+        log["attempt"] for log in logs if log["event"] == ("registering the run failed")
+    ] == [1, 2, 3]
+    assert api.ended == set()
+
+
+def test_a_registration_that_fails_once_is_tried_again(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    hub: Hub,
+):
+    api.registration_failures = 1
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "hi")
+
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hi!"
-    assert (api.issued, hub.seen) == ([], [])
-    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS}
-    assert "the run runs without the hub's tools: registering it failed" in [
-        log["event"] for log in logs
-    ]
+    assert [run for run, _, _ in api.registered] == [events[0]["runId"]]
 
 
 def _search_replies(answer: str) -> list[AIMessage]:
@@ -1373,10 +1409,7 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_hub(
         connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
         connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
         connection.execute(
-            text(
-                "UPDATE runs SET status = 'running', finished_at = NULL,"
-                " heartbeat_at = NULL"
-            )
+            text("UPDATE runs SET status = 'running', finished_at = NULL")
         )
     api.ended.clear()
     zumi = ScriptedChatModel(
@@ -1444,7 +1477,9 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
     hub_settings = settings.mcp_hub
     if refusal == "unreachable":
         hub_settings = hub_settings.model_copy(update={"api_url": "http://127.0.0.1:9"})
-    zumi_api = zumi_api_client(hub_settings, settings.auth, settings.client_secret)
+    zumi_api = zumi_api_client(
+        hub_settings, settings.zumi_api, settings.auth, settings.client_secret
+    )
     assert zumi_api is not None
     research = ScriptedChatModel(
         replies=[
@@ -1521,7 +1556,9 @@ async def test_the_researcher_records_search_results_and_browses_only_with_brows
     hub.results.append(
         {"title": "Pods", "url": "https://example.org/pods", "text": "A pod runs."}
     )
-    zumi_api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    zumi_api = zumi_api_client(
+        settings.mcp_hub, settings.zumi_api, settings.auth, settings.client_secret
+    )
     assert zumi_api is not None
     research = ScriptedChatModel(
         replies=[
@@ -1631,7 +1668,7 @@ def test_the_research_agent_browses_inside_a_zumi_run(
 
 
 @pytest.mark.parametrize("refused_by", ["sign_in_needed", "another_users_run"])
-def test_a_run_the_zumi_api_wont_register_asks_for_no_run_token_and_may_not_browse(
+def test_a_run_the_zumi_api_wont_register_ends_before_it_asks_for_a_run_token(
     database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub, refused_by: str
 ):
     if refused_by == "sign_in_needed":
@@ -1651,70 +1688,8 @@ def test_a_run_the_zumi_api_wont_register_asks_for_no_run_token_and_may_not_brow
         with _app(HandingOverChatModel(replies=[]), research, browser) as client:
             events = _run(client, realm, "Open example.org", RUN_ID, mode="research")
 
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert (api.asked, hub.seen, opened) == ([], [], [])
-    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
-    assert result.status == "error"
-    assert result.text == (
-        "This run may not use browser_navigate: This run could not be registered to"
-        " act for the user"
-    )
-
-
-def test_a_queued_run_another_process_starts_keeps_its_failed_registration(
-    database: Engine, realm: Realm, api: ZumiApiStandIn, hub: Hub
-):
-    api.registration_refused = True
-    opened: list[str] = []
-
-    for url in _serve(_navigating_browser(opened)):
-        browser = BrowserServer(transport="streamable_http", url=url)
-        with _app(
-            HandingOverChatModel(replies=[]),
-            ScriptedChatModel(replies=[AIMessage("Hi!")]),
-            browser,
-        ) as client:
-            _run(client, realm, "Open example.org", RUN_ID, mode="research")
-        with database.begin() as connection:
-            for table in (
-                "checkpoint_writes",
-                "checkpoint_blobs",
-                "checkpoints",
-                "run_tool_usage",
-            ):
-                connection.execute(text(f"DELETE FROM {table}"))
-            connection.execute(
-                text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'")
-            )
-            connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
-            connection.execute(
-                text(
-                    "UPDATE runs SET status = 'pending', finished_at = NULL,"
-                    " owner = NULL, heartbeat_at = NULL, started_at = NULL"
-                )
-            )
-        research = ScriptedChatModel(
-            replies=[
-                _call("browser_navigate", url="https://example.org"),
-                AIMessage("The page couldn't be opened."),
-            ]
-        )
-        with _app(HandingOverChatModel(replies=[]), research, browser) as other:
-            events = [
-                event
-                for _, event in _events(
-                    other.get(f"/zumi/runs/{RUN_ID}/events", headers=realm.headers())
-                )
-            ]
-
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert "CUSTOM" not in [e["type"] for e in events]
-    assert (api.registered, api.asked, hub.seen, opened) == ([], [], [], [])
-    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
-    assert result.text == (
-        "This run may not use browser_navigate: This run could not be registered to"
-        " act for the user"
-    )
+    _ends_as_tools_unavailable(events, database)
+    assert (api.asked, hub.seen, opened, research.requests) == ([], [], [], [])
 
 
 def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
@@ -1741,10 +1716,7 @@ def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
             )
             connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
             connection.execute(
-                text(
-                    "UPDATE runs SET status = 'running', finished_at = NULL,"
-                    " heartbeat_at = NULL, registered = true"
-                )
+                text("UPDATE runs SET status = 'running', finished_at = NULL")
             )
         api.ended.clear()
         research = ScriptedChatModel(
@@ -1780,7 +1752,7 @@ def _run_subject(client: TestClient, realm: Realm, subject: str, text: str) -> s
         "/sothoth",
         headers=realm.headers(),
         json={
-            "threadId": _thread(client, realm, "sothoth", "subject", subject),
+            "threadId": _thread(client, realm, "sothoth", "note", subject),
             "runId": run_id,
             "messages": [{"id": "m", "role": "user", "content": text}],
         },

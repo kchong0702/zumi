@@ -27,6 +27,7 @@ from src.agents.zumi.tools import OpenResearchAgent, research_agent_tool
 from src.app.agui import ServedAgent
 from src.app.agui.events import _SharedState
 from src.core.config import DeepResearchSettings
+from src.infrastructure.persistence import ThreadKind
 from tests.agents.sothoth.test_notes import _shown
 from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
 from tests.agents.zumi.test_zumi import HandingOverChatModel
@@ -217,6 +218,7 @@ def _served(checkpointer: InMemorySaver) -> ServedAgent:
         name="zumi",
         model_provider="openai",
         shared_state={"notes": "saved_notes"},
+        thread_kinds=frozenset({ThreadKind.general}),
         open_graph=open_graph,
     )
 
@@ -272,6 +274,7 @@ async def test_a_failed_research_call_taken_over_never_raises_another_runs_error
         name="zumi",
         model_provider="openai",
         shared_state={"notes": "saved_notes"},
+        thread_kinds=frozenset({ThreadKind.general}),
         open_graph=open_graph,
     )
     thread = str(uuid4())

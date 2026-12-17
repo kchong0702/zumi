@@ -35,7 +35,7 @@ class ThreadView(BaseModel):
     """What the conversation is for"""
 
     subject: str | None
-    """The wiki subject folder a subject thread is about, none for other kinds"""
+    """The wiki folder a note thread is about, none for other kinds"""
 
     created_at: datetime
     """When the thread was made"""
@@ -205,8 +205,8 @@ class ParentThread(BaseModel):
     id: UUID
     """The thread whose agent started the thread"""
 
-    agent: str
-    """The agent that thread is with"""
+    kind: ThreadKind
+    """That thread's kind, which decides its agent"""
 
     user_id: UUID
     """The user both threads belong to"""
@@ -248,10 +248,10 @@ class DeepResearchRun(BaseModel):
     run_id: str
     """Its latest run, which waits for the user, waits to start or is running"""
 
-    status: Literal["awaiting_approval", "pending", "running"]
+    status: Literal["awaiting_approval", "registering", "pending", "running"]
     """awaiting_approval while the plan waits for the user to start, edit or discard
-    it, pending while the run waits for a free worker, running while the agent plans
-    or researches"""
+    it, registering while the Zumi API registers the run, pending while the run waits
+    for a free worker, running while the agent plans or researches"""
 
     question: str
     """What the user asked last on the thread, the question or a follow-up"""
@@ -285,8 +285,8 @@ class StaleRun(BaseModel):
     id: str
     """The run's id"""
 
-    agent: str
-    """The agent the run's thread is with"""
+    kind: ThreadKind
+    """The kind of the run's thread, which decides its agent"""
 
     user_id: UUID
     """The user the run's thread belongs to"""
@@ -309,9 +309,6 @@ class StaleRun(BaseModel):
     attempts: int
     """Times a process took the run over, this time included"""
 
-    registered: bool
-    """Whether the Zumi API registered the run when it was created"""
-
 
 class PendingRun(BaseModel):
     model_config = ConfigDict(
@@ -321,8 +318,8 @@ class PendingRun(BaseModel):
     id: str
     """The run's id"""
 
-    agent: str
-    """The agent the run's thread is with"""
+    kind: ThreadKind
+    """The kind of the run's thread, which decides its agent"""
 
     user_id: UUID
     """The user the run's thread belongs to"""
@@ -336,9 +333,6 @@ class PendingRun(BaseModel):
     started_at: datetime
     """When the claim started the run"""
 
-    registered: bool
-    """Whether the Zumi API registered the run when it was created"""
-
 
 class UnreadableRun(BaseModel):
     model_config = ConfigDict(
@@ -348,14 +342,26 @@ class UnreadableRun(BaseModel):
     id: str
     """The run's id"""
 
-    agent: str
-    """The agent the run's thread is with"""
+    kind: ThreadKind
+    """The kind of the run's thread, which decides its agent"""
 
     started_at: datetime
     """When a process first started the run"""
 
     error: str
     """Why the run's stored turn could not be read"""
+
+
+class EndedRun(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    client_id: str
+    """The client that sent the run, or the harness for a run it started"""
+
+    registering: bool
+    """Whether it ended while the Zumi API was registering it"""
 
 
 class ThreadMessage(BaseModel):

@@ -35,6 +35,7 @@ from src.core.config import (
     E2BBrowser,
     SandboxSettings,
 )
+from src.infrastructure.persistence import ThreadKind
 from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
 
 E2B_KEY = SecretStr("e2b-team-key")
@@ -348,7 +349,12 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Served
                 checkpointer=container.checkpointer(),
             )
 
-    return ServedAgent(name="greeter", model_provider="openai", open_graph=open_graph)
+    return ServedAgent(
+        name="greeter",
+        model_provider="openai",
+        thread_kinds=frozenset(ThreadKind),
+        open_graph=open_graph,
+    )
 
 
 def _client(model: ScriptedChatModel) -> TestClient:

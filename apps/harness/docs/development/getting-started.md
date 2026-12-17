@@ -23,13 +23,13 @@ docker compose exec -u git gitea gitea admin user create --admin \
 
 Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`, with the message `[wiki] commit_message`. A line counts as the research agent's only when its commit has both, so changing either makes the lines committed under the old ones the user's, which the research agent then never changes. A run is sent back at most `[wiki] max_save_repairs` times, 2 by default, to fix pages that fail a check of the save, such as a change other than an added block to a page the user wrote in; after that the save fails and the run ends with an error. git and `git-lfs` get none of the harness's environment but `PATH`, `HOME`, `LANG` and the variables `[wiki] git_env` names, none by default. Behind a proxy or with a CA of your own, name the ones git needs there, such as `git_env = ["HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE"]`, or set `ZUMI_HARNESS_WIKI__GIT_ENV='["HTTPS_PROXY"]'`.
 
-To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Ask for your general thread, or a `subject` thread with `"subject"` or a new `deep_research` one, then run on it:
+To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience, as `infra/keycloak/verify.py` does. Ask Sothoth for a `note` thread with `"subject"` or a new `research` one, or Zumi for your `general` thread, then run on it:
 
 ```bash
 THREAD_ID=$(curl -s http://127.0.0.1:8300/sothoth/threads \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"kind": "general"}' | jq -r .id)
+  -d '{"kind": "note", "subject": "kamal"}' | jq -r .id)
 curl -N http://127.0.0.1:8300/sothoth \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -38,7 +38,7 @@ curl http://127.0.0.1:8300/sothoth/threads/$THREAD_ID/messages \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Zumi, at `/zumi`, takes the same body with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. Zumi gets the hub's read tools but `web_search`, and Sothoth gets `web_search` once it reads `find-sources`, from the Zumi API at `ZUMI_HARNESS_MCP_HUB__URL`, with `KEYCLOAK_HARNESS_CLIENT_SECRET`, which is `dev-zumi-harness-secret` with the realm's local development values. The harness registers each run with the Zumi API at `ZUMI_HARNESS_MCP_HUB__API_URL` and calls the hub with the run's tokens, fetching a new one `[mcp_hub] renew_before_s` seconds (30 by default) before the last expires (see [run tokens](../architecture/overview.md#run-tokens)); the Zumi API refuses a run of a user it holds no offline token for, which it keeps once the user signs in through its `POST /api/auth/session`. Start the Zumi API as its own `docs/development/getting-started.md` says.
+Zumi, at `/zumi`, takes the same body on your `general` thread from `POST /zumi/threads`, with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. Zumi gets the hub's read tools but `web_search`, and Sothoth gets `web_search` once it reads `find-sources`, from the Zumi API at `ZUMI_HARNESS_MCP_HUB__URL`, with `KEYCLOAK_HARNESS_CLIENT_SECRET`, which is `dev-zumi-harness-secret` with the realm's local development values. The harness registers each run with the Zumi API at `ZUMI_HARNESS_MCP_HUB__API_URL`, trying up to `[zumi_api] register_attempts` (3) times and ending a run it can't register as `tools_unavailable`, and calls the hub with the run's tokens, fetching a new one `[mcp_hub] renew_before_s` seconds (30 by default) before the last expires (see [run tokens](../architecture/overview.md#run-tokens)); the Zumi API refuses a run of a user it holds no offline token for, which it keeps once the user signs in through its `POST /api/auth/session`. Start the Zumi API as its own `docs/development/getting-started.md` says.
 
 `GET /sothoth/threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
 

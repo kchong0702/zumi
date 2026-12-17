@@ -70,8 +70,9 @@ def eval_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
 def harness_ask(
     client: httpx.Client, headers: Callable[[], Mapping[str, str]], timeout_s: float
 ) -> Ask:
-    """Asks a case as an eval run on a new deep research thread at client, signed in
-    by headers: quick as Zumi in research mode, deep as Sothoth, approving its plan"""
+    """Asks a case as an eval run at client, signed in by headers: quick as Zumi in
+    research mode on its general thread, deep as Sothoth on a new research thread,
+    approving its plan"""
 
     def ask(case: EvalCase) -> str:
         agent = "zumi" if case.mode == "quick" else "sothoth"
@@ -80,7 +81,9 @@ def harness_ask(
             "source": "eval",
         }
         thread = client.post(
-            f"/{agent}/threads", headers=headers(), json={"kind": "deep_research"}
+            f"/{agent}/threads",
+            headers=headers(),
+            json={"kind": "general" if case.mode == "quick" else "research"},
         )
         thread.raise_for_status()
         asked = str(uuid4())

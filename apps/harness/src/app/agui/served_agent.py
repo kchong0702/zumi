@@ -6,6 +6,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.clients.zumi_api import RunTokenAuth
+from src.infrastructure.persistence import ThreadKind
 
 
 class ServedAgent(BaseModel):
@@ -18,6 +19,9 @@ class ServedAgent(BaseModel):
 
     model_provider: str
     """The provider the agent's models run on, which its usage names, such as openai"""
+
+    thread_kinds: frozenset[ThreadKind]
+    """The kinds of thread the agent runs on; a thread's kind decides its agent"""
 
     shared_state: dict[str, str] = {}
     """The keys of the graph's state the client gets as AG-UI shared state, such as

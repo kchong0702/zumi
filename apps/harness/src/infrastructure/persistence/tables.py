@@ -3,6 +3,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Computed,
     DateTime,
     Double,
     ForeignKey,
@@ -28,7 +29,6 @@ threads = Table(
     "threads",
     metadata,
     Column("id", Uuid, primary_key=True, server_default=func.gen_random_uuid()),
-    Column("agent", Text, nullable=False),
     Column("user_id", Uuid, nullable=False),
     Column("kind", Text, nullable=False),
     Column("subject", Text),
@@ -37,34 +37,22 @@ threads = Table(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
     CheckConstraint(
-        "(kind = 'subject') = (subject IS NOT NULL)", name="ck_threads_subject"
+        "(kind = 'note') = (subject IS NOT NULL)", name="ck_threads_subject"
     ),
     Index(
-        "ix_threads_general",
+        "ix_threads_user_id_kind_subject",
         "user_id",
-        "agent",
-        unique=True,
-        postgresql_where=text("kind = 'general'"),
-    ),
-    Index(
-        "ix_threads_subject",
-        "user_id",
-        "agent",
+        "kind",
         "subject",
         unique=True,
-        postgresql_where=text("kind = 'subject'"),
+        postgresql_nulls_not_distinct=True,
+        postgresql_where=text("kind <> 'research'"),
     ),
-    Index(
-        "ix_threads_source_refresh",
-        "user_id",
-        "agent",
-        unique=True,
-        postgresql_where=text("kind = 'source_refresh'"),
-    ),
-    Index("ix_threads_user_id_agent", "user_id", "agent"),
+    Index("ix_threads_user_id_kind", "user_id", "kind"),
 )
-"""One conversation of a user with an agent: their general chat, a wiki subject's
-chat, or one deep research run, naming the thread that started it"""
+"""One conversation of a user, whose kind decides the agent it is with: their general
+chat, a wiki folder's note chat, one deep research job, naming the thread that
+started it, or their source refresh runs"""
 
 runs = Table(
     "runs",
@@ -81,32 +69,45 @@ runs = Table(
     ),
     Column("first_token_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
-    Column("owner", Text),
-    Column("heartbeat_at", DateTime(timezone=True)),
     Column("cancel_requested_at", DateTime(timezone=True)),
     Column("attempts", Integer, nullable=False, server_default=text("0")),
     Column("started_at", DateTime(timezone=True)),
-    Column("registered", Boolean, nullable=False, server_default=text("true")),
+    UniqueConstraint("id", "thread_id", name="uq_runs_id_thread_id"),
     Index(
         "ix_runs_running_thread_id",
         "thread_id",
         unique=True,
-        postgresql_where=text("status IN ('pending', 'running')"),
+        postgresql_where=text("status IN ('registering', 'pending', 'running')"),
+    ),
+    Index(
+        "ix_runs_registering_created_at",
+        "created_at",
+        postgresql_where=text("status = 'registering'"),
     ),
     Index(
         "ix_runs_pending_created_at",
         "created_at",
         postgresql_where=text("status = 'pending'"),
     ),
-    Index(
-        "ix_runs_running_heartbeat_at",
-        "heartbeat_at",
-        postgresql_where=text("status = 'running'"),
-    ),
     Index("ix_runs_thread_id_created_at", "thread_id", "created_at"),
 )
-"""Each run of an agent on a thread, with the turn it ran and the process working
-on it"""
+"""Each run of an agent on a thread, with the turn it ran"""
+
+run_owners = Table(
+    "run_owners",
+    metadata,
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True),
+    Column("owner", Text, nullable=False),
+    Column(
+        "heartbeat_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+    Index("ix_run_owners_heartbeat_at", "heartbeat_at"),
+)
+"""The process running each running run, while it runs it, and when it last marked
+the run alive"""
 
 run_events = Table(
     "run_events",
@@ -114,7 +115,7 @@ run_events = Table(
     Column("id", BigInteger, Identity(), primary_key=True),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
     Column("agent", Text, nullable=False),
-    Column("type", Text, nullable=False),
+    Column("type", Text, Computed("event->>'type'", persisted=True), nullable=False),
     Column("event", JSONB, nullable=False),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -127,12 +128,18 @@ messages = Table(
     "messages",
     metadata,
     Column("id", Uuid, primary_key=True),
-    Column("thread_id", Uuid, ForeignKey("threads.id"), nullable=False),
-    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
+    Column("thread_id", Uuid, nullable=False),
+    Column("run_id", Text, nullable=False),
     Column("role", Text, nullable=False),
     Column("content", Text, nullable=False),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    ForeignKeyConstraint(
+        ["run_id", "thread_id"],
+        ["runs.id", "runs.thread_id"],
+        ondelete="CASCADE",
+        name="fk_messages_run_id_thread_id_runs",
     ),
     Index("ix_messages_thread_id_created_at", "thread_id", "created_at"),
     Index("ix_messages_run_id", "run_id"),

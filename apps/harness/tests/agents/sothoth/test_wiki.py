@@ -180,7 +180,9 @@ def browser() -> Iterator[BrowserServer]:
 
 def _zumi_api() -> ZumiApi:
     settings = get_settings()
-    api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    api = zumi_api_client(
+        settings.mcp_hub, settings.zumi_api, settings.auth, settings.client_secret
+    )
     assert api is not None
     return api
 
@@ -1375,8 +1377,8 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     with _app(
         ScriptedChatModel(replies=[]), model, browser, writer=_writer()
     ) as client:
-        kamal = _thread(client, realm, "sothoth", "subject", "kamal")
-        argocd = _thread(client, realm, "sothoth", "subject", "argocd")
+        kamal = _thread(client, realm, "sothoth", "note", "kamal")
+        argocd = _thread(client, realm, "sothoth", "note", "argocd")
         asked = [
             event
             for _, event in _events(
@@ -1440,7 +1442,7 @@ def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
     with _app(
         ScriptedChatModel(replies=[]), model, browser, writer=_writer()
     ) as client:
-        thread = _thread(client, realm, "sothoth")
+        thread = _thread(client, realm, "sothoth", "note", "k8s")
         asked = [
             event
             for _, event in _events(
@@ -1519,7 +1521,6 @@ def test_a_typed_save_in_research_mode_saves_zumis_last_answer(
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-@pytest.mark.parametrize("kind", ["general", "subject"])
 def test_a_typed_save_in_the_research_agents_own_chat_saves_its_last_answer(
     database: Engine,
     realm: Realm,
@@ -1528,7 +1529,6 @@ def test_a_typed_save_in_the_research_agents_own_chat_saves_its_last_answer(
     web: None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    kind: str,
 ):
     asyncio.run(_seed(wiki_api.access, WikiSettings(dir=tmp_path / "seed")))
     monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "runs"))
@@ -1539,9 +1539,7 @@ def test_a_typed_save_in_the_research_agents_own_chat_saves_its_last_answer(
     with _app(
         ScriptedChatModel(replies=[]), model, browser, writer=_writer()
     ) as client:
-        thread = _thread(
-            client, realm, "sothoth", kind, "k8s" if kind == "subject" else None
-        )
+        thread = _thread(client, realm, "sothoth", "note", "k8s")
         for text in ("What does a pod run?", "Save this as a note"):
             done = _events(
                 client.post(

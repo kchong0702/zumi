@@ -58,6 +58,7 @@ from src.infrastructure.persistence.runs import (
     update_cancel_requested,
     update_heartbeats,
     update_run_end,
+    update_run_registered,
 )
 from src.infrastructure.persistence.sources import (
     count_refresh_tokens,
@@ -80,6 +81,7 @@ from src.infrastructure.persistence.types import (
     Declaration,
     DeepResearchRun,
     DueSource,
+    EndedRun,
     ExperimentNote,
     ExperimentRun,
     LatestRun,
@@ -107,6 +109,7 @@ __all__ = [
     "Declaration",
     "DeepResearchRun",
     "DueSource",
+    "EndedRun",
     "ExperimentAuthor",
     "ExperimentNote",
     "ExperimentRun",
@@ -193,5 +196,6 @@ __all__ = [
     "update_cancel_requested",
     "update_heartbeats",
     "update_run_end",
+    "update_run_registered",
     "update_uncited_sources",
 ]
