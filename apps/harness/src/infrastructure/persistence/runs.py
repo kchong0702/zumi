@@ -585,7 +585,7 @@ async def create_run_event(
                 run_owners.c.owner == owner,
                 runs.c.status == RunStatus.running,
             )
-            .with_for_update(of=runs, read=True)
+            .with_for_update(of=[runs, run_owners], read=True)
         )
         if held is None:
             raise RunLost(run_id)
