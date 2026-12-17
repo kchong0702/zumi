@@ -47,8 +47,8 @@ from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 __all__ = ["browser", "web", "wiki_repo"]
 
 KAMAL = (
-    "Kamal deploys containers to plain Docker hosts. It is to Docker hosts what "
-    "[[argocd]] is to Kubernetes."
+    f"Kamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2]. It is to "
+    f"Docker hosts what [[argocd]] is to Kubernetes [{ARTICLE_ID}:2]."
 )
 NOTED = [
     _call("fetch_source", "call-fetch", url="https://example.org/pods"),
@@ -161,8 +161,8 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
                 "value": [
                     "# Kamal",
                     "\n\n## What Kamal does",
-                    "\n\nKamal deploys containers to plain Docker hosts.",
-                    " It is to Docker hosts what [[argocd]] is to Kubernetes.",
+                    f"\n\nKamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2].",
+                    f" It is to Docker hosts what [[argocd]] is to Kubernetes [{ARTICLE_ID}:2].",
                     "\n",
                 ],
             }
@@ -171,7 +171,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
             {
                 "op": "replace",
                 "path": "/notes/deploy~1kamal.md/3",
-                "value": " It is to Docker hosts what ArgoCD is to Kubernetes.",
+                "value": f" It is to Docker hosts what ArgoCD is to Kubernetes [{ARTICLE_ID}:2].",
             }
         ],
     ]
@@ -245,8 +245,8 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
                 "deploy/kamal.md": [
                     "# Kamal",
                     "\n\n## What Kamal does",
-                    "\n\nKamal deploys containers to plain Docker hosts.",
-                    " It is to Docker hosts what ArgoCD is to Kubernetes.",
+                    f"\n\nKamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2].",
+                    f" It is to Docker hosts what ArgoCD is to Kubernetes [{ARTICLE_ID}:2].",
                     "\n",
                 ]
             }
