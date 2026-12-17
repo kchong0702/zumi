@@ -14,7 +14,7 @@ from src.agents.sothoth.research_limits_middleware import (
     QuickSearchLimitMiddleware,
     ResearchLimitsMiddleware,
 )
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.core.config import (
     DeepResearchSettings,
     ModelPrice,
@@ -108,7 +108,7 @@ async def _research(
     ran: list[str] = []
     quick = quick or QuickResearchSettings()
     deep = deep or DeepResearchSettings()
-    tokens = ModelTokens()
+    tokens = SpendCounter()
 
     async def spent() -> float:
         return spent_today

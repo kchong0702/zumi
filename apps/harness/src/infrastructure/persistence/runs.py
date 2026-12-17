@@ -51,6 +51,7 @@ from src.infrastructure.persistence.types import (
     ModelTokens,
     ParentThread,
     PendingRun,
+    ProviderCalls,
     RunEnd,
     RunView,
     StaleRun,
@@ -212,6 +213,29 @@ async def list_model_tokens(
             .group_by(run_model_usage.c.model)
         )
     return [ModelTokens.model_validate(row._asdict()) for row in found]
+
+
+async def list_provider_calls(
+    engine: AsyncEngine, user_id: UUID, since: datetime
+) -> list[ProviderCalls]:
+    """The tool calls the user's runs created since since made, by the provider that
+    answered them, leaving out calls no provider answered"""
+    async with engine.connect() as connection:
+        found = await connection.execute(
+            select(
+                run_tool_usage.c.provider,
+                func.sum(run_tool_usage.c.calls).label("calls"),
+            )
+            .join(runs, runs.c.id == run_tool_usage.c.run_id)
+            .join(threads, threads.c.id == runs.c.thread_id)
+            .where(
+                threads.c.user_id == user_id,
+                runs.c.created_at >= since,
+                run_tool_usage.c.provider.is_not(None),
+            )
+            .group_by(run_tool_usage.c.provider)
+        )
+    return [ProviderCalls.model_validate(row._asdict()) for row in found]
 
 
 _ANSWERED = and_(

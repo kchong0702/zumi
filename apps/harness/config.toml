@@ -176,6 +176,11 @@ max_s = 120
 [spend]
 daily_usd = 5.0
 
+[spend.tool_prices]
+tavily = 0.008
+exa = 0.005
+brave = 0.005
+
 [spend.prices."glm-5.3"]
 input_usd_per_mtok = 0.6
 output_usd_per_mtok = 2.2

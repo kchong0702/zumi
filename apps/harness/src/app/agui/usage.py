@@ -16,6 +16,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from langgraph.errors import GraphRecursionError, is_invalid_resume
 
 from src.agents.sothoth.errors import PlansRefused
+from src.agents.sothoth.spend_limit_middleware import tool_provider
 from src.infrastructure.persistence import ModelUsage, RunErrorCode, ToolUsage
 
 
@@ -23,15 +24,6 @@ def _label(metadata: Mapping[str, object] | None, key: str) -> str | None:
     """A callback's run metadata label, such as ls_model_name, when it is set"""
     value = (metadata or {}).get(key)
     return value if isinstance(value, str) else None
-
-
-def _provider(artifact: object) -> str | None:
-    """The provider an MCP tool's artifact names in its structured content"""
-    if not isinstance(artifact, Mapping):
-        return None
-    content = artifact.get("structured_content")
-    provider = content.get("provider") if isinstance(content, Mapping) else None
-    return provider if isinstance(provider, str) else None
 
 
 class RunUsage(AsyncCallbackHandler):
@@ -138,7 +130,7 @@ class RunUsage(AsyncCallbackHandler):
         message = output if isinstance(output, ToolMessage) else None
         self._count_tool(
             run_id,
-            _provider(message.artifact) if message is not None else None,
+            tool_provider(message.artifact) if message is not None else None,
             message is not None and message.status == "error",
         )
 

@@ -19,7 +19,7 @@ from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.researcher import FindingsMiddleware, researcher_subagent
 from src.agents.sothoth.sources_middleware import SnippetsMiddleware, SourcesMiddleware
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     CompletionGateSettings,
@@ -148,7 +148,7 @@ def _graph(
                 DeepResearchSettings(),
                 3,
                 settings.spend,
-                ModelTokens(),
+                SpendCounter(),
                 spent,
             )
         ],
@@ -770,7 +770,7 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
 async def test_the_writers_tokens_count_toward_the_research_calls_spend(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
-    tokens = ModelTokens()
+    tokens = SpendCounter()
     model = ScriptedChatModel(
         replies=[FETCH_PODS, PLAN, _write(RUNS, "call-runs"), AIMessage(RUNS_TEXT)]
     )

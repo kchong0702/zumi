@@ -21,7 +21,7 @@ from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.research_limits_middleware import ResearchLimitsMiddleware
 from src.agents.sothoth.researcher import FindingsMiddleware, researcher_subagent
 from src.agents.sothoth.sources_middleware import SnippetsMiddleware, SourcesMiddleware
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     DeepResearchSettings,
@@ -163,11 +163,11 @@ def _graph(
     spent_today: float = 0,
     writer: BaseChatModel | None = None,
     skill_tools: Sequence[BaseTool] = (),
-) -> tuple[CompiledStateGraph, ModelTokens]:
+) -> tuple[CompiledStateGraph, SpendCounter]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
     deep = DeepResearchSettings()
-    tokens = ModelTokens()
+    tokens = SpendCounter()
 
     async def spent() -> float:
         return spent_today

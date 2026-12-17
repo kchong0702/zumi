@@ -27,7 +27,7 @@ from src.agents.sothoth.deep_research import (
     DeepResearchState,
     ResearchLimit,
 )
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.sothoth.tell_earlier_answer import EarlierAnswerState
 from src.agents.sothoth.tools.browser import BROWSER_TOOLS
 from src.core.config import DeepResearchSettings, QuickResearchSettings, SpendSettings
@@ -120,15 +120,15 @@ async def _over(
     started: float | None,
     max_s: float,
     spend: SpendSettings,
-    tokens: ModelTokens,
+    counter: SpendCounter,
     spent_today: Callable[[], Awaitable[float]],
 ) -> ResearchLimit | None:
     """The limit research that started at started reached: time max_s seconds after
-    it, or spend once what spent_today says plus what tokens counted reaches the day's
+    it, or spend once what spent_today says plus what counter counted reaches the day's
     limit; none before it reaches one"""
     if started is not None and time.time() - started >= max_s:
         return "time"
-    if await spent_today() + tokens.usd(spend) >= spend.daily_usd:
+    if await spent_today() + counter.usd(spend) >= spend.daily_usd:
         return "spend"
     return None
 
@@ -173,14 +173,14 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         quick: QuickResearchSettings,
         deep: DeepResearchSettings,
         spend: SpendSettings,
-        tokens: ModelTokens,
+        counter: SpendCounter,
         spent_today: Callable[[], Awaitable[float]],
     ) -> None:
         """Stops quick research at its time and page read limits, and deep research
         once its plan started at its time limit, and both once the user's spend today,
-        what spent_today says their ended runs spent and what tokens counted of the
-        graph's runs priced at [spend.prices], reaches [spend] daily_usd, telling the
-        client when quick research stopped at any limit"""
+        what spent_today says their ended runs spent and what counter counted of the
+        graph's runs priced at [spend.prices] and [spend.tool_prices], reaches [spend]
+        daily_usd, telling the client when quick research stopped at any limit"""
         super().__init__()
         self._quick_limits = quick
         """Quick research's limits"""
@@ -189,10 +189,11 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         """Deep research's limits"""
 
         self._spend = spend
-        """The day's spend limit and each model's price"""
+        """The day's spend limit and each model's and paid provider's price"""
 
-        self._tokens = tokens
-        """Counts the tokens of every model call under the graph's runs, by model"""
+        self._counter = counter
+        """Counts the tokens of every model call under the graph's runs, by model, and
+        the tool calls each provider answered"""
 
         self._spent_today = spent_today
         """What the user's runs that ended today spent, in US dollars"""
@@ -208,7 +209,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             state.get("research_started_at"),
             self._deep_limits.max_s if deep else self._quick_limits.max_s,
             self._spend,
-            self._tokens,
+            self._counter,
             self._spent_today,
         )
 
@@ -466,22 +467,24 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
         self,
         deep: DeepResearchSettings,
         spend: SpendSettings,
-        tokens: ModelTokens,
+        counter: SpendCounter,
         spent_today: Callable[[], Awaitable[float]],
     ) -> None:
         """Fails a researcher's page reads past [deep_research] subagent_max_page_reads,
         and every call it makes once deep research reached its time limit or the
-        user's spend today, what spent_today says plus what tokens counted priced at
-        [spend.prices], reaches [spend] daily_usd, checked at its own model calls"""
+        user's spend today, what spent_today says plus what counter counted priced at
+        [spend.prices] and [spend.tool_prices], reaches [spend] daily_usd, checked at
+        its own model calls"""
         super().__init__()
         self._deep = deep
         """Deep research's limits"""
 
         self._spend = spend
-        """The day's spend limit and each model's price"""
+        """The day's spend limit and each model's and paid provider's price"""
 
-        self._tokens = tokens
-        """Counts the tokens of every model call under the graph's runs, by model"""
+        self._counter = counter
+        """Counts the tokens of every model call under the graph's runs, by model, and
+        the tool calls each provider answered"""
 
         self._spent_today = spent_today
         """What the user's runs that ended today spent, in US dollars"""
@@ -492,7 +495,7 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
             state.get("research_started_at"),
             self._deep.max_s,
             self._spend,
-            self._tokens,
+            self._counter,
             self._spent_today,
         )
 

@@ -43,7 +43,7 @@ from src.agents.sothoth.sources_middleware import (
     UncitedReadsMiddleware,
 )
 from src.agents.sothoth.spend_limit_middleware import (
-    ModelTokens,
+    SpendCounter,
     SpendLimitMiddleware,
     spent_today,
 )
@@ -317,7 +317,7 @@ async def open_sothoth(
             if checkout is None
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
-        tokens = ModelTokens()
+        counter = SpendCounter()
         spent = partial(spent_today, engine, user_id, spend)
         research_tools = [
             *browser_tools,
@@ -474,7 +474,7 @@ async def open_sothoth(
                     quick_research,
                     deep_research,
                     spend,
-                    tokens,
+                    counter,
                     spent,
                 ),
                 QuickSearchLimitMiddleware(quick_research),
@@ -495,13 +495,13 @@ async def open_sothoth(
                     deep_research,
                     gate.max_cited_lines,
                     spend,
-                    tokens,
+                    counter,
                     spent,
                 )
             ],
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        ).with_config(callbacks=[tokens], metadata={"emit-messages": False})
+        ).with_config(callbacks=[counter], metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):

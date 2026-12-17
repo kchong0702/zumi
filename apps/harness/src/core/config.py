@@ -834,6 +834,10 @@ class SpendSettings(BaseModel):
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""
 
+    tool_prices: dict[str, float] = {}
+    """US dollars per tool call each paid provider answers, by the provider the call
+    names, such as brave"""
+
 
 class ExperimentSettings(BaseModel):
     model_config = ConfigDict(

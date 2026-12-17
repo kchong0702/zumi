@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime, time
 from itertools import chain
 from typing import Any, NotRequired, override
@@ -5,14 +6,14 @@ from uuid import UUID
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import SpendSettings
-from src.infrastructure.persistence import list_model_tokens
+from src.infrastructure.persistence import list_model_tokens, list_provider_calls
 
 SPEND_REACHED = "You reached today's research spend limit"
 """What starts the research agent's answer when the user's spend today reached the
@@ -33,29 +34,43 @@ def priced(
     ) / 1_000_000
 
 
+def tool_provider(artifact: object) -> str | None:
+    """The provider an MCP tool's artifact names in its structured content"""
+    if not isinstance(artifact, Mapping):
+        return None
+    content = artifact.get("structured_content")
+    provider = content.get("provider") if isinstance(content, Mapping) else None
+    return provider if isinstance(provider, str) else None
+
+
 async def spent_today(
     engine: AsyncEngine, user_id: UUID, settings: SpendSettings
 ) -> float:
-    """The US dollars the runs user_id created since midnight UTC spent, as they were
-    recorded when each ended"""
+    """The US dollars the runs user_id created since midnight UTC spent on models and
+    paid providers' tool calls, as they were recorded when each ended"""
+    since = datetime.combine(datetime.now(UTC).date(), time(), UTC)
     return sum(
         priced(settings, tokens.model, tokens.input_tokens, tokens.output_tokens)
-        for tokens in await list_model_tokens(
-            engine, user_id, datetime.combine(datetime.now(UTC).date(), time(), UTC)
-        )
+        for tokens in await list_model_tokens(engine, user_id, since)
+    ) + sum(
+        answered.calls * settings.tool_prices.get(answered.provider, 0)
+        for answered in await list_provider_calls(engine, user_id, since)
     )
 
 
-class ModelTokens(AsyncCallbackHandler):
+class SpendCounter(AsyncCallbackHandler):
     def __init__(self) -> None:
         """Counts the tokens every model call under the runs it is a callback of read
-        and wrote, by the model's name"""
+        and wrote, by the model's name, and the tool calls each provider answered"""
         super().__init__()
         self._models: dict[UUID, str | None] = {}
         """The model of each call still running"""
 
         self.tokens: dict[str | None, UsageMetadata] = {}
         """The tokens each model read and wrote"""
+
+        self.calls: dict[str, int] = {}
+        """The tool calls each provider answered"""
 
     @override
     async def on_chat_model_start(
@@ -94,11 +109,24 @@ class ModelTokens(AsyncCallbackHandler):
         """Forgets the failed call"""
         self._models.pop(run_id, None)
 
+    @override
+    async def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        """Counts the call when its result names the provider that answered it"""
+        provider = (
+            tool_provider(output.artifact) if isinstance(output, ToolMessage) else None
+        )
+        if provider is not None:
+            self.calls[provider] = self.calls.get(provider, 0) + 1
+
     def usd(self, settings: SpendSettings) -> float:
-        """The US dollars the counted tokens cost at [spend.prices]"""
+        """The US dollars the counted tokens cost at [spend.prices], and the counted
+        tool calls at [spend.tool_prices]"""
         return sum(
             priced(settings, model, tokens["input_tokens"], tokens["output_tokens"])
             for model, tokens in self.tokens.items()
+        ) + sum(
+            calls * settings.tool_prices.get(provider, 0)
+            for provider, calls in self.calls.items()
         )
 
 

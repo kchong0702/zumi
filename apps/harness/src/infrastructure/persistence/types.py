@@ -75,6 +75,18 @@ class ModelUsage(BaseModel):
     """Input tokens written to the provider's cache"""
 
 
+class ProviderCalls(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    provider: str
+    """The service that answered the tool calls, such as brave"""
+
+    calls: int
+    """How many tool calls it answered"""
+
+
 class ModelTokens(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True

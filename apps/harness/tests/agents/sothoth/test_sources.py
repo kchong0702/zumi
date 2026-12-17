@@ -22,7 +22,7 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.sothoth.tools import (
     fetch_source_tool,
     reuse_source_tool,
@@ -151,7 +151,7 @@ async def _run(
     write_note: WriteNote | None = None,
     page_chars: int = 80,
     listed_pages: int = 100,
-    tokens: ModelTokens | None = None,
+    tokens: SpendCounter | None = None,
     section: str | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
@@ -361,7 +361,7 @@ class _NoteModel(ScriptedChatModel):
 async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
-    tokens = ModelTokens()
+    tokens = SpendCounter()
     note_model = _NoteModel(
         replies=[
             AIMessage(
