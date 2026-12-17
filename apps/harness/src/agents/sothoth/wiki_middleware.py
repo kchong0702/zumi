@@ -21,7 +21,12 @@ from src.agents.prompt import read_prompt
 from src.agents.untrusted import untrusted
 from src.clients.errors import WikiAccessUnavailable
 from src.infrastructure import log_check
-from src.infrastructure.wiki import MediaTooLarge, PagesFailedChecks, WikiFailed
+from src.infrastructure.wiki import (
+    MediaNotImage,
+    MediaTooLarge,
+    PagesFailedChecks,
+    WikiFailed,
+)
 
 NOTES_UNSAVED = "Your notes from this answer weren't saved:"
 """What heads the line the answer ends with when the run's wiki edits couldn't be
@@ -52,11 +57,11 @@ def _shows_wiki(tool: str, args: dict[str, Any]) -> bool:
 
 class UntrustedWikiMiddleware(AgentMiddleware):
     def __init__(self, fetch_media: Callable[[str], Awaitable[None]]) -> None:
-        """Marks what the wiki shows untrusted, downloading a Git LFS file with
+        """Marks what the wiki shows untrusted, downloading a Git LFS image with
         fetch_media before read_file opens it"""
         super().__init__()
         self._fetch_media = fetch_media
-        """Downloads a wiki file kept in Git LFS, given by its path from the wiki's
+        """Downloads a wiki image kept in Git LFS, given by its path from the wiki's
         root, when the checkout holds only its pointer"""
 
     @override
@@ -67,7 +72,7 @@ class UntrustedWikiMiddleware(AgentMiddleware):
     ) -> ToolMessage | Command[Any]:
         """Calls the tool, putting the wiki text or media read_file or grep shows inside
         <read_file untrusted> or <grep untrusted>; a wiki file kept in Git LFS that
-        can't be downloaded fails read_file with why"""
+        isn't an image or can't be downloaded fails read_file with why"""
         name = request.tool_call["name"]
         shows_wiki = _shows_wiki(name, request.tool_call["args"])
         if name == "read_file" and shows_wiki:
@@ -77,7 +82,12 @@ class UntrustedWikiMiddleware(AgentMiddleware):
                         "/wiki/"
                     )
                 )
-            except (MediaTooLarge, WikiFailed, WikiAccessUnavailable) as error:
+            except (
+                MediaNotImage,
+                MediaTooLarge,
+                WikiFailed,
+                WikiAccessUnavailable,
+            ) as error:
                 return ToolMessage(
                     f"Error: {error}",
                     name=name,

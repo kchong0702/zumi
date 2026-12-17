@@ -1,5 +1,6 @@
 from src.infrastructure.wiki.checks import PageCheck, page_checks
 from src.infrastructure.wiki.errors import (
+    MediaNotImage,
     MediaTooLarge,
     PagesFailedChecks,
     WikiFailed,
@@ -23,6 +24,7 @@ __all__ = [
     "Access",
     "Checkout",
     "Conflict",
+    "MediaNotImage",
     "MediaTooLarge",
     "PageCheck",
     "PageHit",

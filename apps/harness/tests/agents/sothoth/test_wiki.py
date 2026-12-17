@@ -1102,8 +1102,8 @@ async def _open_wiki_media(
     access: WikiAccess, tmp_path: Path, opened: str
 ) -> tuple[ToolMessage, dict[str, bytes], bool]:
     """What read_file gives the model for the wiki file opened, in a run on a wiki
-    with an image, a photo and an image over the size limit kept in Git LFS, then every
-    media file of the run's checkout and whether the save after pushed a commit"""
+    with an image, a photo, an image over the size limit and a PDF kept in Git LFS, then
+    every media file of the run's checkout and whether the save after pushed a commit"""
     settings = get_settings()
     wiki = WikiSettings(dir=tmp_path / "runs", max_media_bytes=len(IMAGE))
 
@@ -1115,6 +1115,7 @@ async def _open_wiki_media(
         (checkout.path / "media/diagram.png").write_bytes(IMAGE)
         (checkout.path / "media/photo.jpg").write_bytes(IMAGE[::-1])
         (checkout.path / "media/large.png").write_bytes(IMAGE * 2)
+        (checkout.path / "media/paper.pdf").write_bytes(IMAGE)
         await save_checkout(checkout, wiki, granted, _no_redo, (), "media")
     head = _git(_landed(access, tmp_path), "rev-parse", "HEAD")
     model = ScriptedChatModel(
@@ -1184,9 +1185,26 @@ async def test_a_wiki_image_over_the_size_limit_is_refused_without_downloading_i
     assert read.status == "error"
     assert read.text == (
         f"Error: media/large.png is {2 * len(IMAGE)} bytes, over the {len(IMAGE)}-byte "
-        "limit on opening a wiki file kept in Git LFS"
+        "limit on opening a wiki image kept in Git LFS"
     )
     assert media["large.png"].startswith(
+        b"version https://git-lfs.github.com/spec/v1\n"
+    )
+
+
+@pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
+async def test_a_wiki_file_in_git_lfs_that_isnt_an_image_is_refused_without_downloading_it(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    read, media, _ = await _open_wiki_media(
+        wiki_repo, tmp_path, "/wiki/media/paper.pdf"
+    )
+
+    assert read.status == "error"
+    assert read.text == (
+        "Error: Only images in the wiki can be opened, and this file isn't one"
+    )
+    assert media["paper.pdf"].startswith(
         b"version https://git-lfs.github.com/spec/v1\n"
     )
 

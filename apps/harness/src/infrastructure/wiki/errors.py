@@ -26,8 +26,16 @@ class PagesFailedChecks(Exception):
 
 class MediaTooLarge(Exception):
     def __init__(self, page: str, size: int, limit: int) -> None:
-        """Says that the Git LFS file at page is over the limit a run downloads"""
+        """Says that the Git LFS image at page is over the limit a run downloads"""
         super().__init__(
             f"{escaped(page)} is {size} bytes, over the {limit}-byte limit on opening "
-            "a wiki file kept in Git LFS"
+            "a wiki image kept in Git LFS"
+        )
+
+
+class MediaNotImage(Exception):
+    def __init__(self) -> None:
+        """Says that a Git LFS file that isn't an image can't be opened"""
+        super().__init__(
+            "Only images in the wiki can be opened, and this file isn't one"
         )
