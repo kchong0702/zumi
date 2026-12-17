@@ -358,6 +358,8 @@ async def test_sections_are_written_in_order_each_from_only_its_lines(
         f"<write_section untrusted>\n{RUNS_TEXT}\n</write_section>"
     )
     first, second = (request[0].text for request in writer.requests)
+    assert "such as $x^2$, with no space just inside either `$`" in first
+    assert "write no `$$` block" in first
     assert f"[{PODS}:2] A pod runs one or more containers." in first
     assert f"[{PODS}:3]" not in first
     assert f"[{PODS}:3] Dr. Smith wrote the first one in 2015!" in second
