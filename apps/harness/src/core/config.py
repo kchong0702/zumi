@@ -522,6 +522,13 @@ class WikiSettings(BaseModel):
     max_section_chars: int = Field(default=20_000, gt=0)
     """Most characters of snapshot lines one section of a note's plan may rest on"""
 
+    max_section_failures: int = Field(default=3, gt=0)
+    """Most times the writer may fail one section of a note's plan before the section
+    waits for a new plan"""
+
+    writer_note_chars: int = Field(default=20_000, gt=0)
+    """Most characters of the page so far the writer is given, from its end"""
+
     @field_validator("dir")
     @classmethod
     def _from_app_folder(cls, path: Path) -> Path:

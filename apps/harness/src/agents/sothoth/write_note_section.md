@@ -1,5 +1,5 @@
 ---
-version: "1.1"
+version: "1.2"
 description: "Asks the writer model for one section of a wiki note, from only the snapshot lines the note's plan gives that section and the note so far"
 author: "kchong0702"
 date: "2026-12-17"
@@ -12,7 +12,7 @@ $plan
 
 Write the section "$heading": $brief
 
-The note so far, which your section follows:
+The note so far, or its end when it is long, which your section follows:
 
 $note
 

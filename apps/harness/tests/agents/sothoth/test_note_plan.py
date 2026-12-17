@@ -118,7 +118,7 @@ def _graph(
                 reader,
                 wiki,
                 writer,
-                WikiSettings(max_section_chars=100),
+                WikiSettings(max_section_chars=100, writer_note_chars=100),
                 3,
             ),
             NotesMiddleware(wiki, 100_000),
@@ -604,6 +604,58 @@ async def test_a_section_with_a_claim_citing_no_planned_lines_is_refused(
     assert (tmp_path / "k8s/pods.md").read_text() == (
         f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n\n{code}\n"
     )
+
+
+async def test_a_section_the_writer_keeps_failing_waits_for_a_new_plan(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            PLAN,
+            _write(RUNS, "call-1"),
+            _write(RUNS, "call-2"),
+            _write(RUNS, "call-3"),
+            _write(RUNS, "call-4"),
+            _call("plan_note", "call-again", **PLAN.tool_calls[0]["args"]),
+            _write(RUNS, "call-5"),
+            AIMessage(RUNS_TEXT),
+        ]
+    )
+    down = _DownModel(replies=[])
+    graph = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        model,
+        _writers(down, down, down, ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])),
+    )
+
+    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    results = _results(state)
+    assert results["call-4"].text == (
+        f"The writer failed {RUNS!r} 3 times, the most one section may. Plan the "
+        "page again with this section on other lines or another brief, or without it."
+    )
+    assert results["call-5"].status == "success"
+
+
+async def test_the_writer_gets_only_the_end_of_a_long_page(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    (tmp_path / "k8s").mkdir()
+    (tmp_path / "k8s/pods.md").write_text(f"# Pods\n\n{'x' * 150}\n\nLast line.\n")
+    model = ScriptedChatModel(
+        replies=[FETCH_PODS, PLAN, _write(RUNS, "call-runs"), AIMessage(RUNS_TEXT)]
+    )
+    writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
+    graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
+
+    await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    asked = writer.requests[0][0].text
+    assert f"<note untrusted>\n{'x' * 87}\n\nLast line.\n\n</note>" in asked
 
 
 async def test_deep_research_writes_its_report_into_its_note_from_a_plan(

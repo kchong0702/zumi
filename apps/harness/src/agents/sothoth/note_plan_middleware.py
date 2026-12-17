@@ -308,13 +308,17 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         """Makes the chat model that writes a section"""
 
         self._settings = settings
-        """The wiki's settings, which bound the characters a section's lines hold"""
+        """The wiki's settings, which bound the characters a section's lines hold, the
+        writer's failures on a section and the page so far it is given"""
 
         self._max_cited_lines = max_cited_lines
         """Most lines one citation may name"""
 
         self._writing: set[str] = set()
         """The pages a section is being written into"""
+
+        self._failures: dict[str, Counter[str]] = {}
+        """How often the writer failed each section of each page's plan"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -361,6 +365,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 + "\n".join(f"- {problem}" for problem in problems)
             )
         exists = await asyncio.to_thread((self._wiki / path).is_file)
+        self._failures.pop(path, None)
         return Command(
             update={
                 "note_plans": {
@@ -414,6 +419,13 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             raise ToolException(
                 f"Write the sections in the plan's order: the next is {headings[done]!r}."
             )
+        failures = self._failures.setdefault(path, Counter())
+        if failures[heading] >= self._settings.max_section_failures:
+            raise ToolException(
+                f"The writer failed {heading!r} {failures[heading]} times, the most one "
+                "section may. Plan the page again with this section on other lines or "
+                "another brief, or without it."
+            )
         if path in self._writing:
             raise ToolException(
                 f"A section of /wiki/{path} is being written. Write one at a time."
@@ -450,7 +462,9 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 ),
                 heading,
                 section["brief"],
-                note if span is None else note[: span[0]],
+                (note if span is None else note[: span[0]])[
+                    -self._settings.writer_note_chars :
+                ],
                 [
                     (source_id, number, line)
                     for (source_id, number), line in lines.items()
@@ -458,6 +472,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 self._max_cited_lines,
             )
             if text is None:
+                failures[heading] += 1
                 raise ToolException(
                     f"The writer failed to write {heading!r}, so nothing was added. "
                     "Call write_section again to retry."
@@ -470,6 +485,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 self._max_cited_lines,
             )
             if problems:
+                failures[heading] += 1
                 raise ToolException(
                     f"The writer's text for {heading!r} wasn't added:\n"
                     + "".join(f"- {problem}\n" for problem in problems)
