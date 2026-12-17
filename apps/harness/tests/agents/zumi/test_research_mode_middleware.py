@@ -4,7 +4,9 @@ from typing import Any, cast
 from uuid import uuid4
 
 import httpx
+import pytest
 from langchain.agents import create_agent
+from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -19,11 +21,12 @@ from openai import RateLimitError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import StartRun
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import OpenResearchAgent, research_agent_tool
 from src.app.agui import ServedAgent
 from src.app.agui.events import _SharedState
+from src.core.config import DeepResearchSettings
 from tests.agents.sothoth.test_notes import _shown
 from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
 from tests.agents.zumi.test_zumi import HandingOverChatModel
@@ -103,6 +106,49 @@ async def test_a_normal_turn_leaves_zumis_model_free_to_answer_without_the_resea
 
     assert state["messages"][-1].text == "Hi."
     assert zumi.tool_choices == [None]
+
+
+@pytest.mark.parametrize(
+    ("mode", "forced"),
+    [
+        (Mode.normal, None),
+        (Mode.research, "ask_research_agent"),
+        (Mode.deep_research, "start_async_task"),
+    ],
+)
+async def test_zumi_picks_quick_or_deep_research_only_in_normal_mode(
+    mode: Mode, forced: str | None
+):
+    asked: list[ModelRequest] = []
+
+    async def model(request: ModelRequest) -> ModelResponse:
+        asked.append(request)
+        return ModelResponse(result=[AIMessage("")])
+
+    tasks = AsyncTasksMiddleware(
+        cast(AsyncEngine, None),
+        cast(StartRun, None),
+        cast(CancelRun, None),
+        DeepResearchSettings(),
+    )
+    await _research_mode(_silent).awrap_model_call(
+        ModelRequest(
+            model=HandingOverChatModel(replies=[]),
+            messages=[HumanMessage("Compare three vector databases")],
+            tools=[research_agent_tool(_silent), *tasks.tools],
+            state={
+                "messages": [HumanMessage("Compare three vector databases")],
+                "mode": mode,
+            },
+        ),
+        model,
+    )
+
+    [request] = asked
+    assert {"ask_research_agent", "start_async_task"} <= {
+        tool.name for tool in request.tools if not isinstance(tool, dict)
+    }
+    assert request.tool_choice == forced
 
 
 async def test_a_research_turn_keeps_each_quiz_it_wrote_in_the_thread_before_its_answer():

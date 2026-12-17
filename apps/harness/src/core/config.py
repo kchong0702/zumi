@@ -729,6 +729,52 @@ class DeepResearchSettings(BaseModel):
     """Most times the grader grades one report; the report is sent back after each
     grade but the last that finds a rubric item missing"""
 
+    max_s: float = Field(default=1800, gt=0)
+    """Most seconds one deep research job researches, counted from when the user
+    starts its plan; past it, the job stops researching and writes its report"""
+
+
+class QuickResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_searches: int = Field(default=3, ge=0)
+    """Most web_search calls answering one question"""
+
+    max_page_reads: int = Field(default=5, ge=0)
+    """Most fetch_source and browser_navigate calls answering one question, each
+    later part of a long source counted"""
+
+    max_s: float = Field(default=120, gt=0)
+    """Most seconds the research agent researches one question; past it, the agent
+    answers from what it has"""
+
+
+class ModelPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    input_usd_per_mtok: float = Field(ge=0)
+    """US dollars per million input tokens, cached ones included"""
+
+    output_usd_per_mtok: float = Field(ge=0)
+    """US dollars per million output tokens, reasoning included"""
+
+
+class SpendSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    daily_usd: float = Field(default=5.0, gt=0)
+    """Most US dollars of model tokens one user's runs may spend in a UTC day: at it,
+    the research agent refuses to start research, and research running stops"""
+
+    prices: dict[str, ModelPrice] = {}
+    """Each model's price, by its name in [models]"""
+
 
 class ExperimentSettings(BaseModel):
     model_config = ConfigDict(
@@ -1096,6 +1142,12 @@ class Settings(BaseSettings):
     deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
     """How deep research runs its plan"""
 
+    quick_research: QuickResearchSettings = Field(default_factory=QuickResearchSettings)
+    """How far quick research goes on one question"""
+
+    spend: SpendSettings = Field(default_factory=SpendSettings)
+    """What each model costs and how much one user may spend a day"""
+
     crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
     """Where the completion gate looks up whether a cited DOI is retracted"""
 
@@ -1130,7 +1182,7 @@ class Settings(BaseSettings):
     """Most tokens one model call may write, its reasoning included; an answer that
     reaches it is cut there"""
 
-    recursion_limit: int = Field(default=100, gt=0)
+    recursion_limit: int = Field(default=250, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
     tool call is a step"""
 
@@ -1297,6 +1349,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 "deep_research.grader names no [[judges]] table of a judge of sothoth"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _offered_models_have_prices(self) -> Self:
+        """Refuses a model [models] offers that [spend.prices] gives no price"""
+        for family, names in self.models.items():
+            for name in names:
+                if name not in self.spend.prices:
+                    raise ValueError(f"{family} {name} has no price in [spend.prices]")
         return self
 
     @property

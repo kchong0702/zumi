@@ -29,12 +29,21 @@ from src.agents.sothoth.grader import GraderMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
+from src.agents.sothoth.research_limits_middleware import (
+    QuickSearchLimitMiddleware,
+    ResearchLimitsMiddleware,
+)
 from src.agents.sothoth.source_refresh_middleware import SourceRefreshMiddleware
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
     SourceListMiddleware,
     SourcesMiddleware,
     UncitedReadsMiddleware,
+)
+from src.agents.sothoth.spend_limit_middleware import (
+    ModelTokens,
+    SpendLimitMiddleware,
+    spent_today,
 )
 from src.agents.sothoth.tell_earlier_answer import tell_earlier_answer
 from src.agents.sothoth.tell_subject import tell_subject
@@ -87,11 +96,13 @@ from src.core.config import (
     LearnerSettings,
     MathsSettings,
     McpHubSettings,
+    QuickResearchSettings,
     QuizSettings,
     SandboxSettings,
     Settings,
     SourceRefreshSettings,
     SourcesSettings,
+    SpendSettings,
     VisualsSettings,
     WikiSettings,
 )
@@ -142,6 +153,8 @@ async def open_sothoth(
     quiz: QuizSettings,
     crossref: CrossrefSettings,
     deep_research: DeepResearchSettings,
+    quick_research: QuickResearchSettings,
+    spend: SpendSettings,
     grader: JudgeSettings | None,
     grader_model: Callable[[], BaseChatModel],
     experiments: ExperimentSettings,
@@ -162,7 +175,8 @@ async def open_sothoth(
     is a grader, the grading of deep research reports, and the user's memories that
     match the question, kept from the turn only when it retains, and how well they
     know the question's topics, whose claims it records only then, the quiz skill's
-    tools and, with an E2B key, Lean proofs, offered by skill"""
+    tools and, with an E2B key, Lean proofs, offered by skill, and quick and deep
+    research's limits and the user's daily spend limit"""
     hub_tools = await load_hub_tools(
         hub,
         run_tokens,
@@ -284,6 +298,7 @@ async def open_sothoth(
             if checkout is None
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
+        tokens = ModelTokens()
         yield build_agent(
             agent,
             model=model(),
@@ -432,11 +447,20 @@ async def open_sothoth(
                     claims=retains,
                     explains=True,
                 ),
+                ResearchLimitsMiddleware(
+                    quick_research,
+                    deep_research,
+                    spend,
+                    tokens,
+                    partial(spent_today, engine, user_id, spend),
+                ),
+                QuickSearchLimitMiddleware(quick_research),
+                SpendLimitMiddleware(engine, user_id, spend),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        ).with_config(metadata={"emit-messages": False})
+        ).with_config(callbacks=[tokens], metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):
@@ -565,6 +589,8 @@ class SothothContainer(containers.DeclarativeContainer):
             quiz=settings.provided.quiz,
             crossref=settings.provided.crossref,
             deep_research=settings.provided.deep_research,
+            quick_research=settings.provided.quick_research,
+            spend=settings.provided.spend,
             grader=settings.provided.grader,
             grader_model=grader_model.provider,
             experiments=settings.provided.experiments,

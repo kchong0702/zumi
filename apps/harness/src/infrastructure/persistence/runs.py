@@ -48,6 +48,7 @@ from src.infrastructure.persistence.tables import (
 from src.infrastructure.persistence.types import (
     DeepResearchRun,
     LatestRun,
+    ModelTokens,
     ParentThread,
     PendingRun,
     RunEnd,
@@ -192,6 +193,25 @@ async def get_thread_user(engine: AsyncEngine, thread_id: UUID) -> UUID:
         return await connection.scalar(
             select(threads.c.user_id).where(threads.c.id == thread_id)
         )
+
+
+async def list_model_tokens(
+    engine: AsyncEngine, user_id: UUID, since: datetime
+) -> list[ModelTokens]:
+    """The tokens the user's runs created since since read and wrote, by model"""
+    async with engine.connect() as connection:
+        found = await connection.execute(
+            select(
+                run_model_usage.c.model,
+                func.sum(run_model_usage.c.input_tokens).label("input_tokens"),
+                func.sum(run_model_usage.c.output_tokens).label("output_tokens"),
+            )
+            .join(runs, runs.c.id == run_model_usage.c.run_id)
+            .join(threads, threads.c.id == runs.c.thread_id)
+            .where(threads.c.user_id == user_id, runs.c.created_at >= since)
+            .group_by(run_model_usage.c.model)
+        )
+    return [ModelTokens.model_validate(row._asdict()) for row in found]
 
 
 _ANSWERED = and_(

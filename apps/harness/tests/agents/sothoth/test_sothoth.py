@@ -320,6 +320,8 @@ async def _prove_in_sothoth(
         quiz=settings.quiz,
         crossref=settings.crossref,
         deep_research=settings.deep_research,
+        quick_research=settings.quick_research,
+        spend=settings.spend,
         grader=None,
         grader_model=lambda: ScriptedChatModel(replies=[]),
         experiments=settings.experiments,

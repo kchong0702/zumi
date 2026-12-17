@@ -443,6 +443,8 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         quiz=settings.quiz,
         crossref=settings.crossref,
         deep_research=settings.deep_research,
+        quick_research=settings.quick_research,
+        spend=settings.spend,
         grader=None,
         grader_model=lambda: ScriptedChatModel(replies=[]),
         experiments=settings.experiments,
