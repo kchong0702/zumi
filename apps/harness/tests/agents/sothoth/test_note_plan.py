@@ -52,6 +52,10 @@ RUNS = "What a pod runs"
 FIRST = "Who wrote the first"
 RUNS_TEXT = f"A pod runs one or more containers [{PODS}:2]."
 FIRST_TEXT = f"Dr. Smith wrote the first one in 2015 [{PODS}:3]."
+VIDEO_PART = (
+    '<iframe src="https://www.youtube-nocookie.com/embed/abc?start=0"></iframe>\n\n'
+    f"> [0:00] A pod.\n> [0:04] It shares a network. [{PODS}:3-4]"
+)
 PLAN = _call(
     "plan_note",
     "call-plan",
@@ -111,7 +115,11 @@ def _graph(
                 interrupt_mode="per_call",
             ),
             NotePlanMiddleware(
-                reader, wiki, writer, WikiSettings(max_section_chars=100), 3
+                reader,
+                wiki,
+                writer,
+                WikiSettings(max_section_chars=100),
+                3,
             ),
             NotesMiddleware(wiki, 100_000),
             SourcesMiddleware(reader),
@@ -254,6 +262,67 @@ async def test_a_note_is_refused_without_a_plan(
         "/wiki/k8s/pods.md has no plan in this research. Plan it with plan_note first."
     )
     assert not (tmp_path / "k8s/pods.md").exists()
+
+
+async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    def edit(call_id: str, old: str, new: str) -> AIMessage:
+        return _call(
+            "edit_file",
+            call_id,
+            file_path="/wiki/k8s/pods.md",
+            old_string=old,
+            new_string=new,
+        )
+
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            _call(
+                "plan_note",
+                "call-plan",
+                path="k8s/pods.md",
+                title="Pods",
+                sections=[PLAN.tool_calls[0]["args"]["sections"][0]],
+            ),
+            _write(RUNS, "call-runs"),
+            edit("call-cite", "containers [", f"containers, in a network [{PODS}:4] ["),
+            edit("call-line", f"[{PODS}:2]", f"[{PODS}:3]"),
+            edit("call-id", "containers", f"containers of {PODS}"),
+            edit("call-section", "# Pods", f"# Pods\n\n## {FIRST}\n\nMine."),
+            edit("call-reword", "A pod runs one or more", "A pod runs one or several"),
+            edit("call-list", "# Pods", "# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]"),
+            edit("call-video", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{VIDEO_PART}"),
+            AIMessage(RUNS_TEXT),
+        ]
+    )
+    writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
+    graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
+
+    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    results = _results(state)
+    cited = (
+        "edit_file doesn't add citations to a wiki page: {}. Every citation on a "
+        "page comes from a section write_section wrote: plan it with plan_note, or "
+        "keep the citations the edit replaces."
+    )
+    assert results["call-cite"].text == cited.format(f"{PODS}:4")
+    assert results["call-line"].text == cited.format(f"{PODS}:3")
+    assert results["call-id"].text == cited.format(PODS)
+    assert results["call-section"].text == (
+        f"edit_file doesn't add a section to a wiki page: '## {FIRST}'. Plan it with "
+        "plan_note and write it with write_section."
+    )
+    assert {results[call].status for call in ("call-cite", "call-section")} == {"error"}
+    assert results["call-reword"].status == "success"
+    assert results["call-list"].status == "success"
+    assert results["call-video"].status == "success"
+    assert (tmp_path / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]\n\n{VIDEO_PART}\n\n## {RUNS}\n\n"
+        f"{RUNS_TEXT.replace('one or more', 'one or several')}\n"
+    )
 
 
 async def test_sections_are_written_in_order_each_from_only_its_lines(

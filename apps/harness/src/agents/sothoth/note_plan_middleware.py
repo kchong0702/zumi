@@ -1,5 +1,6 @@
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, NotRequired, TypedDict, override
@@ -18,7 +19,19 @@ from src.agents.builder import wiki_writable
 from src.agents.sothoth.write_note_section import write_note_section
 from src.agents.untrusted import untrusted
 from src.core.config import WikiSettings
-from src.infrastructure.sources import Claim, SourceReader, claims, fenced
+from src.infrastructure.sources import (
+    Claim,
+    SourceReader,
+    claims,
+    fenced,
+    video_part_citations,
+)
+
+_CITING = re.compile(r"src_[0-9a-f]{12}(?::[0-9]+(?:-[0-9]+)?)?", re.IGNORECASE)
+"""A source id, with the lines it cites when it has them"""
+
+_SECTION = re.compile(r"^ {0,3}##[ \t].*?(?=[ \t]*$)", re.MULTILINE)
+"""A section's heading line"""
 
 
 class PlannedSection(TypedDict):
@@ -54,6 +67,9 @@ class NotePlanState(AgentState):
     note_plans: Annotated[NotRequired[dict[str, NotePlan]], _merged]
     """The plan of each wiki page this research call writes, by its path from the
     wiki's root"""
+
+    refresh: NotRequired[str | None]
+    """The snapshot a refresh run refreshes, none in a research call"""
 
 
 class _SectionArgs(BaseModel):
@@ -255,6 +271,15 @@ def _text_problems(
                     f"{citation.written} names lines outside the plan of {heading!r}."
                 )
     return problems
+
+
+def _cited(text: str) -> Counter[str]:
+    """How often text writes each source id, with the lines it cites, outside the
+    citation that ends a video part's quote, which the save checks against the
+    transcript"""
+    return Counter(_CITING.findall(text)) - Counter(
+        _CITING.findall("\n".join(video_part_citations(text)))
+    )
 
 
 class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
@@ -490,19 +515,51 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        """Refuses write_file on a markdown page in the wiki, and calls any other tool"""
-        if request.tool_call["name"] == "write_file":
-            try:
-                path = validate_path(request.tool_call["args"].get("file_path", ""))
-            except ValueError:
+        """Refuses write_file on a markdown page in the wiki and, but in a refresh run,
+        which recites its pages, edit_file that adds a citation or a section to one,
+        and calls any other tool"""
+        name = request.tool_call["name"]
+        args = request.tool_call["args"]
+        if name not in ("write_file", "edit_file"):
+            return await handler(request)
+        try:
+            path = validate_path(args.get("file_path", ""))
+        except ValueError:
+            return await handler(request)
+        if not path.startswith("/wiki/") or not path.lower().endswith(".md"):
+            return await handler(request)
+        if name == "write_file":
+            refusal = (
+                "write_file doesn't write wiki pages. Plan the page with plan_note, "
+                "then write each of its sections in order with write_section."
+            )
+        elif request.state.get("refresh") is not None:
+            return await handler(request)
+        else:
+            old = args.get("old_string", "")
+            new = args.get("new_string", "")
+            if not isinstance(old, str) or not isinstance(new, str):
                 return await handler(request)
-            if path.startswith("/wiki/") and path.lower().endswith(".md"):
-                return ToolMessage(
-                    "write_file doesn't write wiki pages. Plan the page with "
-                    "plan_note, then write each of its sections in order with "
-                    "write_section.",
-                    tool_call_id=request.tool_call["id"],
-                    name="write_file",
-                    status="error",
+            cited = _cited(new) - _cited(old)
+            headings = Counter(_SECTION.findall(new)) - Counter(_SECTION.findall(old))
+            if cited:
+                refusal = (
+                    "edit_file doesn't add citations to a wiki page: "
+                    f"{', '.join(cited)}. Every citation on a page comes from a "
+                    "section write_section wrote: plan it with plan_note, or keep the "
+                    "citations the edit replaces."
                 )
-        return await handler(request)
+            elif headings:
+                refusal = (
+                    "edit_file doesn't add a section to a wiki page: "
+                    f"{', '.join(map(repr, headings))}. Plan it with plan_note and "
+                    "write it with write_section."
+                )
+            else:
+                return await handler(request)
+        return ToolMessage(
+            refusal,
+            tool_call_id=request.tool_call["id"],
+            name=name,
+            status="error",
+        )

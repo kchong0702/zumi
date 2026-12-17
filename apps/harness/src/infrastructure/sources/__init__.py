@@ -36,7 +36,7 @@ from src.infrastructure.sources.snapshots import (
 from src.infrastructure.sources.transcripts import youtube_transcript
 from src.infrastructure.sources.types import Citation, Claim, ResultCitation
 from src.infrastructure.sources.urls import canonical, links, upload_sha256
-from src.infrastructure.sources.visuals import visuals_traced
+from src.infrastructure.sources.visuals import video_part_citations, visuals_traced
 
 __all__ = [
     "CITATION",
@@ -73,6 +73,7 @@ __all__ = [
     "result_values",
     "source_line",
     "upload_sha256",
+    "video_part_citations",
     "visuals_traced",
     "youtube_transcript",
 ]

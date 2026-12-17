@@ -141,6 +141,17 @@ def _visuals(text: str) -> list[MediaBlock | WebMedia | SavedImage]:
     return found
 
 
+def video_part_citations(text: str) -> list[str]:
+    """The citation that ends each video part's quote in text, as written"""
+    return [
+        cited[0].strip()
+        for block in _visuals(text)
+        if isinstance(block, MediaBlock)
+        and block.quote is not None
+        and (cited := _CITED.search(block.quote)) is not None
+    ]
+
+
 def _seconds(line: str) -> int | None:
     """When the caption line starts, in whole seconds, none for a line without a
     time"""

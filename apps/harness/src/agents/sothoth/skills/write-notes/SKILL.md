@@ -16,7 +16,7 @@ You write a note from a plan, a section at a time; `write_file` refuses a markdo
 1. Read the sources first. Then call `plan_note` with the page's path from the wiki's root, such as k8s/pods.md, its title, and its sections in order. Give each section a heading, a brief and its evidence: the brief says in a sentence or two what the section says and names the wiki pages it links, such as [[k8s/pods]]; the evidence lists the snapshot lines it rests on, each as src_7f3a9c2e81b4:12-14, or src_7f3a9c2e81b4:12 for one line, from sources you read in this turn. When `plan_note` says what is wrong, fix the plan and call it again.
 2. Call `write_section` with the path and the next section's heading, one section at a time, in the plan's order. A writer writes the section from only its evidence lines and the page so far, and adds it to the page under its heading. Every sentence and list item it writes must cite those lines, or nothing is added. When it fails, call `write_section` again.
 3. To add to a page that exists, plan just the new sections: they go after what the page holds, and its title stays. To rewrite a section, plan a section with its heading: it replaces that section in place. A new plan for a page replaces its old one.
-4. Change a sentence already on a page, such as one the gate or a check asks you to fix, with `edit_file`. Add a visual or a diagram the same way, right after the section it belongs to, once that section is written.
+4. Change a sentence already on a page, such as one the gate or a check asks you to fix, with `edit_file`, keeping its citations: `edit_file` refuses an edit that adds a citation or a `## ` section to a page, so every citation on a page comes from a planned section. To have a sentence cite other lines, plan its section again with its heading, which rewrites it in place. Add a visual or a diagram with `edit_file` too, right after the section it belongs to, once that section is written; a video part's quote may end with its citation, since the save checks it against the transcript.
 
 ## In the user's style
 
@@ -69,6 +69,6 @@ Name the parts of a diagram in the text; never say where they sit, such as "on t
 - Plan the section the diagram belongs to on the same lines, and have its brief name the same parts.
 - Once that section is written, call `draw_diagram` with the spec and a new path, such as /wiki/k8s/ingress.drawio.svg, and add the embed right after the section with `edit_file`, as ![[k8s/ingress.drawio.svg]].
 - Only `draw_diagram` saves a drawing. `write_file` and `edit_file` refuse any .svg file in the wiki.
-- When the drawer asks about an item, change the spec to answer it and call `draw_diagram` again with the whole spec and the same path. Rewrite, with `edit_file`, only the sentences it lists as citing items you changed.
+- When the drawer asks about an item, change the spec to answer it and call `draw_diagram` again with the whole spec and the same path. Rewrite, with `edit_file`, only the sentences it lists as citing items you changed, keeping their citations; when one must cite other lines, plan its section again.
 - When it gives you a Mermaid diagram instead, put that in the note in place of the embed. When the diagram failed, leave the embed out.
 - When it says what the drawer guessed, say so in the note under the drawing.
