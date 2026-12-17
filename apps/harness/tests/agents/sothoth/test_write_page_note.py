@@ -40,3 +40,14 @@ async def test_a_page_note_the_model_fails_to_write_is_none_and_logged():
 
     assert note is None
     assert [log["event"] for log in logs] == ["a page note couldn't be written"]
+
+
+async def test_an_empty_page_note_is_none_and_logged():
+    with capture_logs() as logs:
+        note = await write_page_note(
+            lambda: ScriptedChatModel(replies=[AIMessage("  \n")]),
+            "A pod runs containers.",
+        )
+
+    assert note is None
+    assert [log["event"] for log in logs] == ["a page note came back empty"]

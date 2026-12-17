@@ -25,7 +25,7 @@ def _note_prompt() -> Template:
 
 async def write_page_note(model: Callable[[], BaseChatModel], page: str) -> str | None:
     """A short note on what page covers and states, written by a new chat model from
-    model; none when the model call failed"""
+    model; none when the model call failed or wrote nothing"""
     try:
         reply = await model().ainvoke(
             [HumanMessage(_note_prompt().substitute(page=untrusted("page", page)))],
@@ -33,5 +33,8 @@ async def write_page_note(model: Callable[[], BaseChatModel], page: str) -> str 
         )
     except (ValueError, OpenAIError, AnthropicError, httpx.HTTPError):
         structlog.stdlib.get_logger().exception("a page note couldn't be written")
+        return None
+    if not reply.text.strip():
+        structlog.stdlib.get_logger().warning("a page note came back empty")
         return None
     return reply.text
