@@ -18,7 +18,7 @@ from src.agents.builder import wiki_writable
 from src.agents.sothoth.write_note_section import write_note_section
 from src.agents.untrusted import untrusted
 from src.core.config import WikiSettings
-from src.infrastructure.sources import SourceReader, claims
+from src.infrastructure.sources import SourceReader, claims, fenced
 
 
 class PlannedSection(TypedDict):
@@ -39,8 +39,8 @@ class NotePlan(TypedDict):
     sections: list[PlannedSection]
     """The sections to add to the page, in order"""
 
-    written: int
-    """How many of the sections, in order, are written"""
+    written: list[str]
+    """The headings of the sections written, in the plan's order"""
 
 
 def _merged(
@@ -180,6 +180,40 @@ def _plan_problems(
     return problems
 
 
+def _section_start(page: str, heading: str) -> tuple[int, int] | None:
+    """Where the section of page headed heading, outside fenced code, starts and where
+    the heading after it of its level or above starts, or the page ends; none when page
+    has no such section"""
+    blocks = fenced(page)
+    starts = [
+        match
+        for match in re.finditer(r"^#{1,2}[ \t].*$", page, re.MULTILINE)
+        if not any(first <= match.start() < last for first, last in blocks)
+    ]
+    for index, match in enumerate(starts):
+        if match[0].rstrip() == f"## {heading}":
+            return match.start(), (
+                starts[index + 1].start() if index + 1 < len(starts) else len(page)
+            )
+    return None
+
+
+def _write_section(page: Path, title: str, heading: str, text: str) -> None:
+    """Writes text under heading into page as it is now, in place of the section page
+    has under heading or after what it holds, a new page starting with title"""
+    note = page.read_text() if page.is_file() else f"# {title}\n"
+    section = f"## {heading}\n\n{text}\n"
+    span = _section_start(note, heading)
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        f"{note.rstrip()}\n\n{section}"
+        if span is None
+        else note[: span[0]]
+        + section
+        + ("" if span[1] == len(note) else f"\n{note[span[1] :]}")
+    )
+
+
 class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
     state_schema = NotePlanState
 
@@ -221,7 +255,8 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 description="Saves the plan of a wiki page you write: its title and "
                 "its sections in order, each with the snapshot lines it rests on. "
                 "Call it before write_section; a new plan for a page replaces its old "
-                "one, and its sections go after what the page holds",
+                "one, a section whose heading the page has replaces that section, and "
+                "the others go after what the page holds",
                 infer_schema=False,
                 args_schema=_PlanArgs,
                 handle_tool_error=True,
@@ -230,8 +265,9 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 coroutine=self._write,
                 name="write_section",
                 description="Has the writer write the next section of a planned page "
-                "from only the lines its plan gives it and the page so far, and adds it "
-                "to the page",
+                "from only the lines its plan gives it and the page so far, and puts it "
+                "on the page in place of the section with its heading, or after what "
+                "the page holds",
                 infer_schema=False,
                 args_schema=_WriteArgs,
                 handle_tool_error=True,
@@ -266,14 +302,15 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                             PlannedSection(**section.model_dump())
                             for section in sections
                         ],
-                        written=0,
+                        written=[],
                     )
                 },
                 "messages": [
                     ToolMessage(
                         f"Saved the plan of /wiki/{path}."
                         + (
-                            " The page exists, so its sections go after what it holds."
+                            " The page exists: a section whose heading it has replaces "
+                            "that section, and the others go after what it holds."
                             if exists
                             else ""
                         )
@@ -300,11 +337,11 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 f"sections are {', '.join(map(repr, headings))}. Write one of them, or "
                 "plan the page again with it."
             )
-        done = plan["written"]
-        if headings.index(heading) < done:
+        if heading in plan["written"]:
             raise ToolException(
                 f"{heading!r} is written. Change its sentences with edit_file."
             )
+        done = len(plan["written"])
         if headings.index(heading) > done:
             raise ToolException(
                 f"Write the sections in the plan's order: the next is {headings[done]!r}."
@@ -331,6 +368,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 if await asyncio.to_thread(page.is_file)
                 else f"# {plan['title']}\n"
             )
+            span = _section_start(note, heading)
             text = await write_note_section(
                 self._writer,
                 "\n".join(
@@ -344,7 +382,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 ),
                 heading,
                 section["brief"],
-                note,
+                note if span is None else note[: span[0]],
                 [
                     (source_id, number, line)
                     for (source_id, number), line in lines.items()
@@ -371,10 +409,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                     f"{', '.join(outside)}, so nothing was added. Call write_section "
                     "again to retry."
                 )
-            page.parent.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(
-                page.write_text, f"{note.rstrip()}\n\n## {heading}\n\n{text}\n"
-            )
+            await asyncio.to_thread(_write_section, page, plan["title"], heading, text)
         finally:
             self._writing.discard(path)
         rest = (
@@ -388,7 +423,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                     path: NotePlan(
                         title=plan["title"],
                         sections=plan["sections"],
-                        written=done + 1,
+                        written=[*plan["written"], heading],
                     )
                 },
                 "messages": [

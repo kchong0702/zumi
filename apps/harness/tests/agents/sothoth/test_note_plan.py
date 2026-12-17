@@ -6,7 +6,8 @@ import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.base import LangSmithParams
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -183,7 +184,7 @@ async def test_a_plan_on_an_unread_source_or_lines_outside_one_is_refused_with_w
         "k8s/pods.md": {
             "title": "Pods",
             "sections": PLAN.tool_calls[0]["args"]["sections"],
-            "written": 0,
+            "written": [],
         }
     }
     assert not (tmp_path / "k8s/pods.md").exists()
@@ -296,47 +297,115 @@ async def test_sections_are_written_in_order_each_from_only_its_lines(
     assert f"## {RUNS}\n\n{RUNS_TEXT}" in second
     page = f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n\n## {FIRST}\n\n{FIRST_TEXT}\n"
     assert (tmp_path / "k8s/pods.md").read_text() == page
-    assert state["note_plans"]["k8s/pods.md"]["written"] == 2
+    assert state["note_plans"]["k8s/pods.md"]["written"] == [RUNS, FIRST]
     assert "".join(state["notes"]["k8s/pods.md"]) == page
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
 
 
-async def test_a_new_plan_for_a_page_adds_its_sections_after_what_the_page_holds(
+async def test_a_plan_replaces_the_sections_a_page_has_and_adds_the_others_after_it(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     (tmp_path / "k8s").mkdir()
-    (tmp_path / "k8s/pods.md").write_text("# Pods\n\nMy own line.\n")
+    (tmp_path / "k8s/pods.md").write_text(
+        f"# Pods\n\nMy own line.\n\n## {RUNS}\n\nOld text.\n\n## Mine\n\nKept.\n"
+    )
     model = ScriptedChatModel(
         replies=[
             FETCH_PODS,
             _call(
                 "plan_note",
                 "call-plan",
-                path="k8s/pods.md",
-                title="Ignored",
-                sections=[
-                    {
-                        "heading": RUNS,
-                        "brief": "What it runs.",
-                        "evidence": [f"{PODS}:2"],
-                    }
-                ],
+                **{**PLAN.tool_calls[0]["args"], "title": "Ignored"},
             ),
             _write(RUNS, "call-runs"),
-            AIMessage(RUNS_TEXT),
+            _write(FIRST, "call-first"),
+            AIMessage(f"{RUNS_TEXT}\n\n{FIRST_TEXT}"),
         ]
     )
-    writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
+    writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT), AIMessage(FIRST_TEXT)])
     graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
 
     state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
 
-    assert "The page exists, so its sections go after what it holds." in (
-        _results(state)["call-plan"].text
+    assert (
+        "The page exists: a section whose heading it has replaces that section, and "
+        "the others go after what it holds." in _results(state)["call-plan"].text
     )
     assert "My own line." in writer.requests[0][0].text
+    assert "Old text." not in writer.requests[0][0].text
     assert (tmp_path / "k8s/pods.md").read_text() == (
-        f"# Pods\n\nMy own line.\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
+        f"# Pods\n\nMy own line.\n\n## {RUNS}\n\n{RUNS_TEXT}\n\n## Mine\n\nKept.\n"
+        f"\n## {FIRST}\n\n{FIRST_TEXT}\n"
+    )
+
+
+async def test_planning_a_page_again_rewrites_its_sections_in_place(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    again = f"A pod runs its containers [{PODS}:2]."
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            PLAN,
+            _write(RUNS, "call-runs"),
+            _write(FIRST, "call-first"),
+            _call("plan_note", "call-again", **PLAN.tool_calls[0]["args"]),
+            _write(RUNS, "call-runs-again"),
+            AIMessage(f"{again}\n\n{FIRST_TEXT}"),
+        ]
+    )
+    writer = ScriptedChatModel(
+        replies=[AIMessage(RUNS_TEXT), AIMessage(FIRST_TEXT), AIMessage(again)]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
+
+    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    assert _results(state)["call-runs-again"].status == "success"
+    assert (tmp_path / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n## {RUNS}\n\n{again}\n\n## {FIRST}\n\n{FIRST_TEXT}\n"
+    )
+    assert state["note_plans"]["k8s/pods.md"]["written"] == [RUNS]
+
+
+class _EditedMeanwhile(ScriptedChatModel):
+    page: Path
+
+    @override
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        self.page.write_text(
+            self.page.read_text().replace("My own line.", "My edited line.")
+        )
+        return self._generate(messages, stop, run_manager, **kwargs)
+
+
+async def test_an_edit_made_while_a_section_is_written_is_kept(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    page = tmp_path / "k8s/pods.md"
+    page.parent.mkdir()
+    page.write_text("# Pods\n\nMy own line.\n")
+    model = ScriptedChatModel(
+        replies=[FETCH_PODS, PLAN, _write(RUNS, "call-runs"), AIMessage(RUNS_TEXT)]
+    )
+    graph = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        model,
+        lambda: _EditedMeanwhile(replies=[AIMessage(RUNS_TEXT)], page=page),
+    )
+
+    await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+
+    assert page.read_text() == (
+        f"# Pods\n\nMy edited line.\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
     )
 
 

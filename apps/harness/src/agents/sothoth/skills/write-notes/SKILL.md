@@ -15,7 +15,7 @@ You write a note from a plan, a section at a time; `write_file` refuses a markdo
 
 1. Read the sources first. Then call `plan_note` with the page's path from the wiki's root, such as k8s/pods.md, its title, and its sections in order. Give each section a heading, a brief and its evidence: the brief says in a sentence or two what the section says and names the wiki pages it links, such as [[k8s/pods]]; the evidence lists the snapshot lines it rests on, each as src_7f3a9c2e81b4:12-14, or src_7f3a9c2e81b4:12 for one line, from sources you read in this turn. When `plan_note` says what is wrong, fix the plan and call it again.
 2. Call `write_section` with the path and the next section's heading, one section at a time, in the plan's order. A writer writes the section from only its evidence lines and the page so far, citing them, and adds it to the page under its heading. When it fails, call `write_section` again.
-3. To add to a page that exists, plan just the new sections: they go after what the page holds, and its title stays. A new plan for a page replaces its old one.
+3. To add to a page that exists, plan just the new sections: they go after what the page holds, and its title stays. To rewrite a section, plan a section with its heading: it replaces that section in place. A new plan for a page replaces its old one.
 4. Change a sentence already on a page, such as one the gate or a check asks you to fix, with `edit_file`. Add a visual or a diagram the same way, right after the section it belongs to, once that section is written.
 
 ## In the user's style
