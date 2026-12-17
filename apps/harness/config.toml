@@ -45,6 +45,15 @@ wake_cancel_s = 20
 cancel_wait_s = 20
 max_wake_attempts = 3
 
+[nats]
+wakes_stream = "wakes"
+wakes_consumer = "harness"
+runs_started_stream = "runs_started"
+runs_started_max_age = "PT24H"
+duplicate_window_s = 120
+relay_s = 5
+wake_retry_s = 30
+
 [auth]
 issuer = "http://localhost:8180/realms/zumi"
 jwks_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"

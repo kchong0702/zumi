@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "wakes",
+  "description": "A background job's run ended, so the harness wakes the agent of the thread that started the job. Carries ids only: the wake reads the job's report from Postgres.",
+  "type": "object",
+  "properties": {
+    "threadId": {
+      "description": "Zumi's thread, which started the job",
+      "type": "string",
+      "format": "uuid"
+    },
+    "runId": {
+      "description": "The job's run that ended",
+      "type": "string"
+    }
+  },
+  "required": ["threadId", "runId"],
+  "additionalProperties": false
+}

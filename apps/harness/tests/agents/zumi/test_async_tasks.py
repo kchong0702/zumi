@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 import sys
 import threading
@@ -6,9 +7,12 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
+from pathlib import Path
 from typing import Any, override
 from uuid import UUID, uuid4
 
+import jsonschema
+import nats
 import pytest
 from ag_ui.core import RunAgentInput
 from fastapi.testclient import TestClient
@@ -20,7 +24,7 @@ from langchain_core.messages import (
     get_notification_metadata,
 )
 from langchain_core.outputs import ChatResult
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from nats.aio.msg import Msg
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -30,12 +34,13 @@ from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import deep_research_started
 from src.app.agui import events
 from src.app.agui.runner import WAKE_CLIENT, Runner
-from src.core.config import BrowserServer, get_settings
+from src.core.config import BrowserServer, NatsSettings, get_settings
 from src.infrastructure.persistence import (
-    ParentThread,
     RunExists,
     RunStatus,
+    Subject,
     ThreadKind,
+    Wake,
     create_run,
     get_or_create_thread,
 )
@@ -51,10 +56,11 @@ from tests.agents.zumi.test_zumi import (
     _system,
 )
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
-from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
+from tests.conftest import DATABASE_URL, NATS_URL, USER, Realm, ScriptedChatModel
 
 pytestmark = [
     pytest.mark.postgres,
+    pytest.mark.nats,
     pytest.mark.skipif(
         not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
     ),
@@ -86,6 +92,12 @@ ZUMI_CALLED = threading.Event()
 """Set once Zumi's held model is called"""
 ZUMI_MAY_ANSWER = threading.Event()
 """Lets Zumi's held model answer"""
+
+
+@pytest.fixture(autouse=True)
+def streams(nats_streams: NatsSettings) -> NatsSettings:
+    """The test's own NATS streams, which carry its wakes"""
+    return nats_streams
 
 
 @pytest.fixture(autouse=True)
@@ -204,13 +216,51 @@ def _waiting(database: Engine) -> None:
         time.sleep(0.05)
 
 
-def _first(listed: list[ParentThread]) -> ParentThread:
-    """The first parent thread a sweep listed, once one did"""
-    deadline = time.monotonic() + 10
-    while not listed:
+def _wake_runs(database: Engine, runs: int) -> None:
+    """Waits until at least runs wake runs were recorded"""
+    deadline = time.monotonic() + 15
+    while (
+        len(_rows(database, "SELECT id FROM runs WHERE client_id = 'harness-wake'"))
+        < runs
+    ):
         assert time.monotonic() < deadline
         time.sleep(0.05)
-    return listed[0]
+
+
+def _publish_wake(database: Engine, settings: NatsSettings) -> None:
+    """Publishes a wake of Zumi's thread for its task's latest run, as a task's run end
+    would"""
+    [task] = _rows(
+        database,
+        "SELECT threads.parent_thread_id, runs.id FROM runs"
+        " JOIN threads ON threads.id = runs.thread_id"
+        " WHERE threads.kind = 'research' ORDER BY runs.created_at DESC LIMIT 1",
+    )
+    wake = Wake(thread_id=task["parent_thread_id"], run_id=task["id"])
+
+    async def publish() -> None:
+        connection = await nats.connect(NATS_URL)
+        await connection.jetstream().publish(
+            Subject.wakes, wake.model_dump_json(by_alias=True).encode()
+        )
+        await connection.close()
+
+    asyncio.run(publish())
+
+
+def _held_wakes(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Holds every wake the runner reads until the returned event is set"""
+    woken = Runner._wake
+    may_wake = threading.Event()
+
+    async def wake(self: Runner, message: Msg) -> None:
+        """Wakes as the runner does once the test lets it"""
+        while not may_wake.is_set():
+            await asyncio.sleep(0.05)
+        await woken(self, message)
+
+    monkeypatch.setattr(Runner, "_wake", wake)
+    return may_wake
 
 
 def _decide(
@@ -472,15 +522,7 @@ def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(
 ):
     zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
-    woken = Runner._wake
-    may_wake = threading.Event()
-
-    async def wake(self: Runner, parent: ParentThread) -> None:
-        """Wakes as the runner does once the test lets it"""
-        if may_wake.is_set():
-            await woken(self, parent)
-
-    monkeypatch.setattr(Runner, "_wake", wake)
+    may_wake = _held_wakes(monkeypatch)
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
@@ -499,7 +541,6 @@ def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(
         )
         _settled(database, 3)
         may_wake.set()
-        client.portal.call(client.app.state.runner._wake_owed)
         _settled(database, 4)
 
     assert refused[-1]["code"] == "invalid_resume"
@@ -512,7 +553,7 @@ def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(
     ] == ["finished", "interrupted", "interrupted", "finished"]
 
 
-def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
+def test_a_wake_while_zumi_is_busy_comes_again_and_wakes_zumi_once_its_run_ends(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -523,16 +564,17 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
     )
     research = _HeldChatModel(replies=[WRITE_PLAN])
     woken = Runner._wake
+    deliveries: list[int] = []
     tried = threading.Event()
 
-    async def wake(self: Runner, parent: ParentThread) -> None:
-        """Wakes as the runner does, telling the test once it tried"""
-        await woken(self, parent)
+    async def wake(self: Runner, message: Msg) -> None:
+        """Wakes as the runner does, noting how often JetStream delivered the wake and
+        telling the test once it tried"""
+        deliveries.append(message.metadata.num_delivered)
+        await woken(self, message)
         tried.set()
 
     monkeypatch.setattr(Runner, "_wake", wake)
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.2")
-    get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
         _run(client, realm, QUESTION, mode="deep_research")
@@ -540,10 +582,13 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
         assert ZUMI_CALLED.wait(10)
         RESEARCH_MAY_ANSWER.set()
         assert tried.wait(10)
+        busy = _rows(database, "SELECT id FROM runs WHERE client_id = 'harness-wake'")
         ZUMI_MAY_ANSWER.set()
         greeted.result(10)
         _settled(database, 4)
 
+    assert busy == []
+    assert deliveries == [1, 2]
     assert [_text(greeted.result())] == ["Hello."]
     assert get_notification_metadata(zumi.requests[1][-1])["data"]["status"] == (
         "waiting"
@@ -558,56 +603,7 @@ def test_a_task_that_ends_while_zumi_is_busy_wakes_zumi_once_its_run_ends(
     ]
 
 
-def test_the_sweep_never_reloads_zumis_state_for_news_its_run_already_heard(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    zumi = _HeldZumiModel(
-        replies=[_call("list_async_tasks"), AIMessage("Your plan is ready.")]
-    )
-    research = _HeldChatModel(replies=[WRITE_PLAN])
-    loaded = AsyncPostgresSaver.aget_tuple
-    loads: list[str] = []
-
-    async def aget_tuple(self: AsyncPostgresSaver, config: Any) -> Any:
-        """Loads as the saver does, noting each thread it loads"""
-        loads.append(config["configurable"]["thread_id"])
-        return await loaded(self, config)
-
-    monkeypatch.setattr(AsyncPostgresSaver, "aget_tuple", aget_tuple)
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.1")
-    get_settings.cache_clear()
-
-    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
-        zumis_thread = _thread(client, realm, "zumi")
-        _run(client, realm, QUESTION, mode="deep_research")
-        greeted = pool.submit(_run, client, realm, "Hello")
-        assert ZUMI_CALLED.wait(10)
-        RESEARCH_MAY_ANSWER.set()
-        _waiting(database)
-        ZUMI_MAY_ANSWER.set()
-        greeted.result(10)
-        _settled(database, 3)
-        heard = loads.count(zumis_thread)
-        time.sleep(1)
-        swept = loads.count(zumis_thread)
-
-    assert [m.text for m in zumi.requests[1] if m.type == "tool"][-1].endswith(
-        "status: waiting"
-    )
-    assert swept == heard
-    assert _rows(
-        database, "SELECT client_id, status FROM runs ORDER BY created_at"
-    ) == [
-        {"client_id": "zumi-channel", "status": "finished"},
-        {"client_id": "harness", "status": "interrupted"},
-        {"client_id": "zumi-channel", "status": "finished"},
-    ]
-
-
-def test_a_wake_listed_before_zumis_run_heard_its_news_starts_no_run(
+def test_a_wake_for_news_zumis_run_already_told_ends_without_zumis_model(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -615,21 +611,14 @@ def test_a_wake_listed_before_zumis_run_heard_its_news_starts_no_run(
 ):
     zumi = HandingOverChatModel(replies=[AIMessage("Hi, and your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
-    woken = Runner._wake
-    listed: list[ParentThread] = []
-
-    async def listing(self: Runner, parent: ParentThread) -> None:
-        """Notes the news a sweep listed, and wakes no one yet"""
-        listed.append(parent)
-
-    monkeypatch.setattr(Runner, "_wake", listing)
+    may_wake = _held_wakes(monkeypatch)
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
         _settled(database, 2)
         _run(client, realm, "Hello")
-        client.portal.call(woken, client.app.state.runner, _first(listed))
-        _settled(database, 3)
+        may_wake.set()
+        _settled(database, 4)
 
     assert len(zumi.requests) == 1
     assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
@@ -641,34 +630,23 @@ def test_a_wake_listed_before_zumis_run_heard_its_news_starts_no_run(
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
 
 
-def test_a_parent_another_process_woke_is_not_woken_again(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_second_wake_for_the_same_news_tells_zumi_nothing(
+    database: Engine, realm: Realm, browser: BrowserServer, streams: NatsSettings
 ):
     zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Again.")]
     )
     research = ScriptedChatModel(replies=[WRITE_PLAN])
-    woken = Runner._wake
-    listed: list[ParentThread] = []
-
-    async def listing(self: Runner, parent: ParentThread) -> None:
-        """Notes the news a sweep listed, and wakes no one yet"""
-        listed.append(parent)
-
-    monkeypatch.setattr(Runner, "_wake", listing)
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
-        _settled(database, 2)
-        for _ in range(2):
-            client.portal.call(woken, client.app.state.runner, _first(listed))
-            _settled(database, 3)
+        _settled(database, 3)
+        _publish_wake(database, streams)
+        _settled(database, 4)
 
     assert len(zumi.requests) == 1
     assert _rows(
@@ -677,7 +655,49 @@ def test_a_parent_another_process_woke_is_not_woken_again(
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness-wake", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
+
+
+def test_a_wake_runs_start_is_published_on_runs_started(
+    database: Engine, realm: Realm, browser: BrowserServer, streams: NatsSettings
+):
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+        outbox = _rows(database, "SELECT subject FROM outbox")
+
+    async def started() -> list[object]:
+        connection = await nats.connect(NATS_URL)
+        jetstream = connection.jetstream()
+        info = await jetstream.stream_info(streams.runs_started_stream)
+        found = [
+            json.loads(
+                (await jetstream.get_msg(streams.runs_started_stream, seq)).data or b""
+            )
+            for seq in range(info.state.first_seq, info.state.last_seq + 1)
+        ]
+        await connection.close()
+        return found
+
+    [wake] = _rows(database, "SELECT id FROM runs WHERE client_id = 'harness-wake'")
+    published = asyncio.run(started())
+    assert outbox == []
+    assert published == [{"runId": wake["id"], "userId": USER, "agent": "zumi"}]
+    jsonschema.validate(
+        published[0],
+        json.loads(
+            (
+                Path(__file__).resolve().parents[5]
+                / "lib"
+                / "nats"
+                / f"{Subject.runs_started}.schema.json"
+            ).read_text()
+        ),
+    )
 
 
 def test_a_task_and_its_wake_on_a_full_harness_wait_for_a_free_worker(
@@ -730,6 +750,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
             },
         )
         ZUMI_MAY_ANSWER.set()
+        _settled(database, 5)
 
     assert response.status_code == 200
     assert _text([event for _, event in _events(response)]) == (
@@ -745,6 +766,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
         {"client_id": "harness", "status": "interrupted"},
         {"client_id": "harness-wake", "status": "cancelled"},
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
 
 
@@ -753,6 +775,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waite
     realm: Realm,
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
+    streams: NatsSettings,
 ):
     zumi = _HeldZumiModel(replies=[AIMessage("Hi, and your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
@@ -760,22 +783,18 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waite
     rewoken = threading.Event()
 
     async def cancel_and_wait(self: Runner, *run: Any) -> bool:
-        """Cancels as the runner does, but the first time starts another wake on the
-        thread before the user's run is recorded, as another run's end could"""
+        """Cancels as the runner does, but the first time waits for another wake on the
+        thread before the user's run is recorded, as another run's end could start"""
         ended = await cancelled(self, *run)
         if not rewoken.is_set():
             rewoken.set()
-            async with self._engine.begin() as connection:
-                await connection.execute(
-                    text(
-                        "INSERT INTO task_notifications (run_id)"
-                        " SELECT id FROM runs WHERE status = 'interrupted'"
-                    )
-                )
-            await self._wake_owed()
+            await asyncio.to_thread(_publish_wake, database, streams)
+            await asyncio.to_thread(_wake_runs, database, 2)
         return ended
 
     monkeypatch.setattr(Runner, "cancel_and_wait", cancel_and_wait)
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WAKE_ATTEMPTS", "10")
+    get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
         _run(client, realm, QUESTION, mode="deep_research")
@@ -791,7 +810,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waite
             time.sleep(0.05)
         ZUMI_MAY_ANSWER.set()
         answer = _text(greeted.result(10))
-        _settled(database, 6)
+        _settled(database, 7)
 
     assert rewoken.is_set()
     assert answer == "Hi, and your plan is ready."
@@ -803,6 +822,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_started_while_it_waite
         {"client_id": "harness-wake", "status": "cancelled"},
         {"client_id": "harness-wake", "status": "cancelled"},
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
         {"client_id": "harness-wake", "status": "finished"},
     ]
 
@@ -1021,7 +1041,7 @@ def test_a_research_mode_question_is_researched_while_a_notification_waits(
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    async def busy_parent(self: Runner, parent: ParentThread) -> None:
+    async def busy_parent(self: Runner, message: Msg) -> None:
         """Stands in for a wake that finds Zumi's thread busy"""
 
     monkeypatch.setattr(Runner, "_wake", busy_parent)
@@ -1087,12 +1107,10 @@ def test_zumi_cancels_a_running_task(
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION)
         _run(client, realm, "Cancel it")
-        _settled(database, 3)
-        owed = _rows(database, "SELECT run_id FROM task_notifications")
+        _settled(database, 4)
         RESEARCH_MAY_ANSWER.set()
 
     assert len(zumi.requests) == 4
-    assert owed == []
     assert [m.text for m in zumi.requests[3] if m.type == "tool"][-1] == (
         "Cancelled the task."
     )
@@ -1102,6 +1120,7 @@ def test_zumi_cancels_a_running_task(
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "cancelled"},
         {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
 
 
@@ -1127,7 +1146,7 @@ def test_a_task_on_a_full_harness_is_pending_until_it_starts_and_cancels_at_once
 
     with _app(zumi, ScriptedChatModel(replies=[]), browser) as client:
         _run(client, realm, QUESTION)
-        _settled(database, 2)
+        _settled(database, 3)
 
     [task] = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
     assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
@@ -1144,62 +1163,7 @@ def test_a_task_on_a_full_harness_is_pending_until_it_starts_and_cancels_at_once
     ) == [
         {"client_id": "zumi-channel", "status": "finished"},
         {"client_id": "harness", "status": "cancelled"},
-    ]
-
-
-def test_a_task_zumi_cancelled_after_a_sweep_listed_its_end_wakes_no_one(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    zumi = _TaskChatModel(
-        replies=[
-            _call(
-                "start_async_task", description=QUESTION, subagent_type="research-agent"
-            ),
-            AIMessage("I've started it."),
-            _call("cancel_async_task", task_id="TASK"),
-            AIMessage("Cancelled."),
-            AIMessage("It was cancelled."),
-        ]
-    )
-    research = _HeldChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
-    woken = Runner._wake
-    waited = Runner.cancel_and_wait
-    listed: list[ParentThread] = []
-
-    async def listing(self: Runner, parent: ParentThread) -> None:
-        """Notes the news a sweep listed, and wakes no one yet"""
-        listed.append(parent)
-
-    async def cancel_and_wait(self: Runner, *run: Any) -> bool:
-        """Cancels as the runner does, then lets a sweep list the news before
-        cancel_async_task reads the task"""
-        ended = await waited(self, *run)
-        await self._wake_owed()
-        return ended
-
-    monkeypatch.setattr(Runner, "_wake", listing)
-    monkeypatch.setattr(Runner, "cancel_and_wait", cancel_and_wait)
-
-    with _app(zumi, research, browser) as client:
-        _run(client, realm, QUESTION)
-        _run(client, realm, "Cancel it")
-        _settled(database, 3)
-        for parent in listed:
-            client.portal.call(woken, client.app.state.runner, parent)
-        _settled(database, 3)
-        RESEARCH_MAY_ANSWER.set()
-
-    assert listed
-    assert len(zumi.requests) == 4
-    assert _rows(
-        database, "SELECT client_id, status FROM runs ORDER BY created_at"
-    ) == [
-        {"client_id": "zumi-channel", "status": "finished"},
-        {"client_id": "harness", "status": "cancelled"},
-        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
     ]
 
 
@@ -1229,11 +1193,6 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
         assert dropped.wait(10)
-        owed = _rows(
-            database,
-            "SELECT task_notifications.claimed_by = runs.id AS claimed"
-            " FROM task_notifications, runs WHERE runs.client_id = 'harness-wake'",
-        )
         with database.begin() as connection:
             connection.execute(
                 text(
@@ -1244,7 +1203,6 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
             )
         _settled(database, 3)
 
-    assert owed == [{"claimed": True}]
     assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
         "waiting"
     )
@@ -1339,6 +1297,7 @@ def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
     realm: Realm,
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,
+    streams: NatsSettings,
 ):
     zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
@@ -1372,14 +1331,7 @@ def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
         _run(client, realm, QUESTION, mode="deep_research")
         _settled(database, 3)
         armed.set()
-        with database.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO task_notifications (run_id)"
-                    " SELECT id FROM runs WHERE status = 'interrupted'"
-                )
-            )
-        client.portal.call(dying.app.state.runner._wake_owed)
+        _publish_wake(database, streams)
         assert died.wait(10)
         client.portal.call(dying.app.state.runner.stop)
         _take_over_wakes(database)
@@ -1543,39 +1495,6 @@ def test_a_wake_that_died_too_long_ago_to_resume_before_it_heard_its_news_wakes_
     ]
 
 
-def test_a_wake_that_fails_before_it_hears_its_news_owes_it_again_until_the_sweep(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    research = ScriptedChatModel(replies=[WRITE_PLAN])
-
-    async def moved_on(engine: Any, tasks: Any) -> Any:
-        """Fails as a look at Zumi's tasks would with Postgres gone"""
-        raise RuntimeError("Postgres went away")
-
-    monkeypatch.setattr(async_tasks, "moved_on", moved_on)
-
-    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
-        _run(client, realm, QUESTION, mode="deep_research")
-        deadline = time.monotonic() + 10
-        while not _rows(
-            database,
-            "SELECT id FROM runs WHERE client_id = 'harness-wake' AND status = 'error'",
-        ):
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
-        time.sleep(1)
-        wakes = _rows(
-            database, "SELECT status FROM runs WHERE client_id = 'harness-wake'"
-        )
-        owed = _rows(database, "SELECT claimed_by FROM task_notifications")
-
-    assert wakes == [{"status": "error"}]
-    assert owed == [{"claimed_by": None}]
-
-
 def test_a_wake_that_keeps_failing_before_it_hears_its_news_leaves_it_to_zumis_next_turn(
     database: Engine,
     realm: Realm,
@@ -1596,49 +1515,31 @@ def test_a_wake_that_keeps_failing_before_it_hears_its_news_leaves_it_to_zumis_n
         return await looked(engine, tasks)
 
     monkeypatch.setattr(async_tasks, "moved_on", moved_on)
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__SWEEP_S", "0.1")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__MAX_WAKE_ATTEMPTS", "2")
     get_settings.cache_clear()
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, QUESTION, mode="deep_research")
-        deadline = time.monotonic() + 10
-        while (
-            len(
-                _rows(
-                    database,
-                    "SELECT id FROM runs"
-                    " WHERE client_id = 'harness-wake' AND status = 'error'",
-                )
-            )
-            < 2
-        ):
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
-        time.sleep(1)
+        _wake_runs(database, 2)
+        _settled(database, 4)
+        time.sleep(2)
         wakes = _rows(
             database, "SELECT status FROM runs WHERE client_id = 'harness-wake'"
-        )
-        owed = _rows(
-            database, "SELECT claimed_by, wake_attempts FROM task_notifications"
         )
         failing.clear()
         _run(client, realm, "Hello")
         _settled(database, 5)
-        left = _rows(database, "SELECT run_id FROM task_notifications")
 
     assert wakes == [{"status": "error"}, {"status": "error"}]
-    assert owed == [{"claimed_by": None, "wake_attempts": 2}]
     assert len(zumi.requests) == 1
     assert _humans(zumi, 0)[-2] == "Hello"
     assert get_notification_metadata(zumi.requests[0][-1])["data"]["status"] == (
         "waiting"
     )
-    assert left == []
 
 
 def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_running(
-    database: Engine, realm: Realm, browser: BrowserServer
+    database: Engine, realm: Realm, browser: BrowserServer, streams: NatsSettings
 ):
     zumi = HandingOverChatModel(
         replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
@@ -1653,14 +1554,8 @@ def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_runnin
         _settled(database, 3)
         researched = pool.submit(_decide, client, realm, database, {"type": "approve"})
         assert RESEARCH_STALLED.wait(10)
-        with database.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO task_notifications (run_id)"
-                    " SELECT id FROM runs WHERE status = 'interrupted'"
-                )
-            )
-        client.portal.call(client.app.state.runner._wake_owed)
+        _publish_wake(database, streams)
+        _wake_runs(database, 2)
         deadline = time.monotonic() + 10
         while _rows(
             database,
@@ -1728,7 +1623,7 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
         assert RESEARCH_STALLED.wait(10)
         _run(client, realm, "Cancel it")
         researched.result(10)
-        _settled(database, 5)
+        _settled(database, 6)
 
     answer = [m.text for m in zumi.requests[2] if m.type == "tool"][-1]
     assert answer.startswith("The task is success, so there is nothing to cancel.")
@@ -1737,7 +1632,14 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
     assert [
         row["client_id"]
         for row in _rows(database, "SELECT client_id FROM runs ORDER BY created_at")
-    ] == ["zumi-channel", "harness", "harness-wake", "zumi-channel", "zumi-channel"]
+    ] == [
+        "zumi-channel",
+        "harness",
+        "harness-wake",
+        "zumi-channel",
+        "zumi-channel",
+        "harness-wake",
+    ]
 
 
 def _take_over_zumi(database: Engine) -> None:

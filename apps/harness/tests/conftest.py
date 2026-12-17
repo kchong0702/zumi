@@ -5,7 +5,7 @@ import os
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 import jwt
+import nats
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from e2b import AsyncSandbox
@@ -25,11 +26,12 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from mlflow import MlflowClient
+from nats.js.errors import NotFoundError
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.core.config import Settings, get_settings
+from src.core.config import NatsSettings, Settings, get_settings
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.persistence import create_engine as create_async_engine
 from src.infrastructure.persistence import metadata
@@ -41,6 +43,7 @@ HARNESS_ACCOUNT = "9c1d7e3a-5b2f-4a6c-8d0e-1f3a5c7e9b2d"
 CLIENT_SECRET = "test-harness-secret"
 DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
 HINDSIGHT_URL = os.environ.get("ZUMI_HARNESS_TEST_HINDSIGHT_URL", "")
+NATS_URL = os.environ.get("ZUMI_HARNESS_TEST_NATS_URL", "")
 
 
 def pytest_report_header() -> str:
@@ -428,6 +431,35 @@ async def engine(database: Engine) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(settings.database, 2)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def nats_streams(monkeypatch: pytest.MonkeyPatch) -> Iterator[NatsSettings]:
+    """NATS settings of the test's own, which the app's settings use: streams named for
+    the test, a relay every 0.2 s and a wake delivered again after 1 s; the streams are
+    deleted at the end"""
+    if not NATS_URL:
+        pytest.skip("ZUMI_HARNESS_TEST_NATS_URL is not set")
+    suffix = uuid4().hex[:8]
+    monkeypatch.setenv("ZUMI_HARNESS_NATS__URL", NATS_URL)
+    monkeypatch.setenv("ZUMI_HARNESS_NATS__WAKES_STREAM", f"wakes_{suffix}")
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_NATS__RUNS_STARTED_STREAM", f"runs_started_{suffix}"
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_NATS__RELAY_S", "0.2")
+    monkeypatch.setenv("ZUMI_HARNESS_NATS__WAKE_RETRY_S", "1")
+    get_settings.cache_clear()
+    settings = get_settings().nats
+    yield settings
+
+    async def delete_streams() -> None:
+        connection = await nats.connect(NATS_URL)
+        for stream in (settings.wakes_stream, settings.runs_started_stream):
+            with suppress(NotFoundError):
+                await connection.jetstream().delete_stream(stream)
+        await connection.close()
+
+    asyncio.run(delete_streams())
 
 
 @pytest.fixture

@@ -17,6 +17,7 @@ from src.infrastructure.persistence.enums import (
     SourceCheckStatus,
     SourceFinder,
     SourceKind,
+    Subject,
     ThreadKind,
     Verdict,
 )
@@ -213,6 +214,56 @@ class ParentThread(BaseModel):
 
     user_id: UUID
     """The user both threads belong to"""
+
+
+class Wake(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    thread_id: UUID
+    """The thread whose agent started the job, which the wake runs on"""
+
+    run_id: str
+    """The job's run that ended"""
+
+
+class RunStarted(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    run_id: str
+    """The run that started"""
+
+    user_id: UUID
+    """The user whose thread the run is on"""
+
+    agent: str
+    """The agent the run is on"""
+
+
+class OutboxMessage(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: int
+    """The row's id, which JetStream drops a republish of"""
+
+    subject: Subject
+    """The subject the message is published on"""
+
+    message: str
+    """The message as JSON"""
 
 
 class LatestRun(BaseModel):

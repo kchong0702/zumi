@@ -1,6 +1,6 @@
 # Running the harness
 
-The harness needs Postgres for its threads, runs, events, transcript, usage and LangGraph checkpoints, and Keycloak for the tokens every request carries. Hindsight, which keeps what users tell Zumi about themselves, is optional: without `ZUMI_HARNESS_MEMORY__URL` nothing is remembered. Read [the architecture overview](../architecture/overview.md#what-postgres-keeps) for what each table holds.
+The harness needs Postgres for its threads, runs, events, transcript, usage and LangGraph checkpoints, and Keycloak for the tokens every request carries. Hindsight, which keeps what users tell Zumi about themselves, is optional: without `ZUMI_HARNESS_MEMORY__URL` nothing is remembered. NATS JetStream, which wakes Zumi when a background task ends, is optional too: without `ZUMI_HARNESS_NATS__URL` nothing wakes Zumi when a task ends. Read [the architecture overview](../architecture/overview.md#what-postgres-keeps) for what each table holds.
 
 ## Locally
 
@@ -55,7 +55,7 @@ curl -N http://127.0.0.1:8300/sothoth \
        "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
 ```
 
-Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (20) seconds, and runs in its place; Zumi's `cancel_async_task` waits up to `[runs] cancel_wait_s` (20) seconds for the task's run to end. A wake the harness couldn't start, because it was full or stopping, is started by the next sweep, every `[runs] sweep_s` (15) seconds. After `[runs] max_wake_attempts` (3) wakes failed with a piece of news, no wake tries it again, and Zumi hears it at your next message in normal mode, not research or deep research mode. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
+Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told cancels that wake run, waiting up to `[runs] wake_cancel_s` (20) seconds, and runs in its place; Zumi's `cancel_async_task` waits up to `[runs] cancel_wait_s` (20) seconds for the task's run to end. Zumi is woken through NATS JetStream (see [Outbox and NATS](../architecture/overview.md#outbox-and-nats)): `pnpm run infra:up` starts a NATS server with JetStream on `127.0.0.1:4222` (`NATS_HOST_PORT`), which `ZUMI_HARNESS_NATS__URL` in `.env` points at; set `ZUMI_HARNESS_NATS__CREDENTIALS` to a `.creds` file for Synadia Cloud. A wake that finds Zumi's thread busy, fails or is cancelled is delivered again after `[nats] wake_retry_s` (30) seconds; after `[runs] max_wake_attempts` (3) deliveries no wake tries it again, and Zumi hears it at your next message in normal mode, not research or deep research mode. Without `ZUMI_HARNESS_NATS__URL` nothing wakes Zumi: it hears a task's news only at your next message in normal mode, the `outbox` table keeps every message unsent, and nothing tells the channel service that a wake run started. A deep research run taken over after a restart resumes within `[deep_research] resume_within_s` (14400) seconds of its start, rather than `[runs] resume_within_s`.
 
 The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
 
@@ -242,7 +242,7 @@ Tests need no database or Keycloak. They make their own RSA key and serve its JW
 ZUMI_HARNESS_TEST_DATABASE_URL=postgresql+psycopg://zumi:zumi@127.0.0.1:5433/zumi uv run pytest -m postgres
 ```
 
-Each of those tests works in a schema of its own and drops it. The recovery tests start two or three apps on that schema, one standing in for a replica that dies or shuts down mid-run, with a tool that waits until the test lets it answer. Readers in those tests look again only after 30 seconds, so a test that follows a run within its time limit passes only when `NOTIFY` works.
+Tests marked `nats`, the wake and outbox tests, also need a NATS server with JetStream at `ZUMI_HARNESS_TEST_NATS_URL`, such as the one `pnpm run infra:up` starts (`nats://127.0.0.1:4222`); each makes streams of its own there and deletes them. Each of those tests works in a schema of its own and drops it. The recovery tests start two or three apps on that schema, one standing in for a replica that dies or shuts down mid-run, with a tool that waits until the test lets it answer. Readers in those tests look again only after 30 seconds, so a test that follows a run within its time limit passes only when `NOTIFY` works.
 
 The wiki tests run against a bare git repo, and against Gitea too when `ZUMI_HARNESS_TEST_GITEA_URL` points at one and `ZUMI_HARNESS_TEST_GITEA_ADMIN` holds an admin's `user:password`; each makes a user and repo of its own there and removes them. With the local Gitea and the admin made above:
 

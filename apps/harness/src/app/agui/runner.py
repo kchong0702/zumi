@@ -6,37 +6,46 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import aclosing, asynccontextmanager, suppress
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID, uuid4
 
 import structlog
 from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
 from fastapi.sse import ServerSentEvent
+from nats.aio.msg import Msg
+from nats.errors import TimeoutError as FetchTimeout
+from nats.js import JetStreamContext
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
 from src.app.agui.events import cancelled, end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
+from src.clients.jetstream import connect_jetstream, publish, subscribe_wakes
 from src.clients.zumi_api import ZumiApi
 from src.core.config import (
     DatabaseSettings,
     DeepResearchSettings,
+    NatsSettings,
     RunSettings,
     ZumiApiSettings,
 )
 from src.infrastructure.persistence import (
-    NothingOwed,
-    ParentThread,
     RunChannel,
     RunErrorCode,
+    RunStarted,
     RunStatus,
     StaleRun,
     ThreadBusy,
     UnreadableRun,
+    Wake,
     claim_pending,
     claim_stale,
     create_run,
+    delete_outbox_messages,
+    get_parent_thread,
+    get_run,
     list_expired_runs,
-    list_owed_parents,
     list_run_events,
     listen_run_notifications,
     notify_run_pending,
@@ -50,8 +59,8 @@ HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
 
 WAKE_CLIENT = "harness-wake"
-"""The client of a run the harness starts on a thread owed news of its tasks, which
-claims the news and which a user's new run on the thread cancels"""
+"""The client of a run the harness starts on a thread to tell it a task's news, which
+a user's new run on the thread cancels"""
 
 TOOLS_UNAVAILABLE = (
     "Zumi can't reach its tools right now, so it couldn't answer this message. "
@@ -90,6 +99,7 @@ class Runner:
         settings: RunSettings,
         deep_research: DeepResearchSettings,
         registration: ZumiApiSettings,
+        nats: NatsSettings,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
     ) -> None:
@@ -102,8 +112,8 @@ class Runner:
         """The engine on the harness's tables that requests and workers use"""
 
         self._upkeep = upkeep
-        """The engine that marks runs alive, sweeps, reads which parent threads are
-        owed news and hands runs over"""
+        """The engine that marks runs alive, sweeps, relays the outbox and hands runs
+        over"""
 
         self._database = database
         """Where to listen for run notifications"""
@@ -116,6 +126,12 @@ class Runner:
 
         self._registration = registration
         """How long registering a run may take before the sweep gives up on it"""
+
+        self._nats = nats
+        """Where the outbox is relayed to and wakes are read from"""
+
+        self._jetstream: JetStreamContext | None = None
+        """JetStream once this process connected to NATS and set its streams up"""
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
@@ -134,6 +150,9 @@ class Runner:
         self._tasks: set[asyncio.Task[None]] = set()
         """Every worker task until it stops, closing what its run held included, and
         every step in the background, such as ending a run at the Zumi API"""
+
+        self._wakes: set[asyncio.Task[None]] = set()
+        """Every wake this process started from the wakes stream, until its run ends"""
 
         self._cancels: set[str] = set()
         """The runs whose workers this process cancelled because someone asked"""
@@ -154,27 +173,30 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _forget(
-        self, turn: RunAgentInput, client_id: str, task: asyncio.Task[None]
-    ) -> None:
+    async def _relay(self) -> None:
+        """Publishes the outbox's messages to JetStream once this process is connected,
+        deleting each JetStream acknowledged"""
+        jetstream = self._jetstream
+        if jetstream is not None:
+            await delete_outbox_messages(self._upkeep, partial(publish, jetstream))
+
+    def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, starts a pending run on the free
-        worker, logs what the worker failed with and, unless the process stopped it or
-        it is a wake, whose news owed again waits for the sweep, wakes the parent
-        threads owed news, such as of the run's end"""
+        worker, relays what its end added to the outbox and logs what the worker failed
+        with"""
         if self._workers.get(turn.run_id) is task:
             del self._workers[turn.run_id]
         self._tasks.discard(task)
         self._cancels.discard(turn.run_id)
         if not self._stopping:
             self._spawn(_logged(self.claim))
+        self._spawn(_logged(self._relay))
         if task.cancelled():
             return
         if error := task.exception():
             structlog.stdlib.get_logger().error(
                 "run worker failed", run_id=turn.run_id, exc_info=error
             )
-        if client_id != WAKE_CLIENT:
-            self._spawn(self._wake_owed())
 
     def _work(
         self,
@@ -206,7 +228,7 @@ class Runner:
         )
         self._workers[turn.run_id] = task
         self._tasks.add(task)
-        task.add_done_callback(lambda done: self._forget(turn, client_id, done))
+        task.add_done_callback(lambda done: self._forget(turn, done))
 
     async def _end_run(
         self,
@@ -218,9 +240,12 @@ class Runner:
         event: RunFinishedEvent | RunErrorEvent,
     ) -> bool:
         """Ends a run no worker works on with event, while owner holds it or, with no
-        owner, while it is registering or pending, then at the Zumi API when it
-        registered the run; says whether it ended"""
+        owner, while it is registering or pending, relays what its end added to the
+        outbox, then ends it at the Zumi API when it registered the run; says whether
+        it ended"""
         ended = await end_run(engine, owner, served, run_id, started_at, event)
+        if ended is not None:
+            self._spawn(_logged(self._relay))
         if (
             ended is not None
             and not ended.registering
@@ -311,11 +336,11 @@ class Runner:
     ) -> None:
         """Records user_id's new run from client_id with its RUN_STARTED, as registering
         when the Zumi API is set and the caller's access_token is given, none for a run
-        the harness starts, else as pending; a wake run claims the news owed to the
-        thread, and a user's run first cancels each wake run it finds on the thread
-        within wake_cancel_s. Then registers a registering run at the Zumi API as the
-        caller, ending it as tools_unavailable when that fails, and starts the run here
-        when a worker is free, else tells every process it waits"""
+        the harness starts, else as pending; a wake run adds that it started to the
+        outbox and relays it, and a user's run first cancels each wake run it finds on
+        the thread within wake_cancel_s. Then registers a registering run at the Zumi
+        API as the caller, ending it as tools_unavailable when that fails, and starts
+        the run here when a worker is free, else tells every process it waits"""
         registering = access_token is not None and self._zumi_api is not None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.wake_cancel_s
@@ -330,7 +355,7 @@ class Runner:
                     RunStatus.registering if registering else RunStatus.pending,
                     served.name,
                     run_started(served.name, turn),
-                    self._settings.max_wake_attempts
+                    RunStarted(run_id=turn.run_id, user_id=user_id, agent=served.name)
                     if client_id == WAKE_CLIENT
                     else None,
                 )
@@ -350,6 +375,8 @@ class Runner:
                     deadline - loop.time(),
                 ):
                     raise
+        if client_id == WAKE_CLIENT:
+            self._spawn(_logged(self._relay))
         if registering:
             if not await self._zumi_api.register_run(
                 turn.run_id, served.name, access_token
@@ -391,13 +418,27 @@ class Runner:
             None,
         )
 
-    async def _wake(self, parent: ParentThread) -> None:
-        """Queues a run on the parent thread that claims the news the thread is owed,
-        for its agent's AsyncTasksMiddleware to tell; none once nothing is left to
-        claim, and a busy parent hears it at its next run and a stopping process
-        leaves it to the sweep"""
+    async def _wake(self, message: Msg) -> None:
+        """Starts a run on the thread the wake names, for its agent's
+        AsyncTasksMiddleware to tell the news, marks the wake in progress while the run
+        goes on and acknowledges it once the run finished or waits for the user; asks
+        JetStream for it again after wake_retry_s when the thread is busy or the run
+        failed or was cancelled, and drops a wake it can't read or whose thread is
+        gone"""
+        log = structlog.stdlib.get_logger()
         try:
-            if self._stopping:
+            wake = Wake.model_validate_json(message.data)
+        except ValidationError:
+            log.exception("dropping a wake that can't be read")
+            await message.term()
+            return
+        try:
+            parent = await get_parent_thread(self._engine, wake.thread_id)
+            if parent is None:
+                log.warning(
+                    "dropping the wake of a gone thread", thread_id=str(wake.thread_id)
+                )
+                await message.term()
                 return
             turn = RunAgentInput(
                 thread_id=str(parent.id),
@@ -417,24 +458,82 @@ class Runner:
                 None,
                 None,
             )
-        except NothingOwed:
-            return
         except ThreadBusy:
-            structlog.stdlib.get_logger().info(
-                "the parent thread hears its news at its next run or sweep",
-                thread_id=str(parent.id),
+            log.info(
+                "the parent thread is busy, so its wake comes again",
+                thread_id=str(wake.thread_id),
             )
+            await message.nak(self._nats.wake_retry_s)
+            return
         except Exception:
-            structlog.stdlib.get_logger().exception(
-                "waking the parent thread failed", thread_id=str(parent.id)
+            log.exception(
+                "waking the parent thread failed", thread_id=str(wake.thread_id)
             )
-
-    async def _wake_owed(self) -> None:
-        """Wakes the parent threads owed news, one at a time"""
-        for parent in await list_owed_parents(
-            self._upkeep, list(self._kinds), self._settings.max_wake_attempts
+            await message.nak(self._nats.wake_retry_s)
+            return
+        beating = asyncio.create_task(
+            _every(self._settings.heartbeat_s, message.in_progress)
+        )
+        try:
+            async with aclosing(self.events(turn.run_id, sys.maxsize)) as events:
+                async for _ in events:
+                    pass
+        finally:
+            beating.cancel()
+        run = await get_run(self._engine, [parent.kind], parent.user_id, turn.run_id)
+        if run is not None and run.status in (
+            RunStatus.finished,
+            RunStatus.interrupted,
         ):
-            await self._wake(parent)
+            await message.ack()
+        else:
+            await message.nak(self._nats.wake_retry_s)
+
+    async def _read_wakes(self, wakes: JetStreamContext.PullSubscription) -> None:
+        """Starts a wake for each message of the wakes stream, at most max_workers at
+        once, carrying on after any fetch that fails"""
+        free = asyncio.Semaphore(self._settings.max_workers)
+        while True:
+            await free.acquire()
+            try:
+                [message] = await wakes.fetch(1, timeout=self._settings.poll_s)
+            except FetchTimeout:
+                free.release()
+                continue
+            except Exception:
+                free.release()
+                structlog.stdlib.get_logger().exception("reading wakes failed")
+                await asyncio.sleep(self._settings.poll_s)
+                continue
+            task = asyncio.create_task(_logged(partial(self._wake, message)))
+            self._wakes.add(task)
+            task.add_done_callback(self._wakes.discard)
+            task.add_done_callback(lambda _: free.release())
+
+    async def _open_nats(self, url: str) -> None:
+        """Connects to NATS, sets its streams and the wakes consumer up, trying again
+        every relay_s until that works, then relays the outbox and reads wakes"""
+        connection = await connect_jetstream(self._nats, url, self.owner)
+        try:
+            jetstream = connection.jetstream()
+            while True:
+                try:
+                    wakes = await subscribe_wakes(
+                        jetstream,
+                        self._nats,
+                        self._settings.max_wake_attempts,
+                        self._settings.dead_after_s,
+                    )
+                    break
+                except Exception:
+                    structlog.stdlib.get_logger().exception("setting NATS up failed")
+                    await asyncio.sleep(self._nats.relay_s)
+            self._jetstream = jetstream
+            await _logged(self._relay)
+            await self._read_wakes(wakes)
+        finally:
+            self._jetstream = None
+            await connection.close()
 
     def _cancel(self, run_id: str) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
@@ -496,8 +595,7 @@ class Runner:
     async def sweep(self) -> None:
         """Ends the runs whose registering outlasted every try and its margin, and those
         that waited pending_timeout_s for a worker, takes over the runs no process
-        marked alive lately, starts pending runs on the workers left, then wakes the
-        parent threads owed news"""
+        marked alive lately, then starts pending runs on the workers left"""
         registering_s = (
             self._registration.register_attempts * self._registration.register_backoff_s
             + self._registration.register_margin_s
@@ -538,7 +636,6 @@ class Runner:
                 )
         await self._take_over()
         await self.claim()
-        await self._wake_owed()
 
     async def _listen(self) -> None:
         """Wakes the readers of runs that record events and cancels the runs someone
@@ -576,20 +673,24 @@ class Runner:
     @asynccontextmanager
     async def kept(self) -> AsyncIterator[None]:
         """Takes over stale runs and starts pending ones, then listens, marks this
-        process's runs alive and sweeps until closed; then stops the workers and hands
-        their runs over"""
+        process's runs alive and sweeps until closed, and, with a NATS url, relays the
+        outbox and reads wakes; then stops the wakes and the workers, hands their runs
+        over and disconnects from NATS"""
         await _logged(self.sweep)
         upkeep = [
             asyncio.create_task(self._listen()),
             asyncio.create_task(_every(self._settings.heartbeat_s, self._beat)),
             asyncio.create_task(_every(self._settings.sweep_s, self.sweep)),
         ]
+        if self._nats.url is not None:
+            upkeep.append(asyncio.create_task(self._open_nats(self._nats.url)))
+            upkeep.append(asyncio.create_task(_every(self._nats.relay_s, self._relay)))
         try:
             yield
         finally:
-            for task in upkeep:
+            for task in (*self._wakes, *upkeep):
                 task.cancel()
-            await asyncio.gather(*upkeep, return_exceptions=True)
+            await asyncio.gather(*self._wakes, *upkeep, return_exceptions=True)
             await self.stop()
             await release(self._upkeep, self.owner)
 

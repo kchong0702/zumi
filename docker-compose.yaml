@@ -44,6 +44,16 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
 
+  nats:
+    <<: *base
+    image: nats:2.12-alpine
+    restart: always
+    command: ["--jetstream", "--store_dir=/data", "--http_port=8222"]
+    volumes:
+      - nats-data:/data
+    ports:
+      - "127.0.0.1:${NATS_HOST_PORT:-4222}:4222"
+
   keycloak:
     <<: *base
     image: quay.io/keycloak/keycloak:26.8.2
@@ -175,6 +185,7 @@ services:
 
 volumes:
   postgres-data:
+  nats-data:
   gitea-data:
   mlflow-artifacts:
 

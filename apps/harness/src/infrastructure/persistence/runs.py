@@ -1,4 +1,4 @@
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -19,7 +19,6 @@ from sqlalchemy import (
     exists,
     func,
     insert,
-    literal,
     or_,
     select,
     true,
@@ -34,10 +33,12 @@ from src.infrastructure.persistence.enums import (
     RunChannel,
     RunErrorCode,
     RunStatus,
+    Subject,
     ThreadKind,
 )
 from src.infrastructure.persistence.tables import (
     messages,
+    outbox,
     quiz_citations,
     quizzes,
     research_reads,
@@ -47,7 +48,6 @@ from src.infrastructure.persistence.tables import (
     run_owners,
     run_tool_usage,
     runs,
-    task_notifications,
     threads,
 )
 from src.infrastructure.persistence.types import (
@@ -55,15 +55,18 @@ from src.infrastructure.persistence.types import (
     EndedRun,
     LatestRun,
     ModelTokens,
+    OutboxMessage,
     ParentThread,
     PendingRun,
     ProviderCalls,
     RunEnd,
+    RunStarted,
     RunView,
     StaleRun,
     ThreadMessage,
     ThreadView,
     UnreadableRun,
+    Wake,
 )
 
 
@@ -79,13 +82,6 @@ class RunLost(Exception):
         """Names the run this process no longer owns, or that already ended"""
         super().__init__(f"run {run_id} is no longer this process's to run")
         self.run_id = run_id
-
-
-class NothingOwed(Exception):
-    def __init__(self, thread_id: UUID) -> None:
-        """Names the thread a wake found no news owed to"""
-        super().__init__(f"no news is owed to thread {thread_id}")
-        self.thread_id = thread_id
 
 
 class ThreadBusy(Exception):
@@ -295,48 +291,19 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     return LatestRun.model_validate(row._asdict())
 
 
-async def list_owed_parents(
-    engine: AsyncEngine, kinds: Collection[ThreadKind], max_wake_attempts: int
-) -> list[ParentThread]:
-    """The threads of one of kinds owed news no wake claimed, and fewer than
-    max_wake_attempts wakes failed with, of how a run of a thread they started ended,
-    the one owed longest first"""
-    task = threads.alias()
+async def get_parent_thread(
+    engine: AsyncEngine, thread_id: UUID
+) -> ParentThread | None:
+    """The thread with its kind and user, none once it is gone"""
     async with engine.connect() as connection:
-        rows = (
+        thread = (
             await connection.execute(
-                select(threads.c.id, threads.c.kind, threads.c.user_id)
-                .select_from(task_notifications)
-                .join(runs, runs.c.id == task_notifications.c.run_id)
-                .join(task, task.c.id == runs.c.thread_id)
-                .join(threads, threads.c.id == task.c.parent_thread_id)
-                .where(
-                    threads.c.kind.in_(kinds),
-                    task_notifications.c.claimed_by.is_(None),
-                    task_notifications.c.wake_attempts < max_wake_attempts,
+                select(threads.c.id, threads.c.kind, threads.c.user_id).where(
+                    threads.c.id == thread_id
                 )
-                .group_by(threads.c.id)
-                .order_by(func.min(runs.c.created_at))
             )
-        ).all()
-    return [ParentThread.model_validate(row._asdict()) for row in rows]
-
-
-async def delete_task_notifications(
-    engine: AsyncEngine, run_ids: Collection[str]
-) -> None:
-    """Forgets the news of how the runs and the runs before them on their threads
-    ended, which their parent threads' agents heard"""
-    heard = runs.alias()
-    async with engine.begin() as connection:
-        await connection.execute(
-            delete(task_notifications).where(
-                task_notifications.c.run_id == runs.c.id,
-                runs.c.thread_id == heard.c.thread_id,
-                runs.c.created_at <= heard.c.created_at,
-                heard.c.id.in_(run_ids),
-            )
-        )
+        ).first()
+    return None if thread is None else ParentThread.model_validate(thread._asdict())
 
 
 async def list_deep_research_runs(
@@ -475,6 +442,18 @@ async def _insert_event(
     return recorded.scalar_one()
 
 
+async def _insert_outbox(
+    connection: AsyncConnection, subject: Subject, message: Wake | RunStarted
+) -> None:
+    """Adds message on subject to the outbox, for the relay to publish once the
+    transaction commits"""
+    await connection.execute(
+        insert(outbox).values(
+            subject=subject, message=message.model_dump(mode="json", by_alias=True)
+        )
+    )
+
+
 async def create_run(
     engine: AsyncEngine,
     thread: UUID,
@@ -484,14 +463,11 @@ async def create_run(
     status: RunStatus,
     agent: str,
     started: RunStartedEvent,
-    max_wake_attempts: int | None = None,
+    announced: RunStarted | None = None,
 ) -> None:
     """Records client_id's turn as a run with status, registering or pending, with its
-    first event and user text, if any, claiming, when max_wake_attempts is given, the
-    news owed to the thread
-    that no wake claimed and fewer than max_wake_attempts wakes failed with; raises
-    RunExists for a known run id, ThreadBusy for a busy thread and NothingOwed for a
-    claim that finds no news"""
+    first event, its user text, if any, and announced, when given, in the outbox;
+    raises RunExists for a known run id and ThreadBusy for a busy thread"""
     try:
         async with engine.begin() as connection:
             await connection.execute(
@@ -503,22 +479,8 @@ async def create_run(
                     input=turn.model_dump(mode="json", by_alias=True),
                 )
             )
-            if max_wake_attempts is not None:
-                task = threads.alias()
-                claimed = await connection.scalar(
-                    update(task_notifications)
-                    .where(
-                        task_notifications.c.claimed_by.is_(None),
-                        task_notifications.c.wake_attempts < max_wake_attempts,
-                        task_notifications.c.run_id == runs.c.id,
-                        runs.c.thread_id == task.c.id,
-                        task.c.parent_thread_id == thread,
-                    )
-                    .values(claimed_by=turn.run_id)
-                    .returning(task_notifications.c.run_id)
-                )
-                if claimed is None:
-                    raise NothingOwed(thread)
+            if announced is not None:
+                await _insert_outbox(connection, Subject.runs_started, announced)
             if user_text is not None:
                 await connection.execute(
                     insert(messages).values(
@@ -617,14 +579,20 @@ async def update_run_end(
 ) -> EndedRun | None:
     """Ends the run in one transaction with its terminal event, answer and usage, its
     reads of the snapshots its sources_cited events list or its quizzes cite marked
-    cited, and the news its thread's parent thread is owed, if any and unless LangGraph
-    refused its resume: only while owner holds the run and it is running, or, with no
-    owner, while it is registering or pending. The news a wake run claimed and its agent
-    hasn't heard is dropped once it finished, and is owed again otherwise, counting the
-    wake as failed with it when it ended as an error. Says which client sent the run it
-    ended and whether it was still registering, or None when it ended none"""
-    run = select(runs.c.thread_id, runs.c.status, runs.c.client_id).where(
-        runs.c.id == run_id
+    cited, and, when its thread has a parent thread and LangGraph didn't refuse its
+    resume, a wake of the parent in the outbox: only while owner holds the run and it is
+    running, or, with no owner, while it is registering or pending. Says which client
+    sent the run it ended and whether it was still registering, or None when it ended
+    none"""
+    run = (
+        select(
+            runs.c.thread_id,
+            runs.c.status,
+            runs.c.client_id,
+            threads.c.parent_thread_id,
+        )
+        .join(threads, threads.c.id == runs.c.thread_id)
+        .where(runs.c.id == run_id)
     )
     async with connection.begin():
         ended = (
@@ -657,28 +625,14 @@ async def update_run_end(
         await connection.execute(
             delete(run_owners).where(run_owners.c.run_id == run_id)
         )
-        claimed = task_notifications.c.claimed_by == run_id
-        if end.status == RunStatus.finished:
-            await connection.execute(delete(task_notifications).where(claimed))
-        else:
-            await connection.execute(
-                update(task_notifications)
-                .where(claimed)
-                .values(
-                    claimed_by=None,
-                    wake_attempts=task_notifications.c.wake_attempts
-                    + (1 if end.status == RunStatus.error else 0),
-                )
-            )
-        if end.error_code != RunErrorCode.invalid_resume:
-            await connection.execute(
-                insert(task_notifications).from_select(
-                    ["run_id"],
-                    select(literal(run_id, Text)).where(
-                        threads.c.id == ended.thread_id,
-                        threads.c.parent_thread_id.is_not(None),
-                    ),
-                )
+        if (
+            ended.parent_thread_id is not None
+            and end.error_code != RunErrorCode.invalid_resume
+        ):
+            await _insert_outbox(
+                connection,
+                Subject.wakes,
+                Wake(thread_id=ended.parent_thread_id, run_id=run_id),
             )
         await connection.execute(
             update(research_reads)
@@ -728,6 +682,27 @@ async def update_run_end(
             client_id=ended.client_id,
             registering=ended.status == RunStatus.registering,
         )
+
+
+async def delete_outbox_messages(
+    engine: AsyncEngine, publish: Callable[[OutboxMessage], Awaitable[None]]
+) -> None:
+    """Hands each outbox message no other process holds to publish, oldest first, and
+    deletes it once publish returns, all in one transaction, so a publish that raises
+    keeps every message for the next pass"""
+    async with engine.begin() as connection:
+        rows = await connection.execute(
+            select(
+                outbox.c.id,
+                outbox.c.subject,
+                cast(outbox.c.message, Text).label("message"),
+            )
+            .order_by(outbox.c.id)
+            .with_for_update(skip_locked=True)
+        )
+        for row in rows.all():
+            await publish(OutboxMessage.model_validate(row._asdict()))
+            await connection.execute(delete(outbox).where(outbox.c.id == row.id))
 
 
 async def list_run_events(

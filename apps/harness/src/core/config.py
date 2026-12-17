@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self, override
@@ -174,8 +175,8 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
     upkeep_pool_size: int = Field(default=2, gt=0)
-    """Connections the engine that marks runs alive, sweeps, lists the parent threads
-    owed news and hands runs over keeps open"""
+    """Connections the engine that marks runs alive, sweeps, relays the outbox and
+    hands runs over keeps open"""
 
 
 class RunSettings(BaseModel):
@@ -218,8 +219,8 @@ class RunSettings(BaseModel):
     """Longest cancel_async_task waits for the task's run it cancels to end"""
 
     max_wake_attempts: int = Field(default=3, ge=1)
-    """Most wake runs that may fail to tell a parent thread a task's news; after
-    them the thread's next run tells it"""
+    """Most times JetStream delivers one wake, counting those the parent thread was
+    busy for; after them the thread's next run tells the news"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
@@ -241,6 +242,54 @@ class RunSettings(BaseModel):
                 raise ValueError(
                     f"runs.{field} must be longer than heartbeat_s and poll_s together"
                 )
+        return self
+
+
+class NatsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The NATS server with JetStream, such as nats://127.0.0.1:4222 or Synadia Cloud's
+    tls://connect.ngs.global; without it no wake runs and nothing is relayed"""
+
+    credentials: Path | None = None
+    """The credentials file the harness signs in to NATS with, such as a Synadia Cloud
+    user's .creds file; none for a server that asks for none"""
+
+    wakes_stream: str = Field(default="wakes", pattern=r"^[A-Za-z0-9_-]+$")
+    """The work-queue stream of the wakes subject"""
+
+    wakes_consumer: str = Field(default="harness", pattern=r"^[A-Za-z0-9_-]+$")
+    """The durable consumer every harness process reads wakes from"""
+
+    runs_started_stream: str = Field(
+        default="runs_started", pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    """The limits stream of the runs.started subject"""
+
+    runs_started_max_age: timedelta = Field(default=timedelta(hours=24), gt=timedelta())
+    """How long the runs.started stream keeps a message"""
+
+    duplicate_window_s: float = Field(default=120, gt=0)
+    """How long each stream remembers a message's Nats-Msg-Id, dropping a republish
+    with the same id"""
+
+    relay_s: float = Field(default=5, gt=0)
+    """How often a process publishes the outbox rows left unpublished"""
+
+    wake_retry_s: float = Field(default=30, gt=0)
+    """How long JetStream waits to deliver a wake again after the parent thread was
+    busy or the wake failed"""
+
+    @model_validator(mode="after")
+    def _duplicates_dropped_within_max_age(self) -> Self:
+        """Refuses a duplicate window longer than runs.started keeps a message"""
+        if self.duplicate_window_s > self.runs_started_max_age.total_seconds():
+            raise ValueError(
+                "nats.duplicate_window_s must not be longer than runs_started_max_age"
+            )
         return self
 
 
@@ -1192,6 +1241,9 @@ class Settings(BaseSettings):
 
     zumi_api: ZumiApiSettings = Field(default_factory=ZumiApiSettings)
     """How the harness registers runs at the Zumi API"""
+
+    nats: NatsSettings = Field(default_factory=NatsSettings)
+    """NATS JetStream, which carries wakes and the runs the harness starts itself"""
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
