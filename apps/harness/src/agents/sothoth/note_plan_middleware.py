@@ -536,8 +536,9 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         """Refuses write_file on a markdown page in the wiki and, but in a refresh run,
-        which recites its pages, edit_file that adds a citation or a section to one,
-        and calls any other tool"""
+        which recites its pages, edit_file that adds a citation or a section to one, or
+        a warning callout citing a line this research didn't read, and calls any other
+        tool"""
         name = request.tool_call["name"]
         args = request.tool_call["args"]
         if name not in ("write_file", "edit_file"):
@@ -561,6 +562,19 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             if not isinstance(old, str) or not isinstance(new, str):
                 return await handler(request)
             cited = _cited(new) - _cited(old)
+            flagged = Counter(_CITING.findall("\n".join(_FLAG.findall(new)))) - Counter(
+                _CITING.findall("\n".join(_FLAG.findall(old)))
+            )
+            snapshots = (
+                await self._reader.snapshots(request.state["scope_id"])
+                if flagged
+                else {}
+            )
+            unread = [
+                item
+                for item in flagged
+                if ":" not in item or _lines([item], snapshots) is None
+            ]
             headings = Counter(_SECTION.findall(new)) - Counter(_SECTION.findall(old))
             if cited:
                 refusal = (
@@ -568,6 +582,13 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                     f"{', '.join(cited)}. Every citation on a page comes from a "
                     "section write_section wrote: plan it with plan_note, or keep the "
                     "citations the edit replaces."
+                )
+            elif unread:
+                refusal = (
+                    "A > [!warning] callout cites only lines of snapshots this "
+                    "research read, and these name lines it didn't read: "
+                    f"{', '.join(unread)}. Read them with fetch_source or "
+                    "reuse_source first."
                 )
             elif headings:
                 refusal = (

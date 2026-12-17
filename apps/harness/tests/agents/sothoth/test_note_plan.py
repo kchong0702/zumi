@@ -294,6 +294,11 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
             edit("call-reword", "A pod runs one or more", "A pod runs one or several"),
             edit("call-list", "# Pods", "# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]"),
             edit("call-video", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{VIDEO_PART}"),
+            edit(
+                "call-unread",
+                "1. [[k8s/nodes]]",
+                f"1. [[k8s/nodes]]\n\n> [!warning] Not so [{NODES}:1] [{PODS}:12].",
+            ),
             edit("call-flag", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{FLAG}"),
             AIMessage(RUNS_TEXT),
         ]
@@ -301,7 +306,9 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
     writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
     graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
 
-    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
+    state = await graph.ainvoke(
+        {"messages": [HumanMessage("Note pods.")]}, {**CONFIG, "recursion_limit": 120}
+    )
 
     results = _results(state)
     cited = (
@@ -316,7 +323,14 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
         f"edit_file doesn't add a section to a wiki page: '## {FIRST}'. Plan it with "
         "plan_note and write it with write_section."
     )
-    assert {results[call].status for call in ("call-cite", "call-section")} == {"error"}
+    assert results["call-unread"].text == (
+        "A > [!warning] callout cites only lines of snapshots this research read, and "
+        f"these name lines it didn't read: {NODES}:1, {PODS}:12. Read them with "
+        "fetch_source or reuse_source first."
+    )
+    assert {
+        results[call].status for call in ("call-cite", "call-unread", "call-section")
+    } == {"error"}
     assert results["call-reword"].status == "success"
     assert results["call-list"].status == "success"
     assert results["call-video"].status == "success"
