@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 52ff530ee490
+Revision ID: 631259c5bdf5
 Revises:
-Create Date: 2026-12-16 21:59:34.870166
+Create Date: 2026-12-18 01:03:29.197661
 
 """
 
@@ -13,7 +13,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = "52ff530ee490"
+revision: str = "631259c5bdf5"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -57,7 +57,6 @@ def upgrade() -> None:
         sa.Column(
             "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
         ),
-        sa.Column("agent", sa.Text(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("subject", sa.Text(), nullable=True),
@@ -69,7 +68,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "(kind = 'subject') = (subject IS NOT NULL)", name="ck_threads_subject"
+            "(kind = 'note') = (subject IS NOT NULL)", name="ck_threads_subject"
         ),
         sa.ForeignKeyConstraint(
             ["parent_thread_id"],
@@ -78,28 +77,15 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_threads_general",
-        "threads",
-        ["user_id", "agent"],
-        unique=True,
-        postgresql_where=sa.text("kind = 'general'"),
+        "ix_threads_user_id_kind", "threads", ["user_id", "kind"], unique=False
     )
     op.create_index(
-        "ix_threads_source_refresh",
+        "ix_threads_user_id_kind_subject",
         "threads",
-        ["user_id", "agent"],
+        ["user_id", "kind", "subject"],
         unique=True,
-        postgresql_where=sa.text("kind = 'source_refresh'"),
-    )
-    op.create_index(
-        "ix_threads_subject",
-        "threads",
-        ["user_id", "agent", "subject"],
-        unique=True,
-        postgresql_where=sa.text("kind = 'subject'"),
-    )
-    op.create_index(
-        "ix_threads_user_id_agent", "threads", ["user_id", "agent"], unique=False
+        postgresql_nulls_not_distinct=True,
+        postgresql_where=sa.text("kind <> 'research'"),
     )
     op.create_table(
         "runs",
@@ -118,21 +104,17 @@ def upgrade() -> None:
         ),
         sa.Column("first_token_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("owner", sa.Text(), nullable=True),
-        sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("cancel_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column(
-            "registered", sa.Boolean(), server_default=sa.text("true"), nullable=False
-        ),
         sa.ForeignKeyConstraint(
             ["thread_id"],
             ["threads.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("id", "thread_id", name="uq_runs_id_thread_id"),
     )
     op.create_index(
         "ix_runs_pending_created_at",
@@ -142,18 +124,18 @@ def upgrade() -> None:
         postgresql_where=sa.text("status = 'pending'"),
     )
     op.create_index(
-        "ix_runs_running_heartbeat_at",
+        "ix_runs_registering_created_at",
         "runs",
-        ["heartbeat_at"],
+        ["created_at"],
         unique=False,
-        postgresql_where=sa.text("status = 'running'"),
+        postgresql_where=sa.text("status = 'registering'"),
     )
     op.create_index(
         "ix_runs_running_thread_id",
         "runs",
         ["thread_id"],
         unique=True,
-        postgresql_where=sa.text("status IN ('pending', 'running')"),
+        postgresql_where=sa.text("status IN ('registering', 'pending', 'running')"),
     )
     op.create_index(
         "ix_runs_thread_id_created_at",
@@ -204,10 +186,11 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(
-            ["thread_id"],
-            ["threads.id"],
+            ["run_id", "thread_id"],
+            ["runs.id", "runs.thread_id"],
+            name="fk_messages_run_id_thread_id_runs",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -223,7 +206,12 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=False),
         sa.Column("agent", sa.Text(), nullable=False),
-        sa.Column("type", sa.Text(), nullable=False),
+        sa.Column(
+            "type",
+            sa.Text(),
+            sa.Computed("event->>'type'", persisted=True),
+            nullable=False,
+        ),
         sa.Column("event", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column(
             "created_at",
@@ -254,6 +242,22 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "run_id", "agent", "provider", "model", postgresql_nulls_not_distinct=True
         ),
+    )
+    op.create_table(
+        "run_owners",
+        sa.Column("run_id", sa.Text(), nullable=False),
+        sa.Column("owner", sa.Text(), nullable=False),
+        sa.Column(
+            "heartbeat_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("run_id"),
+    )
+    op.create_index(
+        "ix_run_owners_heartbeat_at", "run_owners", ["heartbeat_at"], unique=False
     )
     op.create_table(
         "run_tool_usage",
@@ -310,6 +314,12 @@ def upgrade() -> None:
         sa.Column("etag", sa.Text(), nullable=True),
         sa.Column("last_modified", sa.Text(), nullable=True),
         sa.Column("raw_sha256", sa.Text(), nullable=True),
+        sa.Column(
+            "pages",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
         sa.CheckConstraint(
             "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
         ),
@@ -420,6 +430,8 @@ def downgrade() -> None:
     op.drop_index("ix_source_reads_canonical_url", table_name="source_reads")
     op.drop_table("source_reads")
     op.drop_table("run_tool_usage")
+    op.drop_index("ix_run_owners_heartbeat_at", table_name="run_owners")
+    op.drop_table("run_owners")
     op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")
@@ -434,12 +446,12 @@ def downgrade() -> None:
     op.drop_index(
         "ix_runs_running_thread_id",
         table_name="runs",
-        postgresql_where=sa.text("status IN ('pending', 'running')"),
+        postgresql_where=sa.text("status IN ('registering', 'pending', 'running')"),
     )
     op.drop_index(
-        "ix_runs_running_heartbeat_at",
+        "ix_runs_registering_created_at",
         table_name="runs",
-        postgresql_where=sa.text("status = 'running'"),
+        postgresql_where=sa.text("status = 'registering'"),
     )
     op.drop_index(
         "ix_runs_pending_created_at",
@@ -447,22 +459,13 @@ def downgrade() -> None:
         postgresql_where=sa.text("status = 'pending'"),
     )
     op.drop_table("runs")
-    op.drop_index("ix_threads_user_id_agent", table_name="threads")
     op.drop_index(
-        "ix_threads_subject",
+        "ix_threads_user_id_kind_subject",
         table_name="threads",
-        postgresql_where=sa.text("kind = 'subject'"),
+        postgresql_nulls_not_distinct=True,
+        postgresql_where=sa.text("kind <> 'research'"),
     )
-    op.drop_index(
-        "ix_threads_source_refresh",
-        table_name="threads",
-        postgresql_where=sa.text("kind = 'source_refresh'"),
-    )
-    op.drop_index(
-        "ix_threads_general",
-        table_name="threads",
-        postgresql_where=sa.text("kind = 'general'"),
-    )
+    op.drop_index("ix_threads_user_id_kind", table_name="threads")
     op.drop_table("threads")
     op.drop_index("ix_source_checks_next_check_at", table_name="source_checks")
     op.drop_table("source_checks")
