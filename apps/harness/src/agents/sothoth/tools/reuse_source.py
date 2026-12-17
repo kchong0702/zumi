@@ -17,10 +17,8 @@ async def _reuse_source(
     start: int | None,
     runtime: ToolRuntime,
 ) -> str:
-    """Reads a snapshot a wiki page or an earlier turn cites as it was fetched then,
-    without the web, so you can cite it, and says when it was fetched and whether a
-    later read of its address found other text; shows it whole, or a long one's pages
-    with a note on each, or its lines from start"""
+    """Reads a snapshot a wiki page or earlier turn cites as fetched, without the web,
+    saying if its address later had other text: whole, its pages, or from start"""
     try:
         read, latest = await reader.reuse(
             source_id, runtime.state["scope_id"], runtime.tool_call_id

@@ -22,9 +22,8 @@ async def _fetch_source(
     start: int | None,
     runtime: ToolRuntime,
 ) -> str:
-    """Reads a web page, PDF, YouTube video's captions, code file or a file the user
-    uploaded into a numbered snapshot you can cite, and shows it whole, or a long one's
-    pages with a note on each, or its lines from start"""
+    """Reads a web page, PDF, YouTube captions, code or uploaded file into a numbered
+    snapshot you can cite: whole, as its pages with notes, or its lines from start"""
     try:
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
         if upload_sha256(url) is not None and not from_user:

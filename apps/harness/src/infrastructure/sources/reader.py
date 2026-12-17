@@ -131,10 +131,8 @@ class SourceReader:
         wiki: Path | None,
         write_note: WriteNote | None,
     ) -> None:
-        """Reads run_id's sources, links and files its user uploaded with read_upload,
-        into snapshots in wiki, recording each read in the ledger under the research
-        call that made it, keeping raw files with store_raw and noting each page of a
-        long snapshot with write_note"""
+        """Reads run_id's sources and uploads into snapshots in wiki and the ledger,
+        keeping raw files with store_raw and noting long ones' pages with write_note"""
         self._engine = engine
         """The harness's database, which holds the ledger"""
 
@@ -363,9 +361,7 @@ class SourceReader:
         self, url: str, scope_id: str, tool_call_id: str, from_user: bool
     ) -> SourceRead:
         """The snapshot of url that tool_call_id of the research call scope_id read, or
-        the one that research call read of the same address earlier, with the page
-        notes of the user's earlier fetch of the same text or new ones; raises
-        SourceUnreadable when no text could be read"""
+        its earlier read of url, pages noted; raises SourceUnreadable for no text"""
         asked = canonical(url)
         earlier = await get_scope_source(self._engine, scope_id, asked)
         if earlier is not None:

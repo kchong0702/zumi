@@ -53,9 +53,8 @@ def numbered_lines(
     listed_pages: int,
     about: str,
 ) -> str:
-    """read's snapshot lines from start, numbered, at most page_chars characters, inside
-    <tool untrusted>, after which lines they are, about and how to cite them; with no
-    start, the whole snapshot when it fits one page, else its pages' notes"""
+    """read's lines from start, numbered, at most page_chars characters, in <tool
+    untrusted>; with no start, the whole snapshot if it fits a page, else its pages"""
     lines = (read.text or "").split("\n")
     if start is None and page_end(lines, 1, page_chars) < len(lines):
         return _page_list(tool, read, lines, page_chars, listed_pages, about)

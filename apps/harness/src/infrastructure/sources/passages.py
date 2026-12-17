@@ -8,9 +8,8 @@ from src.infrastructure.sources.lines import line_ranges
 def best_passages(
     lines: Sequence[str], query: str, passage_chars: int, limit: int
 ) -> list[tuple[int, int]]:
-    """The passages of lines, each at most passage_chars characters, that SQLite FTS5's
-    BM25 ranks best for any word of query, best first, at most limit, each its first
-    and last line counted from 1"""
+    """At most limit passages of lines, each at most passage_chars characters, as
+    first and last lines from 1, best first by FTS5's BM25 for any word of query"""
     words = query.split()
     if not words:
         return []
