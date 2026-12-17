@@ -164,6 +164,14 @@ def _repair_prompt() -> Template:
 
 
 @cache
+def _deep_repair_prompt() -> Template:
+    """What deep research's lead is told when it is sent back to fix failing claims"""
+    return Template(
+        read_prompt(Path(__file__).with_name("completion_gate_repair_deep.md"))
+    )
+
+
+@cache
 def _unfinished_prompt() -> str:
     """What the model is told when its answer is empty or cut off"""
     return read_prompt(Path(__file__).with_name("completion_gate_unfinished.md"))
@@ -928,7 +936,11 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     ],
                     "messages": [
                         HumanMessage(
-                            _repair_prompt().substitute(
+                            (
+                                _deep_repair_prompt()
+                                if state.get("deep_research")
+                                else _repair_prompt()
+                            ).substitute(
                                 failures="\n".join(
                                     f"- {claim['claim']}\n  "
                                     + "; ".join(
