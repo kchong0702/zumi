@@ -148,7 +148,6 @@ resume_within_s = 14400
 max_report_chars = 20000
 grader = "deep_research_grader"
 max_grades = 3
-max_tokens = 2000000
 max_s = 1800
 
 [quick_research]

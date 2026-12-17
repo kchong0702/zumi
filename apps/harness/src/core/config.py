@@ -729,10 +729,6 @@ class DeepResearchSettings(BaseModel):
     """Most times the grader grades one report; the report is sent back after each
     grade but the last that finds a rubric item missing"""
 
-    max_tokens: int = Field(default=2_000_000, gt=0)
-    """Most tokens the research agent's model calls may read and write on one deep
-    research job; past it, the job stops researching and writes its report"""
-
     max_s: float = Field(default=1800, gt=0)
     """Most seconds one deep research job researches, counted from when the user
     starts its plan; past it, the job stops researching and writes its report"""
@@ -773,8 +769,8 @@ class SpendSettings(BaseModel):
     )
 
     daily_usd: float = Field(default=5.0, gt=0)
-    """Most US dollars of model tokens one user's runs may spend in a UTC day before
-    the research agent refuses to start research"""
+    """Most US dollars of model tokens one user's runs may spend in a UTC day: at it,
+    the research agent refuses to start research, and research running stops"""
 
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""

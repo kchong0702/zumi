@@ -7,7 +7,6 @@ from uuid import UUID
 import structlog
 from dependency_injector import containers, providers
 from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
-from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -41,7 +40,11 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
-from src.agents.sothoth.spend_limit_middleware import SpendLimitMiddleware
+from src.agents.sothoth.spend_limit_middleware import (
+    ModelTokens,
+    SpendLimitMiddleware,
+    spent_today,
+)
 from src.agents.sothoth.tell_earlier_answer import tell_earlier_answer
 from src.agents.sothoth.tell_subject import tell_subject
 from src.agents.sothoth.tool_scope_middleware import ToolScopeMiddleware
@@ -295,7 +298,7 @@ async def open_sothoth(
             if checkout is None
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
-        usage = UsageMetadataCallbackHandler()
+        tokens = ModelTokens()
         yield build_agent(
             agent,
             model=model(),
@@ -444,14 +447,20 @@ async def open_sothoth(
                     claims=retains,
                     explains=True,
                 ),
-                ResearchLimitsMiddleware(quick_research, deep_research, usage),
+                ResearchLimitsMiddleware(
+                    quick_research,
+                    deep_research,
+                    spend,
+                    tokens,
+                    partial(spent_today, engine, user_id, spend),
+                ),
                 QuickSearchLimitMiddleware(quick_research),
                 SpendLimitMiddleware(engine, user_id, spend),
             ],
             subagent_middleware=tool_calls,
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
-        ).with_config(callbacks=[usage], metadata={"emit-messages": False})
+        ).with_config(callbacks=[tokens], metadata={"emit-messages": False})
 
 
 class SothothContainer(containers.DeclarativeContainer):

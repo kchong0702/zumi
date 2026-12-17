@@ -13,10 +13,7 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.tool_call_limit import ToolCallLimitState
 from langchain.agents.middleware.types import ExtendedModelResponse
-from langchain_core.callbacks import (
-    UsageMetadataCallbackHandler,
-    adispatch_custom_event,
-)
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
@@ -25,8 +22,9 @@ from langgraph.types import Command
 from src.agents.learner.quizzes import WRITE_QUIZ
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.deep_research import DeepResearchState, ResearchLimit
+from src.agents.sothoth.spend_limit_middleware import ModelTokens
 from src.agents.sothoth.tell_earlier_answer import EarlierAnswerState
-from src.core.config import DeepResearchSettings, QuickResearchSettings
+from src.core.config import DeepResearchSettings, QuickResearchSettings, SpendSettings
 
 PAGE_READS = ("fetch_source", "browser_navigate")
 """The tools that read a page, each call one page read"""
@@ -39,17 +37,13 @@ WRAP_UP_TOOLS = (*FILE_TOOLS, "mark_sub_question")
 write its report into its note and mark its sub-questions"""
 
 QUICK_WRAP_UP_TOOLS = (*FILE_TOOLS, WRITE_QUIZ, "mark_quiz")
-"""The tools quick research may still call once it stopped at its time limit: those
-that write a note and write or mark a quiz"""
+"""The tools quick research may still call once it stopped at its time or spend
+limit: those that write a note and write or mark a quiz"""
 
 
 class ResearchLimitsState(DeepResearchState, ToolCallLimitState, EarlierAnswerState):
     refresh: NotRequired[str | None]
     """The snapshot a refresh run refreshes, none in a research call"""
-
-    research_tokens: NotRequired[int]
-    """The tokens every model call under the research call read and wrote, its
-    subagents' included"""
 
     page_reads: NotRequired[int]
     """The page reads quick research made"""
@@ -74,13 +68,13 @@ def _budget_prompt() -> Template:
 
 @cache
 def _quick_stop_prompt() -> str:
-    """What the model is told once quick research reached its time limit"""
+    """What the model is told once quick research reached its time or spend limit"""
     return read_prompt(Path(__file__).with_name("research_limits_middleware_stop.md"))
 
 
 @cache
 def _deep_stop_prompt() -> str:
-    """What the model is told once deep research reached its token or time limit"""
+    """What the model is told once deep research reached its time or spend limit"""
     return read_prompt(Path(__file__).with_name("research_limits_middleware_deep.md"))
 
 
@@ -114,12 +108,15 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         self,
         quick: QuickResearchSettings,
         deep: DeepResearchSettings,
-        usage: UsageMetadataCallbackHandler,
+        spend: SpendSettings,
+        tokens: ModelTokens,
+        spent_today: Callable[[], Awaitable[float]],
     ) -> None:
         """Stops quick research at its time and page read limits, and deep research
-        once its plan started at its token and time limits, counting the research
-        call's tokens with usage, which the graph's runs give every model call under
-        them, and tells the client when quick research stopped at any limit"""
+        once its plan started at its time limit, and both once the user's spend today,
+        what spent_today says their ended runs spent and what tokens counted of the
+        graph's runs priced at [spend.prices], reaches [spend] daily_usd, telling the
+        client when quick research stopped at any limit"""
         super().__init__()
         self._quick_limits = quick
         """Quick research's limits"""
@@ -127,32 +124,31 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         self._deep_limits = deep
         """Deep research's limits"""
 
-        self._usage = usage
-        """Counts the tokens of every model call under the graph's runs"""
+        self._spend = spend
+        """The day's spend limit and each model's price"""
 
-        self._counted = 0
-        """The tokens of usage a research call's count already has"""
+        self._tokens = tokens
+        """Counts the tokens of every model call under the graph's runs, by model"""
 
-    def _uncounted(self) -> int:
-        """The tokens usage counted that no research call's count has yet"""
-        return (
-            sum(usage["total_tokens"] for usage in self._usage.usage_metadata.values())
-            - self._counted
-        )
+        self._spent_today = spent_today
+        """What the user's runs that ended today spent, in US dollars"""
 
-    def _reached(self, state: ResearchLimitsState, tokens: int) -> ResearchLimit | None:
-        """The limit the research call reached, having spent tokens, none before it
-        reaches one: deep research's token or time limit once its plan started, quick
-        research's time limit, never one in a run with no research limits"""
+    async def _reached(self, state: ResearchLimitsState) -> ResearchLimit | None:
+        """The time or spend limit the research call reached, none before it reaches
+        one; deep research reaches one only once its plan started, a run with no
+        research limits never"""
         deep = state.get("deep_research")
         if _unlimited(state) or (deep and state.get("research_plan") is None):
             return None
-        if deep and tokens >= self._deep_limits.max_tokens:
-            return "tokens"
         started = state.get("research_started_at")
         max_s = self._deep_limits.max_s if deep else self._quick_limits.max_s
         if started is not None and time.time() - started >= max_s:
             return "time"
+        if (
+            await self._spent_today() + self._tokens.usd(self._spend)
+            >= self._spend.daily_usd
+        ):
+            return "spend"
         return None
 
     async def _flagged(
@@ -175,7 +171,6 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         research's clock"""
         return {
             "research_started_at": time.time() if _quick(state) else None,
-            "research_tokens": 0,
             "page_reads": 0,
             "research_limit": None,
         }
@@ -187,8 +182,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse | ExtendedModelResponse:
         """Tells quick research its limits and offers it no subagent, and tells
-        research that reached its time limit, or deep research its token limit, to
-        stop, noting the limit"""
+        research that reached its time or spend limit to stop, noting the limit"""
         state = request.state
         prompts = []
         tools = request.tools
@@ -205,9 +199,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
                 for tool in tools
                 if not (isinstance(tool, BaseTool) and tool.name == "task")
             ]
-        reached = self._reached(
-            state, state.get("research_tokens", 0) + self._uncounted()
-        )
+        reached = await self._reached(state)
         if reached is not None:
             prompts.append(
                 _quick_stop_prompt() if _quick(state) else _deep_stop_prompt()
@@ -248,8 +240,8 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             return [
                 _failed(
                     call,
-                    "Quick research reached its time limit, so this tool doesn't run "
-                    "now. Answer from what you have.",
+                    "Quick research reached its time or spend limit, so this tool "
+                    "doesn't run now. Answer from what you have.",
                 )
                 for call in calls
                 if call["name"] not in QUICK_WRAP_UP_TOOLS
@@ -258,7 +250,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             return [
                 _failed(
                     call,
-                    "Deep research reached its token or time limit, so it researches "
+                    "Deep research reached its time or spend limit, so it researches "
                     "no more. Write your report from what you have.",
                 )
                 for call in calls
@@ -295,12 +287,10 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
     async def aafter_model(
         self, state: ResearchLimitsState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Counts the tokens model calls spent since the last count and the model
-        call's page reads, fails each of its tool calls
-        the limits keep from running, and notes the first limit the research call
-        stopped at: deep research's token or time limit once reached, quick
-        research's time limit once it fails a call, or its search or page read
-        limit"""
+        """Counts the model call's page reads, fails each of its tool calls the limits
+        keep from running, and notes the first limit the research call stopped at:
+        deep research's time or spend limit once reached, quick research's once it
+        fails a call, or its search or page read limit"""
         if _unlimited(state):
             return None
         messages = state["messages"]
@@ -315,10 +305,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             if isinstance(message, ToolMessage)
         }
         calls = [call for call in messages[at].tool_calls if call["id"] not in answered]
-        uncounted = self._uncounted()
-        self._counted += uncounted
-        tokens = state.get("research_tokens", 0) + uncounted
-        reached = self._reached(state, tokens)
+        reached = await self._reached(state)
         blocked = self._blocked(state, calls, reached is not None)
         failed = {message.tool_call_id for message in blocked}
         reads = sum(
@@ -336,7 +323,6 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             ):
                 limit = limit or "page_reads"
         return {
-            "research_tokens": tokens,
             "page_reads": state.get("page_reads", 0) + reads,
             "research_limit": await self._flagged(state, limit),
             "messages": blocked,

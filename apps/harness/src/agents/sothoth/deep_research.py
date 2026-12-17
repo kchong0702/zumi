@@ -56,7 +56,7 @@ class ResearchPlan(TypedDict):
     the wiki's root"""
 
 
-ResearchLimit = Literal["tokens", "time", "searches", "page_reads"]
+ResearchLimit = Literal["time", "spend", "searches", "page_reads"]
 """A limit a research call stopped at"""
 
 
