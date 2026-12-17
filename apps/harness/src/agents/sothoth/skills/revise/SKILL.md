@@ -8,7 +8,7 @@ description: Help the user revise a topic from their own notes, with questions a
 Revision comes from the user's notes, not from new research.
 
 1. Find the notes on the topic with `search_wiki` and read them with `read_file`, then the pages their wikilinks point to that the topic builds on.
-2. Read the source lines the notes cite with `reuse_source`, so you can cite them.
+2. Read the source lines the notes cite with `reuse_source`, with each citation's first line as start, such as start 12 for [src_7f3a9c2e81b4:12-14], so you can cite them.
 3. Give the revision in your answer. Only when the user asks to save it, write it as a page in the topic's folder instead, named after the topic with " revision" added, such as /wiki/k8s/pods revision.md, and when that page exists, update it.
 4. Give the revision two parts:
    - `## Questions`: one question for each idea the notes hold, each followed by its answer in a sentence or two that cites the source lines the note cites and links the note it comes from. For a line the user wrote that cites no source, say "your note says" and cite nothing.

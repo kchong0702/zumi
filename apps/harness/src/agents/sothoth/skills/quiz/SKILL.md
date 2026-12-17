@@ -11,7 +11,7 @@ Write a quiz only when the user asks for one. Never offer one or add one they di
 
 ## Writing a quiz
 
-1. Read the sources first. For a topic the user has notes on, find them with `search_wiki`, read them with `read_file` and read the lines they cite with `reuse_source`. Otherwise read sources with `fetch_source`.
+1. Read the sources first. For a topic the user has notes on, find them with `search_wiki`, read them with `read_file` and read the lines they cite with `reuse_source`, with each citation's first line as start. Otherwise read sources with `fetch_source`.
 2. Ask only what the lines you read answer. Each question cites the lines that answer it, as [src_7f3a9c2e81b4:12] or [src_7f3a9c2e81b4:12-14].
 3. Prefer choice questions: three or four options, exactly one correct and no two the same. Use an open question, with a reference answer of a sentence or two, when a skill or an explanation can't be picked from options.
 4. Call `write_quiz` with the topic and the questions. When it says the quiz isn't sound, fix what it lists and call it again.

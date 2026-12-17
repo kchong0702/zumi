@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.core.config import SourcesSettings
 from src.infrastructure.sources import SourceUnreadable
 from tests.conftest import DATABASE_URL, USER
 from tests.infrastructure.sources.test_reader import ARTICLE, SCOPE, _reader
@@ -138,3 +139,40 @@ async def test_a_later_read_of_the_same_text_that_was_left_uncited_is_reported(
     assert read.fetched_at == fetched.fetched_at
     assert latest.source_id == read.source_id
     assert latest.fetched_at == later.fetched_at > read.fetched_at
+
+
+async def test_page_notes_are_written_once_and_reused_without_the_note_model(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    noted: list[str] = []
+    settings = SourcesSettings(page_chars=80)
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        return f"Covers {page.split()[0]}."
+
+    async def never(page: str) -> str | None:
+        pytest.fail("a kept snapshot's pages are not noted again")
+
+    fetched = await _reader(
+        engine, run_id, tmp_path, PAGES, settings=settings, write_note=write_note
+    ).read(PODS, SCOPE, "call-1", from_user=True)
+    reader = _reader(
+        engine,
+        _run_of(database, USER),
+        tmp_path,
+        PAGES,
+        settings=settings,
+        write_note=never,
+    )
+    reused, _ = await reader.reuse(fetched.source_id or "", "scope-b", "call-2")
+    fetched_again = await reader.read(PODS, "scope-c", "call-3", from_user=False)
+
+    assert len(noted) == 3
+    assert [page.note for page in fetched.pages] == [
+        "Covers Pods.",
+        "Covers It.",
+        "Covers spec.",
+    ]
+    assert reused.pages == fetched.pages
+    assert fetched_again.pages == fetched.pages

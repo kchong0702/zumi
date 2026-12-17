@@ -15,10 +15,15 @@ from src.infrastructure.sources import (
 
 
 async def _fetch_source(
-    reader: SourceReader, page_chars: int, url: str, start: int, runtime: ToolRuntime
+    reader: SourceReader,
+    page_chars: int,
+    listed_pages: int,
+    url: str,
+    start: int | None,
+    runtime: ToolRuntime,
 ) -> str:
-    """Reads a web page, PDF, YouTube video's captions, code file or a file the user
-    uploaded into a numbered snapshot you can cite, and shows its lines from start"""
+    """Reads a web page, PDF, YouTube captions, code or uploaded file into a numbered
+    snapshot you can cite: whole, as its pages with notes, or its lines from start"""
     try:
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
         if upload_sha256(url) is not None and not from_user:
@@ -30,15 +35,17 @@ async def _fetch_source(
         )
     except (SourceUnreadable, UploadUnreadable) as error:
         raise ToolException(str(error)) from error
-    return numbered_lines("fetch_source", read, start, page_chars, "")
+    return numbered_lines("fetch_source", read, start, page_chars, listed_pages, "")
 
 
-def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
+def fetch_source_tool(
+    reader: SourceReader, page_chars: int, listed_pages: int
+) -> BaseTool:
     """fetch_source, which reads sources into snapshots with reader and shows at most
-    page_chars characters of one at a time"""
+    page_chars characters of one, or its first listed_pages pages, at a time"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_fetch_source, reader, page_chars), _fetch_source
+            partial(_fetch_source, reader, page_chars, listed_pages), _fetch_source
         ),
         name="fetch_source",
         args_schema=create_model(
@@ -52,8 +59,14 @@ def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
                 ),
             ),
             start=(
-                int,
-                Field(default=1, ge=1, description="The first line to show, from 1"),
+                int | None,
+                Field(
+                    default=None,
+                    ge=1,
+                    description="The first line to show, from 1, such as a page's "
+                    "first line; leave it out for the whole source, or a long "
+                    "source's pages with a note on each",
+                ),
             ),
             runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),

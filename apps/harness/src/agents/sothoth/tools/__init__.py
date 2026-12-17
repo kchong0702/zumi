@@ -14,6 +14,7 @@ from src.agents.sothoth.tools.lean import open_lean_proofs
 from src.agents.sothoth.tools.quiz import mark_quiz_tool, write_quiz_tool
 from src.agents.sothoth.tools.reuse_source import reuse_source_tool
 from src.agents.sothoth.tools.save_image import save_image_tool
+from src.agents.sothoth.tools.search_source import search_source_tool
 from src.agents.sothoth.tools.search_wiki import search_wiki_tool
 from src.agents.sothoth.tools.source_tool_error import SOURCE_TOOLS, source_tool_error
 
@@ -34,6 +35,7 @@ __all__ = [
     "reuse_source_tool",
     "run_experiment_tool",
     "save_image_tool",
+    "search_source_tool",
     "search_wiki_tool",
     "source_tool_error",
     "write_quiz_tool",

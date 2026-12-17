@@ -1,10 +1,12 @@
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from uuid import UUID
 
 import httpx
 import pytest
+from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -19,16 +21,20 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
+from src.agents.sothoth.spend_limit_middleware import ModelTokens
 from src.agents.sothoth.tools import (
     fetch_source_tool,
     reuse_source_tool,
+    search_source_tool,
     write_quiz_tool,
 )
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.untrusted import untrusted
 from src.core.config import QuizSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
+from src.infrastructure.sources.reader import WriteNote
 from src.infrastructure.wiki import PagesFailedChecks
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
@@ -64,11 +70,17 @@ def _call(name: str, call_id: str, **args: Any) -> AIMessage:
     )
 
 
-def _reader(engine: AsyncEngine, run_id: str, wiki: Path) -> SourceReader:
+def _reader(
+    engine: AsyncEngine,
+    run_id: str,
+    wiki: Path,
+    write_note: WriteNote | None = None,
+    page_chars: int = 80,
+) -> SourceReader:
     return SourceReader(
         engine,
         run_id,
-        SourcesSettings(),
+        SourcesSettings(page_chars=page_chars),
         httpx.MockTransport(
             lambda request: httpx.Response(
                 200,
@@ -85,6 +97,7 @@ def _reader(engine: AsyncEngine, run_id: str, wiki: Path) -> SourceReader:
         None,
         None,
         wiki,
+        write_note,
     )
 
 
@@ -114,9 +127,13 @@ async def _run(
     replies: list[AIMessage],
     save: Callable[[], Awaitable[None]] | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
+    write_note: WriteNote | None = None,
+    page_chars: int = 80,
+    listed_pages: int = 100,
+    tokens: ModelTokens | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
-    reader = _reader(engine, run_id, wiki)
+    reader = _reader(engine, run_id, wiki, write_note, page_chars)
     model = ScriptedChatModel(replies=replies)
     snippets = SnippetsMiddleware(reader)
     state = await build_agent(
@@ -124,8 +141,9 @@ async def _run(
         model=model,
         recursion_limit=settings.recursion_limit,
         tools=[
-            fetch_source_tool(reader, 80),
-            reuse_source_tool(reader, 80),
+            fetch_source_tool(reader, page_chars, listed_pages),
+            reuse_source_tool(reader, page_chars, listed_pages),
+            search_source_tool(reader, 60, 2),
             StructuredTool.from_function(
                 web_search, response_format="content_and_artifact"
             ),
@@ -145,7 +163,11 @@ async def _run(
         wiki=wiki,
         checkpointer=checkpointer,
     ).ainvoke(
-        {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
+        {"messages": [HumanMessage(prompt)]},
+        {
+            "configurable": {"thread_id": "t"},
+            "callbacks": [] if tokens is None else [tokens],
+        },
     )
     return state, model
 
@@ -163,7 +185,7 @@ def _ledger(database: Engine) -> list[tuple[Any, ...]]:
         ]
 
 
-async def test_fetch_source_shows_numbered_lines_in_pages_and_keeps_only_cited_ones(
+async def test_fetch_source_lists_a_long_sources_pages_and_opens_one_by_its_start(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     state, model = await _run(
@@ -181,16 +203,194 @@ async def test_fetch_source_shows_numbered_lines_in_pages_and_keeps_only_cited_o
 
     pods, _, nodes = [m for m in state["messages"] if isinstance(m, ToolMessage)]
     pods_id = _ledger(database)[0][2]
+    opened = model.requests[2][-1].text
     assert pods.text.startswith(
-        f"Source {pods_id}, lines 1 to 3 of {len(ARTICLE_LINES)}."
+        f"Source {pods_id}, {len(ARTICLE_LINES)} lines, "
+        f"{sum(map(len, ARTICLE_LINES))} characters, in 3 pages."
     )
-    assert "Call fetch_source again with start 4 for the rest." in pods.text
     assert "<fetch_source untrusted>" in pods.text
-    assert "[2] A pod runs one or more containers." in pods.text
-    assert "[4] It shares a network." in model.requests[2][-1].text
+    assert "Lines 4 to 6: (no note)" in pods.text
+    assert "[2] A pod runs one or more containers." not in pods.text
+    assert opened.startswith(f"Source {pods_id}, lines 4 to 6 of 9.")
+    assert "[4] It shares a network." in opened
+    assert "Call fetch_source again with start 7 for the rest." in opened
     assert state["pasted_links"] == ["https://example.org/pods"]
     assert [row[3] for row in _ledger(database)] == [True, False]
     assert nodes.status == "success"
+
+
+async def test_a_source_that_fits_one_page_is_shown_whole(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What is https://example.org/pods?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Done."),
+        ],
+        page_chars=sum(map(len, ARTICLE_LINES)),
+    )
+
+    shown = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert "lines 1 to 9 of 9." in shown.text
+    assert "[9]   name: web" in shown.text
+    assert "for the rest" not in shown.text
+
+
+async def test_a_long_sources_pages_are_noted_once_and_a_cited_page_keeps_them(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+    noted: list[str] = []
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        return None if page.startswith("spec") else f"Covers {page.split()[0]}."
+
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "Compare https://example.org/pods with nodes.",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            _call("fetch_source", "call-2", url="https://example.org/pods", start=4),
+            _call("fetch_source", "call-3", url="https://example.org/nodes"),
+            AIMessage(f"A pod shares a network [{pods_id}:4]."),
+        ],
+        write_note=write_note,
+    )
+
+    listed, opened, _ = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+    with database.connect() as connection:
+        kept = connection.execute(
+            text(
+                "SELECT source_id, text IS NOT NULL, pages FROM source_reads "
+                "ORDER BY id"
+            )
+        ).all()
+    assert "Lines 1 to 3: Covers Pods." in listed.text
+    assert "Lines 7 to 9: (no note)" in listed.text
+    assert "[2] A pod runs one or more containers." not in listed.text
+    assert "[4] It shares a network." in opened.text
+    assert len(noted) == 6
+    assert [tuple(row) for row in kept] == [
+        (
+            pods_id,
+            True,
+            [
+                {"start": 1, "end": 3, "note": "Covers Pods."},
+                {"start": 4, "end": 6, "note": "Covers It."},
+                {"start": 7, "end": 9, "note": None},
+            ],
+        ),
+        (kept[1][0], False, []),
+    ]
+
+
+async def test_a_page_list_shows_at_most_listed_pages_and_where_the_rest_start(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What is https://example.org/pods?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Done."),
+        ],
+        listed_pages=2,
+    )
+
+    listed = next(m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert "in 3 pages." in listed.text
+    assert "Only the first 2 pages are listed: the rest start at line 7." in (
+        listed.text
+    )
+    assert "Lines 4 to 6: (no note)" in listed.text
+    assert "Lines 7 to 9" not in listed.text
+
+
+class _NoteModel(ScriptedChatModel):
+    @override
+    def _get_ls_params(
+        self, stop: list[str] | None = None, **kwargs: Any
+    ) -> LangSmithParams:
+        return LangSmithParams(ls_provider="openai", ls_model_name="glm-5.3")
+
+
+async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    tokens = ModelTokens()
+    note_model = _NoteModel(
+        replies=[
+            AIMessage(
+                "Covers pods.",
+                usage_metadata={
+                    "input_tokens": 100,
+                    "output_tokens": 5,
+                    "total_tokens": 105,
+                },
+            )
+        ]
+    )
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What is https://example.org/pods?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Done."),
+        ],
+        write_note=partial(write_page_note, lambda: note_model),
+        tokens=tokens,
+    )
+
+    assert len(note_model.requests) == 3
+    assert (
+        tokens.tokens["glm-5.3"]["input_tokens"],
+        tokens.tokens["glm-5.3"]["output_tokens"],
+    ) == (300, 15)
+
+
+async def test_search_source_shows_the_best_passages_with_their_line_numbers(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
+
+    state, _ = await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What does https://example.org/pods say about networks?",
+        [
+            _call("search_source", "call-1", source_id=pods_id, query="network"),
+            _call("fetch_source", "call-2", url="https://example.org/pods"),
+            _call("search_source", "call-3", source_id=pods_id, query="network pod"),
+            _call("search_source", "call-4", source_id=pods_id, query="kubelet"),
+            AIMessage(f"A pod shares a network [{pods_id}:4]."),
+        ],
+    )
+
+    unread, _, found, none = [
+        m for m in state["messages"] if isinstance(m, ToolMessage)
+    ]
+    assert unread.status == "error"
+    assert f"{pods_id} isn't a snapshot this research read" in unread.text
+    assert "<search_source untrusted>" in found.text
+    assert "[3] Dr. Smith wrote the first one in 2015!\n[4] It shares a network." in (
+        found.text
+    )
+    assert "[1] Pods\n[2] A pod runs one or more containers." in found.text
+    assert "[5]" not in found.text
+    assert none.text == f"No line of {pods_id} has any word of 'kubelet'."
 
 
 async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki(
@@ -390,7 +590,7 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
         ),
         recursion_limit=get_settings().recursion_limit,
         tools=[
-            fetch_source_tool(reader, 80),
+            fetch_source_tool(reader, 80, 100),
             StructuredTool.from_function(
                 _hub_search, name="web_search", response_format="content_and_artifact"
             ),

@@ -65,6 +65,7 @@ from src.agents.sothoth.tools import (
     reuse_source_tool,
     run_experiment_tool,
     save_image_tool,
+    search_source_tool,
     search_wiki_tool,
     source_tool_error,
     write_quiz_tool,
@@ -76,6 +77,7 @@ from src.agents.sothoth.wiki_middleware import (
     UntrustedWikiMiddleware,
     WikiMiddleware,
 )
+from src.agents.sothoth.write_page_note import write_page_note
 from src.app.agui import ServedAgent
 from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
@@ -145,6 +147,7 @@ async def open_sothoth(
     e2b_api_key: SecretStr | None,
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
+    note_model: Callable[[], BaseChatModel],
     memory: MemoryStore | None,
     learner_store: Callable[[], BaseStore],
     topic_model: Callable[[], BaseChatModel],
@@ -185,6 +188,7 @@ async def open_sothoth(
             *EXPERIMENT_TOOLS,
             "fetch_source",
             "reuse_source",
+            "search_source",
             "find_images",
             "save_image",
             "draw_plot",
@@ -267,6 +271,7 @@ async def open_sothoth(
             None if run_tokens is None else run_tokens.store_source,
             None if run_tokens is None else run_tokens.read_upload,
             None if checkout is None else checkout.path,
+            partial(write_page_note, note_model),
         )
         tool_calls = [
             ToolErrorMiddleware(
@@ -305,8 +310,11 @@ async def open_sothoth(
             recursion_limit=recursion_limit,
             tools=[
                 *browser_tools,
-                fetch_source_tool(reader, sources.page_chars),
-                reuse_source_tool(reader, sources.page_chars),
+                fetch_source_tool(reader, sources.page_chars, sources.max_listed_pages),
+                reuse_source_tool(reader, sources.page_chars, sources.max_listed_pages),
+                search_source_tool(
+                    reader, sources.passage_chars, sources.search_results
+                ),
                 *(
                     []
                     if checkout is None
@@ -534,6 +542,17 @@ class SothothContainer(containers.DeclarativeContainer):
     """A new chat model that checks whether the source lines a claim cites support
     it"""
 
+    note_model = providers.Factory(
+        llm_provider,
+        settings.provided.sources.note_family,
+        settings.provided.sources.note_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.sources.note_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that notes a page of a long source"""
+
     grader_model = providers.Factory(
         llm_provider,
         settings.provided.grader.family,
@@ -581,6 +600,7 @@ class SothothContainer(containers.DeclarativeContainer):
             e2b_api_key=settings.provided.e2b_api_key,
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
+            note_model=note_model.provider,
             memory=memory,
             learner_store=learner_store.provider,
             topic_model=topic_model,

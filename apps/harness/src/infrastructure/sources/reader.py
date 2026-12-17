@@ -13,6 +13,7 @@ from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourcesSettings
 from src.infrastructure.persistence import (
+    PageNote,
     SourceKind,
     SourceRead,
     create_source_read,
@@ -35,6 +36,8 @@ from src.infrastructure.sources.images import (
 )
 from src.infrastructure.sources.lines import (
     file_lines,
+    flat,
+    line_ranges,
     snapshot_text,
     source_id,
     text_sha256,
@@ -74,6 +77,10 @@ at most a number of bytes"""
 
 Captions = Callable[[str, Sequence[str]], FetchedTranscript]
 """A YouTube video's captions in the first of the languages it has"""
+
+WriteNote = Callable[[str], Awaitable[str | None]]
+"""A short note on what a page of a source's text covers and states, none when it
+couldn't be written"""
 
 _HTML = ("text/html", "application/xhtml+xml")
 """The media types of a web page"""
@@ -122,10 +129,10 @@ class SourceReader:
         store_raw: StoreRaw | None,
         read_upload: ReadUpload | None,
         wiki: Path | None,
+        write_note: WriteNote | None,
     ) -> None:
-        """Reads run_id's sources, links and files its user uploaded with read_upload,
-        into snapshots in wiki, recording each read in the ledger under the research
-        call that made it and keeping raw files with store_raw"""
+        """Reads run_id's sources and uploads into snapshots in wiki and the ledger,
+        keeping raw files with store_raw and noting long ones' pages with write_note"""
         self._engine = engine
         """The harness's database, which holds the ledger"""
 
@@ -154,11 +161,18 @@ class SourceReader:
         self._wiki = wiki
         """The run's checkout of the user's wiki, none without one"""
 
+        self._write_note = write_note
+        """Writes a page's note, none for a reader that writes no notes"""
+
         self._written: set[str] = set()
         """The ids of the snapshots this reader wrote into the wiki as new files"""
 
         self._images: set[Path] = set()
         """The images this reader saved into the wiki as new files"""
+
+        self._noting: dict[str, asyncio.Task[tuple[PageNote, ...]]] = {}
+        """The noting of each text's pages this reader started, by the text's SHA-256,
+        so a text is noted once a run"""
 
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
@@ -290,6 +304,54 @@ class SourceReader:
             last_modified=downloaded.last_modified,
         )
 
+    async def _page_note(
+        self,
+        write_note: WriteNote,
+        notes: asyncio.Semaphore,
+        lines: tuple[str, ...],
+        start: int,
+        end: int,
+    ) -> str | None:
+        """The note write_note writes on at most [sources] page_chars characters of the
+        page of lines from start to end, on one line, once notes lets it"""
+        async with notes:
+            note = await write_note(
+                "\n".join(lines[start - 1 : end])[: self._settings.page_chars]
+            )
+        return None if note is None else flat(note.replace("\x00", "")) or None
+
+    async def _pages(self, sha256: str, lines: tuple[str, ...]) -> tuple[PageNote, ...]:
+        """The pages of lines, the text with sha256, with the notes of the user's last
+        fetch of it, the first max_noted_pages noted where it has none"""
+        ranges = line_ranges(lines, self._settings.page_chars)
+        if len(ranges) == 1:
+            return ()
+        known = await get_user_source(self._engine, self._run_id, source_id(sha256))
+        notes = {
+            (page.start, page.end): page.note
+            for page in (
+                known.pages if known is not None and known.sha256 == sha256 else ()
+            )
+        }
+        if self._write_note is not None:
+            missing = [
+                page
+                for page in ranges[: self._settings.max_noted_pages]
+                if notes.get(page) is None
+            ]
+            semaphore = asyncio.Semaphore(self._settings.max_concurrent_notes)
+            written = await asyncio.gather(
+                *(
+                    self._page_note(self._write_note, semaphore, lines, start, end)
+                    for start, end in missing
+                )
+            )
+            notes |= dict(zip(missing, written, strict=True))
+        return tuple(
+            PageNote(start=start, end=end, note=notes.get((start, end)))
+            for start, end in ranges
+        )
+
     def _write(self, read: SourceRead) -> None:
         """Writes read's snapshot into the wiki, noting it when it made a new file"""
         if self._wiki is not None and write_snapshot(self._wiki, read):
@@ -299,8 +361,7 @@ class SourceReader:
         self, url: str, scope_id: str, tool_call_id: str, from_user: bool
     ) -> SourceRead:
         """The snapshot of url that tool_call_id of the research call scope_id read, or
-        the one that research call read of the same address earlier; raises
-        SourceUnreadable when no text could be read"""
+        its earlier read of url, pages noted; raises SourceUnreadable for no text"""
         asked = canonical(url)
         earlier = await get_scope_source(self._engine, scope_id, asked)
         if earlier is not None:
@@ -320,6 +381,10 @@ class SourceReader:
                 f"Another text has the id {source_id(sha256)} that {url}'s text gets, "
                 "so it can't be cited"
             )
+        noting = self._noting.get(sha256)
+        if noting is None:
+            noting = asyncio.create_task(self._pages(sha256, lines))
+            self._noting[sha256] = noting
         read = SourceRead(
             run_id=self._run_id,
             scope_id=scope_id,
@@ -354,6 +419,7 @@ class SourceReader:
             etag=fetched.etag,
             last_modified=fetched.last_modified,
             raw_sha256=hashlib.sha256(fetched.raw).hexdigest(),
+            pages=await asyncio.shield(noting),
         )
         await create_source_read(self._engine, read)
         self._write(read)

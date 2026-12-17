@@ -1,8 +1,8 @@
 ---
-version: "1.2"
+version: "1.3"
 description: "Added to the research agent's system prompt in a refresh run whose source changed under claims the notes make"
 author: "kchong0702"
-date: "2026-12-15"
+date: "2026-12-17"
 status: "active"
 ---
 
@@ -12,7 +12,7 @@ $leftovers
 
 Fix each claim on its page:
 
-1. Read $new with `reuse_source` and find what the source says now about the claim.
+1. Read $new with `reuse_source` and find what the source says now about the claim. When it comes as a list of pages, open the page near where the claim's lines were in $old, by calling `reuse_source` with that page's first line as start, or find the claim's words in $new with `search_source`.
 2. When the source still supports the claim, cite the lines of $new it rests on instead of $old, and rewrite the sentence where the new wording changes what it says.
 3. When it no longer supports the claim, cite another source you read that does, or keep the sentence without its citation of $old and put ` [unsupported]` after it.
 4. When an earlier refresh highlighted the claim as `==$outdated …==`, take away the `==$outdated ` before it and the `==` after it as you fix it.

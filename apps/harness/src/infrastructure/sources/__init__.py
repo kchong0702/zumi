@@ -11,6 +11,8 @@ from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
 from src.infrastructure.sources.images import source_line
+from src.infrastructure.sources.lines import line_ranges, page_end
+from src.infrastructure.sources.passages import best_passages
 from src.infrastructure.sources.reader import (
     Captions,
     ReadUpload,
@@ -52,6 +54,7 @@ __all__ = [
     "SourceReader",
     "SourceUnreadable",
     "StoreRaw",
+    "best_passages",
     "canonical",
     "cited",
     "claims",
@@ -59,12 +62,14 @@ __all__ = [
     "decimal",
     "fenced",
     "holds_snapshot",
+    "line_ranges",
     "links",
     "moved_citations",
     "next_check",
     "numbers",
     "open_fence",
     "outdated_claims",
+    "page_end",
     "result_values",
     "source_line",
     "upload_sha256",

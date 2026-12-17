@@ -434,6 +434,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         sandbox=settings.sandbox,
         e2b_api_key=SecretStr("e2b-key"),
         gate=settings.completion_gate,
+        note_model=lambda: pytest.fail("no page is noted"),
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         memory=None,
         learner_store=InMemoryStore,
