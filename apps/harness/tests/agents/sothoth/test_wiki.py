@@ -1100,7 +1100,7 @@ async def test_a_wiki_page_sothoth_reads_reaches_it_marked_untrusted(tmp_path: P
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
+async def test_a_wiki_page_the_researcher_reads_reaches_it_marked_untrusted(
     database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
@@ -1118,10 +1118,10 @@ async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
                 "task",
                 "call-1",
                 description="Read the pods page",
-                subagent_type="general-purpose",
+                subagent_type="researcher",
             ),
             _call("read_file", "call-2", file_path="/wiki/k8s/pods.md"),
-            AIMessage("A pod runs containers."),
+            _call("Findings", "call-findings", findings=[]),
             _call("mark_sub_question", "call-mark", number=1, status="not_found"),
             AIMessage(report),
             _call(
@@ -1151,6 +1151,8 @@ async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
     read = next(m for m in model.requests[3] if isinstance(m, ToolMessage))
     assert read.text.startswith("<read_file untrusted>\n")
     assert "A pod runs containers." in read.text
+    assert "Search the user's wiki with `search_wiki`" in model.requests[1][0].text
+    assert "Search the user's wiki with `search_wiki`" not in model.requests[2][0].text
 
 
 async def test_wiki_text_sothoth_greps_reaches_it_marked_untrusted(tmp_path: Path):

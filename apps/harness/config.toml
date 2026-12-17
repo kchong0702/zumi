@@ -163,6 +163,9 @@ max_report_chars = 20000
 grader = "deep_research_grader"
 max_grades = 3
 max_s = 1800
+max_subagents = 5
+subagent_max_searches = 10
+subagent_max_page_reads = 15
 
 [quick_research]
 max_searches = 3

@@ -17,7 +17,8 @@ from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
-from src.agents.sothoth.sources_middleware import SourcesMiddleware
+from src.agents.sothoth.researcher import FindingsMiddleware, researcher_subagent
+from src.agents.sothoth.sources_middleware import SnippetsMiddleware, SourcesMiddleware
 from src.agents.sothoth.spend_limit_middleware import ModelTokens
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
@@ -97,19 +98,25 @@ def _graph(
     wiki: Path,
     model: ScriptedChatModel,
     writer: Callable[[], BaseChatModel],
+    researcher: ScriptedChatModel | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
+    tools = [fetch_source_tool(reader, 2000, 100)]
 
     async def written() -> frozenset[str]:
         return await _written_pages(wiki)
+
+    async def spent() -> float:
+        return 0
 
     return build_agent(
         load_agents(settings.agents)["sothoth"],
         model=model,
         recursion_limit=settings.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000, 100)],
+        tools=tools,
         middleware=[
+            FindingsMiddleware(reader, 3),
             HumanInTheLoopMiddleware(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
                 interrupt_mode="per_call",
@@ -132,6 +139,18 @@ def _graph(
                 written,
             ),
             DeepResearchMiddleware(DeepResearchSettings(), _kept),
+        ],
+        subagents=[
+            researcher_subagent(
+                researcher or ScriptedChatModel(replies=[]),
+                tools,
+                [SnippetsMiddleware(reader)],
+                DeepResearchSettings(),
+                3,
+                settings.spend,
+                ModelTokens(),
+                spent,
+            )
         ],
         wiki=wiki,
         checkpointer=InMemorySaver(),
@@ -325,8 +344,8 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
     )
     assert results["call-unread"].text == (
         "A > [!warning] callout cites only lines of snapshots this research read, and "
-        f"these name lines it didn't read: {NODES}:1, {PODS}:12. Read them with "
-        "fetch_source or reuse_source first."
+        "in deep research only lines its researchers returned, and these name other "
+        f"lines: {NODES}:1, {PODS}:12."
     )
     assert {
         results[call].status for call in ("call-cite", "call-unread", "call-section")
@@ -688,7 +707,12 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
                 sub_questions=["What does a pod run?"],
                 note="k8s/pods.md",
             ),
-            FETCH_PODS,
+            _call(
+                "task",
+                "call-research",
+                description="What does a pod run?",
+                subagent_type="researcher",
+            ),
             _call(
                 "mark_sub_question",
                 "call-mark",
@@ -714,7 +738,19 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
         ]
     )
     writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
-    graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
+    researcher = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            _call(
+                "Findings",
+                "call-findings",
+                findings=[
+                    {"finding": "A pod runs containers.", "evidence": [f"{PODS}:2"]}
+                ],
+            ),
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, lambda: writer, researcher)
 
     await graph.ainvoke(
         {"messages": [HumanMessage("What does a pod run?")], "deep_research": True},

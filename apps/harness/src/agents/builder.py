@@ -10,7 +10,7 @@ from deepagents.middleware.filesystem import (
     _check_fs_permission,
 )
 from deepagents.middleware.skills import SkillsMiddleware
-from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT, SubAgent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -82,6 +82,7 @@ def build_agent(
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
     subagent_middleware: Sequence[AgentMiddleware] = (),
+    subagents: Sequence[SubAgent] = (),
     checkpointer: BaseCheckpointSaver | None = None,
     wiki: Path | None = None,
 ) -> CompiledStateGraph:
@@ -89,7 +90,8 @@ def build_agent(
     the folders of the wiki checkout at /wiki/ when given one and is offered skill_tools
     by skill, and
     whose general-purpose task subagent has the same files and skills and
-    subagent_middleware"""
+    subagent_middleware, and whose subagents read its files and only the skills each
+    names, offered skill_tools by skill, but write no file"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -114,17 +116,14 @@ def build_agent(
             *([] if wiki is None else ["write_file", "edit_file"]),
         ],
     )
+    read_files = FilesystemMiddleware(
+        backend=backend, tools=["ls", "read_file", "glob", "grep"]
+    )
+    skill_tool = partial(
+        _skill_tool, {tool.name: described(tool, descriptions) for tool in skill_tools}
+    )
     skill_middleware = (
-        [
-            SkillsMiddleware(
-                backend=skills,
-                sources=["/"],
-                tools=partial(
-                    _skill_tool,
-                    {tool.name: described(tool, descriptions) for tool in skill_tools},
-                ),
-            )
-        ]
+        [SkillsMiddleware(backend=skills, sources=["/"], tools=skill_tool)]
         if agent.skills.is_dir()
         else []
     )
@@ -138,7 +137,28 @@ def build_agent(
             {
                 **GENERAL_PURPOSE_SUBAGENT,
                 "middleware": [files, *subagent_middleware, *skill_middleware],
-            }
+            },
+            *(
+                {
+                    **subagent,
+                    "middleware": [
+                        read_files,
+                        *subagent.get("middleware", []),
+                        *(
+                            [
+                                SkillsMiddleware(
+                                    backend=skills,
+                                    sources=subagent["skills"],
+                                    tools=skill_tool,
+                                )
+                            ]
+                            if "skills" in subagent
+                            else []
+                        ),
+                    ],
+                }
+                for subagent in subagents
+            ),
         ],
         permissions=[
             *([] if wiki is None else WIKI_PERMISSIONS),

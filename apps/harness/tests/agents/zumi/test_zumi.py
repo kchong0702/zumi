@@ -1511,7 +1511,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
         assert (result.status, result.text) == ("error", error)
 
 
-async def test_the_task_subagent_records_search_results_and_browses_only_with_browse(
+async def test_the_researcher_records_search_results_and_browses_only_with_browse(
     database: Engine, run_id: str, api: ZumiApiStandIn, hub: Hub
 ):
     settings = get_settings()
@@ -1530,11 +1530,11 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
                 sub_questions=["What does a pod run?"],
                 note="k8s/pods.md",
             ),
-            _call("task", description="Find pods", subagent_type="general-purpose"),
+            _call("task", description="Find pods", subagent_type="researcher"),
             _call("read_file", file_path="/find-sources/SKILL.md"),
             _call("web_search", query="pods"),
             _call("browser_navigate", url="https://example.org"),
-            AIMessage("A pod runs."),
+            _call("Findings", findings=[]),
             _call("mark_sub_question", number=1, status="not_found"),
             AIMessage("Done."),
         ]

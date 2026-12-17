@@ -778,6 +778,17 @@ class DeepResearchSettings(BaseModel):
     """Most seconds one deep research job researches, counted from when the user
     starts its plan; past it, the job stops researching and writes its report"""
 
+    max_subagents: int = Field(default=5, ge=1)
+    """Most researcher subagents one deep research job starts, one per sub-question;
+    a plan has at most this many sub-questions"""
+
+    subagent_max_searches: int = Field(default=10, ge=0)
+    """Most web_search calls one researcher subagent makes"""
+
+    subagent_max_page_reads: int = Field(default=15, ge=0)
+    """Most fetch_source and browser_navigate calls one researcher subagent makes,
+    each later part of a long source counted"""
+
 
 class QuickResearchSettings(BaseModel):
     model_config = ConfigDict(
