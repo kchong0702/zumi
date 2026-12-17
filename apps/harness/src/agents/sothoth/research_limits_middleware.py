@@ -244,8 +244,9 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse | ExtendedModelResponse:
         """Tells quick research its limits and offers it no subagent, offers deep
-        research's lead no tool that reads sources once its plan started, and tells
-        research that reached its time or spend limit to stop, noting the limit"""
+        research's lead no tool that reads sources and no skill that offers one once
+        its plan started, and tells research that reached its time or spend limit to
+        stop, noting the limit"""
         state = request.state
         prompts = []
         tools = request.tools
@@ -255,6 +256,18 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
                 for tool in tools
                 if not (isinstance(tool, BaseTool) and tool.name in SOURCE_READS)
             ]
+            request = request.override(
+                state={
+                    **state,
+                    "skills_metadata": [
+                        skill
+                        for skill in state.get("skills_metadata") or []
+                        if not SOURCE_READS.intersection(
+                            skill["metadata"].get("include_tools", "").split()
+                        )
+                    ],
+                }
+            )
         if _quick(state):
             prompts.append(
                 _budget_prompt().substitute(

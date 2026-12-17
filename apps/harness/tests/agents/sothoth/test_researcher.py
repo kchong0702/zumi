@@ -275,6 +275,33 @@ async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(
     )
 
 
+async def test_the_lead_is_offered_no_source_tool_by_a_skill_once_its_plan_started(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    web_search, _ = _stand_ins([])
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            _call("read_file", "read", file_path="/find-sources/SKILL.md"),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    graph, _ = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        lead,
+        _Researchers(routes={}),
+        skill_tools=[web_search],
+    )
+
+    await _researched(graph)
+
+    assert "web_search" not in lead.offered_tools[2]
+    assert "**find-sources**" not in lead.requests[2][0].text
+
+
 async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
