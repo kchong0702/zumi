@@ -123,8 +123,8 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
     ) -> ToolMessage | Command[Any]:
         """Runs a researcher and answers with its findings, or that it returned none
         when it ended without them, each with the snapshot lines it rests on, leaving
-        out evidence that names no line of a snapshot this
-        research read or more than max_cited_lines lines, and keeps the lines shown"""
+        out evidence that names no line of a snapshot this research read or more than
+        max_cited_lines lines, and keeps the lines shown"""
         result = await handler(request)
         if (
             request.tool_call["name"] != "task"
@@ -168,7 +168,7 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
             too_long.extend(
                 item
                 for item, found in lines.items()
-                if found is not None and item not in rested
+                if found is not None and len(found) > self._max_cited_lines
             )
             if not rested:
                 continue
