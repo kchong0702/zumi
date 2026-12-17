@@ -59,6 +59,9 @@ class ResearchPlan(TypedDict):
 ResearchLimit = Literal["time", "spend", "searches", "page_reads"]
 """A limit a research call stopped at"""
 
+RESEARCHER = "researcher"
+"""The subagent deep research gives each sub-question of its plan to"""
+
 
 def _merged(
     marks: dict[str, SubQuestionMark], update: dict[str, SubQuestionMark]
@@ -228,6 +231,16 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             ),
         ]
 
+    def _too_many(self, sub_questions: list[str]) -> str | None:
+        """Why a plan of sub_questions gives more sub-questions than researchers, none
+        when it doesn't"""
+        if len(sub_questions) <= self._settings.max_subagents:
+            return None
+        return (
+            f"Plan at most {self._settings.max_subagents} sub-questions: each goes to "
+            "its own researcher."
+        )
+
     async def _left_out(self, note: str) -> str | None:
         """Why the run can't save a report written into note, none when it can"""
         if self._unsaved is None:
@@ -252,9 +265,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         self, sub_questions: list[str], note: str, runtime: ToolRuntime
     ) -> ToolMessage | Command:
         """write_research_plan, which runs once the user starts the plan, starting
-        the research's clock, and fails when the run can't save a report written into
-        its note"""
-        if refused := await self._left_out(note):
+        the research's clock, and fails when it has more sub-questions than researchers
+        or the run can't save a report written into its note"""
+        if refused := self._too_many(sub_questions) or await self._left_out(note):
             return ToolMessage(
                 refused,
                 tool_call_id=runtime.tool_call_id,
@@ -319,7 +332,8 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         if not request.state.get("deep_research"):
             return await handler(request.override(tools=tools))
         prompt = _deep_research_prompt().substitute(
-            max_rounds=self._settings.max_rounds
+            max_rounds=self._settings.max_rounds,
+            max_subagents=self._settings.max_subagents,
         )
         system_message = SystemMessage(
             content_blocks=[
@@ -439,7 +453,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                     for detail in error.errors()
                 ),
             )
-        if refused := await self._left_out(proposed.note):
+        if refused := self._too_many(proposed.sub_questions) or await self._left_out(
+            proposed.note
+        ):
             return self._sent_back(state, calls, refused)
         await _report_progress(
             ResearchPlan(sub_questions=proposed.sub_questions, note=proposed.note),

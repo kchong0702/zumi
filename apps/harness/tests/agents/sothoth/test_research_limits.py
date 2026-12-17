@@ -43,7 +43,7 @@ def _calls(*names: str, tokens: int = 0) -> AIMessage:
         tool_calls=[
             {
                 "name": name,
-                "args": {"url": "https://example.org/"},
+                "args": {"url": "https://example.org/", "subagent_type": "researcher"},
                 "id": f"c{next(_IDS)}",
             }
             for name in names
@@ -65,7 +65,9 @@ SUBAGENT = AIMessage(
 
 def _tools(ran: list[str]) -> list[BaseTool]:
     def tool(name: str) -> BaseTool:
-        async def call(url: str, config: RunnableConfig) -> str:
+        async def call(
+            url: str, config: RunnableConfig, subagent_type: str = ""
+        ) -> str:
             ran.append(name)
             if name == "task":
                 return (
@@ -295,11 +297,15 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
     state, ran, events, model = await _research(
         [
             _plan("What does a pod run?", "Who wrote it?"),
-            _calls("web_search", tokens=300),
+            _calls("write_file", tokens=300),
             AIMessage(
                 "",
                 tool_calls=[
-                    {"name": "fetch_source", "args": {"url": "x"}, "id": "read"},
+                    {
+                        "name": "task",
+                        "args": {"url": "x", "subagent_type": "researcher"},
+                        "id": "research",
+                    },
                     {
                         "name": "mark_sub_question",
                         "args": {"number": 2, "status": "not_found"},
@@ -319,8 +325,8 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
         deep_research=True,
     )
 
-    assert ran == ["web_search"]
-    assert _failed(state) == ["fetch_source"]
+    assert ran == ["write_file"]
+    assert _failed(state) == ["task"]
     assert state["plan_marks"] == {"2": {"status": "not_found", "citation": None}}
     assert "spend limit for today" in model.requests[3][0].text
     assert len(model.requests) == 4
@@ -331,13 +337,13 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
 
 async def test_deep_research_under_the_spend_limit_goes_on():
     state, ran, _, model = await _research(
-        [_plan("What does a pod run?"), _calls("web_search", tokens=300), ANSWER],
+        [_plan("What does a pod run?"), _calls("write_file", tokens=300), ANSWER],
         deep=DeepResearchSettings(max_rounds=2),
         spent_today=0.6,
         deep_research=True,
     )
 
-    assert ran == ["web_search"]
+    assert ran == ["write_file"]
     assert state["research_limit"] is None
     assert state["research_round"] == 2
     assert "spend limit for today" not in model.requests[-1][0].text
@@ -348,14 +354,14 @@ async def test_deep_research_counts_its_subagents_spend():
         [
             _plan("What does a pod run?"),
             _calls("task", tokens=400),
-            _calls("fetch_source"),
+            _calls("task"),
             ANSWER,
         ],
         deep_research=True,
     )
 
     assert ran == ["task"]
-    assert _failed(state) == ["fetch_source"]
+    assert _failed(state) == ["task"]
     assert "spend limit for today" in model.requests[2][0].text
     assert state["research_limit"] == "spend"
 

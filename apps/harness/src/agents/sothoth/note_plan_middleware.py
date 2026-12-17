@@ -1,4 +1,5 @@
 import asyncio
+import operator
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -16,6 +17,7 @@ from langgraph.types import Command, Overwrite
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agents.builder import wiki_writable
+from src.agents.sothoth.deep_research import DeepResearchState
 from src.agents.sothoth.write_note_section import write_note_section
 from src.agents.untrusted import untrusted
 from src.core.config import WikiSettings
@@ -36,6 +38,9 @@ contradicts"""
 
 _SECTION = re.compile(r"^ {0,3}##[ \t].*$", re.MULTILINE)
 """A section's heading line"""
+
+EVIDENCE = r"^src_[0-9a-f]{12}:[0-9]+(?:-[0-9]+)?$"
+"""Snapshot lines a note rests on: src_<id>:<start>-<end>, or src_<id>:<line>"""
 
 
 class PlannedSection(TypedDict):
@@ -67,7 +72,13 @@ def _merged(
     return {**plans, **update}
 
 
-class NotePlanState(AgentState):
+class FoundLinesState(AgentState):
+    found_lines: Annotated[NotRequired[list[str]], operator.add]
+    """The snapshot lines deep research's researchers returned in their findings,
+    each src_<id>:<start>-<end>"""
+
+
+class NotePlanState(DeepResearchState, FoundLinesState):
     note_plans: Annotated[NotRequired[dict[str, NotePlan]], _merged]
     """The plan of each wiki page this research call writes, by its path from the
     wiki's root"""
@@ -88,9 +99,7 @@ class _SectionArgs(BaseModel):
     """What the section says, in a sentence or two, and the wiki pages it links, such
     as [[k8s/pods]]"""
 
-    evidence: list[
-        Annotated[str, Field(pattern=r"^src_[0-9a-f]{12}:[0-9]+(?:-[0-9]+)?$")]
-    ] = Field(min_length=1)
+    evidence: list[Annotated[str, Field(pattern=EVIDENCE)]] = Field(min_length=1)
     """The snapshot lines this research read that the section rests on, each as
     src_7f3a9c2e81b4:12-14, or src_7f3a9c2e81b4:12 for one line"""
 
@@ -147,7 +156,7 @@ def _span(item: str) -> tuple[str, int, int]:
     return source_id, int(first), int(last or first)
 
 
-def _lines(
+def evidence_lines(
     evidence: list[str], snapshots: dict[str, list[str]]
 ) -> dict[tuple[str, int], str] | None:
     """Each line evidence names, by its snapshot id and number, in order and once; none
@@ -164,12 +173,25 @@ def _lines(
 
 
 def _plan_problems(
-    sections: list[_SectionArgs], snapshots: dict[str, list[str]], max_chars: int
+    sections: list[_SectionArgs],
+    snapshots: dict[str, list[str]],
+    max_chars: int,
+    found: list[str] | None,
 ) -> list[str]:
     """Why sections can't be planned on snapshots, the lines of each snapshot this
     research read by its id: a heading two sections share, a source this research didn't
-    read, a line range outside its snapshot or a section resting on more than max_chars
-    characters"""
+    read, a line range outside its snapshot or, when found holds the lines deep
+    research's researchers returned, outside found, or a section resting on more than
+    max_chars characters"""
+    returned = (
+        None
+        if found is None
+        else {
+            (source_id, number)
+            for source_id, first, last in map(_span, found)
+            for number in range(first, last + 1)
+        }
+    )
     problems = []
     headings = [section.heading for section in sections]
     for heading in dict.fromkeys(headings):
@@ -190,7 +212,14 @@ def _plan_problems(
                 problems.append(
                     f"{item}: {source_id} has lines 1 to {len(snapshot)} only."
                 )
-        lines = _lines(section.evidence, snapshots)
+            elif returned is not None and any(
+                (source_id, number) not in returned for number in range(first, last + 1)
+            ):
+                problems.append(
+                    f"{item}: no researcher returned these lines. Plan the note only "
+                    "on the lines the researchers' findings give."
+                )
+        lines = evidence_lines(section.evidence, snapshots)
         size = 0 if lines is None else sum(len(line) for line in lines.values())
         if size > max_chars:
             problems.append(
@@ -357,11 +386,16 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         sections: list[_SectionArgs],
         runtime: ToolRuntime,
     ) -> Command:
-        """plan_note, which fails with what is wrong when the plan can't be written"""
+        """plan_note, which fails with what is wrong when the plan can't be written,
+        and in deep research rests only on the lines its researchers returned"""
+        state = runtime.state
         problems = _plan_problems(
             sections,
-            await self._reader.snapshots(runtime.state["scope_id"]),
+            await self._reader.snapshots(state["scope_id"]),
             self._settings.max_section_chars,
+            state.get("found_lines", [])
+            if state.get("deep_research") and state.get("research_plan") is not None
+            else None,
         )
         if problems:
             raise ToolException(
@@ -437,7 +471,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
         self._writing.add(path)
         try:
             section = plan["sections"][done]
-            lines = _lines(
+            lines = evidence_lines(
                 section["evidence"],
                 await self._reader.snapshots(runtime.state["scope_id"]),
             )
@@ -573,7 +607,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             unread = [
                 item
                 for item in flagged
-                if ":" not in item or _lines([item], snapshots) is None
+                if ":" not in item or evidence_lines([item], snapshots) is None
             ]
             headings = Counter(_SECTION.findall(new)) - Counter(_SECTION.findall(old))
             if cited:

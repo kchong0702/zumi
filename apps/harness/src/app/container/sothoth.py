@@ -34,6 +34,7 @@ from src.agents.sothoth.research_limits_middleware import (
     QuickSearchLimitMiddleware,
     ResearchLimitsMiddleware,
 )
+from src.agents.sothoth.researcher import FindingsMiddleware, researcher_subagent
 from src.agents.sothoth.source_refresh_middleware import SourceRefreshMiddleware
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
@@ -314,23 +315,23 @@ async def open_sothoth(
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
         tokens = ModelTokens()
+        spent = partial(spent_today, engine, user_id, spend)
+        research_tools = [
+            *browser_tools,
+            fetch_source_tool(reader, sources.page_chars, sources.max_listed_pages),
+            reuse_source_tool(reader, sources.page_chars, sources.max_listed_pages),
+            search_source_tool(reader, sources.passage_chars, sources.search_results),
+            *(
+                []
+                if checkout is None
+                else [search_wiki_tool(checkout, wiki.search_limit)]
+            ),
+        ]
         yield build_agent(
             agent,
             model=model(),
             recursion_limit=recursion_limit,
-            tools=[
-                *browser_tools,
-                fetch_source_tool(reader, sources.page_chars, sources.max_listed_pages),
-                reuse_source_tool(reader, sources.page_chars, sources.max_listed_pages),
-                search_source_tool(
-                    reader, sources.passage_chars, sources.search_results
-                ),
-                *(
-                    []
-                    if checkout is None
-                    else [search_wiki_tool(checkout, wiki.search_limit)]
-                ),
-            ],
+            tools=research_tools,
             skill_tools=[
                 *hub_tools,
                 *experiment_tools,
@@ -388,6 +389,7 @@ async def open_sothoth(
                 tell_subject,
                 tell_earlier_answer,
                 *tool_calls,
+                FindingsMiddleware(reader),
                 *(
                     []
                     if run_tokens is None or checkout is None or notes is None
@@ -470,12 +472,27 @@ async def open_sothoth(
                     deep_research,
                     spend,
                     tokens,
-                    partial(spent_today, engine, user_id, spend),
+                    spent,
                 ),
                 QuickSearchLimitMiddleware(quick_research),
                 SpendLimitMiddleware(engine, user_id, spend),
             ],
             subagent_middleware=tool_calls,
+            subagents=[
+                researcher_subagent(
+                    model(),
+                    research_tools,
+                    [
+                        middleware
+                        for middleware in tool_calls
+                        if not isinstance(middleware, NotePlanMiddleware)
+                    ],
+                    deep_research,
+                    spend,
+                    tokens,
+                    spent,
+                )
+            ],
             checkpointer=checkpointer(),
             wiki=None if checkout is None else checkout.path,
         ).with_config(callbacks=[tokens], metadata={"emit-messages": False})
