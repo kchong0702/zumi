@@ -172,6 +172,10 @@ class SourceReader:
         self._images: set[Path] = set()
         """The images this reader saved into the wiki as new files"""
 
+        self._noting: dict[str, asyncio.Task[tuple[PageNote, ...]]] = {}
+        """The noting of each text's pages this reader started, by the text's SHA-256,
+        so a text is noted once a run"""
+
     async def _page(self, url: str, content: bytes) -> tuple[Extracted, bytes]:
         """The text of the web page at url and the HTML it came from, rendered by the
         sandbox's browser when the page shows no text without JavaScript"""
@@ -318,15 +322,19 @@ class SourceReader:
             )
         return None if note is None else flat(note.replace("\x00", "")) or None
 
-    async def _pages(
-        self, lines: tuple[str, ...], known: tuple[PageNote, ...]
-    ) -> tuple[PageNote, ...]:
-        """The pages of lines with known's notes, the first [sources] max_noted_pages
-        noted where known has none; none when they fit one page"""
+    async def _pages(self, sha256: str, lines: tuple[str, ...]) -> tuple[PageNote, ...]:
+        """The pages of lines, the text with sha256, with the notes of the user's last
+        fetch of it, the first max_noted_pages noted where it has none"""
         ranges = line_ranges(lines, self._settings.page_chars)
         if len(ranges) == 1:
             return ()
-        notes = {(page.start, page.end): page.note for page in known}
+        known = await get_user_source(self._engine, self._run_id, source_id(sha256))
+        notes = {
+            (page.start, page.end): page.note
+            for page in (
+                known.pages if known is not None and known.sha256 == sha256 else ()
+            )
+        }
         if self._write_note is not None:
             missing = [
                 page
@@ -377,7 +385,10 @@ class SourceReader:
                 f"Another text has the id {source_id(sha256)} that {url}'s text gets, "
                 "so it can't be cited"
             )
-        known = await get_user_source(self._engine, self._run_id, source_id(sha256))
+        noting = self._noting.get(sha256)
+        if noting is None:
+            noting = asyncio.create_task(self._pages(sha256, lines))
+            self._noting[sha256] = noting
         read = SourceRead(
             run_id=self._run_id,
             scope_id=scope_id,
@@ -412,9 +423,7 @@ class SourceReader:
             etag=fetched.etag,
             last_modified=fetched.last_modified,
             raw_sha256=hashlib.sha256(fetched.raw).hexdigest(),
-            pages=await self._pages(
-                lines, () if known is None or known.sha256 != sha256 else known.pages
-            ),
+            pages=await asyncio.shield(noting),
         )
         await create_source_read(self._engine, read)
         self._write(read)

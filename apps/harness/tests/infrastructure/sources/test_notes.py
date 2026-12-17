@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -107,3 +108,62 @@ async def test_a_page_note_is_written_from_at_most_page_chars_characters(
     ).read(notes, SCOPE, "call-1", from_user=True)
 
     assert noted == ["a" * 80, "b\nc"]
+
+
+async def test_a_text_read_twice_at_once_is_noted_once(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    noted: list[str] = []
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        await asyncio.sleep(0)
+        return f"Covers {page.split()[0]}."
+
+    reader = _reader(
+        engine, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=write_note
+    )
+    first, second = await asyncio.gather(
+        reader.read(PODS, SCOPE, "call-1", from_user=True),
+        reader.read(PODS, "scope-b", "call-2", from_user=False),
+    )
+
+    assert len(noted) == 3
+    assert first.pages == second.pages
+    assert [page.note for page in second.pages] == [
+        "Covers Pods.",
+        "Covers It.",
+        "Covers spec.",
+    ]
+
+
+async def test_a_read_cancelled_while_its_pages_are_noted_leaves_the_notes_to_others(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    noted: list[str] = []
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def write_note(page: str) -> str | None:
+        noted.append(page)
+        started.set()
+        await finish.wait()
+        return f"Covers {page.split()[0]}."
+
+    reader = _reader(
+        engine, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=write_note
+    )
+    cancelled = asyncio.create_task(reader.read(PODS, SCOPE, "call-1", from_user=True))
+    await started.wait()
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    finish.set()
+    read = await reader.read(PODS, "scope-b", "call-2", from_user=False)
+
+    assert len(noted) == 3
+    assert [page.note for page in read.pages] == [
+        "Covers Pods.",
+        "Covers It.",
+        "Covers spec.",
+    ]

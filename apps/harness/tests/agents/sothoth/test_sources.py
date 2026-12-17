@@ -1,10 +1,12 @@
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from uuid import UUID
 
 import httpx
 import pytest
+from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -19,6 +21,7 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
     UncitedReadsMiddleware,
 )
+from src.agents.sothoth.spend_limit_middleware import ModelTokens
 from src.agents.sothoth.tools import (
     fetch_source_tool,
     reuse_source_tool,
@@ -26,6 +29,7 @@ from src.agents.sothoth.tools import (
     write_quiz_tool,
 )
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.untrusted import untrusted
 from src.core.config import QuizSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
@@ -126,6 +130,7 @@ async def _run(
     write_note: WriteNote | None = None,
     page_chars: int = 80,
     listed_pages: int = 100,
+    tokens: ModelTokens | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki, write_note, page_chars)
@@ -158,7 +163,11 @@ async def _run(
         wiki=wiki,
         checkpointer=checkpointer,
     ).ainvoke(
-        {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
+        {"messages": [HumanMessage(prompt)]},
+        {
+            "configurable": {"thread_id": "t"},
+            "callbacks": [] if tokens is None else [tokens],
+        },
     )
     return state, model
 
@@ -304,6 +313,51 @@ async def test_a_page_list_shows_at_most_listed_pages_and_where_the_rest_start(
     )
     assert "Lines 4 to 6: (no note)" in listed.text
     assert "Lines 7 to 9" not in listed.text
+
+
+class _NoteModel(ScriptedChatModel):
+    @override
+    def _get_ls_params(
+        self, stop: list[str] | None = None, **kwargs: Any
+    ) -> LangSmithParams:
+        return LangSmithParams(ls_provider="openai", ls_model_name="glm-5.3")
+
+
+async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    tokens = ModelTokens()
+    note_model = _NoteModel(
+        replies=[
+            AIMessage(
+                "Covers pods.",
+                usage_metadata={
+                    "input_tokens": 100,
+                    "output_tokens": 5,
+                    "total_tokens": 105,
+                },
+            )
+        ]
+    )
+
+    await _run(
+        engine,
+        run_id,
+        tmp_path,
+        "What is https://example.org/pods?",
+        [
+            _call("fetch_source", "call-1", url="https://example.org/pods"),
+            AIMessage("Done."),
+        ],
+        write_note=partial(write_page_note, lambda: note_model),
+        tokens=tokens,
+    )
+
+    assert len(note_model.requests) == 3
+    assert (
+        tokens.tokens["glm-5.3"]["input_tokens"],
+        tokens.tokens["glm-5.3"]["output_tokens"],
+    ) == (300, 15)
 
 
 async def test_search_source_shows_the_best_passages_with_their_line_numbers(
