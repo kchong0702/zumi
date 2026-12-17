@@ -25,6 +25,7 @@ from src.agents.sothoth.tools import (
     write_quiz_tool,
 )
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
+from src.agents.untrusted import untrusted
 from src.core.config import QuizSettings, SourcesSettings, get_settings
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
@@ -341,6 +342,80 @@ async def test_web_search_results_are_recorded_as_partial_reads(
 
     assert _ledger(database) == [
         ("snippet", "https://example.org/pods", None, False, True)
+    ]
+
+
+def _hub_search(query: str) -> tuple[str, dict[str, Any]]:
+    """Stands in for the hub's web_search, with its answer's text as the hub writes it"""
+    return untrusted(
+        "web_search",
+        "Results for: pods\nProvider: Brave\n"
+        "\n1. Pods\nURL: https://example.org/pods?utm_source=search\nSnippet:\n"
+        "A pod runs one or more containers.\n"
+        "\n2. Nodes\nURL: https://example.org/nodes\nSnippet:\nA node runs pods.\n",
+    ), {
+        "structured_content": {
+            "provider": "brave",
+            "results": [
+                {
+                    "title": "Pods",
+                    "url": "https://example.org/pods?utm_source=search",
+                    "text": "A pod runs one or more containers.",
+                    "isSnippet": True,
+                },
+                {
+                    "title": "Nodes",
+                    "url": "https://example.org/nodes",
+                    "text": "A node runs pods.",
+                    "isSnippet": True,
+                },
+            ],
+        }
+    }
+
+
+async def test_web_search_leaves_out_the_results_this_research_already_read(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    reader = _reader(engine, run_id, tmp_path)
+    snippets = SnippetsMiddleware(reader)
+    state = await build_agent(
+        load_agents(get_settings().agents)["sothoth"],
+        model=ScriptedChatModel(
+            replies=[
+                _call("fetch_source", "call-1", url="https://example.org/pods"),
+                _call("web_search", "call-2", query="pods"),
+                AIMessage("Found."),
+            ]
+        ),
+        recursion_limit=get_settings().recursion_limit,
+        tools=[
+            fetch_source_tool(reader, 80),
+            StructuredTool.from_function(
+                _hub_search, name="web_search", response_format="content_and_artifact"
+            ),
+        ],
+        middleware=[snippets, SourcesMiddleware(reader)],
+        subagent_middleware=[snippets],
+        wiki=tmp_path,
+    ).ainvoke({"messages": [HumanMessage("Find pods.")]})
+
+    searched = state["messages"][4]
+    assert isinstance(searched, ToolMessage)
+    assert searched.text == (
+        untrusted(
+            "web_search",
+            "Results for: pods\nProvider: Brave\n"
+            "\n1. Nodes\nURL: https://example.org/nodes\nSnippet:\nA node runs pods.\n",
+        )
+        + "\nLeft out 1 of the results: you already read their pages in this research."
+    )
+    assert [
+        hit["title"] for hit in searched.artifact["structured_content"]["results"]
+    ] == ["Nodes"]
+    assert [row[:2] for row in _ledger(database)] == [
+        ("page", "https://example.org/pods"),
+        ("snippet", "https://example.org/nodes"),
     ]
 
 

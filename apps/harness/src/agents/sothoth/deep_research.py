@@ -55,6 +55,10 @@ class ResearchPlan(TypedDict):
     the wiki's root"""
 
 
+ResearchLimit = Literal["tokens", "time", "searches", "page_reads"]
+"""A limit a research call stopped at"""
+
+
 def _merged(
     marks: dict[str, SubQuestionMark], update: dict[str, SubQuestionMark]
 ) -> dict[str, SubQuestionMark]:
@@ -77,6 +81,9 @@ class DeepResearchState(AgentState):
 
     plan_refusals: NotRequired[int]
     """How many proposed plans the research call sent back to the model"""
+
+    research_limit: NotRequired[ResearchLimit | None]
+    """The first limit the research call stopped at, none while it reaches none"""
 
 
 class _PlanArgs(BaseModel):
@@ -442,9 +449,13 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Sends started deep research into the next round while sub-questions are
-        unmarked and rounds are left"""
+        unmarked, rounds are left and it stopped at no limit"""
         plan = state.get("research_plan")
-        if not state.get("deep_research") or plan is None:
+        if (
+            not state.get("deep_research")
+            or plan is None
+            or state.get("research_limit") is not None
+        ):
             return None
         marks = state.get("plan_marks", {})
         open_numbers = [

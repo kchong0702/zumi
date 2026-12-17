@@ -158,3 +158,10 @@ def test_a_grader_naming_no_judge_of_the_research_agent_is_refused(
         ValidationError, match=r"deep_research.grader names no \[\[judges\]\] table"
     ):
         Settings()
+
+
+def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZUMI_HARNESS_MODELS", '{"openai": ["gpt-6-luna", "gpt-9"]}')
+
+    with pytest.raises(ValidationError, match="openai gpt-9 has no price"):
+        Settings()

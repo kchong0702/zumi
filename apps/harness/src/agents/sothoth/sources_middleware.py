@@ -1,5 +1,5 @@
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import UTC
 from typing import Any, NotRequired, override
 from uuid import uuid4
@@ -16,6 +16,7 @@ from src.infrastructure.sources import (
     CITATION,
     SourceReader,
     SourceUnreadable,
+    canonical,
     fenced,
     links,
     open_fence,
@@ -69,6 +70,44 @@ class _Found(BaseModel):
     """What the search found"""
 
 
+def _read_before(url: str, read: Collection[str]) -> bool:
+    """Whether url's canonical address is one of read, never for an address that
+    can't be read"""
+    try:
+        return canonical(url) in read
+    except SourceUnreadable:
+        return False
+
+
+def _without_results(
+    text: str, hits: Sequence[_Hit], dropped: Collection[int]
+) -> str | None:
+    """text, web_search's answer listing hits inside <web_search untrusted>, without
+    the results numbered in dropped and the rest numbered again from 1; none when a
+    result doesn't start where the hub writes it"""
+    starts: list[int] = []
+    for number, hit in enumerate(hits, 1):
+        start = text.find(
+            f"\n{number}. {hit.title}\nURL: {hit.url}\n", starts[-1] if starts else 0
+        )
+        if start < 0:
+            return None
+        starts.append(start)
+    end = text.rfind("\n</web_search>")
+    if end < starts[-1]:
+        return None
+    kept = [
+        (number, text[start:stop])
+        for number, (start, stop) in enumerate(zip(starts, [*starts[1:], end]), 1)
+        if number not in dropped
+    ]
+    listed = "".join(
+        f"\n{new}. {block.removeprefix(f'\n{number}. ')}"
+        for new, (number, block) in enumerate(kept, 1)
+    )
+    return f"{text[: starts[0]]}{listed or '\nNo results.\n'}{text[end:]}"
+
+
 def without_source_list(answer: str) -> str:
     """answer without the source list at its end, unless fenced code holds it"""
     listed = _LISTED.search(answer)
@@ -120,7 +159,8 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Records search results as partial reads"""
+        """Leaves out the search results the research call already read and records
+        the rest as partial reads"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -131,7 +171,9 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        """Calls the tool, recording each web_search result in the ledger"""
+        """Calls the tool, leaving out of a web_search answer each result whose
+        canonical address the research call already read with a snapshot, and
+        recording each result left in the ledger"""
         result = await handler(request)
         if (
             request.tool_call["name"] != "web_search"
@@ -140,13 +182,44 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
             or not isinstance(result.artifact, dict)
         ):
             return result
+        content = result.artifact.get("structured_content") or {}
         try:
-            found = _Found.model_validate(
-                result.artifact.get("structured_content") or {}
-            )
+            found = _Found.model_validate(content)
         except ValidationError:
             return result
-        for hit in found.results:
+        read = {
+            read.canonical_url
+            for read in await self._reader.reads(request.state["scope_id"])
+        }
+        dropped = {
+            number
+            for number, hit in enumerate(found.results, 1)
+            if _read_before(hit.url, read)
+        }
+        left = (
+            _without_results(result.text, found.results, dropped) if dropped else None
+        )
+        if left is not None:
+            result = result.model_copy(
+                update={
+                    "content": f"{left}\nLeft out {len(dropped)} of the results: "
+                    "you already read their pages in this research.",
+                    "artifact": {
+                        **result.artifact,
+                        "structured_content": {
+                            **content,
+                            "results": [
+                                hit
+                                for number, hit in enumerate(content["results"], 1)
+                                if number not in dropped
+                            ],
+                        },
+                    },
+                }
+            )
+        for number, hit in enumerate(found.results, 1):
+            if left is not None and number in dropped:
+                continue
             try:
                 await self._reader.record_snippet(
                     request.state["scope_id"],

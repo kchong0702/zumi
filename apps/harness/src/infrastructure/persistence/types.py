@@ -75,6 +75,21 @@ class ModelUsage(BaseModel):
     """Input tokens written to the provider's cache"""
 
 
+class ModelTokens(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    model: str | None
+    """The model, when its chat model names it"""
+
+    input_tokens: int
+    """Every prompt token charged, cached ones included"""
+
+    output_tokens: int
+    """Every generated token, reasoning included"""
+
+
 class ToolUsage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",

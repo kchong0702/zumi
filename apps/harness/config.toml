@@ -148,6 +148,33 @@ resume_within_s = 14400
 max_report_chars = 20000
 grader = "deep_research_grader"
 max_grades = 3
+max_tokens = 2000000
+max_s = 1800
+
+[quick_research]
+max_tokens = 50000
+max_searches = 3
+max_page_reads = 5
+max_s = 120
+
+[spend]
+daily_usd = 5.0
+
+[spend.prices."glm-5.3"]
+input_usd_per_mtok = 0.6
+output_usd_per_mtok = 2.2
+
+[spend.prices.claude-opus-5-5]
+input_usd_per_mtok = 5.0
+output_usd_per_mtok = 25.0
+
+[spend.prices.claude-sonnet-5-5]
+input_usd_per_mtok = 3.0
+output_usd_per_mtok = 15.0
+
+[spend.prices.gpt-6-luna]
+input_usd_per_mtok = 1.25
+output_usd_per_mtok = 10.0
 
 [experiments]
 timeout_s = 300

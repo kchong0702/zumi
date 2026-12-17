@@ -279,6 +279,8 @@ def _open(
         grader=None,
         grader_model=lambda: ScriptedChatModel(replies=[]),
         deep_research=settings.deep_research,
+        quick_research=settings.quick_research,
+        spend=settings.spend,
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         memory=None,
         learner_store=InMemoryStore,
@@ -1048,8 +1050,15 @@ async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
     await _seed(wiki_api.access, wiki)
+    report = "No source I read says what a pod runs."
     model = ScriptedChatModel(
         replies=[
+            _call(
+                "write_research_plan",
+                "call-plan",
+                sub_questions=["What does a pod run?"],
+                note="k8s/pods.md",
+            ),
             _call(
                 "task",
                 "call-1",
@@ -1058,9 +1067,19 @@ async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
             ),
             _call("read_file", "call-2", file_path="/wiki/k8s/pods.md"),
             AIMessage("A pod runs containers."),
-            AIMessage("A pod runs containers."),
+            _call("mark_sub_question", "call-mark", number=1, status="not_found"),
+            AIMessage(report),
+            _call(
+                "edit_file",
+                "call-edit",
+                file_path="/wiki/k8s/pods.md",
+                old_string="Pods are scheduled onto nodes.",
+                new_string=f"Pods are scheduled onto nodes.\n\n{report}",
+            ),
+            AIMessage(report),
         ]
     )
+    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
 
     async with _open(
         RunTokenAuth(_zumi_api(), RUN_ID, UUID(USER), registered=True),
@@ -1069,11 +1088,12 @@ async def test_a_wiki_page_the_task_subagent_reads_reaches_it_marked_untrusted(
         wiki,
     ) as graph:
         await graph.ainvoke(
-            {"messages": [HumanMessage("What is a pod?")]},
-            {"configurable": {"thread_id": "t"}},
+            {"messages": [HumanMessage("What is a pod?")], "deep_research": True},
+            config,
         )
+        await graph.ainvoke(Command(resume={"type": "approve"}), config)
 
-    read = next(m for m in model.requests[2] if isinstance(m, ToolMessage))
+    read = next(m for m in model.requests[3] if isinstance(m, ToolMessage))
     assert read.text.startswith("<read_file untrusted>\n")
     assert "A pod runs containers." in read.text
 

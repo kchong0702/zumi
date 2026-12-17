@@ -26,6 +26,7 @@ Examples in this codebase:
 | Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`  |
 | Show the client a message only once it is checked  | `ag-ui-langgraph`'s `emit-messages` metadata and `manually_emit_message` event        |
 | Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                    |
+| Cap how often one tool is called in a run          | LangChain's `ToolCallLimitMiddleware`, as `QuickSearchLimitMiddleware` does           |
 | Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                          |
 | Wire singletons and dependencies                   | `dependency-injector` containers                                                      |
 
