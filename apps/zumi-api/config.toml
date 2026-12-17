@@ -62,6 +62,7 @@ stack_exchange_url = "https://api.stackexchange.com"
 
 [search.rerank]
 url = ""
+api = "tei"
 depth = 20
 max_chars = 2000
 timeout = "5s"

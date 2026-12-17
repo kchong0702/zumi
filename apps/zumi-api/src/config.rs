@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, de};
 
 pub use error::Error;
 
-pub use crate::search::{Brave, Exa, Provider, Rerank, Searxng, SiteApis, Tavily};
+pub use crate::search::{Brave, Exa, Provider, Rerank, RerankApi, Searxng, SiteApis, Tavily};
 
 /// Where the service runs.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -168,6 +168,10 @@ impl Search {
             (
                 self.rerank.depth > 20,
                 "search.rerank.depth must be at most 20, the most results Tavily and Brave return",
+            ),
+            (
+                matches!(self.rerank.api, RerankApi::Cohere) && self.rerank.model.is_empty(),
+                "search.rerank.model must be set for the cohere API",
             ),
             (
                 self.rerank.max_chars == 0,

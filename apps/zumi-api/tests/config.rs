@@ -206,6 +206,11 @@ const BAD_CONFIGS: &[BadConfig] = &[
         "search.rerank.depth must be at most 20",
     ),
     (
+        "a cohere reranker without a model",
+        Some(("ZUMI_API_SEARCH__RERANK__API", "cohere")),
+        "search.rerank.model must be set for the cohere api",
+    ),
+    (
         "a zero rerank timeout",
         Some(("ZUMI_API_SEARCH__RERANK__TIMEOUT", "0s")),
         "search.rerank.timeout must be positive",

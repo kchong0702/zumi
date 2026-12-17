@@ -1,10 +1,10 @@
 mod brave;
 mod error;
 mod exa;
+mod rerank;
 mod searxng;
 mod sites;
 mod tavily;
-mod tei;
 
 use std::{collections::HashSet, fmt::Write};
 
@@ -14,10 +14,10 @@ use crate::config;
 
 pub use brave::Brave;
 pub use exa::Exa;
+pub use rerank::{Rerank, RerankApi};
 pub use searxng::Searxng;
 pub use sites::SiteApis;
 pub use tavily::Tavily;
-pub use tei::Rerank;
 
 use error::Failure;
 use sites::Site;
@@ -160,7 +160,7 @@ impl Search {
                     format!("{}\n{preview}", hit.title)
                 })
                 .collect();
-            match tei::ranked(&self.http, rerank, query, &texts).await {
+            match rerank::ranked(&self.http, rerank, query, &texts).await {
                 Ok(order) => {
                     let mut unranked: Vec<Option<Hit>> = hits.into_iter().map(Some).collect();
                     hits = order

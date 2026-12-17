@@ -9,7 +9,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 use zumi_api::{
     RUN_ID, TOOL_CALL_ID,
-    config::{Provider, Search},
+    config::{Provider, RerankApi, Search},
     schema::Schema,
 };
 
@@ -423,6 +423,50 @@ async fn cuts_each_preview_the_reranker_reads(_: PgPoolOptions, options: PgConne
     assert_eq!(
         hub.providers.asked()[1].body.as_ref().unwrap()["texts"],
         json!(["Long\nabcdefghijkl"])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn reranks_with_a_cohere_api(_: PgPoolOptions, options: PgConnectOptions) {
+    let hub = Hub::start(options, |search| {
+        keyed(search);
+        search.rerank.url = search.exa.url.replace("/exa", "/cohere");
+        search.rerank.api = RerankApi::Cohere;
+        search.rerank.model = "baai/bge-reranker-v2-m3".into();
+        search.rerank.api_key = "rerank-key".into();
+    })
+    .await;
+    hub.providers.answer_with(
+        "exa",
+        exa_pages(&[
+            ("First", "https://a.example/1"),
+            ("Second", "https://a.example/2"),
+            ("Third", "https://a.example/3"),
+        ]),
+    );
+
+    let result = hub
+        .call_as(ME, None, json!({ "query": "engine", "count": 2 }))
+        .await["result"]
+        .clone();
+
+    let asked = &hub.providers.asked()[1];
+    assert_eq!(asked.provider, "cohere_rerank");
+    assert_eq!(asked.headers["authorization"], "Bearer rerank-key");
+    assert_eq!(
+        asked.body,
+        Some(json!({
+            "model": "baai/bge-reranker-v2-m3",
+            "query": "engine",
+            "documents": ["First\nAbout First", "Second\nAbout Second", "Third\nAbout Third"],
+        }))
+    );
+    assert_eq!(
+        results(&result),
+        [
+            ("Third", "https://a.example/3"),
+            ("Second", "https://a.example/2")
+        ]
     );
 }
 

@@ -21,7 +21,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 use zumi_api::config::{
     App, Brave, Config, Database, Environment, Exa, Harness, Hub, LogFormat, Observability,
-    Provider, Rerank, Runs, Search, Searxng, SignIn, SiteApis, Tavily, TokenKey,
+    Provider, Rerank, RerankApi, Runs, Search, Searxng, SignIn, SiteApis, Tavily, TokenKey,
 };
 
 const TEST_KEY: &[u8] =
@@ -470,6 +470,9 @@ pub fn search(url: &str) -> Search {
         },
         rerank: Rerank {
             url: String::new(),
+            api: RerankApi::Tei,
+            model: String::new(),
+            api_key: String::new(),
             depth: 20,
             max_chars: 12,
             timeout: Duration::from_secs(5),
@@ -695,6 +698,7 @@ impl FakeProviders {
             .route("/exa/search", post(answering("exa")))
             .route("/tavily/search", post(answering("tavily")))
             .route("/tei/rerank", post(answering("rerank")))
+            .route("/cohere/rerank", post(answering("cohere_rerank")))
             .route("/brave/res/v1/web/search", get(answering("brave")))
             .route("/searxng/search", get(answering("searxng")))
             .route("/openalex/works", get(answering("openalex")))
@@ -741,6 +745,13 @@ impl FakeProviders {
                     .map(|index| json!({ "index": index, "score": index }))
                     .collect();
                 Json(ranks).into_response()
+            }
+            None if provider == "cohere_rerank" => {
+                let documents = body.map_or(0, |body| body["documents"].as_array().unwrap().len());
+                let results: Vec<Value> = (0..documents)
+                    .map(|index| json!({ "index": index, "relevance_score": index }))
+                    .collect();
+                Json(json!({ "results": results })).into_response()
             }
             None => {
                 let (content_type, body) = provider_answer(provider);

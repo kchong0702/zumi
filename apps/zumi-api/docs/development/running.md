@@ -12,7 +12,16 @@ The Zumi API needs Keycloak to sign users in and to check, exchange and issue to
 
 ### Reranker
 
-Search results are reranked only while `[search.rerank] url` is set (see [reranking](../architecture/overview.md#reranking)). To rerank locally, start the reranker from the repository root, then set `ZUMI_API_SEARCH__RERANK__URL=http://localhost:8787` (`RERANKER_HOST_PORT`) in `apps/zumi-api/.env`:
+Search results are reranked only while `[search.rerank] url` is set (see [reranking](../architecture/overview.md#reranking)). To rerank with Novita's hosted `bge-reranker-v2-m3`, set these in `apps/zumi-api/.env`:
+
+```bash
+ZUMI_API_SEARCH__RERANK__URL=https://api.novita.ai/v3/openai
+ZUMI_API_SEARCH__RERANK__API=cohere
+ZUMI_API_SEARCH__RERANK__MODEL=baai/bge-reranker-v2-m3
+ZUMI_API_SEARCH__RERANK__API_KEY=...
+```
+
+To rerank locally instead, start the reranker from the repository root, then set `ZUMI_API_SEARCH__RERANK__URL=http://localhost:8787` (`RERANKER_HOST_PORT`) in `apps/zumi-api/.env`:
 
 ```bash
 docker compose --profile rerank up -d reranker

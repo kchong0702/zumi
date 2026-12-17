@@ -20,7 +20,7 @@ flowchart LR
   history -- "token exchange, aud zumi-harness" --> keycloak
   history -- "GET /{agent}/threads..." --> harness
   search -- "the providers in [search] order" --> web[search providers]
-  search -- "POST /rerank" --> reranker[reranker: text-embeddings-inference]
+  search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
   hub --> schema
 ```
@@ -44,23 +44,23 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Libraries
 
-| Need            | Library                                                      | Also considered                                                                                        |
-| --------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| HTTP server     | `axum` 0.8                                                   | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                         |
-| Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                    | Already the workspace's crate for this                                                                 |
-| Keycloak grants | A typed form post per grant with `reqwest`                   | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose   |
-| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces                   | Postgres `pgcrypto`, which would send the key to the database with every query                         |
-| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash       |                                                                                                        |
-| HTTP client     | `reqwest` 0.12                                               | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                       |
-| Proxying        | A typed call per route with `reqwest`                        | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app |
-| Postgres        | `sqlx` 0.9                                                   | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one     |
-| Migrations      | `sqlx::migrate!`, reversible, embedded                       | `refinery`, which has no down migrations                                                               |
-| Config          | `figment` with `dotenvy`                                     | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                 |
-| Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`     |                                                                                                        |
-| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP        | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                         |
-| arXiv's Atom    | `atom_syndication`                                           | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types      |
-| Search          | One typed call per provider with `reqwest`                   | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust        |
-| Reranking       | Hugging Face text-embeddings-inference, `bge-reranker-v2-m3` | Qwen3-Reranker, which TEI doesn't serve; a cloud reranker, which can be another file in `search/`      |
+| Need            | Library                                                                                                                               | Also considered                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| HTTP server     | `axum` 0.8                                                                                                                            | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                            |
+| Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                    |
+| Keycloak grants | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose      |
+| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                            |
+| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                           |
+| HTTP client     | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                          |
+| Proxying        | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app    |
+| Postgres        | `sqlx` 0.9                                                                                                                            | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one        |
+| Migrations      | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                  |
+| Config          | `figment` with `dotenvy`                                                                                                              | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                    |
+| Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`                                                                              |                                                                                                           |
+| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |
+| arXiv's Atom    | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
+| Search          | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust           |
+| Reranking       | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
 
 ## Chat history
 
@@ -263,7 +263,7 @@ The site APIs need no key. Which one fits can't be told from the query without g
 
 #### Reranking
 
-With `[search.rerank] url` set, the hub asks the provider for `[search.rerank] depth` results (20) instead of `count`, drops every result whose URL an earlier one has, and sends the reranker the query and, for each result, its title and its preview cut at `[search.rerank] max_chars` (2000) characters: `POST {url}/rerank` with `query`, `texts` and `truncate: true`, the API of Hugging Face's text-embeddings-inference (TEI). TEI answers `[{"index", "score"}]`, and the hub returns the top `count` results by score. When the reranker answers with any status but 2xx, sends an answer that can't be read or takes longer than `[search.rerank] timeout`, the hub logs a warning and returns the first `count` results in the provider's order. With the URL empty, reranking is off: the hub asks the provider for `count` results and only drops repeated URLs. The checked-in URL is empty, since no deployment runs a reranker yet; see [running the Zumi API](../development/running.md) for the local one. The reranker is one call in `src/search/tei.rs`, which returns the results' indexes best first, so a cloud reranker can be another file with the same call.
+With `[search.rerank] url` set, the hub asks the provider for `[search.rerank] depth` results (20) instead of `count`, drops every result whose URL an earlier one has, and sends the reranker the query and, for each result, its title and its preview cut at `[search.rerank] max_chars` (2000) characters, as `POST {url}/rerank` with `[search.rerank] api_key` as a bearer token when set. `[search.rerank] api` picks the API: `tei`, Hugging Face's text-embeddings-inference (TEI), takes `query`, `texts` and `truncate: true` and answers `[{"index", "score"}]`; `cohere`, Cohere's rerank API, which Novita, Jina, SiliconFlow and vLLM also serve, takes `model` (`[search.rerank] model`), `query` and `documents` and answers `{"results": [{"index", "relevance_score"}]}`. The hub returns the top `count` results by score. When the reranker answers with any status but 2xx, sends an answer that can't be read or takes longer than `[search.rerank] timeout`, the hub logs a warning and returns the first `count` results in the provider's order. With the URL empty, reranking is off: the hub asks the provider for `count` results and only drops repeated URLs. The checked-in URL is empty, since no deployment runs a reranker yet; see [running the Zumi API](../development/running.md) for the local one. The reranker is one call in `src/search/rerank.rs`, which returns the results' indexes best first. The plan is the same model, `bge-reranker-v2-m3`, from a cloud host first (Novita: `url = "https://api.novita.ai/v3/openai"`, `api = "cohere"`, `model = "baai/bge-reranker-v2-m3"`, key in `ZUMI_API_SEARCH__RERANK__API_KEY`), then TEI when self-hosted, so the scores don't change on the move.
 
 The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and each preview together. On an Apple M-series CPU it scores 20 previews of about 2000 characters, 435 tokens each, in about 4 seconds, and 1000-character previews in about 2 (PyTorch, warm); it needs about 2.4 GiB of memory, and TEI's CPU image is killed for want of memory while loading it in a Docker VM with about 3.5 GiB free.
 
