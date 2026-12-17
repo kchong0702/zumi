@@ -697,3 +697,45 @@ async def test_the_writers_tokens_count_toward_the_research_calls_spend(
         tokens.tokens["gpt-6-luna"]["input_tokens"],
         tokens.tokens["gpt-6-luna"]["output_tokens"],
     ) == (400, 20)
+
+
+async def test_a_deep_research_report_left_out_of_its_note_is_sent_to_plan_it(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_research_plan",
+                "call-research",
+                sub_questions=["What does a pod run?"],
+                note="k8s/pods.md",
+            ),
+            FETCH_PODS,
+            _call(
+                "mark_sub_question",
+                "call-mark",
+                number=1,
+                status="answered",
+                citation=f"[{PODS}:2]",
+            ),
+            AIMessage(RUNS_TEXT),
+            AIMessage(RUNS_TEXT),
+        ]
+    )
+    graph = _graph(
+        engine, run_id, tmp_path, model, lambda: pytest.fail("no section is written")
+    )
+
+    await graph.ainvoke(
+        {"messages": [HumanMessage("What does a pod run?")], "deep_research": True},
+        CONFIG,
+    )
+    await graph.ainvoke(Command(resume={"type": "approve"}), CONFIG)
+
+    told = model.requests[4][-1]
+    assert isinstance(told, HumanMessage)
+    assert (
+        "The report isn't written into the plan's note: plan /wiki/k8s/pods.md with "
+        "plan_note at k8s/pods.md and write its sections with write_section"
+        in told.text
+    )
