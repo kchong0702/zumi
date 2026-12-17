@@ -1102,8 +1102,9 @@ async def _open_wiki_media(
     access: WikiAccess, tmp_path: Path, opened: str
 ) -> tuple[ToolMessage, dict[str, bytes], bool]:
     """What read_file gives the model for the wiki file opened, in a run on a wiki
-    with an image, a photo, an image over the size limit and a PDF kept in Git LFS, then
-    every media file of the run's checkout and whether the save after pushed a commit"""
+    with images, one over the size limit and one whose name reads as a pattern, a photo
+    and a PDF kept in Git LFS, then every media file of the run's checkout and whether
+    the save after pushed a commit"""
     settings = get_settings()
     wiki = WikiSettings(dir=tmp_path / "runs", max_media_bytes=len(IMAGE))
 
@@ -1116,6 +1117,8 @@ async def _open_wiki_media(
         (checkout.path / "media/photo.jpg").write_bytes(IMAGE[::-1])
         (checkout.path / "media/large.png").write_bytes(IMAGE * 2)
         (checkout.path / "media/paper.pdf").write_bytes(IMAGE)
+        (checkout.path / "media/a*,b.png").write_bytes(IMAGE[::2])
+        (checkout.path / "media/ab.png").write_bytes(IMAGE * 3)
         await save_checkout(checkout, wiki, granted, _no_redo, (), "media")
     head = _git(_landed(access, tmp_path), "rev-parse", "HEAD")
     model = ScriptedChatModel(
@@ -1171,6 +1174,20 @@ async def test_of_the_wiki_images_only_the_one_the_run_opens_is_downloaded(
     assert media["diagram.png"] == IMAGE
     assert media["photo.jpg"].startswith(
         b"version https://git-lfs.github.com/spec/v1\n"
+    )
+
+
+@pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
+async def test_a_wiki_image_whose_name_reads_as_a_pattern_is_the_only_file_downloaded(
+    wiki_repo: WikiAccess, tmp_path: Path
+):
+    read, media, _ = await _open_wiki_media(wiki_repo, tmp_path, "/wiki/media/a*,b.png")
+
+    assert read.status == "success"
+    assert media.pop("a*,b.png") == IMAGE[::2]
+    assert all(
+        file.startswith(b"version https://git-lfs.github.com/spec/v1\n")
+        for file in media.values()
     )
 
 
