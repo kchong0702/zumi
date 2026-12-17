@@ -16,6 +16,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents import build_agent, load_agents
+from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.sources_middleware import (
     SnippetsMiddleware,
     SourcesMiddleware,
@@ -68,6 +69,26 @@ def _call(name: str, call_id: str, **args: Any) -> AIMessage:
     return AIMessage(
         content="", tool_calls=[{"name": name, "args": args, "id": call_id}]
     )
+
+
+def _planned(pods_id: str, plan_id: str, write_id: str) -> list[AIMessage]:
+    """Plans k8s/pods.md with one section on pods_id's line 2 and writes it"""
+    return [
+        _call(
+            "plan_note",
+            plan_id,
+            path="k8s/pods.md",
+            title="Pods",
+            sections=[
+                {
+                    "heading": "Containers",
+                    "brief": "What a pod runs.",
+                    "evidence": [f"{pods_id}:2"],
+                }
+            ],
+        ),
+        _call("write_section", write_id, path="k8s/pods.md", heading="Containers"),
+    ]
 
 
 def _reader(
@@ -131,6 +152,7 @@ async def _run(
     page_chars: int = 80,
     listed_pages: int = 100,
     tokens: ModelTokens | None = None,
+    section: str | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki, write_note, page_chars)
@@ -158,6 +180,19 @@ async def _run(
                 else [WikiMiddleware(save, 2, _saved_nothing, _saved_nothing)]
             ),
             SourcesMiddleware(reader),
+            *(
+                []
+                if section is None
+                else [
+                    NotePlanMiddleware(
+                        reader,
+                        wiki,
+                        lambda: ScriptedChatModel(replies=[AIMessage(section)]),
+                        settings.wiki,
+                        settings.completion_gate.max_cited_lines,
+                    )
+                ]
+            ),
         ],
         subagent_middleware=[snippets],
         wiki=wiki,
@@ -432,7 +467,7 @@ async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wi
     nodes_id = source_id(
         text_sha256("\n".join(line.replace("Pods", "Nodes") for line in ARTICLE_LINES))
     )
-    note = f"# Pods\n\nA pod runs containers [{pods_id}:2].\n"
+    section = f"A pod runs containers [{pods_id}:2]."
 
     await _run(
         engine,
@@ -442,12 +477,15 @@ async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wi
         [
             _call("fetch_source", "call-1", url="https://example.org/pods"),
             _call("fetch_source", "call-2", url="https://example.org/nodes"),
-            _call("write_file", "call-3", file_path="/wiki/k8s/pods.md", content=note),
+            *_planned(pods_id, "call-3", "call-4"),
             AIMessage(f"Saved. A node shares a network [{nodes_id}:4]."),
         ],
+        section=section,
     )
 
-    assert (tmp_path / "k8s/pods.md").read_text() == note
+    assert (tmp_path / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n## Containers\n\n{section}\n"
+    )
     assert [path.stem for path in (tmp_path / "sources").iterdir()] == [pods_id]
     assert [row[4] for row in _ledger(database)] == [True, True]
 
@@ -457,7 +495,6 @@ async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
     snapshot = tmp_path / "sources" / f"{pods_id}.md"
-    note = f"# Pods\n\nA pod runs containers [{pods_id}:2].\n"
 
     await _run(
         engine,
@@ -477,9 +514,10 @@ async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later
         "Save that as a note.",
         [
             _call("reuse_source", "call-2", source_id=pods_id),
-            _call("write_file", "call-3", file_path="/wiki/k8s/pods.md", content=note),
+            *_planned(pods_id, "call-3", "call-4"),
             AIMessage(f"Saved it in [[k8s/pods]] [{pods_id}:2]."),
         ],
+        section=f"A pod runs containers [{pods_id}:2].",
     )
 
     reused = next(m for m in state["messages"] if isinstance(m, ToolMessage))
@@ -789,6 +827,8 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
         if len(snapshot_at_save) == 1:
             raise PagesFailedChecks({"k8s/pods.md": ["it fails a check"]})
 
+    (tmp_path / "k8s").mkdir()
+    (tmp_path / "k8s/pods.md").write_text("# Pods\n\nPods run containers.\n")
     await _run(
         engine,
         run_id,
@@ -797,22 +837,18 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
         [
             _call("fetch_source", "call-1", url="https://example.org/pods"),
             _call(
-                "write_file",
+                "edit_file",
                 "call-2",
                 file_path="/wiki/k8s/pods.md",
-                content="Pods run containers.\n",
+                old_string="run containers.",
+                new_string="run many containers.",
             ),
             AIMessage("Pods run containers."),
-            _call(
-                "edit_file",
-                "call-3",
-                file_path="/wiki/k8s/pods.md",
-                old_string="containers.",
-                new_string=f"containers [{pods_id}:2].",
-            ),
+            *_planned(pods_id, "call-3", "call-4"),
             AIMessage(f"Pods run containers [{pods_id}:2]."),
         ],
         save,
+        section=f"A pod runs containers [{pods_id}:2].",
     )
 
     assert snapshot_at_save == [False, True]
