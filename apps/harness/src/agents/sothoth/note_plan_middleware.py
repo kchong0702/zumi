@@ -1,0 +1,432 @@
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Annotated, Any, NotRequired, TypedDict, override
+
+from deepagents.backends.utils import validate_path
+from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
+from langchain.tools import ToolRuntime
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import StructuredTool, ToolException
+from langgraph.runtime import Runtime
+from langgraph.types import Command, Overwrite
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.agents.builder import wiki_writable
+from src.agents.sothoth.write_note_section import write_note_section
+from src.agents.untrusted import untrusted
+from src.core.config import WikiSettings
+from src.infrastructure.sources import SourceReader, claims
+
+
+class PlannedSection(TypedDict):
+    heading: str
+    """The section's heading"""
+
+    brief: str
+    """What the section says, and the wiki pages it links"""
+
+    evidence: list[str]
+    """The snapshot lines it rests on, each src_<id>:<start>-<end>"""
+
+
+class NotePlan(TypedDict):
+    title: str
+    """The page's title, its first line when the plan creates it"""
+
+    sections: list[PlannedSection]
+    """The sections to add to the page, in order"""
+
+    written: int
+    """How many of the sections, in order, are written"""
+
+
+def _merged(
+    plans: dict[str, NotePlan], update: dict[str, NotePlan]
+) -> dict[str, NotePlan]:
+    """plans with update's plans in place of theirs"""
+    return {**plans, **update}
+
+
+class NotePlanState(AgentState):
+    note_plans: Annotated[NotRequired[dict[str, NotePlan]], _merged]
+    """The plan of each wiki page this research call writes, by its path from the
+    wiki's root"""
+
+
+class _SectionArgs(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    heading: str = Field(min_length=1, pattern=r"^[^\r\n]+$")
+    """The section's heading, one line, such as How a pod starts"""
+
+    brief: str = Field(min_length=1)
+    """What the section says, in a sentence or two, and the wiki pages it links, such
+    as [[k8s/pods]]"""
+
+    evidence: list[
+        Annotated[str, Field(pattern=r"^src_[0-9a-f]{12}:[0-9]+(?:-[0-9]+)?$")]
+    ] = Field(min_length=1)
+    """The snapshot lines this research read that the section rests on, each as
+    src_7f3a9c2e81b4:12-14, or src_7f3a9c2e81b4:12 for one line"""
+
+
+class _PlanArgs(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    path: str
+    """The page's path from the wiki's root, such as k8s/pods.md"""
+
+    title: str = Field(min_length=1, pattern=r"^[^\r\n]+$")
+    """The page's title, which starts a new page"""
+
+    sections: list[_SectionArgs] = Field(min_length=1)
+    """The sections to write, in order"""
+
+    @field_validator("path")
+    @classmethod
+    def _a_page_path(cls, path: str) -> str:
+        """Refuses a path that isn't the path from the wiki's root of a markdown page
+        the research agent may write, or that holds a control character"""
+        if (
+            not path.endswith(".md")
+            or re.search(r"[\x00-\x1f\x7f-\x9f]", path)
+            or not wiki_writable(path)
+        ):
+            raise ValueError(
+                "The path must be a markdown page's path from the wiki's root that you "
+                "may write, in a subject folder, outside sources/ and dot folders, with "
+                "no control characters, such as k8s/pods.md"
+            )
+        return path
+
+
+class _WriteArgs(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    path: str
+    """The page's path from the wiki's root, as its plan gives it"""
+
+    heading: str
+    """The heading of the plan's next section"""
+
+
+def _span(item: str) -> tuple[str, int, int]:
+    """The snapshot id and first and last line of item, src_<id>:<start>-<end> or
+    src_<id>:<line>"""
+    source_id, numbers = item.split(":")
+    first, _, last = numbers.partition("-")
+    return source_id, int(first), int(last or first)
+
+
+def _lines(
+    evidence: list[str], snapshots: dict[str, list[str]]
+) -> dict[tuple[str, int], str] | None:
+    """Each line evidence names, by its snapshot id and number, in order and once; none
+    when a snapshot isn't in snapshots or a line isn't in its snapshot"""
+    lines: dict[tuple[str, int], str] = {}
+    for item in evidence:
+        source_id, first, last = _span(item)
+        snapshot = snapshots.get(source_id)
+        if snapshot is None or not 1 <= first <= last <= len(snapshot):
+            return None
+        for number in range(first, last + 1):
+            lines[(source_id, number)] = snapshot[number - 1]
+    return lines
+
+
+def _plan_problems(
+    sections: list[_SectionArgs], snapshots: dict[str, list[str]], max_chars: int
+) -> list[str]:
+    """Why sections can't be planned on snapshots, the lines of each snapshot this
+    research read by its id: a heading two sections share, a source this research didn't
+    read, a line range outside its snapshot or a section resting on more than max_chars
+    characters"""
+    problems = []
+    headings = [section.heading for section in sections]
+    for heading in dict.fromkeys(headings):
+        if headings.count(heading) > 1:
+            problems.append(f"Two sections are headed {heading!r}: give each its own.")
+    for section in sections:
+        for item in section.evidence:
+            source_id, first, last = _span(item)
+            snapshot = snapshots.get(source_id)
+            if snapshot is None:
+                problems.append(
+                    f"{item}: {source_id} isn't a snapshot this research read. Read it "
+                    "with fetch_source or reuse_source first."
+                )
+            elif first > last:
+                problems.append(f"{item}: the range ends before it starts.")
+            elif not 1 <= first <= last <= len(snapshot):
+                problems.append(
+                    f"{item}: {source_id} has lines 1 to {len(snapshot)} only."
+                )
+        lines = _lines(section.evidence, snapshots)
+        size = 0 if lines is None else sum(len(line) for line in lines.values())
+        if size > max_chars:
+            problems.append(
+                f"Section {section.heading!r} rests on {size} characters of lines, more "
+                f"than the {max_chars} one section may: give it fewer lines, or split it."
+            )
+    return problems
+
+
+class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
+    state_schema = NotePlanState
+
+    def __init__(
+        self,
+        reader: SourceReader,
+        wiki: Path,
+        writer: Callable[[], BaseChatModel],
+        settings: WikiSettings,
+        max_cited_lines: int,
+    ) -> None:
+        """Has the agent plan each wiki page it writes in the checkout at wiki, each
+        section on lines of snapshots reader holds, and has a new chat model from writer
+        write it a section at a time, citing at most max_cited_lines lines at once;
+        refuses write_file on a page"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+        self._wiki = wiki
+        """The run's checkout of the user's wiki"""
+
+        self._writer = writer
+        """Makes the chat model that writes a section"""
+
+        self._settings = settings
+        """The wiki's settings, which bound the characters a section's lines hold"""
+
+        self._max_cited_lines = max_cited_lines
+        """Most lines one citation may name"""
+
+        self._writing: set[str] = set()
+        """The pages a section is being written into"""
+
+        self.tools = [
+            StructuredTool.from_function(
+                coroutine=self._plan,
+                name="plan_note",
+                description="Saves the plan of a wiki page you write: its title and "
+                "its sections in order, each with the snapshot lines it rests on. "
+                "Call it before write_section; a new plan for a page replaces its old "
+                "one, and its sections go after what the page holds",
+                infer_schema=False,
+                args_schema=_PlanArgs,
+                handle_tool_error=True,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._write,
+                name="write_section",
+                description="Has the writer write the next section of a planned page "
+                "from only the lines its plan gives it and the page so far, and adds it "
+                "to the page",
+                infer_schema=False,
+                args_schema=_WriteArgs,
+                handle_tool_error=True,
+            ),
+        ]
+
+    async def _plan(
+        self,
+        path: str,
+        title: str,
+        sections: list[_SectionArgs],
+        runtime: ToolRuntime,
+    ) -> Command:
+        """plan_note, which fails with what is wrong when the plan can't be written"""
+        problems = _plan_problems(
+            sections,
+            await self._reader.snapshots(runtime.state["scope_id"]),
+            self._settings.max_section_chars,
+        )
+        if problems:
+            raise ToolException(
+                "The plan wasn't saved:\n"
+                + "\n".join(f"- {problem}" for problem in problems)
+            )
+        exists = await asyncio.to_thread((self._wiki / path).is_file)
+        return Command(
+            update={
+                "note_plans": {
+                    path: NotePlan(
+                        title=title,
+                        sections=[
+                            PlannedSection(**section.model_dump())
+                            for section in sections
+                        ],
+                        written=0,
+                    )
+                },
+                "messages": [
+                    ToolMessage(
+                        f"Saved the plan of /wiki/{path}."
+                        + (
+                            " The page exists, so its sections go after what it holds."
+                            if exists
+                            else ""
+                        )
+                        + f" Write them in order with write_section, starting with "
+                        f"{sections[0].heading!r}.",
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ],
+            }
+        )
+
+    async def _write(self, path: str, heading: str, runtime: ToolRuntime) -> Command:
+        """write_section, which fails with why when the section can't be written"""
+        plan = runtime.state.get("note_plans", {}).get(path)
+        if plan is None:
+            raise ToolException(
+                f"/wiki/{path} has no plan in this research. Plan it with plan_note "
+                "first."
+            )
+        headings = [section["heading"] for section in plan["sections"]]
+        if heading not in headings:
+            raise ToolException(
+                f"{heading!r} isn't a section of the plan of /wiki/{path}, whose "
+                f"sections are {', '.join(map(repr, headings))}. Write one of them, or "
+                "plan the page again with it."
+            )
+        done = plan["written"]
+        if headings.index(heading) < done:
+            raise ToolException(
+                f"{heading!r} is written. Change its sentences with edit_file."
+            )
+        if headings.index(heading) > done:
+            raise ToolException(
+                f"Write the sections in the plan's order: the next is {headings[done]!r}."
+            )
+        if path in self._writing:
+            raise ToolException(
+                f"A section of /wiki/{path} is being written. Write one at a time."
+            )
+        self._writing.add(path)
+        try:
+            section = plan["sections"][done]
+            lines = _lines(
+                section["evidence"],
+                await self._reader.snapshots(runtime.state["scope_id"]),
+            )
+            if lines is None:
+                raise ToolException(
+                    f"The lines {heading!r} rests on are no longer this research's. "
+                    "Read them again and plan the page again."
+                )
+            page = self._wiki / path
+            note = (
+                await asyncio.to_thread(page.read_text)
+                if await asyncio.to_thread(page.is_file)
+                else f"# {plan['title']}\n"
+            )
+            text = await write_note_section(
+                self._writer,
+                "\n".join(
+                    [
+                        f"# {plan['title']}",
+                        *(
+                            f"{number}. {planned['heading']}: {planned['brief']}"
+                            for number, planned in enumerate(plan["sections"], 1)
+                        ),
+                    ]
+                ),
+                heading,
+                section["brief"],
+                note,
+                [
+                    (source_id, number, line)
+                    for (source_id, number), line in lines.items()
+                ],
+                self._max_cited_lines,
+            )
+            if text is None:
+                raise ToolException(
+                    f"The writer failed to write {heading!r}, so nothing was added. "
+                    "Call write_section again to retry."
+                )
+            outside = [
+                citation.written
+                for claim in await asyncio.to_thread(claims, text)
+                for citation in claim.citations
+                if any(
+                    (citation.source_id, number) not in lines
+                    for number in range(citation.first, citation.last + 1)
+                )
+            ]
+            if outside:
+                raise ToolException(
+                    f"The writer cited lines outside the plan of {heading!r}, "
+                    f"{', '.join(outside)}, so nothing was added. Call write_section "
+                    "again to retry."
+                )
+            page.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(
+                page.write_text, f"{note.rstrip()}\n\n## {heading}\n\n{text}\n"
+            )
+        finally:
+            self._writing.discard(path)
+        rest = (
+            f" Next: {headings[done + 1]!r}."
+            if done + 1 < len(headings)
+            else " Every section of the plan is written."
+        )
+        return Command(
+            update={
+                "note_plans": {
+                    path: NotePlan(
+                        title=plan["title"],
+                        sections=plan["sections"],
+                        written=done + 1,
+                    )
+                },
+                "messages": [
+                    ToolMessage(
+                        f"Added {heading!r}, section {done + 1} of {len(headings)}, to "
+                        f"/wiki/{path}.{rest}\n" + untrusted("write_section", text),
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ],
+            }
+        )
+
+    @override
+    async def abefore_agent(
+        self, state: NotePlanState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Starts a research call with no plans"""
+        return {"note_plans": Overwrite({})}
+
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Refuses write_file on a markdown page in the wiki, and calls any other tool"""
+        if request.tool_call["name"] == "write_file":
+            try:
+                path = validate_path(request.tool_call["args"].get("file_path", ""))
+            except ValueError:
+                return await handler(request)
+            if path.startswith("/wiki/") and path.lower().endswith(".md"):
+                return ToolMessage(
+                    "write_file doesn't write wiki pages. Plan the page with "
+                    "plan_note, then write each of its sections in order with "
+                    "write_section.",
+                    tool_call_id=request.tool_call["id"],
+                    name="write_file",
+                    status="error",
+                )
+        return await handler(request)

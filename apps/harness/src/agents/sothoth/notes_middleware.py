@@ -75,8 +75,8 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
     async def abefore_model(
         self, state: NotesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Keeps the notes' pages and those the last model turn's write_file and
-        edit_file calls wrote as they are now"""
+        """Keeps the notes' pages and those the last model turn's write_file,
+        edit_file and write_section calls wrote as they are now"""
         messages = state["messages"]
         turn = next(
             (
@@ -106,6 +106,11 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
                     "/wiki/"
                 )
                 and path.endswith(".md")
+            }
+            | {
+                call["args"]["path"]
+                for call in messages[turn].tool_calls
+                if call["id"] in succeeded and call["name"] == "write_section"
             },
         )
         return {"notes": kept} if kept != notes else None

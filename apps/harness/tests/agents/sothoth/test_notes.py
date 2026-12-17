@@ -25,7 +25,14 @@ from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
-from tests.agents.sothoth.test_wiki import _call, _landed, browser, wiki_repo
+from tests.agents.sothoth.test_wiki import (
+    ARTICLE_ID,
+    _call,
+    _landed,
+    browser,
+    web,
+    wiki_repo,
+)
 from tests.agents.zumi.test_zumi import (
     HandingOverChatModel,
     ZumiApiStandIn,
@@ -37,12 +44,34 @@ from tests.agents.zumi.test_zumi import (
 from tests.app.agui.test_router import Event, _events, _rows, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
-__all__ = ["browser", "wiki_repo"]
+__all__ = ["browser", "web", "wiki_repo"]
 
 KAMAL = (
-    "# Kamal\n\nKamal deploys containers to plain Docker hosts. It is to Docker hosts "
-    "what [[argocd]] is to Kubernetes.\n"
+    "Kamal deploys containers to plain Docker hosts. It is to Docker hosts what "
+    "[[argocd]] is to Kubernetes."
 )
+NOTED = [
+    _call("fetch_source", "call-fetch", url="https://example.org/pods"),
+    _call(
+        "plan_note",
+        "call-plan",
+        path="deploy/kamal.md",
+        title="Kamal",
+        sections=[
+            {
+                "heading": "What Kamal does",
+                "brief": "What Kamal deploys to.",
+                "evidence": [f"{ARTICLE_ID}:2"],
+            }
+        ],
+    ),
+    _call("write_section", "call-1", path="deploy/kamal.md", heading="What Kamal does"),
+]
+
+
+def _writer(section: str) -> ScriptedChatModel:
+    """A writer that writes section as deploy/kamal.md's one section"""
+    return ScriptedChatModel(replies=[AIMessage(section)])
 
 
 @dataclass
@@ -86,6 +115,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
+    web: None,
     wiki_repo: WikiAccess,
     tmp_path: Path,
     agent: str,
@@ -93,9 +123,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
 ):
     research = ScriptedChatModel(
         replies=[
-            _call(
-                "write_file", "call-1", file_path="/wiki/deploy/kamal.md", content=KAMAL
-            ),
+            *NOTED,
             AIMessage("Kamal deploys containers to Docker hosts."),
             _call(
                 "edit_file",
@@ -108,7 +136,9 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         ]
     )
 
-    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
+    with _app(
+        HandingOverChatModel(replies=[]), research, browser, writer=_writer(KAMAL)
+    ) as client:
         response = client.post(
             f"/{agent}",
             headers=api.realm.headers(),
@@ -130,6 +160,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
                 "path": "/notes/deploy~1kamal.md",
                 "value": [
                     "# Kamal",
+                    "\n\n## What Kamal does",
                     "\n\nKamal deploys containers to plain Docker hosts.",
                     " It is to Docker hosts what [[argocd]] is to Kubernetes.",
                     "\n",
@@ -139,12 +170,12 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         [
             {
                 "op": "replace",
-                "path": "/notes/deploy~1kamal.md/2",
+                "path": "/notes/deploy~1kamal.md/3",
                 "value": " It is to Docker hosts what ArgoCD is to Kubernetes.",
             }
         ],
     ]
-    sent_back = research.requests[2][-1]
+    sent_back = research.requests[4][-1]
     assert isinstance(sent_back, HumanMessage)
     assert "deploy/kamal.md: it links to pages that don't exist: [[argocd]]." in (
         sent_back.text
@@ -156,7 +187,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
     assert (
         "".join(shown["notes"]["deploy/kamal.md"])
         == landed
-        == KAMAL.replace("[[argocd]]", "ArgoCD")
+        == f"# Kamal\n\n## What Kamal does\n\n{KAMAL}\n".replace("[[argocd]]", "ArgoCD")
     )
     assert [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"] == [
         "Kamal deploys containers to Docker hosts."
@@ -171,22 +202,21 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
+    web: None,
     wiki_repo: WikiAccess,
 ):
     research = ScriptedChatModel(
         replies=[
-            _call(
-                "write_file",
-                "call-1",
-                file_path="/wiki/deploy/kamal.md",
-                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
-            ),
+            *NOTED,
             AIMessage("Kamal deploys containers to Docker hosts."),
             AIMessage("Kamal deploys containers to Docker hosts."),
         ]
     )
+    writer = _writer(KAMAL.replace("[[argocd]]", "ArgoCD"))
 
-    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
+    with _app(
+        HandingOverChatModel(replies=[]), research, browser, writer=writer
+    ) as client:
         thread = _thread(client, api.realm, "zumi")
         shown: list[object] = []
         for wiki in (wiki_repo, None):
@@ -214,6 +244,7 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
             "notes": {
                 "deploy/kamal.md": [
                     "# Kamal",
+                    "\n\n## What Kamal does",
                     "\n\nKamal deploys containers to plain Docker hosts.",
                     " It is to Docker hosts what ArgoCD is to Kubernetes.",
                     "\n",
@@ -229,22 +260,15 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 def test_a_normal_turn_after_a_research_turn_sends_no_notes(
-    database: Engine, api: WikiApiStandIn, browser: BrowserServer
+    database: Engine, api: WikiApiStandIn, browser: BrowserServer, web: None
 ):
     research = ScriptedChatModel(
-        replies=[
-            _call(
-                "write_file",
-                "call-1",
-                file_path="/wiki/deploy/kamal.md",
-                content=KAMAL.replace("[[argocd]]", "ArgoCD"),
-            ),
-            AIMessage("Kamal deploys containers to Docker hosts."),
-        ]
+        replies=[*NOTED, AIMessage("Kamal deploys containers to Docker hosts.")]
     )
     zumi = HandingOverChatModel(replies=[AIMessage("You asked about Kamal.")])
+    writer = _writer(KAMAL.replace("[[argocd]]", "ArgoCD"))
 
-    with _app(zumi, research, browser) as client:
+    with _app(zumi, research, browser, writer=writer) as client:
         thread = _thread(client, api.realm, "zumi")
         types: list[list[str]] = []
         for mode in ("research", "normal"):
@@ -271,13 +295,14 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
 
 class _StuckChatModel(ScriptedChatModel):
     stuck: threading.Event
-    """Set when the model is called a second time, which then waits until cancelled"""
+    """Set when the model is called for its last reply, which then waits until
+    cancelled"""
 
     @override
     async def _astream(
         self, messages: list[BaseMessage], *args: Any, **kwargs: Any
     ) -> AsyncIterator[ChatGenerationChunk]:
-        if len(self.requests) == 1:
+        if len(self.requests) == len(self.replies) - 1:
             self.stuck.set()
             await asyncio.sleep(600)
         for chunk in self._stream(messages, *args, **kwargs):
@@ -307,12 +332,13 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
+    web: None,
     agent: str,
     thread: tuple[str, ...],
     cancelled: bool,
 ):
     replies: list[AIMessage] = [
-        _call("write_file", "call-1", file_path="/wiki/deploy/kamal.md", content=KAMAL),
+        *NOTED,
         AIMessage("Kamal deploys containers to Docker hosts."),
     ]
     stuck = threading.Event()
@@ -323,7 +349,9 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
     )
 
     with (
-        _app(HandingOverChatModel(replies=[]), research, browser) as client,
+        _app(
+            HandingOverChatModel(replies=[]), research, browser, writer=_writer(KAMAL)
+        ) as client,
         ThreadPoolExecutor(1) as pool,
     ):
         run_id = str(uuid4())

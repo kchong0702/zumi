@@ -466,10 +466,12 @@ def _app(
     browser: BrowserServer,
     memory: MemoryStore | None = None,
     tagger: ScriptedChatModel | None = None,
+    writer: ScriptedChatModel | None = None,
 ) -> TestClient:
     """The app with Zumi and the research agent on scripted models, the research
     agent's browser at browser, memory as their memory store, Hindsight's when the
-    settings set one, and tagger naming topics, none by default"""
+    settings set one, tagger naming topics, none by default, and writer writing note
+    sections"""
     container = Container()
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
@@ -484,6 +486,8 @@ def _app(
     )
     if memory is not None:
         container.memory.override(providers.Object(memory))
+    if writer is not None:
+        container.sothoth.writer_model.override(providers.Object(writer))
     return TestClient(create_app(container))
 
 
@@ -1474,6 +1478,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             quick_research=settings.quick_research,
             spend=settings.spend,
             note_model=lambda: pytest.fail("no page is noted"),
+            writer_model=lambda: pytest.fail("no section is written"),
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
@@ -1561,6 +1566,7 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             quick_research=settings.quick_research,
             spend=settings.spend,
             note_model=lambda: pytest.fail("no page is noted"),
+            writer_model=lambda: pytest.fail("no section is written"),
             support_model=lambda: ScriptedChatModel(
                 replies=[support_verdict("supported")]
             ),
