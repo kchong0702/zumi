@@ -1177,7 +1177,7 @@ def test_a_run_whose_exchange_is_refused_ends_as_tools_unavailable(
     assert (api.registered, hub.seen, zumi.requests) == ([], [], [])
 
 
-def test_a_run_the_zumi_api_refuses_each_try_ends_as_tools_unavailable(
+def test_a_run_the_zumi_api_refuses_ends_as_tools_unavailable_without_another_try(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -1194,7 +1194,7 @@ def test_a_run_the_zumi_api_refuses_each_try_ends_as_tools_unavailable(
     assert (api.issued, hub.seen, zumi.requests) == ([], [], [])
     assert [
         log["attempt"] for log in logs if log["event"] == ("registering the run failed")
-    ] == [1, 2, 3]
+    ] == [1]
     assert api.ended == set()
 
 

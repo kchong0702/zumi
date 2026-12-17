@@ -131,8 +131,9 @@ class ZumiApi:
         return {"Authorization": f"Bearer {self._harness_token.access_token}"}
 
     async def register_run(self, run_id: str, agent: str, access_token: str) -> bool:
-        """Registers the run on agent as the caller with access_token, trying up to
-        register_attempts times; logs each failure and returns whether it registered"""
+        """Registers the run on agent as the caller with access_token, trying again
+        after a network error or a 5xx answer up to register_attempts times; logs each
+        failure and returns whether it registered"""
         for attempt in range(self._settings.register_attempts):
             if attempt:
                 await asyncio.sleep(self._settings.register_backoff_s)
@@ -151,13 +152,19 @@ class ZumiApi:
                         json={"agent": agent},
                     )
                 response.raise_for_status()
-            except (httpx.HTTPError, ValidationError):
+            except (httpx.HTTPError, ValidationError) as error:
                 structlog.stdlib.get_logger().warning(
                     "registering the run failed",
                     run_id=run_id,
                     attempt=attempt + 1,
                     exc_info=True,
                 )
+                if not (
+                    isinstance(error, httpx.TransportError)
+                    or isinstance(error, httpx.HTTPStatusError)
+                    and error.response.is_server_error
+                ):
+                    return False
             else:
                 return True
         return False

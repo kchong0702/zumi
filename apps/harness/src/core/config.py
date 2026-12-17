@@ -451,8 +451,8 @@ class ZumiApiSettings(BaseModel):
     )
 
     register_attempts: int = Field(default=3, ge=1)
-    """Most times the harness tries to register a user's run before it ends as
-    tools_unavailable"""
+    """Most times the harness tries to register a user's run, trying again only after
+    a network error or a 5xx answer, before it ends as tools_unavailable"""
 
     register_backoff_s: float = Field(default=2, ge=0)
     """How long the harness waits between two tries at registering a run"""
