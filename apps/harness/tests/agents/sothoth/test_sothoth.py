@@ -48,7 +48,14 @@ from tests.conftest import (
     topic_tags,
 )
 
-WIKI_TOOLS = {"search_wiki", "read_file", "write_file", "edit_file"}
+WIKI_TOOLS = {
+    "search_wiki",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "plan_note",
+    "write_section",
+}
 
 PLOT_NAMES = {"plt", "np", "animation"}
 """The names draw_plot's code runs with or sets"""
@@ -311,6 +318,7 @@ async def _prove_in_sothoth(
         sources=settings.sources,
         gate=settings.completion_gate,
         note_model=lambda: pytest.fail("no page is noted"),
+        writer_model=lambda: pytest.fail("no section is written"),
         support_model=lambda: ScriptedChatModel(
             replies=[support_verdict("not_a_claim")]
         ),

@@ -72,10 +72,14 @@ APART = {
     "objects": [OBJECTS[0], {**OBJECTS[1], "at": (0, -1.5)}],
     "steps": [{"action": "show", "ids": ["rule", "label"]}],
 }
-NOTE = (
-    "# Power rule\n\nThe derivative of $x^2$ is $2x$:\n\n$$\n\\frac{d}{dx} x^2 = 2x"
-    " \\foo\n$$\n\n![[maths/power-rule.gif]]\n\n![[maths/parabola.png]]\n"
+SECTION = "# Power rule\n\n## The rule\n\nThe derivative of $x^2$ is $2x$.\n"
+"""The note as write_section wrote its one section"""
+
+VISUALS = (
+    "$$\n\\frac{d}{dx} x^2 = 2x \\foo\n$$\n\n![[maths/power-rule.gif]]\n\n"
+    "![[maths/parabola.png]]\n"
 )
+"""What the agent adds after the section with edit_file"""
 
 
 def _scene(*frames: dict[str, Any]) -> bytes:
@@ -176,10 +180,11 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
                 code="x = np.linspace(-2, 2)\nplt.plot(x, x**2)",
             ),
             _call(
-                "write_file",
+                "edit_file",
                 "call-5",
                 file_path="/wiki/maths/power-rule.md",
-                content=NOTE,
+                old_string="is $2x$.\n",
+                new_string=f"is $2x$.\n\n{VISUALS}",
             ),
             AIMessage("The derivative of x squared is 2x."),
             _call(
@@ -198,6 +203,8 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
 
     written: set[Path] = set()
     async with open_checkout(wiki, access) as checkout:
+        (checkout.path / "maths").mkdir()
+        (checkout.path / "maths/power-rule.md").write_text(SECTION)
         await build_agent(
             load_agents(settings.agents)["sothoth"],
             model=model,
@@ -255,7 +262,9 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
         "$$: Undefined control sequence \\foo" in told.text
     )
     landed = _landed_with_lfs(wiki_repo, tmp_path)
-    assert (landed / "maths/power-rule.md").read_text() == NOTE.replace(" \\foo", "")
+    assert (landed / "maths/power-rule.md").read_text() == (
+        f"{SECTION}\n{VISUALS}".replace(" \\foo", "")
+    )
     assert (landed / "maths/power-rule.gif").read_bytes() == GIF
     assert (landed / "maths/parabola.png").read_bytes() == PNG
 
@@ -435,6 +444,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         e2b_api_key=SecretStr("e2b-key"),
         gate=settings.completion_gate,
         note_model=lambda: pytest.fail("no page is noted"),
+        writer_model=lambda: pytest.fail("no section is written"),
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         memory=None,
         learner_store=InMemoryStore,

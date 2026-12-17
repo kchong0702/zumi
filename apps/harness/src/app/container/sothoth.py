@@ -26,6 +26,7 @@ from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.grader import GraderMiddleware
+from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.redo_edit import redo_edit
 from src.agents.sothoth.release_answer import release_answer
@@ -148,6 +149,7 @@ async def open_sothoth(
     gate: CompletionGateSettings,
     support_model: Callable[[], BaseChatModel],
     note_model: Callable[[], BaseChatModel],
+    writer_model: Callable[[], BaseChatModel],
     memory: MemoryStore | None,
     learner_store: Callable[[], BaseStore],
     topic_model: Callable[[], BaseChatModel],
@@ -173,7 +175,8 @@ async def open_sothoth(
     """Builds sothoth for one run: a browser, fetch_source, the hub's read-only tools
     and the experiment tools offered by skill, a checkout of the user's wiki that is
     saved when it ends, the drawer, offered by skill with a wiki and E2B, draw_plot
-    and animate_maths offered by skill when E2B can draw, deep research, the
+    and animate_maths offered by skill when E2B can draw, with the wiki notes written
+    from a plan a section at a time by the writer, deep research, the
     completion gate, whose answer the client gets whole once it ends, and, when there
     is a grader, the grading of deep research reports, and the user's memories that
     match the question, kept from the turn only when it retains, and how well they
@@ -294,6 +297,13 @@ async def open_sothoth(
                 else [
                     WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
                     UntrustedWikiMiddleware(),
+                    NotePlanMiddleware(
+                        reader,
+                        checkout.path,
+                        writer_model,
+                        wiki,
+                        gate.max_cited_lines,
+                    ),
                 ]
             ),
             SnippetsMiddleware(reader),
@@ -553,6 +563,18 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model that notes a page of a long source"""
 
+    writer_model = providers.Factory(
+        llm_provider,
+        settings.provided.wiki.writer_family,
+        settings.provided.wiki.writer_model,
+        reasoning_effort=settings.provided.reasoning_effort,
+        max_tokens=settings.provided.wiki.writer_max_tokens,
+        gateway_url=settings.provided.gateway_url,
+        gateway_key=settings.provided.gateway_key,
+    )
+    """A new chat model that writes a section of a note from the lines its plan gives
+    it"""
+
     grader_model = providers.Factory(
         llm_provider,
         settings.provided.grader.family,
@@ -601,6 +623,7 @@ class SothothContainer(containers.DeclarativeContainer):
             gate=settings.provided.completion_gate,
             support_model=support_model.provider,
             note_model=note_model.provider,
+            writer_model=writer_model.provider,
             memory=memory,
             learner_store=learner_store.provider,
             topic_model=topic_model,

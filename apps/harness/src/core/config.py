@@ -509,6 +509,26 @@ class WikiSettings(BaseModel):
     """The model that redoes a run's edit on a page another edit changed on the same
     lines; one [models] offers"""
 
+    writer_family: Family = "openai"
+    """Model family of the model that writes each section of a note from the lines its
+    plan gives it"""
+
+    writer_model: str = "gpt-6-luna"
+    """The model that writes each section of a note; one [models] offers"""
+
+    writer_max_tokens: int = Field(default=8_000, gt=0)
+    """Most tokens the writer may write for one section, reasoning included"""
+
+    max_section_chars: int = Field(default=20_000, gt=0)
+    """Most characters of snapshot lines one section of a note's plan may rest on"""
+
+    max_section_failures: int = Field(default=3, gt=0)
+    """Most times the writer may fail one section of a note's plan before the section
+    waits for a new plan"""
+
+    writer_note_chars: int = Field(default=20_000, gt=0)
+    """Most characters of the page so far the writer is given, from its end"""
+
     @field_validator("dir")
     @classmethod
     def _from_app_folder(cls, path: Path) -> Path:
@@ -1207,7 +1227,7 @@ class Settings(BaseSettings):
     """Most tokens one model call may write, its reasoning included; an answer that
     reaches it is cut there"""
 
-    recursion_limit: int = Field(default=250, gt=0)
+    recursion_limit: int = Field(default=350, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
     tool call is a step"""
 
@@ -1328,8 +1348,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent, the wiki's merge model, the completion gate's support
-        model or the page note model on a model [models] does not offer"""
+        """Refuses an agent, the wiki's merge or writer model, the completion gate's
+        support model or the page note model on a model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models.get(agent.family, ()):
                 raise ValueError(
@@ -1347,6 +1367,10 @@ class Settings(BaseSettings):
         if self.sources.note_model not in self.models.get(self.sources.note_family, ()):
             raise ValueError(
                 f"page notes run {self.sources.note_family} {self.sources.note_model}, which [models] does not offer"
+            )
+        if self.wiki.writer_model not in self.models.get(self.wiki.writer_family, ()):
+            raise ValueError(
+                f"note sections are written by {self.wiki.writer_family} {self.wiki.writer_model}, which [models] does not offer"
             )
         return self
 

@@ -29,12 +29,21 @@ from src.core.config import DeepResearchSettings, QuickResearchSettings, SpendSe
 PAGE_READS = ("fetch_source", "browser_navigate")
 """The tools that read a page, each call one page read"""
 
-FILE_TOOLS = ("ls", "read_file", "glob", "grep", "write_file", "edit_file")
-"""The tools that read and write the wiki's files"""
+FILE_TOOLS = (
+    "ls",
+    "read_file",
+    "glob",
+    "grep",
+    "write_file",
+    "edit_file",
+    "plan_note",
+    "write_section",
+)
+"""The tools that read the wiki's files and write its notes"""
 
 WRAP_UP_TOOLS = (*FILE_TOOLS, "mark_sub_question")
 """The tools deep research may still call once it stopped at a limit: those that
-write its report into its note and mark its sub-questions"""
+plan and write its report into its note and mark its sub-questions"""
 
 QUICK_WRAP_UP_TOOLS = (*FILE_TOOLS, WRITE_QUIZ, "mark_quiz")
 """The tools quick research may still call once it stopped at its time or spend

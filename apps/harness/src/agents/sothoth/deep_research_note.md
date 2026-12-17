@@ -1,9 +1,9 @@
 ---
-version: "1.0"
-description: "Added to the research agent's system prompt once a deep research plan starts in a run with the user's wiki: write the report into the plan's note"
+version: "1.2"
+description: "Added to the research agent's system prompt once a deep research plan starts in a run with the user's wiki: plan the report's note and write it a section at a time"
 author: "kchong0702"
-date: "2026-12-12"
+date: "2026-12-17"
 status: "active"
 ---
 
-Write the report into the plan's note at /wiki/$note: update that page when it is there, and create it when it isn't, following the rules for the wiki's pages. A report that isn't written there fails its checks.
+Write the report into the plan's note at /wiki/$note, following the rules for the wiki's pages: call `plan_note` with the path $note and the report's sections, each on the lines it rests on, then `write_section` for each section in order. When the page is there, its title stays, a section whose heading it has replaces that section, and the other sections go after what it holds. A report that isn't written there fails its checks. Then end with your report: the sections as `write_section` wrote them, then the sub-questions you couldn't answer, since the gate checks your answer.

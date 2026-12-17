@@ -838,8 +838,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                         {
                             "check": "note_written",
                             "reason": f"The report isn't written into the plan's note: "
-                            f"write it into /wiki/{plan['note']}, updating the page "
-                            "when it is there and creating it when it isn't",
+                            f"plan /wiki/{plan['note']} with plan_note at "
+                            f"{plan['note']} and write its sections with "
+                            "write_section",
                         }
                     ],
                 }

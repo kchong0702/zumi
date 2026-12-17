@@ -35,13 +35,15 @@ __all__ = ["browser", "wiki_api", "wiki_repo"]
 SNAPSHOT = source_id(text_sha256("\n".join(CAPTIONS)))
 """The id of the snapshot of VIDEO's captions"""
 
-NOTE = (
-    "# Pods\n\n"
+SECTION = f"A pod is the smallest unit [{SNAPSHOT}:1]."
+"""The note's one section, as the writer writes it"""
+
+VISUALS = (
     f'<iframe src="{EMBED}{VIDEO}?start=0&end=9"></iframe>\n\n'
     f"> {CAPTIONS[0]}\n> [0:04] It runs exactly one container. [{SNAPSHOT}:1-2]\n\n"
-    f"![[{SVG_ID}.svg]]\n{SOURCE}\n"
+    f"![[{SVG_ID}.svg]]\n{SOURCE}"
 )
-"""A note whose video part quotes a line the video doesn't say"""
+"""A video part that quotes a line the video doesn't say, and an image"""
 
 
 @pytest.fixture
@@ -76,7 +78,7 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
     web: list[str],
     tmp_path: Path,
 ):
-    answer = f"A pod is the smallest unit [{SNAPSHOT}:1]."
+    answer = SECTION
     model = ScriptedChatModel(
         replies=[
             _call("read_file", "call-1", file_path="/write-notes/SKILL.md"),
@@ -92,11 +94,33 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
                 library="commons",
                 image="File:Tcp-handshake.svg",
             ),
-            _call("write_file", "call-5", file_path="/wiki/k8s/pods.md", content=NOTE),
+            _call(
+                "plan_note",
+                "call-5",
+                path="k8s/pods.md",
+                title="Pods",
+                sections=[
+                    {
+                        "heading": "What a pod is",
+                        "brief": "What a pod is.",
+                        "evidence": [f"{SNAPSHOT}:1"],
+                    }
+                ],
+            ),
+            _call(
+                "write_section", "call-6", path="k8s/pods.md", heading="What a pod is"
+            ),
+            _call(
+                "edit_file",
+                "call-7",
+                file_path="/wiki/k8s/pods.md",
+                old_string=SECTION,
+                new_string=f"{SECTION}\n\n{VISUALS}",
+            ),
             AIMessage(answer),
             _call(
                 "edit_file",
-                "call-6",
+                "call-8",
                 file_path="/wiki/k8s/pods.md",
                 old_string="It runs exactly one container.",
                 new_string="It runs one or more containers.",
@@ -111,12 +135,13 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
         browser,
         WikiSettings(dir=tmp_path / "runs"),
         run_id=run_id,
+        writer=lambda: ScriptedChatModel(replies=[AIMessage(SECTION)]),
     ) as graph:
         result = await graph.ainvoke(
             {"messages": [HumanMessage("Note what a pod is.")]},
             {"configurable": {"thread_id": "t"}},
         )
-    sent_back = model.requests[6][-1]
+    sent_back = model.requests[8][-1]
     assert isinstance(sent_back, HumanMessage)
     assert (
         f"k8s/pods.md: its video part of {VIDEO} quotes lines that aren't lines of "
@@ -125,8 +150,10 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
     assert "find_images untrusted" in str(model.requests[3][-1].content)
     assert result["messages"][-1].text.startswith(f"{answer}\n\nSources, as fetched:")
     landed = _landed(wiki_api.access, tmp_path)
-    assert (landed / "k8s/pods.md").read_text() == NOTE.replace(
-        "It runs exactly one container.", "It runs one or more containers."
+    assert (landed / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n## What a pod is\n\n{SECTION}\n\n{VISUALS}\n".replace(
+            "It runs exactly one container.", "It runs one or more containers."
+        )
     )
     assert (landed / "media" / f"{SVG_ID}.svg").read_bytes() == SVG
     assert (landed / "sources" / f"{SNAPSHOT}.md").exists()

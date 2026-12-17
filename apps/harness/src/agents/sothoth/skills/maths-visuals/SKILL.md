@@ -17,7 +17,7 @@ Write each equation as LaTeX between `$` signs: `$x^2$` inside a sentence, or a 
 - Keep each equation short and a page's new equations few. A very long equation, or more new equations on one page than the limit, fails without being rendered, and so does every page's maths when MathJax takes too long; the message says which. Split a long equation into steps, or put some equations on another page.
 - Inside a sentence, put no space just inside either `$`, and no digit just before the opening `$` or just after the closing one. Otherwise the `$` signs are text, not maths.
 
-Copy an equation from a source as its LaTeX, and cite the source's line as you would for any fact.
+A note's sections are written by the writer from a plan, as `write-notes` says, and every sentence the writer writes cites its lines. So for an equation a source gives, copy it as its LaTeX into the brief of the section planned on its line: the writer writes it between single `$` signs inside the sentence that cites that line, and writes no `$$` block, since a block on its own lines cites nothing. To show an equation apart, add its `$$` block with `edit_file` right after the section, once it is written, restating an equation a cited sentence of the section already says.
 
 ## Plots
 
@@ -52,6 +52,6 @@ Save each plot or animation to a new file. You can draw again over a file you dr
 
 ## In the note
 
-Embed a plot or animation where the note discusses it, with the line the tool answers, such as `![[maths/parabola.png]]`, and say in the text what it shows. Never say where things sit in it, such as "on the left".
+Add a plot or animation with `edit_file` right after the section that discusses it, once that section is written, with the line the tool answers, such as `![[maths/parabola.png]]`, and have that section's brief say what it shows. Never say where things sit in it, such as "on the left".
 
 When `draw_plot` and `animate_maths` are missing, no sandbox can draw: write the equations, and say in your answer that no plot or animation could be drawn.
