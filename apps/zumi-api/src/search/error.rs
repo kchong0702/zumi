@@ -1,6 +1,6 @@
 use reqwest::StatusCode;
 
-use super::Site;
+use super::sites::Site;
 
 fn listed(failures: &[(Site, Failure)]) -> String {
     failures

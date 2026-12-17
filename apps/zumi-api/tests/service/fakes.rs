@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 use zumi_api::config::{
-    App, Config, Database, Environment, Harness, Hub, LogFormat, Observability, Runs, Search,
-    SignIn, TokenKey,
+    App, Brave, Config, Database, Environment, Exa, Harness, Hub, LogFormat, Observability,
+    Provider, Rerank, RerankApi, Runs, Search, Searxng, SignIn, SiteApis, Tavily, TokenKey,
 };
 
 const TEST_KEY: &[u8] =
@@ -440,16 +440,43 @@ impl FakeHarness {
 
 pub fn search(url: &str) -> Search {
     Search {
-        exa_url: format!("{url}/exa"),
-        exa_api_key: String::new(),
-        brave_url: format!("{url}/brave"),
-        brave_api_key: String::new(),
-        searxng_url: String::new(),
-        openalex_url: format!("{url}/openalex"),
-        arxiv_url: format!("{url}/arxiv"),
-        github_url: format!("{url}/github"),
-        wikipedia_url: format!("{url}/wikipedia"),
-        stack_exchange_url: format!("{url}/stackexchange"),
+        order: vec![
+            Provider::Exa,
+            Provider::Tavily,
+            Provider::Brave,
+            Provider::Searxng,
+            Provider::SiteApis,
+        ],
+        exa: Exa {
+            url: format!("{url}/exa"),
+            api_key: String::new(),
+            highlight_chars: 30,
+        },
+        tavily: Tavily {
+            url: format!("{url}/tavily"),
+            api_key: String::new(),
+        },
+        brave: Brave {
+            url: format!("{url}/brave"),
+            api_key: String::new(),
+        },
+        searxng: Searxng { url: String::new() },
+        site_apis: SiteApis {
+            openalex_url: format!("{url}/openalex"),
+            arxiv_url: format!("{url}/arxiv"),
+            github_url: format!("{url}/github"),
+            wikipedia_url: format!("{url}/wikipedia"),
+            stack_exchange_url: format!("{url}/stackexchange"),
+        },
+        rerank: Rerank {
+            url: String::new(),
+            api: RerankApi::Tei,
+            model: String::new(),
+            api_key: String::new(),
+            depth: 20,
+            max_chars: 12,
+            timeout: Duration::from_secs(5),
+        },
         default_results: 2,
         max_results: 10,
         max_text_chars: 40,
@@ -551,11 +578,28 @@ fn provider_answer(provider: &str) -> (&'static str, String) {
                     "url": "https://exa.example/engine",
                     "publishedDate": "2026-01-01T00:00:00.000Z",
                     "author": null,
-                    "text": "The Analytical Engine was a proposed mechanical general-purpose computer."
+                    "highlights": ["The Analytical Engine was a proposed mechanical computer.", "Babbage designed it."]
                 },
                 { "id": "https://exa.example/untitled", "title": null, "url": "https://exa.example/untitled" }
             ],
             "costDollars": { "total": 0.005 }
+        })),
+        "tavily" => json(json!({
+            "query": "engine",
+            "answer": null,
+            "images": [],
+            "results": [
+                {
+                    "title": "Tavily result",
+                    "url": "https://tavily.example/a",
+                    "content": "A passage about the engine [...] Another passage",
+                    "score": 0.81,
+                    "raw_content": null,
+                    "favicon": "https://tavily.example/favicon.ico"
+                }
+            ],
+            "response_time": "1.67",
+            "request_id": "req-2"
         })),
         "brave" => json(json!({
             "type": "search",
@@ -652,6 +696,9 @@ impl FakeProviders {
         };
         let router = Router::new()
             .route("/exa/search", post(answering("exa")))
+            .route("/tavily/search", post(answering("tavily")))
+            .route("/tei/rerank", post(answering("rerank")))
+            .route("/cohere/rerank", post(answering("cohere_rerank")))
             .route("/brave/res/v1/web/search", get(answering("brave")))
             .route("/searxng/search", get(answering("searxng")))
             .route("/openalex/works", get(answering("openalex")))
@@ -677,11 +724,12 @@ impl FakeProviders {
         headers: HeaderMap,
         body: &[u8],
     ) -> Response {
+        let body: Option<Value> = serde_json::from_slice(body).ok();
         self.asked.lock().unwrap().push(Asked {
             provider,
             query,
             headers,
-            body: serde_json::from_slice(body).ok(),
+            body: body.clone(),
         });
         let script = self.scripts.lock().unwrap().get(provider).cloned();
         match script {
@@ -690,6 +738,21 @@ impl FakeProviders {
             }
             Some(Script::Answer(answer)) => Json(answer).into_response(),
             Some(Script::Hang) => std::future::pending().await,
+            None if provider == "rerank" => {
+                let texts = body.map_or(0, |body| body["texts"].as_array().unwrap().len());
+                let ranks: Vec<Value> = (0..texts)
+                    .rev()
+                    .map(|index| json!({ "index": index, "score": index }))
+                    .collect();
+                Json(ranks).into_response()
+            }
+            None if provider == "cohere_rerank" => {
+                let documents = body.map_or(0, |body| body["documents"].as_array().unwrap().len());
+                let results: Vec<Value> = (0..documents)
+                    .map(|index| json!({ "index": index, "relevance_score": index }))
+                    .collect();
+                Json(json!({ "results": results })).into_response()
+            }
             None => {
                 let (content_type, body) = provider_answer(provider);
                 ([(CONTENT_TYPE, content_type)], body).into_response()

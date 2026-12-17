@@ -81,9 +81,11 @@ fn reads_the_example_env_as_the_dev_token_key_and_no_search_keys_or_searxng() {
             &config.sign_in.token_key.0,
             b"dev-zumi-api-token-key-32-bytes!"
         );
-        assert_eq!(config.search.exa_api_key, "");
-        assert_eq!(config.search.brave_api_key, "");
-        assert_eq!(config.search.searxng_url, "");
+        assert_eq!(config.search.exa.api_key, "");
+        assert_eq!(config.search.tavily.api_key, "");
+        assert_eq!(config.search.brave.api_key, "");
+        assert_eq!(config.search.searxng.url, "");
+        assert_eq!(config.search.rerank.url, "");
         assert_eq!(config.search.default_results, 5);
         assert_eq!(config.hub.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
         assert_eq!(config.hub.max_tool_call_id_bytes, 255);
@@ -109,83 +111,120 @@ fn environment_variables_override_the_file() {
     });
 }
 
+type BadConfig = (
+    &'static str,
+    Option<(&'static str, &'static str)>,
+    &'static str,
+);
+
+const BAD_CONFIGS: &[BadConfig] = &[
+    ("no client secret", None, "client_secret"),
+    (
+        "an unknown key",
+        Some(("ZUMI_API_APP__COLOUR", "blue")),
+        "colour",
+    ),
+    ("an unknown env", Some(("ZUMI_API_APP__ENV", "qa")), "qa"),
+    (
+        "an empty schema",
+        Some(("ZUMI_API_DATABASE__SCHEMA_NAME", "\"\"")),
+        "database.schema_name is required",
+    ),
+    (
+        "a zero timeout",
+        Some(("ZUMI_API_APP__REQUEST_TIMEOUT", "0s")),
+        "app.request_timeout must be positive",
+    ),
+    (
+        "a zero acquire timeout",
+        Some(("ZUMI_API_DATABASE__ACQUIRE_TIMEOUT", "0s")),
+        "database.acquire_timeout must be positive",
+    ),
+    (
+        "a zero search timeout",
+        Some(("ZUMI_API_SEARCH__TIMEOUT", "0s")),
+        "search.timeout must be positive",
+    ),
+    (
+        "port 0",
+        Some(("ZUMI_API_APP__PORT", "0")),
+        "app.port must be positive",
+    ),
+    (
+        "no agents",
+        Some(("ZUMI_API_HARNESS__AGENTS", "[]")),
+        "harness.agents",
+    ),
+    (
+        "no allowed hosts",
+        Some(("ZUMI_API_HUB__ALLOWED_HOSTS", "[]")),
+        "hub.allowed_hosts",
+    ),
+    (
+        "a zero tool call id limit",
+        Some(("ZUMI_API_HUB__MAX_TOOL_CALL_ID_BYTES", "0")),
+        "hub.max_tool_call_id_bytes must be positive",
+    ),
+    (
+        "a token key that isn't 32 bytes",
+        Some(("ZUMI_API_SIGN_IN__TOKEN_KEY", "c2hvcnQ=")),
+        "must be 32 bytes in standard base64",
+    ),
+    (
+        "a zero session idle time",
+        Some(("ZUMI_API_SIGN_IN__SESSION_IDLE", "0s")),
+        "sign_in.session_idle must be positive",
+    ),
+    (
+        "a zero run age",
+        Some(("ZUMI_API_RUNS__MAX_AGE", "0s")),
+        "runs.max_age must be positive",
+    ),
+    (
+        "an agent with no run scopes",
+        Some(("ZUMI_API_HARNESS__AGENTS", "[\"zumi\", \"writer\"]")),
+        "runs.scopes must list every agent in harness.agents",
+    ),
+    (
+        "no search providers",
+        Some(("ZUMI_API_SEARCH__ORDER", "[]")),
+        "search.order must list at least one provider",
+    ),
+    (
+        "an unknown search provider",
+        Some(("ZUMI_API_SEARCH__ORDER", "[\"google\"]")),
+        "google",
+    ),
+    (
+        "a rerank depth below the most results",
+        Some(("ZUMI_API_SEARCH__RERANK__DEPTH", "9")),
+        "search.rerank.depth must be at least search.max_results",
+    ),
+    (
+        "a rerank depth above what Tavily and Brave return",
+        Some(("ZUMI_API_SEARCH__RERANK__DEPTH", "21")),
+        "search.rerank.depth must be at most 20",
+    ),
+    (
+        "a cohere reranker without a model",
+        Some(("ZUMI_API_SEARCH__RERANK__API", "cohere")),
+        "search.rerank.model must be set for the cohere api",
+    ),
+    (
+        "a zero rerank timeout",
+        Some(("ZUMI_API_SEARCH__RERANK__TIMEOUT", "0s")),
+        "search.rerank.timeout must be positive",
+    ),
+    (
+        "a default above the most results",
+        Some(("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11")),
+        "search.default_results must be from 1 to search.max_results",
+    ),
+];
+
 #[test]
 fn refuses_a_bad_config() {
-    let cases = [
-        ("no client secret", None, "client_secret"),
-        (
-            "an unknown key",
-            Some(("ZUMI_API_APP__COLOUR", "blue")),
-            "colour",
-        ),
-        ("an unknown env", Some(("ZUMI_API_APP__ENV", "qa")), "qa"),
-        (
-            "an empty schema",
-            Some(("ZUMI_API_DATABASE__SCHEMA_NAME", "\"\"")),
-            "database.schema_name is required",
-        ),
-        (
-            "a zero timeout",
-            Some(("ZUMI_API_APP__REQUEST_TIMEOUT", "0s")),
-            "app.request_timeout must be positive",
-        ),
-        (
-            "a zero acquire timeout",
-            Some(("ZUMI_API_DATABASE__ACQUIRE_TIMEOUT", "0s")),
-            "database.acquire_timeout must be positive",
-        ),
-        (
-            "a zero search timeout",
-            Some(("ZUMI_API_SEARCH__TIMEOUT", "0s")),
-            "search.timeout must be positive",
-        ),
-        (
-            "port 0",
-            Some(("ZUMI_API_APP__PORT", "0")),
-            "app.port must be positive",
-        ),
-        (
-            "no agents",
-            Some(("ZUMI_API_HARNESS__AGENTS", "[]")),
-            "harness.agents",
-        ),
-        (
-            "no allowed hosts",
-            Some(("ZUMI_API_HUB__ALLOWED_HOSTS", "[]")),
-            "hub.allowed_hosts",
-        ),
-        (
-            "a zero tool call id limit",
-            Some(("ZUMI_API_HUB__MAX_TOOL_CALL_ID_BYTES", "0")),
-            "hub.max_tool_call_id_bytes must be positive",
-        ),
-        (
-            "a token key that isn't 32 bytes",
-            Some(("ZUMI_API_SIGN_IN__TOKEN_KEY", "c2hvcnQ=")),
-            "must be 32 bytes in standard base64",
-        ),
-        (
-            "a zero session idle time",
-            Some(("ZUMI_API_SIGN_IN__SESSION_IDLE", "0s")),
-            "sign_in.session_idle must be positive",
-        ),
-        (
-            "a zero run age",
-            Some(("ZUMI_API_RUNS__MAX_AGE", "0s")),
-            "runs.max_age must be positive",
-        ),
-        (
-            "an agent with no run scopes",
-            Some(("ZUMI_API_HARNESS__AGENTS", "[\"zumi\", \"writer\"]")),
-            "runs.scopes must list every agent in harness.agents",
-        ),
-        (
-            "a default above the most results",
-            Some(("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11")),
-            "search.default_results must be from 1 to search.max_results",
-        ),
-    ];
-    for (name, env, want) in cases {
+    for &(name, env, want) in BAD_CONFIGS {
         Jail::expect_with(|jail| {
             jail.clear_env();
             jail.create_file("config.toml", CONFIG)?;

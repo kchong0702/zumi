@@ -34,16 +34,37 @@ allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 max_tool_call_id_bytes = 255
 
 [search]
-exa_url = "https://api.exa.ai"
-brave_url = "https://api.search.brave.com"
+order = ["exa", "tavily", "brave", "searxng", "site_apis"]
+default_results = 5
+max_results = 10
+max_text_chars = 500
+timeout = "4s"
+
+[search.exa]
+url = "https://api.exa.ai"
+highlight_chars = 2000
+
+[search.tavily]
+url = "https://api.tavily.com"
+
+[search.brave]
+url = "https://api.search.brave.com"
+
+[search.searxng]
+url = ""
+
+[search.site_apis]
 openalex_url = "https://api.openalex.org"
 arxiv_url = "https://export.arxiv.org"
 github_url = "https://api.github.com"
 wikipedia_url = "https://en.wikipedia.org"
 stack_exchange_url = "https://api.stackexchange.com"
-default_results = 5
-max_results = 10
-max_text_chars = 4000
+
+[search.rerank]
+url = ""
+api = "tei"
+depth = 20
+max_chars = 2000
 timeout = "5s"
 
 [sign_in]
