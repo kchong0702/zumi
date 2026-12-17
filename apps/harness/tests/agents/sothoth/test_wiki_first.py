@@ -22,7 +22,12 @@ from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.wiki import open_checkout, save_checkout, user_lines
+from src.infrastructure.wiki import (
+    fetch_media,
+    open_checkout,
+    save_checkout,
+    user_lines,
+)
 from tests.agents.sothoth import test_wiki
 from tests.agents.sothoth.test_sources import _reader
 from tests.agents.sothoth.test_wiki import (
@@ -148,7 +153,7 @@ async def test_read_file_lists_the_users_lines_and_marks_the_uncited_ones_from_y
             recursion_limit=settings.recursion_limit,
             middleware=[
                 WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
-                UntrustedWikiMiddleware(),
+                UntrustedWikiMiddleware(partial(fetch_media, checkout, wiki, access)),
             ],
             wiki=checkout.path,
         ).ainvoke({"messages": [HumanMessage("What is a pod?")]})

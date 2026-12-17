@@ -1,10 +1,16 @@
 from src.infrastructure.wiki.checks import PageCheck, page_checks
-from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
+from src.infrastructure.wiki.errors import (
+    MediaNotImage,
+    MediaTooLarge,
+    PagesFailedChecks,
+    WikiFailed,
+)
 from src.infrastructure.wiki.index import search
 from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.repo import (
     Access,
     Redo,
+    fetch_media,
     last_author,
     open_checkout,
     save_checkout,
@@ -18,6 +24,8 @@ __all__ = [
     "Access",
     "Checkout",
     "Conflict",
+    "MediaNotImage",
+    "MediaTooLarge",
     "PageCheck",
     "PageHit",
     "PagesFailedChecks",
@@ -25,6 +33,7 @@ __all__ = [
     "Unsaved",
     "WikiFailed",
     "escaped",
+    "fetch_media",
     "last_author",
     "open_checkout",
     "page_checks",

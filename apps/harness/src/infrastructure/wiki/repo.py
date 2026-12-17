@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -20,7 +21,12 @@ from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
 from src.infrastructure.sources import SOURCES
 from src.infrastructure.wiki.checks import PageCheck
-from src.infrastructure.wiki.errors import PagesFailedChecks, WikiFailed
+from src.infrastructure.wiki.errors import (
+    MediaNotImage,
+    MediaTooLarge,
+    PagesFailedChecks,
+    WikiFailed,
+)
 from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.types import Checkout, Conflict, Unsaved
 
@@ -112,10 +118,11 @@ async def _git(
     names: bool = False,
     stdin: bytes | None = None,
     literal: bool = True,
+    output: Path | None = None,
 ) -> tuple[int, str]:
-    """git's exit code and output, as file names if names is set, for args in cwd fed
-    stdin, with paths taken as they are when literal; raises WikiFailed on a timeout,
-    killing its processes, or checked failure"""
+    """git's exit code and output, as file names if names is set or written to the file
+    output instead, for args in cwd fed stdin, with paths taken as they are when literal;
+    raises WikiFailed on a timeout, killing its processes, or checked failure"""
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -143,6 +150,9 @@ async def _git(
             "git failed", command=args[0], stderr=stderr.decode(errors="replace")
         )
         raise WikiFailed(_FAILED)
+    if output is not None:
+        output.write_bytes(stdout)
+        return process.returncode or 0, ""
     return process.returncode or 0, (
         os.fsdecode(stdout) if names else stdout.decode(errors="replace")
     )
@@ -518,6 +528,48 @@ async def open_checkout(
     finally:
         with anyio.CancelScope(shield=True):
             await asyncio.to_thread(shutil.rmtree, folder, True)
+
+
+async def fetch_media(
+    checkout: Checkout, settings: WikiSettings, access: Access, page: str
+) -> None:
+    """Downloads the Git LFS image at page, by its path from the wiki's root, when the
+    checkout still holds the pointer HEAD has for it; raises MediaNotImage for any other
+    Git LFS file and MediaTooLarge over max_media_bytes"""
+    code, _ = await _git(
+        settings,
+        checkout.path,
+        "lfs",
+        "pointer",
+        "--check",
+        f"--file={page}",
+        check=False,
+    )
+    if code:
+        return
+    code, pointer = await _git(
+        settings, checkout.path, "cat-file", "blob", f"HEAD:{page}", check=False
+    )
+    if code or pointer.encode() != (checkout.path / page).read_bytes():
+        return
+    if not (
+        mimetypes.guess_type("file" + PurePosixPath(page).suffix)[0] or ""
+    ).startswith("image/"):
+        raise MediaNotImage
+    size = int(dict(line.split(" ", 1) for line in pointer.splitlines())["size"])
+    if size > settings.max_media_bytes:
+        raise MediaTooLarge(page, size, settings.max_media_bytes)
+    await _git(
+        settings,
+        checkout.path,
+        "lfs",
+        "smudge",
+        "--",
+        page,
+        token=(await access()).access_token,
+        stdin=pointer.encode(),
+        output=checkout.path / page,
+    )
 
 
 async def unsaved_page(
