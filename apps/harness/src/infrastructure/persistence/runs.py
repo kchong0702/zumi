@@ -608,24 +608,24 @@ async def update_run_end(
     hasn't heard is dropped once it finished, and is owed again otherwise, counting the
     wake as failed with it when it ended as an error. Says which client sent the run it
     ended and whether it was still registering, or None when it ended none"""
+    run = select(runs.c.thread_id, runs.c.status, runs.c.client_id).where(
+        runs.c.id == run_id
+    )
     async with connection.begin():
         ended = (
             await connection.execute(
-                select(
-                    runs.c.thread_id,
-                    runs.c.status,
-                    runs.c.client_id,
-                    run_owners.c.owner,
-                )
-                .outerjoin(run_owners, run_owners.c.run_id == runs.c.id)
-                .where(runs.c.id == run_id)
-                .with_for_update(of=runs)
+                run.with_for_update(of=runs)
+                if owner is None
+                else run.join(
+                    run_owners,
+                    and_(run_owners.c.run_id == runs.c.id, run_owners.c.owner == owner),
+                ).with_for_update(of=[runs, run_owners])
             )
         ).first()
         if ended is None or (
             ended.status not in (RunStatus.registering, RunStatus.pending)
             if owner is None
-            else ended.status != RunStatus.running or ended.owner != owner
+            else ended.status != RunStatus.running
         ):
             return None
         await connection.execute(

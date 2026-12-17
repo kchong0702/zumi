@@ -1,8 +1,9 @@
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import RunAgentInput, RunFinishedEvent, UserMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.app.agui.events import run_started
 from src.core.config import get_settings
 from src.infrastructure.persistence import (
+    RunEnd,
     RunStatus,
     ThreadKind,
     claim_pending,
@@ -17,6 +19,7 @@ from src.infrastructure.persistence import (
     create_run,
     get_or_create_thread,
     list_deep_research_runs,
+    update_run_end,
 )
 from tests.conftest import DATABASE_URL
 
@@ -103,6 +106,58 @@ async def test_a_run_pending_past_the_timeout_is_not_claimed(
         )
 
     assert await claim_pending(engine, "a", [ThreadKind.research], 600, 2) == []
+
+
+async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
+    engine: AsyncEngine, database: Engine
+):
+    run_id = await _pending(engine)
+    await claim_pending(engine, "a", [ThreadKind.research], 600, 1)
+    end = RunEnd(
+        status=RunStatus.finished,
+        error_code=None,
+        error=None,
+        event=RunFinishedEvent(thread_id="thread", run_id=run_id),
+        first_token_at=None,
+        finished_at=datetime.now(UTC),
+        answer="",
+        model_usage=[],
+        tool_usage=[],
+    )
+
+    with database.connect() as takeover:
+        taker = takeover.execute(text("SELECT pg_backend_pid()")).scalar_one()
+        takeover.execute(
+            text("UPDATE runs SET attempts = attempts + 1 WHERE id = :run"),
+            {"run": run_id},
+        )
+        takeover.execute(
+            text("UPDATE run_owners SET owner = 'b' WHERE run_id = :run"),
+            {"run": run_id},
+        )
+        async with engine.connect() as connection:
+            ending = asyncio.create_task(
+                update_run_end(connection, run_id, "a", "greeter", end)
+            )
+            while True:
+                await asyncio.sleep(0.01)
+                with database.connect() as watcher:
+                    if watcher.execute(
+                        text(
+                            "SELECT count(*) FROM pg_stat_activity"
+                            " WHERE :taker = ANY(pg_blocking_pids(pid))"
+                        ),
+                        {"taker": taker},
+                    ).scalar_one():
+                        break
+            takeover.commit()
+            ended = await ending
+
+    assert ended is None
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT status, owner FROM runs JOIN run_owners ON run_id = runs.id")
+        ).tuples().all() == [("running", "b")]
 
 
 async def test_deep_research_waiting_to_start_is_listed_as_pending(
