@@ -1,10 +1,11 @@
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
@@ -17,6 +18,7 @@ from src.agents.sothoth.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.notes_middleware import NotesMiddleware
 from src.agents.sothoth.sources_middleware import SourcesMiddleware
+from src.agents.sothoth.spend_limit_middleware import ModelTokens
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     CompletionGateSettings,
@@ -433,3 +435,42 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
     )
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
     assert state["messages"][-1].text == RUNS_TEXT
+
+
+class _WriterModel(ScriptedChatModel):
+    @override
+    def _get_ls_params(
+        self, stop: list[str] | None = None, **kwargs: Any
+    ) -> LangSmithParams:
+        return LangSmithParams(ls_provider="openai", ls_model_name="gpt-6-luna")
+
+
+async def test_the_writers_tokens_count_toward_the_research_calls_spend(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    tokens = ModelTokens()
+    model = ScriptedChatModel(
+        replies=[FETCH_PODS, PLAN, _write(RUNS, "call-runs"), AIMessage(RUNS_TEXT)]
+    )
+    writer = _WriterModel(
+        replies=[
+            AIMessage(
+                RUNS_TEXT,
+                usage_metadata={
+                    "input_tokens": 400,
+                    "output_tokens": 20,
+                    "total_tokens": 420,
+                },
+            )
+        ]
+    )
+    graph = _graph(engine, run_id, tmp_path, model, lambda: writer)
+
+    await graph.ainvoke(
+        {"messages": [HumanMessage("Note pods.")]}, {**CONFIG, "callbacks": [tokens]}
+    )
+
+    assert (
+        tokens.tokens["gpt-6-luna"]["input_tokens"],
+        tokens.tokens["gpt-6-luna"]["output_tokens"],
+    ) == (400, 20)
