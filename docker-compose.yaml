@@ -84,8 +84,19 @@ services:
     ports:
       - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8180}:8080"
 
+  reranker:
+    profiles: ["rerank"]
+    image: "${RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10}"
+    restart: always
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
+    volumes:
+      - reranker-data:/data
+    ports:
+      - "127.0.0.1:${RERANKER_HOST_PORT:-8787}:80"
+
 volumes:
   postgres-data:
+  reranker-data:
 
 networks:
   default:

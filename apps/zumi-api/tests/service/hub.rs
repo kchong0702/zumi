@@ -7,7 +7,11 @@ use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
-use zumi_api::{RUN_ID, TOOL_CALL_ID, config::Search, schema::Schema};
+use zumi_api::{
+    RUN_ID, TOOL_CALL_ID,
+    config::{Provider, Search},
+    schema::Schema,
+};
 
 use crate::fakes::{self, FakeKeycloak, FakeProviders};
 
@@ -160,8 +164,31 @@ fn text(result: &Value) -> &str {
 }
 
 fn keyed(search: &mut Search) {
-    search.exa_api_key = "exa-key".into();
-    search.brave_api_key = "brave-key".into();
+    search.exa.api_key = "exa-key".into();
+    search.brave.api_key = "brave-key".into();
+}
+
+fn reranked(search: &mut Search) {
+    keyed(search);
+    search.rerank.url = search.exa.url.replace("/exa", "/tei");
+}
+
+fn results(result: &Value) -> Vec<(&str, &str)> {
+    result["structuredContent"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| (hit["title"].as_str().unwrap(), hit["url"].as_str().unwrap()))
+        .collect()
+}
+
+fn exa_pages(pages: &[(&str, &str)]) -> Value {
+    json!({
+        "results": pages
+            .iter()
+            .map(|(title, url)| json!({ "title": title, "url": url, "highlights": [format!("About {title}")] }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 #[sqlx::test(migrations = false)]
@@ -194,7 +221,10 @@ async fn lists_web_search_as_a_read_only_tool(_: PgPoolOptions, options: PgConne
 }
 
 #[sqlx::test(migrations = false)]
-async fn asks_exa_first_with_its_key_and_the_count(_: PgPoolOptions, options: PgConnectOptions) {
+async fn asks_exa_first_with_its_key_and_the_count_for_highlights(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
     let hub = Hub::start(options, keyed).await;
 
     let result = hub
@@ -215,7 +245,7 @@ async fn asks_exa_first_with_its_key_and_the_count(_: PgPoolOptions, options: Pg
             "query": "analytical engine",
             "type": "auto",
             "numResults": 3,
-            "contents": { "text": { "maxCharacters": 40 } },
+            "contents": { "highlights": { "maxCharacters": 30 } },
         }))
     );
     assert_eq!(result["isError"], false);
@@ -227,23 +257,249 @@ async fn asks_exa_first_with_its_key_and_the_count(_: PgPoolOptions, options: Pg
             {
                 "title": "The Analytical Engine",
                 "url": "https://exa.example/engine",
-                "text": "The Analytical Engine was a proposed mechanical general-purpose computer.",
-                "isSnippet": false,
+                "text": "The Analytical Engine was a proposed mechanical computer. [...] Babbage designed it.",
             },
             {
                 "title": "https://exa.example/untitled",
                 "url": "https://exa.example/untitled",
                 "text": "",
-                "isSnippet": true,
             },
         ])
     );
     assert_eq!(
         text(&result),
         "Results for: analytical engine\nProvider: Exa\n\n\
-         1. The Analytical Engine\nURL: https://exa.example/engine\nPage text:\n\
-         The Analytical Engine was a proposed mec\n[cut: 33 more characters]\n\n\
+         1. The Analytical Engine\nURL: https://exa.example/engine\nSnippet:\n\
+         The Analytical Engine was a proposed mec\n[cut: 44 more characters]\n\n\
          2. https://exa.example/untitled\nURL: https://exa.example/untitled\nSnippet:\n\n"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn asks_tavily_with_its_key_and_the_count_for_basic_passages(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, |search| {
+        search.tavily.api_key = "tavily-key".into();
+    })
+    .await;
+
+    let result = hub
+        .call_as(
+            ME,
+            None,
+            json!({ "query": "analytical engine", "count": 4 }),
+        )
+        .await["result"]
+        .clone();
+
+    assert_eq!(hub.providers.asked_providers(), ["tavily"]);
+    let asked = &hub.providers.asked()[0];
+    assert_eq!(asked.headers["authorization"], "Bearer tavily-key");
+    assert_eq!(
+        asked.body,
+        Some(json!({
+            "query": "analytical engine",
+            "max_results": 4,
+            "search_depth": "basic",
+            "include_answer": false,
+            "include_raw_content": false,
+        }))
+    );
+    assert_eq!(result["structuredContent"]["provider"], "tavily");
+    assert_eq!(
+        result["structuredContent"]["results"],
+        json!([{
+            "title": "Tavily result",
+            "url": "https://tavily.example/a",
+            "text": "A passage about the engine [...] Another passage",
+        }])
+    );
+    assert!(
+        text(&result)
+            .starts_with("Results for: analytical engine\nProvider: Tavily\n\n1. Tavily result\n"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn asks_the_providers_in_the_configured_order(_: PgPoolOptions, options: PgConnectOptions) {
+    for (case, failing, asked, provider) in [
+        ("Brave answers", None, &["brave"][..], "brave"),
+        (
+            "Brave's quota is used up",
+            Some("brave"),
+            &["brave", "tavily"][..],
+            "tavily",
+        ),
+    ] {
+        let hub = Hub::start(options.clone(), |search| {
+            keyed(search);
+            search.tavily.api_key = "tavily-key".into();
+            search.order = vec![Provider::Brave, Provider::Tavily, Provider::Exa];
+        })
+        .await;
+        if let Some(failing) = failing {
+            hub.providers.fail(failing, StatusCode::TOO_MANY_REQUESTS);
+        }
+
+        let result = hub.search("engine").await;
+
+        assert_eq!(hub.providers.asked_providers(), asked, "{case}");
+        assert_eq!(result["structuredContent"]["provider"], provider, "{case}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn falls_back_past_tavily_on_a_plan_limit(_: PgPoolOptions, options: PgConnectOptions) {
+    let hub = Hub::start(options, |search| {
+        keyed(search);
+        search.tavily.api_key = "tavily-key".into();
+    })
+    .await;
+    hub.providers.fail("exa", StatusCode::PAYMENT_REQUIRED);
+    hub.providers
+        .fail("tavily", StatusCode::from_u16(432).unwrap());
+
+    let result = hub.search("engine").await;
+
+    assert_eq!(hub.providers.asked_providers(), ["exa", "tavily", "brave"]);
+    assert_eq!(result["structuredContent"]["provider"], "brave");
+}
+
+#[sqlx::test(migrations = false)]
+async fn reranks_the_deeper_results_and_returns_the_best_count(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let hub = Hub::start(options, reranked).await;
+    hub.providers.answer_with(
+        "exa",
+        exa_pages(&[
+            ("First", "https://a.example/1"),
+            ("Second", "https://a.example/2"),
+            ("First again", "https://a.example/1"),
+            ("Third", "https://a.example/3"),
+        ]),
+    );
+
+    let result = hub
+        .call_as(ME, None, json!({ "query": "engine", "count": 2 }))
+        .await["result"]
+        .clone();
+
+    assert_eq!(hub.providers.asked_providers(), ["exa", "rerank"]);
+    let asked = hub.providers.asked();
+    assert_eq!(asked[0].body.as_ref().unwrap()["numResults"], 20);
+    assert_eq!(
+        asked[1].body,
+        Some(json!({
+            "query": "engine",
+            "texts": ["First\nAbout First", "Second\nAbout Second", "Third\nAbout Third"],
+            "truncate": true,
+        }))
+    );
+    assert_eq!(
+        results(&result),
+        [
+            ("Third", "https://a.example/3"),
+            ("Second", "https://a.example/2")
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn cuts_each_preview_the_reranker_reads(_: PgPoolOptions, options: PgConnectOptions) {
+    let hub = Hub::start(options, reranked).await;
+    hub.providers.answer_with(
+        "exa",
+        json!({ "results": [{ "title": "Long", "url": "https://a.example/long", "highlights": ["abcdefghijklmnopqrstuvwxyz"] }] }),
+    );
+
+    hub.search("engine").await;
+
+    assert_eq!(
+        hub.providers.asked()[1].body.as_ref().unwrap()["texts"],
+        json!(["Long\nabcdefghijkl"])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn keeps_the_providers_order_when_the_reranker_fails_or_hangs(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    for case in ["fails", "hangs"] {
+        let hub = Hub::start(options.clone(), |search| {
+            reranked(search);
+            search.rerank.timeout = Duration::from_millis(200);
+        })
+        .await;
+        hub.providers.answer_with(
+            "exa",
+            exa_pages(&[
+                ("First", "https://a.example/1"),
+                ("Second", "https://a.example/2"),
+                ("Third", "https://a.example/3"),
+            ]),
+        );
+        if case == "fails" {
+            hub.providers
+                .fail("rerank", StatusCode::INTERNAL_SERVER_ERROR);
+        } else {
+            hub.providers.hang("rerank");
+        }
+
+        let started = Instant::now();
+        let result = hub
+            .call_as(ME, None, json!({ "query": "engine", "count": 2 }))
+            .await["result"]
+            .clone();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{case}: took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(hub.providers.asked_providers(), ["exa", "rerank"], "{case}");
+        assert_eq!(result["isError"], false, "{case}");
+        assert_eq!(
+            results(&result),
+            [
+                ("First", "https://a.example/1"),
+                ("Second", "https://a.example/2")
+            ],
+            "{case}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn drops_repeated_urls_without_a_reranker(_: PgPoolOptions, options: PgConnectOptions) {
+    let hub = Hub::start(options, keyed).await;
+    hub.providers.answer_with(
+        "exa",
+        exa_pages(&[
+            ("First", "https://a.example/1"),
+            ("First again", "https://a.example/1"),
+            ("Second", "https://a.example/2"),
+        ]),
+    );
+
+    let result = hub
+        .call_as(ME, None, json!({ "query": "engine", "count": 3 }))
+        .await["result"]
+        .clone();
+
+    assert_eq!(hub.providers.asked_providers(), ["exa"]);
+    assert_eq!(
+        results(&result),
+        [
+            ("First", "https://a.example/1"),
+            ("Second", "https://a.example/2")
+        ]
     );
 }
 
@@ -263,7 +519,7 @@ async fn falls_back_in_order_when_a_provider_has_no_key_or_fails(
     let cases: [Fallback; 6] = [
         (
             "no Exa key",
-            |search| search.brave_api_key = "brave-key".into(),
+            |search| search.brave.api_key = "brave-key".into(),
             &[],
             &["brave"],
             "brave",
@@ -286,7 +542,7 @@ async fn falls_back_in_order_when_a_provider_has_no_key_or_fails(
             "Brave out of quota",
             |search| {
                 keyed(search);
-                search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+                search.searxng.url = search.exa.url.replace("/exa", "/searxng");
             },
             &[
                 ("exa", StatusCode::TOO_MANY_REQUESTS),
@@ -297,7 +553,7 @@ async fn falls_back_in_order_when_a_provider_has_no_key_or_fails(
         ),
         (
             "SearXNG down",
-            |search| search.searxng_url = search.exa_url.replace("/exa", "/searxng"),
+            |search| search.searxng.url = search.exa.url.replace("/exa", "/searxng"),
             &[("searxng", StatusCode::BAD_GATEWAY)],
             &["searxng"],
             "site_apis",
@@ -338,7 +594,7 @@ async fn gives_each_provider_that_never_answers_only_the_search_timeout(
 ) {
     let hub = Hub::start(options, |search| {
         keyed(search);
-        search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+        search.searxng.url = search.exa.url.replace("/exa", "/searxng");
         search.timeout = Duration::from_millis(200);
     })
     .await;
@@ -380,7 +636,7 @@ async fn gives_each_provider_that_never_answers_only_the_search_timeout(
 #[sqlx::test(migrations = false)]
 async fn marks_searxng_results_as_fallback_quality(_: PgPoolOptions, options: PgConnectOptions) {
     let hub = Hub::start(options, |search| {
-        search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+        search.searxng.url = search.exa.url.replace("/exa", "/searxng");
     })
     .await;
 
@@ -404,7 +660,7 @@ async fn asks_the_site_apis_when_searxng_finds_nothing(
     options: PgConnectOptions,
 ) {
     let hub = Hub::start(options, |search| {
-        search.searxng_url = search.exa_url.replace("/exa", "/searxng");
+        search.searxng.url = search.exa.url.replace("/exa", "/searxng");
     })
     .await;
     hub.providers.answer_with(
@@ -477,42 +733,36 @@ async fn asks_every_site_api_and_interleaves_their_results(
                 "title": "Sketch of the Analytical Engine",
                 "url": "https://doi.org/10.1000/engine",
                 "text": "The analytical engine",
-                "isSnippet": true,
                 "site": "openalex",
             },
             {
                 "title": "Analytical Engines\n  Revisited",
                 "url": "http://arxiv.org/abs/2601.00001v1",
                 "text": "Notes on the engine.",
-                "isSnippet": true,
                 "site": "arxiv",
             },
             {
                 "title": "Analytical engine",
                 "url": format!("{}/wikipedia/wiki/Analytical_engine%3F", hub.providers.url),
                 "text": "Proposed mechanical computer",
-                "isSnippet": true,
                 "site": "wikipedia",
             },
             {
                 "title": "How did the engine loop?",
                 "url": "https://stackoverflow.com/q/1",
                 "text": "7 votes, answered",
-                "isSnippet": true,
                 "site": "stack_overflow",
             },
             {
                 "title": "Notes",
                 "url": "https://openalex.org/W2",
                 "text": "",
-                "isSnippet": true,
                 "site": "openalex",
             },
             {
                 "title": "Second Paper",
                 "url": "http://arxiv.org/abs/2601.00002v1",
                 "text": "Second summary.",
-                "isSnippet": true,
                 "site": "arxiv",
             },
         ])
@@ -537,7 +787,7 @@ async fn says_search_failed_naming_each_failure(_: PgPoolOptions, options: PgCon
     assert_eq!(result.get("structuredContent"), None);
     assert_eq!(
         text(&result),
-        "Search failed. exa: no key; brave: no key; searxng: no URL; site_apis: \
+        "Search failed. exa: no key; tavily: no key; brave: no key; searxng: no URL; site_apis: \
          openalex: answered 503 Service Unavailable, arxiv: answered 503 Service Unavailable, \
          github: answered 503 Service Unavailable, wikipedia: answered 503 Service Unavailable, \
          stack_overflow: answered 503 Service Unavailable"
@@ -645,7 +895,7 @@ async fn keeps_no_failed_search_so_a_rerun_searches_again(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
-    let hub = Hub::start(options, |search| search.exa_api_key = "exa-key".into()).await;
+    let hub = Hub::start(options, |search| search.exa.api_key = "exa-key".into()).await;
     hub.providers.fail("exa", StatusCode::INTERNAL_SERVER_ERROR);
     for site in ["openalex", "arxiv", "github", "wikipedia", "stackexchange"] {
         hub.providers.fail(site, StatusCode::SERVICE_UNAVAILABLE);

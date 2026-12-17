@@ -11,6 +11,8 @@ use serde::{Deserialize, Deserializer, de};
 
 pub use error::Error;
 
+pub use crate::search::{Brave, Exa, Provider, Rerank, Searxng, SiteApis, Tavily};
+
 /// Where the service runs.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -90,35 +92,93 @@ pub struct Harness {
     pub agents: Vec<String>,
 }
 
-/// Where each web search provider is, the keys of those that need one, and the limits on results.
+/// Which web search providers are asked and in what order, each one's settings, the reranker and
+/// the limits on results.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    pub exa_url: String,
-    /// Exa is skipped while this is empty.
-    #[serde(default)]
-    pub exa_api_key: String,
-    pub brave_url: String,
-    /// Brave is skipped while this is empty.
-    #[serde(default)]
-    pub brave_api_key: String,
-    /// The self-hosted `SearXNG`, skipped while this is empty.
-    #[serde(default)]
-    pub searxng_url: String,
-    pub openalex_url: String,
-    pub arxiv_url: String,
-    pub github_url: String,
-    pub wikipedia_url: String,
-    pub stack_exchange_url: String,
+    /// The providers asked, one after another until one answers.
+    pub order: Vec<Provider>,
+    pub exa: Exa,
+    pub tavily: Tavily,
+    pub brave: Brave,
+    pub searxng: Searxng,
+    pub site_apis: SiteApis,
+    pub rerank: Rerank,
     /// Results a search returns when the caller asks for no number.
     pub default_results: u8,
     /// Most results a caller may ask for.
     pub max_results: u8,
-    /// Most characters of each result's text, the rest cut.
+    /// Most characters of each result's snippet the caller sees, the rest cut.
     pub max_text_chars: usize,
     /// Bounds each request to a search provider, from connecting to the last byte.
     #[serde(with = "humantime_serde")]
     pub timeout: Duration,
+}
+
+impl Search {
+    fn problems(&self) -> impl Iterator<Item = (bool, &'static str)> {
+        let required = [
+            ("search.exa.url is required", &self.exa.url),
+            ("search.tavily.url is required", &self.tavily.url),
+            ("search.brave.url is required", &self.brave.url),
+            (
+                "search.site_apis.openalex_url is required",
+                &self.site_apis.openalex_url,
+            ),
+            (
+                "search.site_apis.arxiv_url is required",
+                &self.site_apis.arxiv_url,
+            ),
+            (
+                "search.site_apis.github_url is required",
+                &self.site_apis.github_url,
+            ),
+            (
+                "search.site_apis.wikipedia_url is required",
+                &self.site_apis.wikipedia_url,
+            ),
+            (
+                "search.site_apis.stack_exchange_url is required",
+                &self.site_apis.stack_exchange_url,
+            ),
+        ];
+        let contradictions = [
+            (
+                !(1..=self.max_results).contains(&self.default_results),
+                "search.default_results must be from 1 to search.max_results",
+            ),
+            (
+                self.max_text_chars == 0,
+                "search.max_text_chars must be positive",
+            ),
+            (self.timeout.is_zero(), "search.timeout must be positive"),
+            (
+                self.order.is_empty(),
+                "search.order must list at least one provider, such as site_apis",
+            ),
+            (
+                self.exa.highlight_chars == 0,
+                "search.exa.highlight_chars must be positive",
+            ),
+            (
+                self.rerank.depth < self.max_results,
+                "search.rerank.depth must be at least search.max_results",
+            ),
+            (
+                self.rerank.max_chars == 0,
+                "search.rerank.max_chars must be positive",
+            ),
+            (
+                self.rerank.timeout.is_zero(),
+                "search.rerank.timeout must be positive",
+            ),
+        ];
+        required
+            .into_iter()
+            .map(|(problem, value)| (value.is_empty(), problem))
+            .chain(contradictions)
+    }
 }
 
 /// The MCP hub at `/api/mcp`.
@@ -221,19 +281,6 @@ impl Config {
                 "observability.service_name is required",
                 &self.observability.service_name,
             ),
-            ("search.exa_url is required", &self.search.exa_url),
-            ("search.brave_url is required", &self.search.brave_url),
-            ("search.openalex_url is required", &self.search.openalex_url),
-            ("search.arxiv_url is required", &self.search.arxiv_url),
-            ("search.github_url is required", &self.search.github_url),
-            (
-                "search.wikipedia_url is required",
-                &self.search.wikipedia_url,
-            ),
-            (
-                "search.stack_exchange_url is required",
-                &self.search.stack_exchange_url,
-            ),
         ];
         let contradictions = [
             (self.app.port == 0, "app.port must be positive"),
@@ -262,18 +309,6 @@ impl Config {
                 "hub.max_tool_call_id_bytes must be positive",
             ),
             (
-                !(1..=self.search.max_results).contains(&self.search.default_results),
-                "search.default_results must be from 1 to search.max_results",
-            ),
-            (
-                self.search.max_text_chars == 0,
-                "search.max_text_chars must be positive",
-            ),
-            (
-                self.search.timeout.is_zero(),
-                "search.timeout must be positive",
-            ),
-            (
                 self.sign_in.session_idle.is_zero(),
                 "sign_in.session_idle must be positive",
             ),
@@ -290,6 +325,7 @@ impl Config {
             .into_iter()
             .map(|(problem, value)| (value.is_empty(), problem))
             .chain(contradictions)
+            .chain(self.search.problems())
             .filter_map(|(broken, problem)| broken.then_some(problem))
             .collect()
     }

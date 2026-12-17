@@ -56,8 +56,8 @@ struct Hub {
 
 #[tool_router]
 impl Hub {
-    /// Searches the web. Each result has a title, a URL and either the page's text or a snippet,
-    /// and the answer names the provider that found them.
+    /// Searches the web. Each result has a title, a URL and a short snippet, and the answer names
+    /// the provider that found them.
     #[tool(annotations(read_only_hint = true))]
     async fn web_search(
         &self,

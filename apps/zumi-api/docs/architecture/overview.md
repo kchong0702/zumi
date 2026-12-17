@@ -19,7 +19,8 @@ flowchart LR
   hub -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
   history -- "GET /{agent}/threads..." --> harness
-  search -- "Exa, Brave, SearXNG, then the site APIs" --> web[search providers]
+  search -- "the providers in [search] order" --> web[search providers]
+  search -- "POST /rerank" --> reranker[reranker: text-embeddings-inference]
   auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
   hub --> schema
 ```
@@ -38,27 +39,28 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get                      |
 | `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                     |
 | `hub`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                |
-| `search`        | Web search: each provider's request and answer, the order they are asked in and the results' text            |
+| `search`        | Web search: one file per provider and the reranker's, the order they are asked in and the results' text      |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness |
 
 ## Libraries
 
-| Need            | Library                                                  | Also considered                                                                                        |
-| --------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| HTTP server     | `axum` 0.8                                               | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                         |
-| Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                | Already the workspace's crate for this                                                                 |
-| Keycloak grants | A typed form post per grant with `reqwest`               | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose   |
-| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces               | Postgres `pgcrypto`, which would send the key to the database with every query                         |
-| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash   |                                                                                                        |
-| HTTP client     | `reqwest` 0.12                                           | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                       |
-| Proxying        | A typed call per route with `reqwest`                    | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app |
-| Postgres        | `sqlx` 0.9                                               | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one     |
-| Migrations      | `sqlx::migrate!`, reversible, embedded                   | `refinery`, which has no down migrations                                                               |
-| Config          | `figment` with `dotenvy`                                 | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                 |
-| Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp` |                                                                                                        |
-| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP    | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                         |
-| arXiv's Atom    | `atom_syndication`                                       | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types      |
-| Search          | One typed call per provider with `reqwest`               | No maintained crate covers Exa, Brave and the site APIs; the providers' own SDKs are not in Rust       |
+| Need            | Library                                                      | Also considered                                                                                        |
+| --------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| HTTP server     | `axum` 0.8                                                   | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                         |
+| Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                    | Already the workspace's crate for this                                                                 |
+| Keycloak grants | A typed form post per grant with `reqwest`                   | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose   |
+| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces                   | Postgres `pgcrypto`, which would send the key to the database with every query                         |
+| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash       |                                                                                                        |
+| HTTP client     | `reqwest` 0.12                                               | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                       |
+| Proxying        | A typed call per route with `reqwest`                        | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app |
+| Postgres        | `sqlx` 0.9                                                   | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one     |
+| Migrations      | `sqlx::migrate!`, reversible, embedded                       | `refinery`, which has no down migrations                                                               |
+| Config          | `figment` with `dotenvy`                                     | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                 |
+| Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`     |                                                                                                        |
+| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP        | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                         |
+| arXiv's Atom    | `atom_syndication`                                           | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types      |
+| Search          | One typed call per provider with `reqwest`                   | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust        |
+| Reranking       | Hugging Face text-embeddings-inference, `bge-reranker-v2-m3` | Qwen3-Reranker, which TEI doesn't serve; a cloud reranker, which can be another file in `search/`      |
 
 ## Chat history
 
@@ -225,14 +227,17 @@ sequenceDiagram
   participant P as Zumi API hub
   participant D as tool_results
   participant S as Search providers
+  participant R as Reranker
   H->>P: tools/call web_search, Bearer run token, Run-Id, Idempotency-Key: call id
   P->>P: check the token (aud zumi-hub), the user is sub, the run is theirs and open, search in scope
   P->>D: result for (user, call id)?
   alt stored
     D-->>P: result
   else not stored
-    P->>S: Exa, Brave, SearXNG, then the site APIs, until one answers
+    P->>S: the providers in [search] order, until one answers
     S-->>P: results
+    P->>R: POST /rerank: query, title and preview of each unique result
+    R-->>P: a score for each, or a failure that keeps the provider's order
     P->>D: store (user, call id, web_search, result)
   end
   P-->>H: CallToolResult: text, structuredContent.provider
@@ -240,24 +245,35 @@ sequenceDiagram
 
 ### Web search
 
-`web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks one provider after another and returns the first that answers:
+`web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks the providers in `[search] order` one after another and takes the first that answers. Each provider is one file in `src/search/` with its own table in `config.toml`; adding one means a file, an arm in the `Provider` enum and its table. The checked-in order is:
 
-| Order | Provider  | Asked unless                      | Request                                                                            |
-| ----- | --------- | --------------------------------- | ---------------------------------------------------------------------------------- |
-| 1     | Exa       | `[search] exa_api_key` is empty   | `POST /search` with `x-api-key`, `numResults` and page text up to `max_text_chars` |
-| 2     | Brave     | `[search] brave_api_key` is empty | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                       |
-| 3     | SearXNG   | `[search] searxng_url` is empty   | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)            |
-| 4     | Site APIs | never skipped                     | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                 |
+| Order | Provider  | Asked unless                       | Request                                                                                                     |
+| ----- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1     | Exa       | `[search.exa] api_key` is empty    | `POST /search` with `x-api-key`, `numResults` and `contents.highlights.maxCharacters` of `highlight_chars`  |
+| 2     | Tavily    | `[search.tavily] api_key` is empty | `POST /search` with `Authorization: Bearer`, `max_results`, `search_depth: "basic"`, no answer, no raw page |
+| 3     | Brave     | `[search.brave] api_key` is empty  | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                                                |
+| 4     | SearXNG   | `[search.searxng] url` is empty    | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)                                     |
+| 5     | Site APIs | never skipped                      | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                                          |
 
-A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out or 429 when Brave's quota does, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. SearXNG also fails when it finds nothing, as a self-hosted one does while the engines it asks block it. Then the next one is asked. Google and Bing are never asked.
+A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out, 432 or 433 when Tavily's plan or pay-as-you-go limit is reached, or 429 when a rate limit or Brave's quota is, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. SearXNG also fails when it finds nothing, as a self-hosted one does while the engines it asks block it. Then the next one is asked. Google and Bing are never asked.
 
-`[search] timeout` (5s) bounds each request to a provider, from connecting to the last byte, the site APIs' included. Exa, Brave and SearXNG are asked in turn and the site APIs at once, so a search takes at most four timeouts, 20s, and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 24s in all. Keep that under the harness's `[mcp_hub] timeout_s` (30s), its longest wait on the hub, or the harness gives up on a search that would still have answered.
+Each result's preview is a short passage, never the page: Exa's highlights and Tavily's up to three passages, each joined by `[...]`, Brave's description, SearXNG's content and each site API's abstract, description or vote count.
 
-The site APIs need no key. Which one fits can't be told from the query without guessing, so all five are asked at once and their results are interleaved, one from each in turn, up to `count`; each result names its `site`. They fail together only when every one fails. When every provider has failed, the tool's result is an error, `Search failed.` followed by each provider's failure, and nothing is stored.
+The site APIs need no key. Which one fits can't be told from the query without guessing, so all five are asked at once and their results are interleaved, one from each in turn, up to the number asked; each result names its `site`. They fail together only when every one fails. When every provider has failed, the tool's result is an error, `Search failed.` followed by each provider's failure, and nothing is stored.
 
-The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and either `Page text` (Exa's) or a `Snippet`, cut at `[search] max_text_chars` characters. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text`, `isSnippet` and, from the site APIs, `site`.
+#### Reranking
 
-The Exa and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA_API_KEY` and `ZUMI_API_SEARCH__BRAVE_API_KEY`; the harness holds none.
+With `[search.rerank] url` set, the hub asks the provider for `[search.rerank] depth` results (20) instead of `count`, drops every result whose URL an earlier one has, and sends the reranker the query and, for each result, its title and its preview cut at `[search.rerank] max_chars` (2000) characters: `POST {url}/rerank` with `query`, `texts` and `truncate: true`, the API of Hugging Face's text-embeddings-inference (TEI). TEI answers `[{"index", "score"}]`, and the hub returns the top `count` results by score. When the reranker answers with any status but 2xx, sends an answer that can't be read or takes longer than `[search.rerank] timeout`, the hub logs a warning and returns the first `count` results in the provider's order. With the URL empty, reranking is off: the hub asks the provider for `count` results and only drops repeated URLs. The checked-in URL is empty, since no deployment runs a reranker yet; see [running the Zumi API](../development/running.md) for the local one. The reranker is one call in `src/search/tei.rs`, which returns the results' indexes best first, so a cloud reranker can be another file with the same call.
+
+The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and each preview together. On an Apple M-series CPU it scores 20 previews of about 2000 characters, 435 tokens each, in about 4 seconds, and 1000-character previews in about 2 (PyTorch, warm); it needs about 2.4 GiB of memory, and TEI's CPU image is killed for want of memory while loading it in a Docker VM with about 3.5 GiB free.
+
+#### Time and text
+
+`[search] timeout` (4s) bounds each request to a provider, from connecting to the last byte, the site APIs' included. The providers before the site APIs are asked in turn and the site APIs at once, so with the checked-in order a search takes at most five timeouts, 20s, then `[search.rerank] timeout` (5s), and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 29s in all. Keep that under the harness's `[mcp_hub] timeout_s` (30s), its longest wait on the hub, or the harness gives up on a search that would still have answered.
+
+The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the site APIs, `site`.
+
+The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA__API_KEY`, `ZUMI_API_SEARCH__TAVILY__API_KEY` and `ZUMI_API_SEARCH__BRAVE__API_KEY`; the harness holds none.
 
 ## Postgres
 
