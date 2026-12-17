@@ -90,8 +90,8 @@ def build_agent(
     the folders of the wiki checkout at /wiki/ when given one and is offered skill_tools
     by skill, and
     whose general-purpose task subagent has the same files and skills and
-    subagent_middleware, and whose subagents read its files and skills but write no
-    file"""
+    subagent_middleware, and whose subagents read its files and only the skills each
+    names, offered skill_tools by skill, but write no file"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -119,17 +119,11 @@ def build_agent(
     read_files = FilesystemMiddleware(
         backend=backend, tools=["ls", "read_file", "glob", "grep"]
     )
+    skill_tool = partial(
+        _skill_tool, {tool.name: described(tool, descriptions) for tool in skill_tools}
+    )
     skill_middleware = (
-        [
-            SkillsMiddleware(
-                backend=skills,
-                sources=["/"],
-                tools=partial(
-                    _skill_tool,
-                    {tool.name: described(tool, descriptions) for tool in skill_tools},
-                ),
-            )
-        ]
+        [SkillsMiddleware(backend=skills, sources=["/"], tools=skill_tool)]
         if agent.skills.is_dir()
         else []
     )
@@ -150,7 +144,17 @@ def build_agent(
                     "middleware": [
                         read_files,
                         *subagent.get("middleware", []),
-                        *skill_middleware,
+                        *(
+                            [
+                                SkillsMiddleware(
+                                    backend=skills,
+                                    sources=subagent["skills"],
+                                    tools=skill_tool,
+                                )
+                            ]
+                            if "skills" in subagent
+                            else []
+                        ),
                     ],
                 }
                 for subagent in subagents

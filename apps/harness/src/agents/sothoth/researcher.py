@@ -82,6 +82,7 @@ def researcher_subagent(
         ),
         "model": model,
         "tools": list(tools),
+        "skills": ["/find-sources/"],
         "middleware": [
             *middleware,
             ToolCallLimitMiddleware(

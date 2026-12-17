@@ -161,6 +161,7 @@ def _graph(
     tools: Sequence[BaseTool] | None = None,
     spent_today: float = 0,
     writer: BaseChatModel | None = None,
+    skill_tools: Sequence[BaseTool] = (),
 ) -> tuple[CompiledStateGraph, ModelTokens]:
     settings = get_settings()
     reader = _reader(engine, run_id, wiki)
@@ -176,6 +177,7 @@ def _graph(
         model=lead,
         recursion_limit=settings.recursion_limit,
         tools=research_tools,
+        skill_tools=skill_tools,
         middleware=[
             HumanInTheLoopMiddleware(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
@@ -375,6 +377,57 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
         in researchers.asked["What does a pod run?"][1][0].text
     )
     assert state["research_limit"] == "spend"
+
+
+async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    ran: list[tuple[str, str]] = []
+    web_search, fetch_source = _stand_ins(ran)
+    write_quiz = fetch_source.model_copy(update={"name": "write_quiz"})
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            AIMessage("", tool_calls=_research("What does a pod run?")),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={
+            "What does a pod run?": [
+                AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "read_file",
+                            "args": {"file_path": f"/{skill}/SKILL.md"},
+                            "id": f"read-{skill}",
+                        }
+                        for skill in ("find-sources", "quiz")
+                    ],
+                ),
+                _findings(),
+            ]
+        }
+    )
+    graph, _ = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        tools=[fetch_source],
+        skill_tools=[web_search, write_quiz],
+    )
+
+    await _researched(graph)
+
+    prompt = researchers.asked["What does a pod run?"][0][0].text
+    assert "find-sources" in prompt
+    assert "write-notes" not in prompt
+    assert "web_search" in researchers.offered_tools[1]
+    assert "write_quiz" not in researchers.offered_tools[1]
 
 
 async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
