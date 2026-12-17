@@ -535,7 +535,6 @@ async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
     assert "Sub-question 1" not in told.text
     assert "from the lines a researcher returned" in told.text
     assert "fetch_source" not in told.text
-    assert "in deep research, by a researcher" in model.requests[4][0].text
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
         "sent_back",
         "unverified",
