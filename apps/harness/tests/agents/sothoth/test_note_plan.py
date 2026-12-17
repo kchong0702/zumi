@@ -344,8 +344,8 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
     )
     assert results["call-unread"].text == (
         "A > [!warning] callout cites only lines of snapshots this research read, and "
-        f"these name lines it didn't read: {NODES}:1, {PODS}:12. Read them with "
-        "fetch_source or reuse_source first."
+        "in deep research only lines its researchers returned, and these name other "
+        f"lines: {NODES}:1, {PODS}:12."
     )
     assert {
         results[call].status for call in ("call-cite", "call-unread", "call-section")

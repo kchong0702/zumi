@@ -604,10 +604,24 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 if flagged
                 else {}
             )
+            returned = (
+                {
+                    (source_id, number)
+                    for source_id, first, last in map(
+                        _span, request.state.get("found_lines", [])
+                    )
+                    for number in range(first, last + 1)
+                }
+                if request.state.get("deep_research")
+                and request.state.get("research_plan") is not None
+                else None
+            )
             unread = [
                 item
                 for item in flagged
-                if ":" not in item or evidence_lines([item], snapshots) is None
+                if ":" not in item
+                or (lines := evidence_lines([item], snapshots)) is None
+                or (returned is not None and not lines.keys() <= returned)
             ]
             headings = Counter(_SECTION.findall(new)) - Counter(_SECTION.findall(old))
             if cited:
@@ -620,9 +634,9 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             elif unread:
                 refusal = (
                     "A > [!warning] callout cites only lines of snapshots this "
-                    "research read, and these name lines it didn't read: "
-                    f"{', '.join(unread)}. Read them with fetch_source or "
-                    "reuse_source first."
+                    "research read, and in deep research only lines its "
+                    "researchers returned, and these name other lines: "
+                    f"{', '.join(unread)}."
                 )
             elif headings:
                 refusal = (

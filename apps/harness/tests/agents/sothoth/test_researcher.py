@@ -601,6 +601,19 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
                 path="k8s/pods.md",
                 heading="What a pod runs",
             ),
+            *(
+                _call(
+                    "edit_file",
+                    call_id,
+                    file_path="/wiki/k8s/pods.md",
+                    old_string=RUNS_TEXT,
+                    new_string=f"{RUNS_TEXT}\n\n> [!warning] Not so [{line}].",
+                )
+                for call_id, line in (
+                    ("flag-read", f"{PODS}:3"),
+                    ("flag-found", f"{PODS}:2"),
+                )
+            ),
             AIMessage(RUNS_TEXT),
         ]
     )
@@ -640,6 +653,10 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
     assert "no researcher returned these lines" in results["plan-read"].text
     assert results["plan-found"].status == "success"
     assert results["call-write"].status == "success"
+    assert results["flag-read"].status == "error"
+    assert f"these name other lines: {PODS}:3." in results["flag-read"].text
+    assert results["flag-found"].status == "success"
     assert (tmp_path / "k8s/pods.md").read_text() == (
-        f"# Pods\n\n## What a pod runs\n\n{RUNS_TEXT}\n"
+        f"# Pods\n\n## What a pod runs\n\n{RUNS_TEXT}\n\n> [!warning] Not so "
+        f"[{PODS}:2].\n"
     )
