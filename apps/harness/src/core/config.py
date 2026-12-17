@@ -1227,7 +1227,7 @@ class Settings(BaseSettings):
     """Most tokens one model call may write, its reasoning included; an answer that
     reaches it is cut there"""
 
-    recursion_limit: int = Field(default=250, gt=0)
+    recursion_limit: int = Field(default=350, gt=0)
     """Most graph steps one run may take before it fails; each model call and each
     tool call is a step"""
 

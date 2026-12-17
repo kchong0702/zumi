@@ -1,6 +1,6 @@
 reasoning_effort = "low"
 max_tokens = 32000
-recursion_limit = 250
+recursion_limit = 350
 
 [app]
 name = "harness"
