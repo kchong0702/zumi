@@ -540,10 +540,7 @@ class SourceReader:
 
     async def snapshots(self) -> dict[str, list[str]]:
         """The lines of each source snapshot the run read, by id"""
-        return {
-            read.snapshot_id: (read.text or "").split("\n")
-            for read in await self.reads()
-        }
+        return {read.snapshot_id: read.text.split("\n") for read in await self.reads()}
 
     async def keep_cited_snapshots(self) -> None:
         """Leaves in the wiki only the snapshots and images this reader wrote that a
