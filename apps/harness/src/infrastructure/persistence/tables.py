@@ -269,25 +269,25 @@ quiz_answers = Table(
 )
 """Each quiz's answers as marked, at most once per quiz"""
 
-experiment_declarations = Table(
-    "experiment_declarations",
+experiments = Table(
+    "experiments",
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column("user_id", Uuid, nullable=False),
     Column("name", Text, nullable=False),
     Column("hypothesis", Text, nullable=False),
-    Column("metric", Text, nullable=False),
-    Column("comparison", Text, nullable=False),
+    Column("metric_name", Text, nullable=False),
+    Column("operator", Text, nullable=False),
     Column("threshold", Double, nullable=False),
-    Column("script", Text, nullable=False),
+    Column("script_path", Text, nullable=False),
     Column("files", JSONB, nullable=False),
     Column("code_sha256", Text, nullable=False),
-    Column("declared_by", Text, nullable=False),
+    Column("created_by", Text, nullable=False),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    Index("ix_experiment_declarations_user_id_name", "user_id", "name"),
+    Index("ix_experiments_user_id_name", "user_id", "name"),
 )
 """Each experiment declared before it runs: its hypothesis, prediction, metric and
 the code its runs execute, a new row whenever the code changes"""
@@ -297,9 +297,9 @@ experiment_runs = Table(
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column(
-        "declaration_id",
+        "experiment_id",
         BigInteger,
-        ForeignKey("experiment_declarations.id", ondelete="CASCADE"),
+        ForeignKey("experiments.id", ondelete="CASCADE"),
         nullable=False,
     ),
     Column("started_by", Text, nullable=False),
@@ -310,7 +310,7 @@ experiment_runs = Table(
     Column("metrics", JSONB, nullable=False),
     Column("verdict", Text, nullable=False),
     Column("error", Text),
-    Index("ix_experiment_runs_declaration_id", "declaration_id"),
+    Index("ix_experiment_runs_experiment_id", "experiment_id"),
 )
 """The log of every experiment run: what its code printed, the metrics it wrote and
 its verdict"""
@@ -320,7 +320,7 @@ experiment_notes = Table(
     metadata,
     Column("user_id", Uuid, primary_key=True),
     Column("name", Text, primary_key=True),
-    Column("note", Text, nullable=False),
+    Column("note_path", Text, nullable=False),
     Column(
         "experiment_run_id",
         BigInteger,

@@ -3,6 +3,8 @@ name: run-experiments
 description: Test a claim by running Python code in a sandbox and report the result its run logged. Read this before you run code to check a claim, such as a simulation, a benchmark or a statistic.
 metadata:
   include_tools: declare_experiment run_experiment
+  version: "1.1"
+  date: "2026-12-18"
 ---
 
 # Run experiments
@@ -15,14 +17,14 @@ Call `declare_experiment` before you run anything. Give it:
 
 - a name of lowercase letters, digits and hyphens, such as attention-scaling. Its code is saved in the user's wiki under experiments/ in a folder with that name.
 - the hypothesis: the claim, in one plain sentence.
-- the prediction: a metric, a comparison and a threshold, such as accuracy >= 0.9.
-- the script, the Python file that runs the experiment, and every file by its path in the folder. When it ends, the script writes metrics.json in its folder: a JSON object of numbers by name, each name made of 1 to 64 letters, digits and underscores and not starting with a digit, such as {"accuracy": 0.93, "trials": 200}. Never give metrics.json yourself.
+- the prediction: a metric name, an operator and a threshold, such as accuracy >= 0.9.
+- the script path, the Python file that runs the experiment, and every file by its path in the folder. When it ends, the script writes metrics.json in its folder: a JSON object of numbers by name, each name made of 1 to 64 letters, digits and underscores and not starting with a digit, such as {"accuracy": 0.93, "trials": 200}. Never give metrics.json yourself.
 
 `declare_experiment` refuses a name whose code the user edited, since their edits are theirs: pick another name.
 
 ## Run it
 
-Call `run_experiment` with the declaration's id. It is the only way to run the code, and it logs what the code printed, its metrics and its verdict: supported when the metric meets the prediction, refuted when it misses it, and failed when the script exits with an error or doesn't write the metric. A changed script, even by one line, is a new experiment: declare it again and run the new declaration.
+Call `run_experiment` with the experiment's id. It is the only way to run the code, and it logs what the code printed, its metrics and its verdict: supported when the metric meets the prediction, refuted when it misses it, and failed when the script exits with an error or doesn't write the metric. A changed script, even by one line, is a new experiment: declare it again and run the new experiment.
 
 ## Report it
 

@@ -13,16 +13,16 @@ from src.clients.sandbox import open_sandbox
 from src.core.config import ExperimentSettings, SandboxSettings
 from src.infrastructure.experiments import (
     code_sha256,
+    execute_experiment,
     experiment_card,
-    run_declaration,
 )
 from src.infrastructure.persistence import (
     Comparison,
-    Declaration,
+    Experiment,
     ExperimentAuthor,
-    NewDeclaration,
+    NewExperiment,
     Verdict,
-    create_declaration,
+    create_experiment,
     list_run_results,
 )
 from tests.clients.local_e2b import LocalE2B, LocalSandbox
@@ -50,20 +50,20 @@ BAD_NAME = (
 
 async def _declare(
     engine: AsyncEngine, run_id: str, files: dict[str, str], threshold: float = 0.8
-) -> Declaration:
-    return await create_declaration(
+) -> Experiment:
+    return await create_experiment(
         engine,
-        NewDeclaration(
+        NewExperiment(
             user_id=UUID(USER),
             name="modulo-hits",
             hypothesis="Nine in ten numbers aren't multiples of ten.",
-            metric="accuracy",
-            comparison=Comparison.at_least,
+            metric_name="accuracy",
+            operator=Comparison.at_least,
             threshold=threshold,
-            script="score.py",
+            script_path="score.py",
             files=files,
             code_sha256=code_sha256("score.py", files),
-            declared_by=ExperimentAuthor.research_agent,
+            created_by=ExperimentAuthor.research_agent,
             run_id=run_id,
         ),
     )
@@ -79,16 +79,16 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
     threshold: float,
     verdict: Verdict,
 ):
-    declaration = await _declare(engine, run_id, {"score.py": SCORE}, threshold)
+    experiment = await _declare(engine, run_id, {"score.py": SCORE}, threshold)
 
     async with open_sandbox(
         SandboxSettings(), "zumi-code", SecretStr("key"), run_id
     ) as sandbox:
-        run = await run_declaration(
+        run = await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
         )
 
@@ -151,16 +151,16 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
 async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
     engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, script: str, error: str
 ):
-    declaration = await _declare(engine, run_id, {"score.py": script})
+    experiment = await _declare(engine, run_id, {"score.py": script})
 
     async with open_sandbox(
         SandboxSettings(), "zumi-code", SecretStr("key"), run_id
     ) as sandbox:
-        run = await run_declaration(
+        run = await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
         )
 
@@ -170,7 +170,7 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
 async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_last(
     engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
 ):
-    declaration = await _declare(
+    experiment = await _declare(
         engine, run_id, {"score.py": "while True:\n    print('x' * 10**6)\n"}
     )
     streamed: list[int] = []
@@ -180,11 +180,11 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
         async with open_sandbox(
             SandboxSettings(), "zumi-code", SecretStr("key"), run_id
         ) as sandbox:
-            run = await run_declaration(
+            run = await execute_experiment(
                 engine,
                 sandbox.start,
                 ExperimentSettings(timeout_s=2, max_output_chars=1000),
-                declaration,
+                experiment,
                 ExperimentAuthor.research_agent,
                 lambda chunk: streamed.append(len(chunk)),
             )
@@ -206,18 +206,18 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
 async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
     engine: AsyncEngine, run_id: str, local_e2b: LocalE2B, tmp_path: Path, folder: str
 ):
-    declaration = await _declare(
+    experiment = await _declare(
         engine, run_id, {"score.py": "import os\nprint(os.getcwd())\n"}
     )
 
     async with open_sandbox(
         SandboxSettings(), "zumi-code", SecretStr("key"), run_id
     ) as sandbox:
-        run = await run_declaration(
+        run = await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(folder=str(tmp_path.resolve() / folder)),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
         )
 
@@ -231,7 +231,7 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
     local_e2b: LocalE2B,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    declaration = await _declare(engine, run_id, {"score.py": SCORE})
+    experiment = await _declare(engine, run_id, {"score.py": SCORE})
 
     async def slowly(**kwargs: object) -> LocalSandbox:
         await asyncio.sleep(1)
@@ -241,11 +241,11 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
     async with open_sandbox(
         SandboxSettings(), "zumi-code", SecretStr("key"), run_id
     ) as sandbox:
-        run = await run_declaration(
+        run = await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
         )
 
@@ -255,7 +255,7 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
 async def test_a_metrics_json_not_read_in_time_fails_the_run(
     engine: AsyncEngine, run_id: str, local_e2b: LocalE2B
 ):
-    declaration = await _declare(
+    experiment = await _declare(
         engine, run_id, {"score.py": "import os\nos.mkfifo('metrics.json')\n"}
     )
 
@@ -265,11 +265,11 @@ async def test_a_metrics_json_not_read_in_time_fails_the_run(
         ) as sandbox,
         asyncio.timeout(10),
     ):
-        run = await run_declaration(
+        run = await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(metrics_timeout_s=1),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
         )
 

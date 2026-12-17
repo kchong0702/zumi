@@ -7,30 +7,27 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.infrastructure.persistence.enums import ExperimentAuthor
 from src.infrastructure.persistence.tables import (
-    experiment_declarations,
     experiment_notes,
     experiment_runs,
+    experiments,
 )
 from src.infrastructure.persistence.types import (
-    Declaration,
+    Experiment,
     ExperimentNote,
     ExperimentRun,
-    NewDeclaration,
+    NewExperiment,
     NewExperimentRun,
 )
 
 
 def _runs() -> Select[Any]:
-    """Experiment runs with their declaration's columns prefixed declaration__"""
+    """Experiment runs with their experiment's columns prefixed experiment__"""
     return select(
         *experiment_runs.c,
-        *(
-            column.label(f"declaration__{column.name}")
-            for column in experiment_declarations.c
-        ),
+        *(column.label(f"experiment__{column.name}") for column in experiments.c),
     ).join(
-        experiment_declarations,
-        experiment_declarations.c.id == experiment_runs.c.declaration_id,
+        experiments,
+        experiments.c.id == experiment_runs.c.experiment_id,
     )
 
 
@@ -40,65 +37,59 @@ def _run(row: Row[Any]) -> ExperimentRun:
     return ExperimentRun.model_validate(
         {
             **{column.name: values[column.name] for column in experiment_runs.c},
-            "declaration": {
-                column.name: values[f"declaration__{column.name}"]
-                for column in experiment_declarations.c
+            "experiment": {
+                column.name: values[f"experiment__{column.name}"]
+                for column in experiments.c
             },
         }
     )
 
 
-async def create_declaration(engine: AsyncEngine, new: NewDeclaration) -> Declaration:
+async def create_experiment(engine: AsyncEngine, new: NewExperiment) -> Experiment:
     """Records a declared experiment and returns it with its id"""
     async with engine.begin() as connection:
         row = (
             await connection.execute(
-                insert(experiment_declarations)
-                .values(new.model_dump())
-                .returning(*experiment_declarations.c)
+                insert(experiments).values(new.model_dump()).returning(*experiments.c)
             )
         ).one()
-    return Declaration.model_validate(row._asdict())
+    return Experiment.model_validate(row._asdict())
 
 
-async def get_declaration(
-    engine: AsyncEngine, declaration_id: int
-) -> Declaration | None:
-    """The declaration with the id"""
+async def get_experiment(engine: AsyncEngine, experiment_id: int) -> Experiment | None:
+    """The experiment with the id"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
-                select(*experiment_declarations.c).where(
-                    experiment_declarations.c.id == declaration_id
-                )
+                select(*experiments.c).where(experiments.c.id == experiment_id)
             )
         ).first()
-    return None if row is None else Declaration.model_validate(row._asdict())
+    return None if row is None else Experiment.model_validate(row._asdict())
 
 
-async def get_latest_declaration(
+async def get_latest_experiment(
     engine: AsyncEngine, user_id: UUID, name: str
-) -> Declaration | None:
-    """The user's latest declaration of the experiment called name"""
+) -> Experiment | None:
+    """The newest row of the user's experiment called name, its current code"""
     async with engine.connect() as connection:
         row = (
             await connection.execute(
-                select(*experiment_declarations.c)
+                select(*experiments.c)
                 .where(
-                    experiment_declarations.c.user_id == user_id,
-                    experiment_declarations.c.name == name,
+                    experiments.c.user_id == user_id,
+                    experiments.c.name == name,
                 )
-                .order_by(experiment_declarations.c.id.desc())
+                .order_by(experiments.c.id.desc())
                 .limit(1)
             )
         ).first()
-    return None if row is None else Declaration.model_validate(row._asdict())
+    return None if row is None else Experiment.model_validate(row._asdict())
 
 
 async def create_experiment_run(
     engine: AsyncEngine, new: NewExperimentRun
 ) -> ExperimentRun:
-    """Logs an experiment run and returns it with its id and declaration"""
+    """Logs an experiment run and returns it with its id and experiment"""
     async with engine.begin() as connection:
         run_id = (
             await connection.execute(
@@ -121,8 +112,8 @@ async def list_experiment_runs(
         rows = await connection.execute(
             _runs()
             .where(
-                experiment_declarations.c.user_id == user_id,
-                experiment_declarations.c.name == name,
+                experiments.c.user_id == user_id,
+                experiments.c.name == name,
             )
             .order_by(experiment_runs.c.id.desc())
         )
@@ -138,11 +129,11 @@ async def list_run_results(
         rows = await connection.execute(
             select(experiment_runs.c.id, experiment_runs.c.metrics)
             .join(
-                experiment_declarations,
-                experiment_declarations.c.id == experiment_runs.c.declaration_id,
+                experiments,
+                experiments.c.id == experiment_runs.c.experiment_id,
             )
             .where(
-                experiment_declarations.c.run_id == run_id,
+                experiments.c.run_id == run_id,
                 experiment_runs.c.started_by == ExperimentAuthor.research_agent,
             )
         )
@@ -157,7 +148,7 @@ async def get_experiment_note(
         row = (
             await connection.execute(
                 select(
-                    experiment_notes.c.note, experiment_notes.c.experiment_run_id
+                    experiment_notes.c.note_path, experiment_notes.c.experiment_run_id
                 ).where(
                     experiment_notes.c.user_id == user_id,
                     experiment_notes.c.name == name,

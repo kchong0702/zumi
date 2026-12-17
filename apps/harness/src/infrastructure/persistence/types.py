@@ -523,7 +523,7 @@ class DueSource(BaseModel):
     """When it was due: checked, or refreshed when its status is changed"""
 
 
-class NewDeclaration(BaseModel):
+class NewExperiment(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -537,38 +537,38 @@ class NewDeclaration(BaseModel):
     hypothesis: str
     """The claim the experiment tests, in plain words"""
 
-    metric: str
+    metric_name: str
     """The metric in metrics.json that decides the verdict"""
 
-    comparison: Comparison
+    operator: Comparison
     """How the metric must compare with threshold for the hypothesis to hold"""
 
     threshold: float
     """The number the metric is compared with"""
 
-    script: str
-    """The Python file that runs the experiment and writes metrics.json"""
+    script_path: str
+    """The Python file in files that runs the experiment and writes metrics.json"""
 
     files: dict[str, str]
     """The experiment's code, by path from its folder"""
 
     code_sha256: str
-    """The SHA-256 of script and files, so a changed script is a new declaration"""
+    """The SHA-256 of script_path and files, so changed code is a new experiment"""
 
-    declared_by: ExperimentAuthor
-    """Who declared it: the research agent, or the user by running edited code"""
+    created_by: ExperimentAuthor
+    """Who wrote it: the research agent, or the user by running edited code"""
 
     run_id: str | None
     """The research agent's run that declared it, the only run that may run it, none
     for the user's"""
 
 
-class Declaration(NewDeclaration):
+class Experiment(NewExperiment):
     id: int
-    """The declaration's id, which run_experiment takes"""
+    """The experiment's id, which run_experiment takes"""
 
     created_at: datetime
-    """When it was declared"""
+    """When it was created"""
 
 
 class NewExperimentRun(BaseModel):
@@ -576,8 +576,8 @@ class NewExperimentRun(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    declaration_id: int
-    """The declaration whose code ran"""
+    experiment_id: int
+    """The experiment whose code ran"""
 
     started_by: ExperimentAuthor
     """Who ran it"""
@@ -610,8 +610,8 @@ class ExperimentRun(NewExperimentRun):
     id: int
     """The run's id, cited as run_<id>"""
 
-    declaration: Declaration
-    """The declaration whose code ran"""
+    experiment: Experiment
+    """The experiment whose code ran"""
 
 
 class ExperimentNote(BaseModel):
@@ -619,7 +619,7 @@ class ExperimentNote(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    note: str
+    note_path: str
     """The note's path from the wiki's root"""
 
     experiment_run_id: int

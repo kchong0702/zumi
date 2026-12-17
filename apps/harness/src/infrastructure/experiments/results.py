@@ -2,7 +2,7 @@ import re
 
 from src.infrastructure.experiments.code import EXPERIMENTS
 from src.infrastructure.experiments.types import ExperimentCard
-from src.infrastructure.persistence import Declaration, ExperimentRun
+from src.infrastructure.persistence import Experiment, ExperimentRun
 
 
 def rendered(value: float) -> str:
@@ -11,21 +11,21 @@ def rendered(value: float) -> str:
     return repr(float(value)).removesuffix(".0")
 
 
-def _prediction(declaration: Declaration) -> str:
-    """What the metric must be for the declaration's hypothesis to hold"""
+def _prediction(experiment: Experiment) -> str:
+    """What the metric must be for the experiment's hypothesis to hold"""
     return (
-        f"{declaration.metric} {declaration.comparison} "
-        f"{rendered(declaration.threshold)}"
+        f"{experiment.metric_name} {experiment.operator} "
+        f"{rendered(experiment.threshold)}"
     )
 
 
 def experiment_card(run: ExperimentRun) -> ExperimentCard:
     """The card a client shows for an experiment run"""
-    declaration = run.declaration
+    experiment = run.experiment
     return ExperimentCard(
-        name=declaration.name,
-        claim=declaration.hypothesis,
-        prediction=_prediction(declaration),
+        name=experiment.name,
+        claim=experiment.hypothesis,
+        prediction=_prediction(experiment),
         verdict=run.verdict,
         result={metric: rendered(value) for metric, value in run.metrics.items()},
         run=f"run_{run.id}",
@@ -34,14 +34,14 @@ def experiment_card(run: ExperimentRun) -> ExperimentCard:
         started_at=run.started_at,
         duration_ms=round((run.finished_at - run.started_at).total_seconds() * 1000),
         exit_code=run.exit_code,
-        code_path=f"{EXPERIMENTS}/{declaration.name}",
-        code_sha256=declaration.code_sha256,
+        code_path=f"{EXPERIMENTS}/{experiment.name}",
+        code_sha256=experiment.code_sha256,
     )
 
 
 def note_block(run: ExperimentRun) -> str:
     """The run's result as a note shows it, between markers naming the experiment"""
-    declaration = run.declaration
+    experiment = run.experiment
     seconds = (run.finished_at - run.started_at).total_seconds()
     result = (
         ">\n> | Metric | Result |\n> | --- | --- |\n"
@@ -53,14 +53,14 @@ def note_block(run: ExperimentRun) -> str:
         else f"> **Failed:** {run.error}\n"
     )
     return (
-        f"<!-- experiment {declaration.name} -->\n"
+        f"<!-- experiment {experiment.name} -->\n"
         f"> [!experiment] Experiment · {run.verdict}\n"
-        f"> **Claim:** {' '.join(declaration.hypothesis.split())}\n"
-        f"> **Prediction:** {_prediction(declaration)}\n"
+        f"> **Claim:** {' '.join(experiment.hypothesis.split())}\n"
+        f"> **Prediction:** {_prediction(experiment)}\n"
         f"{result}"
         f">\n> run_{run.id} · Python · sandbox · {seconds:.1f} s · code in "
-        f"[[{EXPERIMENTS}/{declaration.name}/{declaration.script}]]\n"
-        f"<!-- /experiment {declaration.name} -->\n"
+        f"[[{EXPERIMENTS}/{experiment.name}/{experiment.script_path}]]\n"
+        f"<!-- /experiment {experiment.name} -->\n"
     )
 
 

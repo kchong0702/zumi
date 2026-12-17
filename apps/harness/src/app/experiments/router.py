@@ -32,22 +32,22 @@ from src.infrastructure.experiments import (
     ExperimentUnrunnable,
     checked_code,
     code_sha256,
+    execute_experiment,
     experiment_card,
     note_block,
     read_code,
-    run_declaration,
     with_note_block,
 )
 from src.infrastructure.persistence import (
-    Declaration,
+    Experiment,
     ExperimentAuthor,
     ExperimentNote,
     ExperimentRun,
-    NewDeclaration,
-    create_declaration,
+    NewExperiment,
+    create_experiment,
     create_or_update_experiment_note,
     get_experiment_note,
-    get_latest_declaration,
+    get_latest_experiment,
     list_experiment_runs,
 )
 from src.infrastructure.sources import SOURCES
@@ -162,17 +162,17 @@ async def _edited(
 ) -> bool:
     """Whether the user changed the experiment's code in the checkout since its
     latest run"""
-    declaration = latest.declaration
-    if await last_author(wiki, checkout, f"{EXPERIMENTS}/{declaration.name}") in (
+    experiment = latest.experiment
+    if await last_author(wiki, checkout, f"{EXPERIMENTS}/{experiment.name}") in (
         None,
         wiki.author_email,
     ):
         return False
     try:
-        files = read_code(checkout.path, declaration.name)
+        files = read_code(checkout.path, experiment.name)
     except ExperimentUnrunnable:
         return True
-    return code_sha256(declaration.script, files) != declaration.code_sha256
+    return code_sha256(experiment.script_path, files) != experiment.code_sha256
 
 
 async def _file(
@@ -186,11 +186,11 @@ async def _file(
     """Writes the run's result into note in the checkout, takes it out of the note it
     was in before, pushes that as the research agent, doing the same again on a page
     another edit changed meanwhile, and records it"""
-    name = run.declaration.name
+    name = run.experiment.name
     block = note_block(run)
     previous = await get_experiment_note(setup.engine, user_id, name)
-    if previous is not None and previous.note != note:
-        page = checkout.path / previous.note
+    if previous is not None and previous.note_path != note:
+        page = checkout.path / previous.note_path
         if page.is_file():
             page.write_text(
                 with_note_block(page.read_text(encoding="utf-8"), name, None),
@@ -219,7 +219,7 @@ async def _file(
         setup.engine,
         user_id,
         name,
-        ExperimentNote(note=note, experiment_run_id=run.id),
+        ExperimentNote(note_path=note, experiment_run_id=run.id),
     )
 
 
@@ -252,19 +252,19 @@ async def experiment(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
     return ExperimentView(
         runs=[experiment_card(run) for run in runs],
-        note=None if note is None else note.note,
+        note=None if note is None else note.note_path,
         edited=edited,
     )
 
 
-async def latest_declaration(
+async def latest_experiment(
     name: Name,
     claims: Annotated[Claims, Depends(verified_claims)],
     setup: Annotated[Experiments, Depends(experiments)],
-) -> Declaration:
-    """The caller's latest declaration of the experiment called name; 404 when they
-    have none"""
-    latest = await get_latest_declaration(setup.engine, claims.user_id, name)
+) -> Experiment:
+    """The newest row of the caller's experiment called name; 404 when they have
+    none"""
+    latest = await get_latest_experiment(setup.engine, claims.user_id, name)
     if latest is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No experiment {name}")
     return latest
@@ -301,7 +301,7 @@ async def experiment_slot(
 @router.post("/{name}/runs", response_class=EventSourceResponse)
 async def run_experiment(
     name: Name,
-    latest: Annotated[Declaration, Depends(latest_declaration)],
+    latest: Annotated[Experiment, Depends(latest_experiment)],
     key: Annotated[SecretStr, Depends(e2b_api_key)],
     _: Annotated[None, Depends(experiment_slot)],
     claims: Annotated[Claims, Depends(verified_claims)],
@@ -320,25 +320,25 @@ async def run_experiment(
             access,
         ):
             files = read_code(checkout.path, name)
-            declaration = latest
-            if code_sha256(latest.script, files) != latest.code_sha256:
-                checked_code(latest.script, files, setup.settings.max_code_bytes)
-                declaration = await create_declaration(
+            experiment = latest
+            if code_sha256(latest.script_path, files) != latest.code_sha256:
+                checked_code(latest.script_path, files, setup.settings.max_code_bytes)
+                experiment = await create_experiment(
                     setup.engine,
-                    NewDeclaration(
+                    NewExperiment(
                         **latest.model_dump(
                             exclude={
                                 "id",
                                 "created_at",
                                 "files",
                                 "code_sha256",
-                                "declared_by",
+                                "created_by",
                                 "run_id",
                             }
                         ),
                         files=files,
-                        code_sha256=code_sha256(latest.script, files),
-                        declared_by=ExperimentAuthor.user,
+                        code_sha256=code_sha256(latest.script_path, files),
+                        created_by=ExperimentAuthor.user,
                         run_id=None,
                     ),
                 )
@@ -354,11 +354,11 @@ async def run_experiment(
                 async with open_sandbox(
                     setup.sandbox, setup.sandbox.template, key, run_id
                 ) as sandbox:
-                    return await run_declaration(
+                    return await execute_experiment(
                         setup.engine,
                         sandbox.start,
                         setup.settings,
-                        declaration,
+                        experiment,
                         ExperimentAuthor.user,
                         printed,
                     )
@@ -381,8 +381,10 @@ async def run_experiment(
                     await asyncio.wait([running])
             run = running.result()
             note = await get_experiment_note(setup.engine, claims.user_id, name)
-            if note is not None and (checkout.path / note.note).is_file():
-                await _file(setup, checkout, access, claims.user_id, run, note.note)
+            if note is not None and (checkout.path / note.note_path).is_file():
+                await _file(
+                    setup, checkout, access, claims.user_id, run, note.note_path
+                )
             yield ServerSentEvent(
                 event="finished",
                 data=experiment_card(run).model_dump(mode="json", by_alias=True),

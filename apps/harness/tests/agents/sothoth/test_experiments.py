@@ -45,10 +45,10 @@ DECLARE = AIMessage(
             "args": {
                 "name": "modulo-hits",
                 "hypothesis": "Nine in ten numbers aren't multiples of ten.",
-                "metric": "accuracy",
-                "comparison": ">=",
+                "metric_name": "accuracy",
+                "operator": ">=",
                 "threshold": 0.8,
-                "script": "score.py",
+                "script_path": "score.py",
                 "files": {"score.py": SCORE},
             },
         }
@@ -91,7 +91,7 @@ async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
     model = ScriptedChatModel(
         replies=[
             DECLARE,
-            _call("run_experiment", "call-run", declaration=1),
+            _call("run_experiment", "call-run", experiment_id=1),
             AIMessage(answer),
         ]
     )
@@ -134,7 +134,7 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
     model = ScriptedChatModel(
         replies=[
             DECLARE,
-            _call("run_experiment", "call-run", declaration=1),
+            _call("run_experiment", "call-run", experiment_id=1),
             AIMessage("Accuracy was 0.90 over 200 trials."),
             AIMessage("Accuracy was [run_1:accuracy] over [run_1:trials] trials."),
         ]
@@ -181,12 +181,12 @@ async def test_a_result_of_no_run_of_this_turn_stays_unverified(
     )
 
 
-async def test_a_declaration_of_another_turn_or_changed_code_needs_declaring_again(
+async def test_an_experiment_of_another_turn_or_changed_code_needs_declaring_again(
     engine: AsyncEngine, run_id: str, tmp_path: Path, tools: list[BaseTool]
 ):
     model = ScriptedChatModel(
         replies=[
-            _call("run_experiment", "call-run", declaration=99),
+            _call("run_experiment", "call-run", experiment_id=99),
             AIMessage("I could not run it."),
         ]
     )
@@ -195,7 +195,7 @@ async def test_a_declaration_of_another_turn_or_changed_code_needs_declaring_aga
         _graph(engine, run_id, tmp_path, model, Support(), tools=tools), "Check it"
     )
 
-    assert "No declaration 99 in this turn" in model.requests[1][-1].text
+    assert "No experiment 99 in this turn" in model.requests[1][-1].text
 
 
 FORGER = (
@@ -226,7 +226,7 @@ def _declare(name: str, script: str, call: str) -> AIMessage:
                 "args": {
                     **DECLARE.tool_calls[0]["args"],
                     "name": name,
-                    "script": "main.py",
+                    "script_path": "main.py",
                     "files": {"main.py": script},
                 },
             }
@@ -242,9 +242,9 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
     model = ScriptedChatModel(
         replies=[
             _declare("leaver", _leaver(folder), "call-1"),
-            _call("run_experiment", "call-2", declaration=1),
+            _call("run_experiment", "call-2", experiment_id=1),
             _declare("later", "import time\ntime.sleep(1)\n", "call-3"),
-            _call("run_experiment", "call-4", declaration=2),
+            _call("run_experiment", "call-4", experiment_id=2),
             AIMessage("Done."),
         ]
     )
@@ -320,7 +320,7 @@ async def test_parallel_runs_past_a_cap_fail_with_why_and_start_no_sandbox(
                     {
                         "name": "run_experiment",
                         "id": f"call-run-{n}",
-                        "args": {"declaration": 1},
+                        "args": {"experiment_id": 1},
                     }
                     for n in range(3)
                 ],
