@@ -281,6 +281,7 @@ def _open(
         deep_research=settings.deep_research,
         quick_research=settings.quick_research,
         spend=settings.spend,
+        note_model=lambda: pytest.fail("no page is noted"),
         support_model=lambda: ScriptedChatModel(replies=[support_verdict("supported")]),
         memory=None,
         learner_store=InMemoryStore,

@@ -371,6 +371,21 @@ class ThreadMessage(BaseModel):
     """When it was written"""
 
 
+class PageNote(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    start: int
+    """The page's first line, counted from 1"""
+
+    end: int
+    """The page's last line"""
+
+    note: str | None
+    """What a model wrote the page covers and states, none when it couldn't"""
+
+
 class SourceRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -456,6 +471,10 @@ class SourceRead(BaseModel):
 
     raw_sha256: str | None = None
     """The SHA-256 of the raw file the text was read from, in hex"""
+
+    pages: tuple[PageNote, ...] = ()
+    """The snapshot's pages, each with its note, empty when its text fits one page or
+    once the text is dropped"""
 
 
 class SourceCheck(BaseModel):

@@ -230,6 +230,7 @@ source_reads = Table(
     Column("etag", Text),
     Column("last_modified", Text),
     Column("raw_sha256", Text),
+    Column("pages", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     CheckConstraint(
         "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
     ),

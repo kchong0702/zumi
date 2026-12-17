@@ -196,8 +196,8 @@ async def list_scope_sources(engine: AsyncEngine, scope_id: str) -> list[SourceR
 async def update_uncited_sources(
     engine: AsyncEngine, scope_id: str, cited: Collection[str]
 ) -> None:
-    """Drops the text of the snapshots the research call scope_id read that cited
-    leaves out, keeping the rest of each record"""
+    """Drops the text and page notes of the snapshots the research call scope_id read
+    that cited leaves out, keeping the rest of each record"""
     async with engine.begin() as connection:
         await connection.execute(
             update(source_reads)
@@ -207,7 +207,7 @@ async def update_uncited_sources(
                 source_reads.c.source_id.not_in(cited),
                 source_reads.c.text.is_not(None),
             )
-            .values(text=None)
+            .values(text=None, pages=[])
         )
 
 

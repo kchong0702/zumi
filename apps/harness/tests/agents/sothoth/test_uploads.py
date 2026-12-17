@@ -86,6 +86,7 @@ def _sothoth(
         None,
         uploads,
         wiki,
+        None,
     )
     settings = get_settings()
     return build_agent(

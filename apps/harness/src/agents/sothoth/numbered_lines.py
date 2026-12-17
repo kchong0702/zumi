@@ -1,22 +1,50 @@
 from langchain_core.tools import ToolException
 
 from src.agents.untrusted import untrusted
-from src.infrastructure.persistence import SourceRead
+from src.infrastructure.persistence import PageNote, SourceRead
+from src.infrastructure.sources import line_ranges, page_end
+
+
+def _page_list(
+    tool: str, read: SourceRead, lines: list[str], page_chars: int, about: str
+) -> str:
+    """read's pages, each its line range and note, inside <tool untrusted>, after how
+    to open one and how to cite"""
+    pages = read.pages or tuple(
+        PageNote(start=start, end=end, note=None)
+        for start, end in line_ranges(lines, page_chars)
+    )
+    return (
+        f"Source {read.source_id}, {len(lines)} lines, "
+        f"{sum(len(line) for line in lines)} characters, in {len(pages)} pages.{about} "
+        "Each page is listed with a note a model wrote on it, which you can't cite. "
+        f"Open a page by calling {tool} again with its first line as start, or find "
+        f"lines with search_source. Cite one line as [{read.source_id}:12] and several "
+        f"as [{read.source_id}:12-14].\n"
+        + untrusted(
+            tool,
+            f"Title: {read.title or 'none'}\nURL: {read.canonical_url}\n"
+            + "\n".join(
+                f"Lines {page.start} to {page.end}: {page.note or '(no note)'}"
+                for page in pages
+            ),
+        )
+    )
 
 
 def numbered_lines(
-    tool: str, read: SourceRead, start: int, page_chars: int, about: str
+    tool: str, read: SourceRead, start: int | None, page_chars: int, about: str
 ) -> str:
     """read's snapshot lines from start, numbered, at most page_chars characters, inside
-    <tool untrusted>, after which lines they are, about and how to cite them"""
+    <tool untrusted>, after which lines they are, about and how to cite them; with no
+    start, the whole snapshot when it fits one page, else its pages' notes"""
     lines = (read.text or "").split("\n")
+    if start is None and page_end(lines, 1, page_chars) < len(lines):
+        return _page_list(tool, read, lines, page_chars, about)
+    start = start or 1
     if start > len(lines):
         raise ToolException(f"{read.source_id} has only {len(lines)} lines")
-    end = start
-    shown = len(lines[start - 1])
-    while end < len(lines) and shown + len(lines[end]) <= page_chars:
-        shown += len(lines[end])
-        end += 1
+    end = page_end(lines, start, page_chars)
     rest = (
         f" Call {tool} again with start {end + 1} for the rest."
         if end < len(lines)

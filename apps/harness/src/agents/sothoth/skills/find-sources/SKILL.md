@@ -4,7 +4,7 @@ description: Find the web pages that answer a research question. Read this when 
 metadata:
   codename: Divination
   include_tools: web_search
-  version: "1.1"
+  version: "1.2"
   date: "2026-12-17"
 ---
 
@@ -38,7 +38,7 @@ Results come inside `<web_search untrusted>`. Each has its title, its URL, the s
 
 ## Limits
 
-Research has limits on searches, page reads, tokens and time, and quick research's are small: each `fetch_source` call counts as a page read, a later part of a long source too, and so does each `browser_navigate` call. A call past the search or page read limit fails. Once you reach a limit, stop searching and reading, answer from the sources you already read, and say what you couldn't cover.
+Research has limits on searches, page reads, tokens and time, and quick research's are small: each `fetch_source` call counts as a page read, a long source's list of pages and each page you open too, and so does each `browser_navigate` call; `search_source` doesn't count. A call past the search or page read limit fails. Once you reach a limit, stop searching and reading, answer from the sources you already read, and say what you couldn't cover.
 
 ## Using the results
 

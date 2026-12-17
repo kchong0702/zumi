@@ -15,10 +15,15 @@ from src.infrastructure.sources import (
 
 
 async def _fetch_source(
-    reader: SourceReader, page_chars: int, url: str, start: int, runtime: ToolRuntime
+    reader: SourceReader,
+    page_chars: int,
+    url: str,
+    start: int | None,
+    runtime: ToolRuntime,
 ) -> str:
     """Reads a web page, PDF, YouTube video's captions, code file or a file the user
-    uploaded into a numbered snapshot you can cite, and shows its lines from start"""
+    uploaded into a numbered snapshot you can cite, and shows it whole, or a long one's
+    pages with a note on each, or its lines from start"""
     try:
         from_user = canonical(url) in runtime.state.get("pasted_links", ())
         if upload_sha256(url) is not None and not from_user:
@@ -52,8 +57,14 @@ def fetch_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
                 ),
             ),
             start=(
-                int,
-                Field(default=1, ge=1, description="The first line to show, from 1"),
+                int | None,
+                Field(
+                    default=None,
+                    ge=1,
+                    description="The first line to show, from 1, such as a page's "
+                    "first line; leave it out for the whole source, or a long "
+                    "source's pages with a note on each",
+                ),
             ),
             runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),

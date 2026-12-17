@@ -531,7 +531,26 @@ class SourcesSettings(BaseModel):
     """The User-Agent the research agent fetches sources with"""
 
     page_chars: int = Field(default=20_000, gt=0)
-    """Most characters of a source's text one fetch_source answer shows"""
+    """Most characters of a source's text one fetch_source or reuse_source answer
+    shows: one page; a longer source is shown as its pages' notes"""
+
+    note_family: Family = "glm"
+    """Model family of the model that notes each page of a long source"""
+
+    note_model: str = "glm-5.3"
+    """The model that notes each page of a long source; one [models] offers"""
+
+    note_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the note model may write for one page"""
+
+    max_concurrent_notes: int = Field(default=4, gt=0)
+    """Most pages of one source noted at once"""
+
+    passage_chars: int = Field(default=1_000, gt=0)
+    """Most characters of one passage search_source shows"""
+
+    search_results: int = Field(default=5, gt=0)
+    """Most passages one search_source answer shows"""
 
     split_chars: int = Field(default=10_000, gt=0)
     """Longest piece of a paragraph pySBD splits into sentences at once; a longer
@@ -1303,8 +1322,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent, the wiki's merge model or the completion gate's support
-        model on a model [models] does not offer"""
+        """Refuses an agent, the wiki's merge model, the completion gate's support
+        model or the page note model on a model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models.get(agent.family, ()):
                 raise ValueError(
@@ -1318,6 +1337,10 @@ class Settings(BaseSettings):
         if gate.support_model not in self.models.get(gate.support_family, ()):
             raise ValueError(
                 f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
+            )
+        if self.sources.note_model not in self.models.get(self.sources.note_family, ()):
+            raise ValueError(
+                f"page notes run {self.sources.note_family} {self.sources.note_model}, which [models] does not offer"
             )
         return self
 

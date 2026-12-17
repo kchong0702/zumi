@@ -20,6 +20,7 @@ from src.infrastructure.sources import (
 )
 from src.infrastructure.sources.fetch import download
 from src.infrastructure.sources.lines import source_id, text_sha256
+from src.infrastructure.sources.reader import WriteNote
 from src.infrastructure.sources.sandboxed import pdf_lines, rendered_page
 from tests.conftest import DATABASE_URL
 from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, started
@@ -145,6 +146,7 @@ def _reader(
     kept: Kept | None = None,
     settings: SourcesSettings | None = None,
     uploads: Uploads | None = None,
+    write_note: WriteNote | None = None,
 ) -> SourceReader:
     return SourceReader(
         engine,
@@ -156,6 +158,7 @@ def _reader(
         kept,
         uploads,
         wiki,
+        write_note,
     )
 
 

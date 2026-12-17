@@ -13,12 +13,13 @@ async def _reuse_source(
     reader: SourceReader,
     page_chars: int,
     source_id: str,
-    start: int,
+    start: int | None,
     runtime: ToolRuntime,
 ) -> str:
     """Reads a snapshot a wiki page or an earlier turn cites as it was fetched then,
     without the web, so you can cite it, and says when it was fetched and whether a
-    later read of its address found other text; shows its lines from start"""
+    later read of its address found other text; shows it whole, or a long one's pages
+    with a note on each, or its lines from start"""
     try:
         read, latest = await reader.reuse(
             source_id, runtime.state["scope_id"], runtime.tool_call_id
@@ -66,8 +67,14 @@ def reuse_source_tool(reader: SourceReader, page_chars: int) -> BaseTool:
                 ),
             ),
             start=(
-                int,
-                Field(default=1, ge=1, description="The first line to show, from 1"),
+                int | None,
+                Field(
+                    default=None,
+                    ge=1,
+                    description="The first line to show, from 1, such as a page's "
+                    "first line; leave it out for the whole source, or a long "
+                    "source's pages with a note on each",
+                ),
             ),
             runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
