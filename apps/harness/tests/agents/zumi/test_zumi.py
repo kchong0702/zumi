@@ -21,10 +21,11 @@ from hindsight_client_api.exceptions import NotFoundException
 from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
@@ -1518,14 +1519,21 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
     assert zumi_api is not None
     research = ScriptedChatModel(
         replies=[
+            _call(
+                "write_research_plan",
+                sub_questions=["What does a pod run?"],
+                note="k8s/pods.md",
+            ),
             _call("task", description="Find pods", subagent_type="general-purpose"),
             _call("read_file", file_path="/find-sources/SKILL.md"),
             _call("web_search", query="pods"),
             _call("browser_navigate", url="https://example.org"),
             AIMessage("A pod runs."),
+            _call("mark_sub_question", number=1, status="not_found"),
             AIMessage("Done."),
         ]
     )
+    config: RunnableConfig = {"configurable": {"thread_id": "task"}}
 
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
@@ -1570,11 +1578,17 @@ async def test_the_task_subagent_records_search_results_and_browses_only_with_br
             refresh=settings.source_refresh,
         ) as graph:
             await graph.ainvoke(
-                {"messages": [HumanMessage("Find pods")]},
-                {"configurable": {"thread_id": "task"}},
+                {"messages": [HumanMessage("Find pods")], "deep_research": True},
+                config,
             )
+            await graph.ainvoke(Command(resume={"type": "approve"}), config)
 
-    browsed = [m for m in research.requests[4] if m.type == "tool"][-1]
+    browsed = [m for m in research.requests[5] if m.type == "tool"][-1]
+    assert [m.name for m in research.requests[5] if m.type == "tool"] == [
+        "read_file",
+        "web_search",
+        "browser_navigate",
+    ]
     assert hub.ran == ["web_search"]
     assert _rows(database, "SELECT kind, url FROM source_reads") == [
         {"kind": "snippet", "url": "https://example.org/pods"}
