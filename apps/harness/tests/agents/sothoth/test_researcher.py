@@ -379,6 +379,48 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
     assert state["research_limit"] == "spend"
 
 
+async def test_a_researcher_at_the_spend_limit_can_only_return_its_findings(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
+):
+    ran: list[tuple[str, str]] = []
+    web_search, fetch_source = _stand_ins(ran)
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            AIMessage("", tool_calls=_research("What does a pod run?")),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={
+            "What does a pod run?": [
+                _call("read_file", "read", file_path="/find-sources/SKILL.md"),
+                _calls("fetch_source", 1, tokens=100, query="pods"),
+                _findings(),
+            ]
+        }
+    )
+    graph, _ = _graph(
+        engine,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        tools=[fetch_source],
+        spent_today=0.9,
+        skill_tools=[web_search],
+    )
+
+    await _researched(graph)
+
+    assert "web_search" in researchers.offered_tools[1]
+    assert researchers.offered_tools[2] == {"Findings"}
+    assert (
+        "**find-sources**" not in researchers.asked["What does a pod run?"][2][0].text
+    )
+
+
 async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
     engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
@@ -424,7 +466,7 @@ async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
     await _researched(graph)
 
     prompt = researchers.asked["What does a pod run?"][0][0].text
-    assert "find-sources" in prompt
+    assert "**find-sources**" in prompt
     assert "write-notes" not in prompt
     assert "web_search" in researchers.offered_tools[1]
     assert "write_quiz" not in researchers.offered_tools[1]

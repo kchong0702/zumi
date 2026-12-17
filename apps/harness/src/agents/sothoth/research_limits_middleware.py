@@ -489,8 +489,9 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        """Tells the researcher to return its findings once deep research reached its
-        time or spend limit"""
+        """Has the researcher return its findings once deep research reached its time
+        or spend limit: tells it to, and offers it no tool and no skill, so its
+        structured response's Findings is the only tool it can call"""
         if await self._reached(request.state) is None:
             return await handler(request)
         return await handler(
@@ -500,7 +501,9 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
                         *request.system_message.content_blocks,
                         {"type": "text", "text": f"\n\n{_researcher_stop_prompt()}"},
                     ]
-                )
+                ),
+                tools=[],
+                state={**request.state, "skills_metadata": []},
             )
         )
 
