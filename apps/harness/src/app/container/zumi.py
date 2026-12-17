@@ -36,6 +36,7 @@ from src.core.config import (
     Settings,
     SummarizationSettings,
 )
+from src.infrastructure.persistence import ThreadKind
 
 
 class OpenSothoth(Protocol):
@@ -169,6 +170,7 @@ class ZumiContainer(containers.DeclarativeContainer):
         ServedAgent,
         name="zumi",
         model_provider=registry.provided["zumi"].model_provider,
+        thread_kinds=frozenset({ThreadKind.general}),
         shared_state={"notes": "saved_notes"},
         answer_name="research-agent",
         open_graph=providers.Factory(

@@ -2,6 +2,10 @@ from enum import StrEnum
 
 
 class RunStatus(StrEnum):
+    registering = "registering"
+    """The run waits for the Zumi API to register it, which only the process holding
+    the user's request can do"""
+
     pending = "pending"
     """The run waits for a process with a free worker to start it"""
 
@@ -24,16 +28,17 @@ class RunStatus(StrEnum):
 
 class ThreadKind(StrEnum):
     general = "general"
-    """The user's one lifelong chat with the agent"""
+    """The user's one lifelong chat with Zumi"""
 
-    subject = "subject"
-    """The user's one chat with the agent about a wiki subject"""
+    note = "note"
+    """The user's one chat with the research agent about a wiki folder, its subject"""
 
-    deep_research = "deep_research"
-    """One deep research run, a new thread each time"""
+    research = "research"
+    """One deep research job of the research agent, a new thread each time"""
 
     source_refresh = "source_refresh"
-    """The user's one thread of runs that refresh the sources their notes cite"""
+    """The user's one hidden thread of the research agent's runs that refresh the
+    sources their notes cite"""
 
 
 class RunErrorCode(StrEnum):
@@ -59,6 +64,10 @@ class RunErrorCode(StrEnum):
     invalid_resume = "invalid_resume"
     """The decision the run resumed with doesn't fit what the agent waits for, which
     still waits"""
+
+    tools_unavailable = "tools_unavailable"
+    """The Zumi API didn't register the run, so it could reach none of the user's
+    tools"""
 
 
 class RunChannel(StrEnum):

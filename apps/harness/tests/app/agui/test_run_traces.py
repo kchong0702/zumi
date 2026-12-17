@@ -25,6 +25,7 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import get_settings
 from src.infrastructure import log_check
+from src.infrastructure.persistence import ThreadKind
 from tests.app.agui.test_router import GREETER, _app, _body, _events, _run, _thread
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 
@@ -102,6 +103,7 @@ def _checking_app(model: ScriptedChatModel) -> FastAPI:
                 ServedAgent(
                     name="greeter",
                     model_provider="openai",
+                    thread_kinds=frozenset(ThreadKind),
                     open_graph=lambda *_: nullcontext(
                         build_agent(
                             Agent.load(GREETER),

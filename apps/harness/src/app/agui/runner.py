@@ -17,12 +17,18 @@ from src.agents.enums import Mode
 from src.app.agui.events import cancelled, end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
 from src.clients.zumi_api import ZumiApi
-from src.core.config import DatabaseSettings, DeepResearchSettings, RunSettings
+from src.core.config import (
+    DatabaseSettings,
+    DeepResearchSettings,
+    RunSettings,
+    ZumiApiSettings,
+)
 from src.infrastructure.persistence import (
     NothingOwed,
     ParentThread,
     RunChannel,
     RunErrorCode,
+    RunStatus,
     StaleRun,
     ThreadBusy,
     UnreadableRun,
@@ -37,6 +43,7 @@ from src.infrastructure.persistence import (
     release,
     update_cancel_requested,
     update_heartbeats,
+    update_run_registered,
 )
 
 HARNESS_CLIENT = "harness"
@@ -45,6 +52,18 @@ HARNESS_CLIENT = "harness"
 WAKE_CLIENT = "harness-wake"
 """The client of a run the harness starts on a thread owed news of its tasks, which
 claims the news and which a user's new run on the thread cancels"""
+
+TOOLS_UNAVAILABLE = (
+    "Zumi can't reach its tools right now, so it couldn't answer this message. "
+    "Please try again."
+)
+"""What a run the Zumi API didn't register ends with"""
+
+
+def _registered(client_id: str) -> bool:
+    """Whether a run from client_id that reached pending is registered at the Zumi
+    API: a user's run is, one the harness started is not"""
+    return client_id not in (HARNESS_CLIENT, WAKE_CLIENT)
 
 
 async def _logged(step: Callable[[], Awaitable[object]]) -> None:
@@ -70,13 +89,14 @@ class Runner:
         database: DatabaseSettings,
         settings: RunSettings,
         deep_research: DeepResearchSettings,
+        registration: ZumiApiSettings,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
         self.owner = f"{socket.gethostname()}:{uuid4().hex[:8]}"
-        """This process's name in runs.owner: its host and a suffix new each start"""
+        """This process's name in run_owners: its host and a suffix new each start"""
 
         self._engine = engine
         """The engine on the harness's tables that requests and workers use"""
@@ -94,8 +114,16 @@ class Runner:
         self._deep_research = deep_research
         """When to give up on a deep research run"""
 
+        self._registration = registration
+        """How long registering a run may take before the sweep gives up on it"""
+
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
+
+        self._kinds = {
+            kind: served for served in agents for kind in served.thread_kinds
+        }
+        """The agent each kind of thread this process serves runs on, by kind"""
 
         self._zumi_api = zumi_api
         """Where runs are registered and ended, none without an MCP hub"""
@@ -155,7 +183,6 @@ class Runner:
         user_id: UUID,
         started_at: datetime,
         resumed: bool,
-        registered: bool,
         client_id: str,
     ) -> None:
         """Starts the task that records the turn's run on the agent for user_id, sent
@@ -170,7 +197,7 @@ class Runner:
                 user_id,
                 started_at,
                 resumed,
-                registered,
+                _registered(client_id),
                 self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
@@ -191,12 +218,17 @@ class Runner:
         event: RunFinishedEvent | RunErrorEvent,
     ) -> bool:
         """Ends a run no worker works on with event, while owner holds it or, with no
-        owner, while it is pending, then at the Zumi API when it registered the run;
-        says whether it ended"""
-        registered = await end_run(engine, owner, served, run_id, started_at, event)
-        if registered and self._zumi_api is not None:
+        owner, while it is registering or pending, then at the Zumi API when it
+        registered the run; says whether it ended"""
+        ended = await end_run(engine, owner, served, run_id, started_at, event)
+        if (
+            ended is not None
+            and not ended.registering
+            and _registered(ended.client_id)
+            and self._zumi_api is not None
+        ):
             self._spawn(self._zumi_api.end_run(run_id))
-        return registered is not None
+        return ended is not None
 
     async def claim(self) -> set[str]:
         """Starts this process's free workers on the oldest pending runs of its agents
@@ -209,11 +241,11 @@ class Runner:
             for run in await claim_pending(
                 self._engine,
                 self.owner,
-                list(self._agents),
+                list(self._kinds),
                 self._settings.pending_timeout_s,
                 free,
             ):
-                served = self._agents[run.agent]
+                served = self._kinds[run.kind]
                 if isinstance(run, UnreadableRun):
                     await self._end_run(
                         self._engine,
@@ -232,15 +264,15 @@ class Runner:
                     run.user_id,
                     run.started_at,
                     resumed=False,
-                    registered=run.registered,
                     client_id=run.client_id,
                 )
                 started.add(run.id)
         return started
 
     async def cancel(self, agent: str, thread_id: str, run_id: str) -> bool:
-        """Ends the agent's run on the thread as cancelled while it waits to start, or
-        asks the process working on it to cancel it; says whether it had not ended"""
+        """Ends the agent's run on the thread as cancelled while it is registering or
+        waits to start, or asks the process working on it to cancel it; says whether it
+        had not ended"""
         if await self._end_run(
             self._engine,
             None,
@@ -277,54 +309,65 @@ class Runner:
         user_text: str | None,
         access_token: str | None,
     ) -> None:
-        """Registers user_id's new run from client_id at the Zumi API as the caller
-        with access_token, none for a run the harness starts, which isn't registered,
-        and records it as pending with its RUN_STARTED; a wake run claims the news owed
-        to the thread, and a user's run first cancels each wake run it finds on the
-        thread within wake_cancel_s. Then starts the run here when a worker is free,
-        else tells every process it waits"""
-        registered = access_token is not None and (
-            self._zumi_api is None
-            or await self._zumi_api.register_run(turn.run_id, served.name, access_token)
-        )
+        """Records user_id's new run from client_id with its RUN_STARTED, as registering
+        when the Zumi API is set and the caller's access_token is given, none for a run
+        the harness starts, else as pending; a wake run claims the news owed to the
+        thread, and a user's run first cancels each wake run it finds on the thread
+        within wake_cancel_s. Then registers a registering run at the Zumi API as the
+        caller, ending it as tools_unavailable when that fails, and starts the run here
+        when a worker is free, else tells every process it waits"""
+        registering = access_token is not None and self._zumi_api is not None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.wake_cancel_s
-        try:
-            while True:
-                try:
-                    await create_run(
-                        self._engine,
-                        thread,
-                        client_id,
-                        turn,
-                        user_text,
-                        registered,
-                        served.name,
-                        run_started(served.name, turn),
-                        self._settings.max_wake_attempts
-                        if client_id == WAKE_CLIENT
-                        else None,
-                    )
-                    break
-                except ThreadBusy as busy:
-                    if (
-                        client_id in (HARNESS_CLIENT, WAKE_CLIENT)
-                        or loop.time() >= deadline
-                    ):
-                        raise
-                    if busy.running_run_id is None:
-                        continue
-                    if busy.client_id != WAKE_CLIENT or not await self.cancel_and_wait(
-                        served.name,
-                        turn.thread_id,
-                        busy.running_run_id,
-                        deadline - loop.time(),
-                    ):
-                        raise
-        except ThreadBusy:
-            if registered and self._zumi_api is not None:
+        while True:
+            try:
+                await create_run(
+                    self._engine,
+                    thread,
+                    client_id,
+                    turn,
+                    user_text,
+                    RunStatus.registering if registering else RunStatus.pending,
+                    served.name,
+                    run_started(served.name, turn),
+                    self._settings.max_wake_attempts
+                    if client_id == WAKE_CLIENT
+                    else None,
+                )
+                break
+            except ThreadBusy as busy:
+                if (
+                    client_id in (HARNESS_CLIENT, WAKE_CLIENT)
+                    or loop.time() >= deadline
+                ):
+                    raise
+                if busy.running_run_id is None:
+                    continue
+                if busy.client_id != WAKE_CLIENT or not await self.cancel_and_wait(
+                    served.name,
+                    turn.thread_id,
+                    busy.running_run_id,
+                    deadline - loop.time(),
+                ):
+                    raise
+        if registering:
+            if not await self._zumi_api.register_run(
+                turn.run_id, served.name, access_token
+            ):
+                await self._end_run(
+                    self._engine,
+                    None,
+                    served,
+                    turn.run_id,
+                    datetime.now(UTC),
+                    RunErrorEvent(
+                        message=TOOLS_UNAVAILABLE, code=RunErrorCode.tools_unavailable
+                    ),
+                )
+                return
+            if not await update_run_registered(self._engine, turn.run_id):
                 self._spawn(self._zumi_api.end_run(turn.run_id))
-            raise
+                return
         if turn.run_id not in await self.claim():
             await notify_run_pending(self._engine, turn.run_id)
 
@@ -366,7 +409,7 @@ class Runner:
                 forwarded_props={"mode": Mode.normal},
             )
             await self.start(
-                self._agents[parent.agent],
+                self._kinds[parent.kind],
                 parent.id,
                 parent.user_id,
                 WAKE_CLIENT,
@@ -389,7 +432,7 @@ class Runner:
     async def _wake_owed(self) -> None:
         """Wakes the parent threads owed news, one at a time"""
         for parent in await list_owed_parents(
-            self._upkeep, list(self._agents), self._settings.max_wake_attempts
+            self._upkeep, list(self._kinds), self._settings.max_wake_attempts
         ):
             await self._wake(parent)
 
@@ -423,7 +466,7 @@ class Runner:
             for run in await claim_stale(
                 self._upkeep,
                 self.owner,
-                list(self._agents),
+                list(self._kinds),
                 self._settings.dead_after_s,
                 self._settings.resume_within_s,
                 self._deep_research.resume_within_s,
@@ -431,10 +474,10 @@ class Runner:
             ):
                 if run.id in self._workers:
                     continue
+                served = self._kinds[run.kind]
                 structlog.stdlib.get_logger().warning(
-                    "run taken over", agent=run.agent, run_id=run.id
+                    "run taken over", agent=served.name, run_id=run.id
                 )
-                served = self._agents[run.agent]
                 ending = stale_end(run, self._settings.max_attempts)
                 if ending is not None:
                     await self._end_run(
@@ -447,17 +490,40 @@ class Runner:
                         run.user_id,
                         run.started_at,
                         resumed=True,
-                        registered=run.registered,
                         client_id=run.client_id,
                     )
 
     async def sweep(self) -> None:
-        """Ends the runs that waited pending_timeout_s for a worker, takes over the runs
-        no process marked alive lately, starts pending runs on the workers left, then
-        wakes the parent threads owed news"""
+        """Ends the runs whose registering outlasted every try and its margin, and those
+        that waited pending_timeout_s for a worker, takes over the runs no process
+        marked alive lately, starts pending runs on the workers left, then wakes the
+        parent threads owed news"""
+        registering_s = (
+            self._registration.register_attempts * self._registration.register_backoff_s
+            + self._registration.register_margin_s
+        )
         for served in self._agents.values():
+            for abandoned in await list_expired_runs(
+                self._upkeep,
+                served.thread_kinds,
+                RunStatus.registering,
+                registering_s,
+            ):
+                await self._end_run(
+                    self._upkeep,
+                    None,
+                    served,
+                    abandoned.id,
+                    abandoned.created_at,
+                    RunErrorEvent(
+                        message=TOOLS_UNAVAILABLE, code=RunErrorCode.tools_unavailable
+                    ),
+                )
             for expired in await list_expired_runs(
-                self._upkeep, served.name, self._settings.pending_timeout_s
+                self._upkeep,
+                served.thread_kinds,
+                RunStatus.pending,
+                self._settings.pending_timeout_s,
             ):
                 await self._end_run(
                     self._upkeep,

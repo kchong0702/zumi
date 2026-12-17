@@ -22,13 +22,13 @@ PAGES = {PODS: (200, "text/html", ARTICLE)}
 
 
 def _run_of(database: Engine, user: str) -> str:
-    """A new run of a new deep research thread of user"""
+    """A new run of a new research thread of user"""
     run = str(uuid4())
     with database.begin() as connection:
         thread = connection.execute(
             text(
-                "INSERT INTO threads (agent, user_id, kind) "
-                "VALUES ('sothoth', :user, 'deep_research') RETURNING id"
+                "INSERT INTO threads (user_id, kind) "
+                "VALUES (:user, 'research') RETURNING id"
             ),
             {"user": user},
         ).scalar_one()

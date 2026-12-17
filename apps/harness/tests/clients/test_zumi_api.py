@@ -57,7 +57,9 @@ async def test_a_raw_source_is_kept_by_its_hash_through_the_zumi_api(
         monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
         get_settings.cache_clear()
         settings = get_settings()
-        api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+        api = zumi_api_client(
+            settings.mcp_hub, settings.zumi_api, settings.auth, settings.client_secret
+        )
         assert api is not None
         sha256 = hashlib.sha256(PDF).hexdigest()
 
@@ -120,7 +122,9 @@ def _client(url: str, monkeypatch: pytest.MonkeyPatch) -> ZumiApi:
     monkeypatch.setenv("ZUMI_HARNESS_MCP_HUB__API_URL", url)
     get_settings.cache_clear()
     settings = get_settings()
-    api = zumi_api_client(settings.mcp_hub, settings.auth, settings.client_secret)
+    api = zumi_api_client(
+        settings.mcp_hub, settings.zumi_api, settings.auth, settings.client_secret
+    )
     assert api is not None
     return api
 

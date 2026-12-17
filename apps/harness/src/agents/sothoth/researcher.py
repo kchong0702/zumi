@@ -25,7 +25,7 @@ from src.agents.sothoth.note_plan_middleware import (
     evidence_lines,
 )
 from src.agents.sothoth.research_limits_middleware import ResearcherLimitsMiddleware
-from src.agents.sothoth.spend_limit_middleware import ModelTokens
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
 from src.agents.untrusted import untrusted
 from src.core.config import DeepResearchSettings, SpendSettings
 from src.infrastructure.sources import SourceReader
@@ -61,7 +61,7 @@ def researcher_subagent(
     deep: DeepResearchSettings,
     max_cited_lines: int,
     spend: SpendSettings,
-    tokens: ModelTokens,
+    counter: SpendCounter,
     spent_today: Callable[[], Awaitable[float]],
 ) -> SubAgent:
     """The researcher on model with tools and middleware, which researches one
@@ -85,7 +85,7 @@ def researcher_subagent(
         "skills": ["/find-sources/"],
         "middleware": [
             *middleware,
-            ResearcherLimitsMiddleware(deep, spend, tokens, spent_today),
+            ResearcherLimitsMiddleware(deep, spend, counter, spent_today),
             ToolCallLimitMiddleware(
                 tool_name="web_search", run_limit=deep.subagent_max_searches
             ),

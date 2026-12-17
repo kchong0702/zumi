@@ -23,10 +23,14 @@ pytestmark = [
 
 
 def _spent(
-    database: Engine, run_id: str, output_tokens: int, created_at: datetime
+    database: Engine,
+    run_id: str,
+    output_tokens: int,
+    created_at: datetime,
+    searches: int = 0,
 ) -> None:
     """Records a run on run_id's thread, created at created_at, that wrote
-    output_tokens of gpt-6-luna"""
+    output_tokens of gpt-6-luna and made searches Tavily answered"""
     with database.begin() as connection:
         spender = connection.execute(
             text(
@@ -44,6 +48,14 @@ def _spent(
                 "'gpt-6-luna', 0, :tokens, 0, 0, 0)"
             ),
             {"run": spender, "tokens": output_tokens},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO run_tool_usage (run_id, agent, tool, provider, calls, "
+                "failures, duration_ms) VALUES (:run, 'research-agent', 'web_search', "
+                "'tavily', :calls, 0, 0)"
+            ),
+            {"run": spender, "calls": searches},
         )
 
 
@@ -64,6 +76,7 @@ async def _ask(engine: AsyncEngine, **given: object) -> tuple[str, ScriptedChatM
                             input_usd_per_mtok=1.25, output_usd_per_mtok=10.0
                         )
                     },
+                    tool_prices={"tavily": 0.01},
                 ),
             )
         ],
@@ -88,11 +101,28 @@ async def test_research_is_refused_once_the_users_spend_today_reached_the_limit(
     assert model.requests == []
 
 
+async def test_paid_searches_count_toward_the_users_spend_today(
+    engine: AsyncEngine, database: Engine, run_id: str
+):
+    _spent(database, run_id, 400_000, datetime.now(UTC), searches=100)
+
+    answer, model = await _ask(engine)
+
+    assert answer.startswith(SPEND_REACHED)
+    assert model.requests == []
+
+
 async def test_research_under_the_limit_or_spent_before_today_goes_ahead(
     engine: AsyncEngine, database: Engine, run_id: str
 ):
-    _spent(database, run_id, 499_000, datetime.now(UTC))
-    _spent(database, run_id, 10_000_000, datetime.now(UTC) - timedelta(days=2))
+    _spent(database, run_id, 400_000, datetime.now(UTC), searches=99)
+    _spent(
+        database,
+        run_id,
+        10_000_000,
+        datetime.now(UTC) - timedelta(days=2),
+        searches=1000,
+    )
 
     answer, _ = await _ask(engine)
 

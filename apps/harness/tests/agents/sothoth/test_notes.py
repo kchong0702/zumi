@@ -109,7 +109,7 @@ def api(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 @pytest.mark.parametrize(
-    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+    ("agent", "thread"), [("sothoth", ("note", "deploy")), ("zumi", ("general",))]
 )
 def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
     database: Engine,
@@ -325,7 +325,7 @@ def _shown(events: list[Event]) -> dict[str, object]:
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
 @pytest.mark.parametrize(
-    ("agent", "thread"), [("sothoth", ("subject", "deploy")), ("zumi", ("general",))]
+    ("agent", "thread"), [("sothoth", ("note", "deploy")), ("zumi", ("general",))]
 )
 @pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
 def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(

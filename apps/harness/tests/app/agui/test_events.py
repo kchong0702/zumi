@@ -13,6 +13,7 @@ from langgraph.types import interrupt
 from src.app.agui import ServedAgent
 from src.app.agui.events import _agent_events, _SharedState
 from src.app.agui.usage import RunUsage
+from src.infrastructure.persistence import ThreadKind
 
 Event = dict[str, object]
 
@@ -64,6 +65,7 @@ def _served() -> ServedAgent:
         name="notes",
         model_provider="openai",
         shared_state={"notes": "saved_notes"},
+        thread_kinds=frozenset({ThreadKind.general}),
         open_graph=open_graph,
     )
 

@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import time
 from collections.abc import AsyncGenerator
@@ -17,7 +18,7 @@ from src.clients.errors import (
     WikiAccessUnavailable,
 )
 from src.clients.keycloak import IssuedToken, client_token, exchange_token
-from src.core.config import AuthSettings, McpHubSettings
+from src.core.config import AuthSettings, McpHubSettings, ZumiApiSettings
 
 _REFUSALS = {
     "agent_access_ended": "Agents may no longer act for this user",
@@ -79,6 +80,7 @@ class ZumiApi:
         self,
         api_url: str,
         hub: McpHubSettings,
+        settings: ZumiApiSettings,
         auth: AuthSettings,
         client_secret: SecretStr,
     ) -> None:
@@ -89,6 +91,9 @@ class ZumiApi:
 
         self._hub = hub
         """The audience to register runs as and the timeout"""
+
+        self._settings = settings
+        """How often to try registering a run"""
 
         self.renew_before_s = hub.renew_before_s
         """How long before a token expires that it is fetched again"""
@@ -126,31 +131,43 @@ class ZumiApi:
         return {"Authorization": f"Bearer {self._harness_token.access_token}"}
 
     async def register_run(self, run_id: str, agent: str, access_token: str) -> bool:
-        """Registers the run on agent as the caller with access_token; logs a failure and
-        returns whether it registered"""
-        try:
-            token = await exchange_token(
-                self._auth,
-                self._client_secret,
-                access_token,
-                self._hub.audience,
-                self._hub.timeout_s,
-            )
-            async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
-                response = await client.put(
-                    self._run_url(run_id),
-                    headers={"Authorization": f"Bearer {token}"},
-                    json={"agent": agent},
+        """Registers the run on agent as the caller with access_token, trying again
+        after a network error or a 5xx answer up to register_attempts times; logs each
+        failure and returns whether it registered"""
+        for attempt in range(self._settings.register_attempts):
+            if attempt:
+                await asyncio.sleep(self._settings.register_backoff_s)
+            try:
+                token = await exchange_token(
+                    self._auth,
+                    self._client_secret,
+                    access_token,
+                    self._hub.audience,
+                    self._hub.timeout_s,
                 )
-            response.raise_for_status()
-        except (httpx.HTTPError, ValidationError):
-            structlog.stdlib.get_logger().warning(
-                "the run runs without the hub's tools: registering it failed",
-                run_id=run_id,
-                exc_info=True,
-            )
-            return False
-        return True
+                async with httpx.AsyncClient(timeout=self._hub.timeout_s) as client:
+                    response = await client.put(
+                        self._run_url(run_id),
+                        headers={"Authorization": f"Bearer {token}"},
+                        json={"agent": agent},
+                    )
+                response.raise_for_status()
+            except (httpx.HTTPError, ValidationError) as error:
+                structlog.stdlib.get_logger().warning(
+                    "registering the run failed",
+                    run_id=run_id,
+                    attempt=attempt + 1,
+                    exc_info=True,
+                )
+                if not (
+                    isinstance(error, httpx.TransportError)
+                    or isinstance(error, httpx.HTTPStatusError)
+                    and error.response.is_server_error
+                ):
+                    return False
+            else:
+                return True
+        return False
 
     async def run_token(self, run_id: str, user_id: UUID) -> RunToken:
         """A new run token for user_id's run; raises RunTokenRefused when the Zumi API
@@ -384,9 +401,12 @@ class RunTokenAuth(httpx.Auth):
 
 
 def zumi_api_client(
-    hub: McpHubSettings, auth: AuthSettings, client_secret: SecretStr | None
+    hub: McpHubSettings,
+    settings: ZumiApiSettings,
+    auth: AuthSettings,
+    client_secret: SecretStr | None,
 ) -> ZumiApi | None:
     """The Zumi API's client, or None when no MCP hub is set"""
     if hub.url is None or hub.api_url is None or client_secret is None:
         return None
-    return ZumiApi(hub.api_url, hub, auth, client_secret)
+    return ZumiApi(hub.api_url, hub, settings, auth, client_secret)

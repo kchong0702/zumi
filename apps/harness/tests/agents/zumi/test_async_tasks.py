@@ -34,6 +34,7 @@ from src.core.config import BrowserServer, get_settings
 from src.infrastructure.persistence import (
     ParentThread,
     RunExists,
+    RunStatus,
     ThreadKind,
     create_run,
     get_or_create_thread,
@@ -221,7 +222,7 @@ def _decide(
         database,
         "SELECT runs.id, runs.thread_id FROM runs"
         " JOIN threads ON threads.id = runs.thread_id"
-        " WHERE threads.agent = 'sothoth' AND runs.status = 'interrupted'"
+        " WHERE threads.kind = 'research' AND runs.status = 'interrupted'"
         " ORDER BY runs.created_at",
     )[0]
     asked = _events(
@@ -280,7 +281,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
 
     waiting, done = zumi.requests[0][-1], zumi.requests[1][-1]
     task_id = str(
-        _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")[0]["id"]
+        _rows(database, "SELECT id FROM threads WHERE kind = 'research'")[0]["id"]
     )
     assert _text(events) == deep_research_started()
     assert zumi.tool_choices == ["start_async_task", None, None]
@@ -343,12 +344,12 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     ]
     assert _rows(
         database,
-        "SELECT agent, kind, parent_thread_id = :zumi AS started_by_zumi"
+        "SELECT kind, parent_thread_id = :zumi AS started_by_zumi"
         " FROM threads ORDER BY created_at",
         zumi=thread,
     ) == [
-        {"agent": "zumi", "kind": "general", "started_by_zumi": None},
-        {"agent": "sothoth", "kind": "deep_research", "started_by_zumi": True},
+        {"kind": "general", "started_by_zumi": None},
+        {"kind": "research", "started_by_zumi": True},
     ]
     assert _rows(
         database, "SELECT client_id, status FROM runs ORDER BY created_at"
@@ -396,10 +397,7 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         client.portal.call(dying.app.state.runner.stop)
         with database.begin() as connection:
             connection.execute(
-                text(
-                    "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
-                    " WHERE status = 'running'"
-                )
+                text("UPDATE run_owners SET heartbeat_at = now() - interval '1 hour'")
             )
         with _app(zumi, research, browser):
             _settled(database, 5)
@@ -414,7 +412,7 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
     assert _rows(
         database,
         "SELECT messages.content FROM messages JOIN threads"
-        " ON threads.id = messages.thread_id WHERE threads.agent = 'sothoth'"
+        " ON threads.id = messages.thread_id WHERE threads.kind = 'research'"
         " AND messages.role = 'assistant'",
     ) == [{"content": SHOWN}]
     assert [
@@ -845,9 +843,12 @@ def test_a_harness_run_taken_over_unreadable_ends_but_not_at_the_zumi_api(
         with database.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE runs SET heartbeat_at = NULL, input = '{}'"
-                    " WHERE client_id = 'harness'"
+                    "DELETE FROM run_owners USING runs"
+                    " WHERE runs.id = run_id AND client_id = 'harness'"
                 )
+            )
+            connection.execute(
+                text("UPDATE runs SET input = '{}' WHERE client_id = 'harness'")
             )
         with _app(zumi, ScriptedChatModel(replies=[]), browser):
             _settled(database, 3)
@@ -1004,7 +1005,7 @@ def test_the_listing_shows_a_follow_ups_question_and_time_not_the_first_ones(
             database,
             "SELECT extract(epoch FROM now() - max(runs.created_at)) AS s FROM runs"
             " JOIN threads ON threads.id = runs.thread_id"
-            " WHERE threads.agent = 'sothoth'",
+            " WHERE threads.kind = 'research'",
         )
         RESEARCH_MAY_GO_ON.set()
         _settled(database, 8)
@@ -1128,7 +1129,7 @@ def test_a_task_on_a_full_harness_is_pending_until_it_starts_and_cancels_at_once
         _run(client, realm, QUESTION)
         _settled(database, 2)
 
-    [task] = _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")
+    [task] = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
     assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
         (
             "Queued the task, which starts when the harness has a free worker."
@@ -1236,8 +1237,9 @@ def test_a_wake_whose_process_died_before_zumi_heard_its_news_still_tells_zumi(
         with database.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
-                    " WHERE client_id = 'harness-wake'"
+                    "UPDATE run_owners SET heartbeat_at = now() - interval '1 hour'"
+                    " FROM runs WHERE runs.id = run_id"
+                    " AND client_id = 'harness-wake'"
                 )
             )
         _settled(database, 3)
@@ -1260,8 +1262,8 @@ def _take_over_wakes(database: Engine) -> None:
     with database.begin() as connection:
         connection.execute(
             text(
-                "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
-                " WHERE client_id = 'harness-wake' AND status = 'running'"
+                "UPDATE run_owners SET heartbeat_at = now() - interval '1 hour'"
+                " FROM runs WHERE runs.id = run_id AND client_id = 'harness-wake'"
             )
         )
 
@@ -1273,7 +1275,7 @@ def _zumis_answers(database: Engine) -> list[str]:
         for row in _rows(
             database,
             "SELECT messages.content FROM messages JOIN threads"
-            " ON threads.id = messages.thread_id WHERE threads.agent = 'zumi'"
+            " ON threads.id = messages.thread_id WHERE threads.kind = 'general'"
             " AND messages.role = 'assistant' ORDER BY messages.created_at",
         )
     ]
@@ -1513,8 +1515,14 @@ def test_a_wake_that_died_too_long_ago_to_resume_before_it_heard_its_news_wakes_
         with database.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE runs SET heartbeat_at = now() - interval '1 hour',"
-                    " created_at = now() - interval '1 day',"
+                    "UPDATE run_owners SET heartbeat_at = now() - interval '1 hour'"
+                    " FROM runs WHERE runs.id = run_id"
+                    " AND client_id = 'harness-wake'"
+                )
+            )
+            connection.execute(
+                text(
+                    "UPDATE runs SET created_at = now() - interval '1 day',"
                     " started_at = now() - interval '1 day'"
                     " WHERE client_id = 'harness-wake'"
                 )
@@ -1738,8 +1746,8 @@ def _take_over_zumi(database: Engine) -> None:
     with database.begin() as connection:
         connection.execute(
             text(
-                "UPDATE runs SET heartbeat_at = now() - interval '1 hour'"
-                " WHERE client_id = 'zumi-channel' AND status = 'running'"
+                "UPDATE run_owners SET heartbeat_at = now() - interval '1 hour'"
+                " FROM runs WHERE runs.id = run_id AND client_id = 'zumi-channel'"
             )
         )
 
@@ -1789,7 +1797,7 @@ def test_a_task_start_a_takeover_runs_again_starts_no_second_task(
             streamed.result(15)
             _settled(database, 2)
 
-    tasks = _rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")
+    tasks = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
     assert len(tasks) == 1
     assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
         f"Started the task. task_id: {tasks[0]['id']}"
@@ -1837,7 +1845,7 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
             streamed.result(15)
             _settled(database, 3)
 
-    assert len(_rows(database, "SELECT id FROM threads WHERE agent = 'sothoth'")) == 1
+    assert len(_rows(database, "SELECT id FROM threads WHERE kind = 'research'")) == 1
     assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
     assert _rows(
         database, "SELECT client_id, status FROM runs ORDER BY created_at"
@@ -1851,9 +1859,7 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
 async def test_a_task_another_process_started_at_the_same_moment_counts_as_started(
     engine: AsyncEngine,
 ) -> None:
-    parent = await get_or_create_thread(
-        engine, "zumi", uuid4(), ThreadKind.general, None
-    )
+    parent = await get_or_create_thread(engine, uuid4(), ThreadKind.general, None)
 
     async def start_run(
         agent: str, thread: UUID, user_id: UUID, turn: RunAgentInput, text: str | None
@@ -1865,7 +1871,7 @@ async def test_a_task_another_process_started_at_the_same_moment_counts_as_start
             "harness",
             turn,
             text,
-            False,
+            RunStatus.pending,
             agent,
             events.run_started(agent, turn),
         )

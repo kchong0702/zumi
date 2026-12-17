@@ -1,20 +1,25 @@
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import RunAgentInput, RunFinishedEvent, UserMessage
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.app.agui.events import run_started
 from src.core.config import get_settings
 from src.infrastructure.persistence import (
+    RunEnd,
+    RunStatus,
     ThreadKind,
     claim_pending,
     create_engine,
     create_run,
     get_or_create_thread,
     list_deep_research_runs,
+    update_run_end,
 )
 from tests.conftest import DATABASE_URL
 
@@ -27,10 +32,10 @@ pytestmark = [
 
 
 async def _pending(engine: AsyncEngine, user_id: UUID | None = None) -> str:
-    """A new pending run of greeter on a deep research thread of its own, of user_id
-    or a new user"""
+    """A new pending run of greeter on a research thread of its own, of user_id or a
+    new user"""
     thread = await get_or_create_thread(
-        engine, "greeter", user_id or uuid4(), ThreadKind.deep_research, None
+        engine, user_id or uuid4(), ThreadKind.research, None
     )
     turn = RunAgentInput(
         thread_id=str(thread.id),
@@ -43,7 +48,7 @@ async def _pending(engine: AsyncEngine, user_id: UUID | None = None) -> str:
         "zumi-channel",
         turn,
         "Hi",
-        True,
+        RunStatus.pending,
         "greeter",
         run_started("greeter", turn),
     )
@@ -53,7 +58,7 @@ async def _pending(engine: AsyncEngine, user_id: UUID | None = None) -> str:
 async def _drain(engine: AsyncEngine, owner: str) -> list[str]:
     """Claims pending runs for owner, a few at a time, until none is left"""
     claimed: list[str] = []
-    while runs := await claim_pending(engine, owner, ["greeter"], 600, 3):
+    while runs := await claim_pending(engine, owner, [ThreadKind.research], 600, 3):
         claimed += [run.id for run in runs]
     return claimed
 
@@ -75,7 +80,9 @@ async def test_of_two_processes_claiming_at_once_each_pending_run_goes_to_one(
     assert second
     with database.connect() as connection:
         owners = dict(
-            connection.execute(text("SELECT id, owner FROM runs")).tuples().all()
+            connection.execute(text("SELECT run_id, owner FROM run_owners"))
+            .tuples()
+            .all()
         )
     assert {run: owners[run] for run in first} == dict.fromkeys(first, "a")
     assert {run: owners[run] for run in second} == dict.fromkeys(second, "b")
@@ -84,7 +91,7 @@ async def test_of_two_processes_claiming_at_once_each_pending_run_goes_to_one(
 async def test_a_claim_takes_the_oldest_pending_runs_first(engine: AsyncEngine):
     runs = [await _pending(engine) for _ in range(3)]
 
-    claimed = await claim_pending(engine, "a", ["greeter"], 600, 2)
+    claimed = await claim_pending(engine, "a", [ThreadKind.research], 600, 2)
 
     assert {run.id for run in claimed} == set(runs[:2])
 
@@ -98,7 +105,59 @@ async def test_a_run_pending_past_the_timeout_is_not_claimed(
             text("UPDATE runs SET created_at = now() - interval '11 minutes'")
         )
 
-    assert await claim_pending(engine, "a", ["greeter"], 600, 2) == []
+    assert await claim_pending(engine, "a", [ThreadKind.research], 600, 2) == []
+
+
+async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
+    engine: AsyncEngine, database: Engine
+):
+    run_id = await _pending(engine)
+    await claim_pending(engine, "a", [ThreadKind.research], 600, 1)
+    end = RunEnd(
+        status=RunStatus.finished,
+        error_code=None,
+        error=None,
+        event=RunFinishedEvent(thread_id="thread", run_id=run_id),
+        first_token_at=None,
+        finished_at=datetime.now(UTC),
+        answer="",
+        model_usage=[],
+        tool_usage=[],
+    )
+
+    with database.connect() as takeover:
+        taker = takeover.execute(text("SELECT pg_backend_pid()")).scalar_one()
+        takeover.execute(
+            text("UPDATE runs SET attempts = attempts + 1 WHERE id = :run"),
+            {"run": run_id},
+        )
+        takeover.execute(
+            text("UPDATE run_owners SET owner = 'b' WHERE run_id = :run"),
+            {"run": run_id},
+        )
+        async with engine.connect() as connection:
+            ending = asyncio.create_task(
+                update_run_end(connection, run_id, "a", "greeter", end)
+            )
+            while True:
+                await asyncio.sleep(0.01)
+                with database.connect() as watcher:
+                    if watcher.execute(
+                        text(
+                            "SELECT count(*) FROM pg_stat_activity"
+                            " WHERE :taker = ANY(pg_blocking_pids(pid))"
+                        ),
+                        {"taker": taker},
+                    ).scalar_one():
+                        break
+            takeover.commit()
+            ended = await ending
+
+    assert ended is None
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT status, owner FROM runs JOIN run_owners ON run_id = runs.id")
+        ).tuples().all() == [("running", "b")]
 
 
 async def test_deep_research_waiting_to_start_is_listed_as_pending(
@@ -107,6 +166,67 @@ async def test_deep_research_waiting_to_start_is_listed_as_pending(
     user_id = uuid4()
     run_id = await _pending(engine, user_id)
 
-    [listed] = await list_deep_research_runs(engine, "greeter", user_id)
+    [listed] = await list_deep_research_runs(engine, [ThreadKind.research], user_id)
 
     assert (listed.run_id, listed.status, listed.question) == (run_id, "pending", "Hi")
+
+
+def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: str):
+    with database.begin() as connection:
+        other = connection.execute(
+            text(
+                "INSERT INTO threads (user_id, kind) VALUES (:user, 'research')"
+                " RETURNING id"
+            ),
+            {"user": str(uuid4())},
+        ).scalar_one()
+
+    with (
+        pytest.raises(IntegrityError, match="fk_messages_run_id_thread_id_runs"),
+        database.begin() as connection,
+    ):
+        connection.execute(
+            text(
+                "INSERT INTO messages (id, thread_id, run_id, role, content)"
+                " VALUES (:id, :thread, :run, 'user', 'Hi')"
+            ),
+            {"id": str(uuid4()), "thread": other, "run": run_id},
+        )
+
+
+def test_an_events_type_is_the_one_its_json_holds(database: Engine, run_id: str):
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO run_events (run_id, agent, event)"
+                " VALUES (:run, 'zumi', '{\"type\": \"RUN_STARTED\"}')"
+            ),
+            {"run": run_id},
+        )
+
+    with database.connect() as connection:
+        assert connection.execute(text("SELECT type FROM run_events")).scalar() == (
+            "RUN_STARTED"
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "subject", "unique"),
+    [
+        ("general", None, True),
+        ("note", "ai", True),
+        ("source_refresh", None, True),
+        ("research", None, False),
+    ],
+)
+async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
+    engine: AsyncEngine, kind: str, subject: str | None, unique: bool
+):
+    user_id = uuid4()
+
+    made = {
+        (await get_or_create_thread(engine, user_id, ThreadKind(kind), subject)).id
+        for _ in "ab"
+    }
+
+    assert (len(made) == 1) == unique

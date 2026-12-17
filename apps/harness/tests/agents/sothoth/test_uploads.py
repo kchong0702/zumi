@@ -35,6 +35,7 @@ from src.core.config import (
     get_settings,
 )
 from src.infrastructure.persistence import (
+    RunStatus,
     ThreadKind,
     create_run,
     get_or_create_thread,
@@ -226,7 +227,7 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
             "harness",
             turn,
             text,
-            False,
+            RunStatus.pending,
             agent,
             events.run_started(agent, turn),
         )
@@ -236,9 +237,7 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
     async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
         yield _sothoth(engine, run_id, tmp_path, model, uploads, Support())
 
-    parent = await get_or_create_thread(
-        engine, "zumi", uuid4(), ThreadKind.general, None
-    )
+    parent = await get_or_create_thread(engine, uuid4(), ThreadKind.general, None)
     tasks = AsyncTasksMiddleware(
         engine, start_run, cast(CancelRun, None), DeepResearchSettings()
     )

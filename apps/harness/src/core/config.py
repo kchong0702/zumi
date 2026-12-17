@@ -445,6 +445,23 @@ class McpHubSettings(BaseModel):
     fetched again"""
 
 
+class ZumiApiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    register_attempts: int = Field(default=3, ge=1)
+    """Most times the harness tries to register a user's run, trying again only after
+    a network error or a 5xx answer, before it ends as tools_unavailable"""
+
+    register_backoff_s: float = Field(default=2, ge=0)
+    """How long the harness waits between two tries at registering a run"""
+
+    register_margin_s: float = Field(default=300, gt=0)
+    """How long past register_attempts times register_backoff_s a run may stay
+    registering before the sweep ends it as tools_unavailable"""
+
+
 class WikiSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -834,6 +851,10 @@ class SpendSettings(BaseModel):
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""
 
+    tool_prices: dict[str, float] = {}
+    """US dollars per tool call each paid provider answers, by the provider the call
+    names, such as brave"""
+
 
 class ExperimentSettings(BaseModel):
     model_config = ConfigDict(
@@ -1168,6 +1189,9 @@ class Settings(BaseSettings):
     mcp_hub: McpHubSettings = Field(default_factory=McpHubSettings)
     """The Zumi API's MCP hub, which holds the tools that need credentials, such as web
     search, and the user's own tools"""
+
+    zumi_api: ZumiApiSettings = Field(default_factory=ZumiApiSettings)
+    """How the harness registers runs at the Zumi API"""
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""

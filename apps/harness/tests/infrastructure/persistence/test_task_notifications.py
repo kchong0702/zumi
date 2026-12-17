@@ -5,6 +5,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.infrastructure.persistence import (
+    ThreadKind,
     delete_task_notifications,
     list_owed_parents,
 )
@@ -20,13 +21,13 @@ pytestmark = [
 
 
 def _task(database: Engine, parent: UUID, runs: list[tuple[int, str, bool]]) -> UUID:
-    """A deep research thread of parent's whose runs, each started at the minute,
+    """A research thread of parent's whose runs, each started at the minute,
     with the status and whether its news is owed, are given in runs"""
     with database.begin() as connection:
         thread = connection.execute(
             text(
-                "INSERT INTO threads (agent, user_id, kind, parent_thread_id)"
-                " VALUES ('sothoth', :user, 'deep_research', :parent) RETURNING id"
+                "INSERT INTO threads (user_id, kind, parent_thread_id)"
+                " VALUES (:user, 'research', :parent) RETURNING id"
             ),
             {"user": USER, "parent": parent},
         ).scalar_one()
@@ -49,12 +50,12 @@ def _task(database: Engine, parent: UUID, runs: list[tuple[int, str, bool]]) -> 
 
 
 def _zumi(database: Engine, user: UUID | str = USER) -> UUID:
-    """A general thread of Zumi's with user"""
+    """The general thread, Zumi's, of user"""
     with database.begin() as connection:
         return connection.execute(
             text(
-                "INSERT INTO threads (agent, user_id, kind)"
-                " VALUES ('zumi', :user, 'general') RETURNING id"
+                "INSERT INTO threads (user_id, kind)"
+                " VALUES (:user, 'general') RETURNING id"
             ),
             {"user": user},
         ).scalar_one()
@@ -69,8 +70,8 @@ async def test_each_parent_owed_news_is_listed_once_the_one_owed_longest_first(
     _task(database, sooner, [(3, "finished", True)])
     _task(database, heard, [(5, "finished", False)])
 
-    owed = await list_owed_parents(engine, ["zumi"], 3)
-    others = await list_owed_parents(engine, ["sothoth"], 3)
+    owed = await list_owed_parents(engine, [ThreadKind.general], 3)
+    others = await list_owed_parents(engine, [ThreadKind.note], 3)
 
     assert [parent.id for parent in owed] == [sooner, later]
     assert others == []

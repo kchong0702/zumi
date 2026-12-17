@@ -406,8 +406,8 @@ def run_id(database: Engine) -> str:
     with database.begin() as connection:
         thread = connection.execute(
             text(
-                "INSERT INTO threads (agent, user_id, kind) "
-                "VALUES ('sothoth', :user, 'general') RETURNING id"
+                "INSERT INTO threads (user_id, kind) "
+                "VALUES (:user, 'general') RETURNING id"
             ),
             {"user": USER},
         ).scalar_one()

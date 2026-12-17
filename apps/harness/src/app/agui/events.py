@@ -45,6 +45,7 @@ from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, ZumiApi
 from src.infrastructure import traced_run
 from src.infrastructure.persistence import (
+    EndedRun,
     RunEnd,
     RunErrorCode,
     RunLost,
@@ -369,12 +370,12 @@ async def _end(
     run_id: str,
     tally: _RunTally,
     event: RunFinishedEvent | RunErrorEvent,
-) -> bool | None:
+) -> EndedRun | None:
     """Ends the run with event, stamped, while owner holds it or, with no owner, while
-    it is pending, first sending the saved shared state again when a process held the
-    run and it failed or was cancelled after sending other state; logs whether it ended
-    or another process has it, and says whether the Zumi API registered the run it
-    ended, or None when it ended none"""
+    it is registering or pending, first sending the saved shared state again when a
+    process held the run and it failed or was cancelled after sending other state; logs
+    whether it ended or another process has it, and says how the run it ended stood,
+    or None when it ended none"""
     shared = tally.shared
     try:
         if (
@@ -397,8 +398,8 @@ async def _end(
     else:
         agent, stamped = tally.stamped(event)
         end = tally.end(stamped)
-        registered = await update_run_end(connection, run_id, owner, agent, end)
-        if registered is not None:
+        ended = await update_run_end(connection, run_id, owner, agent, end)
+        if ended is not None:
             structlog.stdlib.get_logger().info(
                 "run ended",
                 agent=agent,
@@ -406,7 +407,7 @@ async def _end(
                 status=end.status,
                 error_code=end.error_code,
             )
-            return registered
+            return ended
     if owner is not None:
         structlog.stdlib.get_logger().warning(
             "run lost to another process", agent=tally.agent, run_id=run_id
@@ -458,10 +459,10 @@ async def end_run(
     run_id: str,
     started_at: datetime,
     event: RunFinishedEvent | RunErrorEvent,
-) -> bool | None:
+) -> EndedRun | None:
     """Ends a run no process works on with event, while owner holds it, or while it
-    is pending with no owner; says whether the Zumi API registered the run it ended,
-    or None when it ended none"""
+    is registering or pending with no owner; says how the run it ended stood, or None
+    when it ended none"""
     async with engine.connect() as connection:
         return await _end(
             connection,

@@ -134,6 +134,7 @@ class Container(containers.DeclarativeContainer):
     zumi_api = providers.Singleton(
         zumi_api_client,
         settings.provided.mcp_hub,
+        settings.provided.zumi_api,
         settings.provided.auth,
         settings.provided.client_secret,
     )
@@ -147,6 +148,7 @@ class Container(containers.DeclarativeContainer):
         database=settings.provided.database,
         settings=settings.provided.runs,
         deep_research=settings.provided.deep_research,
+        registration=settings.provided.zumi_api,
         agents=agents,
         zumi_api=zumi_api,
     )
