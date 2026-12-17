@@ -181,7 +181,7 @@ def _graph(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
                 interrupt_mode="per_call",
             ),
-            FindingsMiddleware(reader),
+            FindingsMiddleware(reader, 3),
             NotePlanMiddleware(
                 reader,
                 wiki,
@@ -201,6 +201,7 @@ def _graph(
                 research_tools,
                 [SnippetsMiddleware(reader)],
                 deep,
+                3,
                 SPEND,
                 tokens,
                 spent,
@@ -425,7 +426,7 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
                 _findings(
                     {
                         "finding": "A pod runs containers.",
-                        "evidence": [f"{PODS}:2", f"{PODS}:99"],
+                        "evidence": [f"{PODS}:2", f"{PODS}:99", f"{PODS}:3-6"],
                     }
                 ),
             ]
@@ -447,6 +448,8 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
     assert f"Left out, as no line of a snapshot this research read: {PODS}:99" in (
         results["task-0"].text
     )
+    assert f"Left out, as more than 3 lines: {PODS}:3-6" in results["task-0"].text
+    assert ARTICLE_LINES[2] not in results["task-0"].text
     assert state["found_lines"] == [f"{PODS}:2"]
     assert results["plan-read"].status == "error"
     assert "no researcher returned these lines" in results["plan-read"].text

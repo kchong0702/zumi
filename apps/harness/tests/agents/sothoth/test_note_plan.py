@@ -116,7 +116,7 @@ def _graph(
         recursion_limit=settings.recursion_limit,
         tools=tools,
         middleware=[
-            FindingsMiddleware(reader),
+            FindingsMiddleware(reader, 3),
             HumanInTheLoopMiddleware(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
                 interrupt_mode="per_call",
@@ -146,6 +146,7 @@ def _graph(
                 tools,
                 [SnippetsMiddleware(reader)],
                 DeepResearchSettings(),
+                3,
                 settings.spend,
                 ModelTokens(),
                 spent,

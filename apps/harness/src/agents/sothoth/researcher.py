@@ -59,13 +59,15 @@ def researcher_subagent(
     tools: Sequence[BaseTool],
     middleware: Sequence[AgentMiddleware],
     deep: DeepResearchSettings,
+    max_cited_lines: int,
     spend: SpendSettings,
     tokens: ModelTokens,
     spent_today: Callable[[], Awaitable[float]],
 ) -> SubAgent:
     """The researcher on model with tools and middleware, which researches one
     sub-question within its own search and page read limits and deep research's time
-    and spend limits, and returns its findings"""
+    and spend limits, and returns its findings, each evidence range at most
+    max_cited_lines lines"""
     return {
         "name": RESEARCHER,
         "description": "Researches one sub-question of a started deep research plan "
@@ -76,6 +78,7 @@ def researcher_subagent(
         ).substitute(
             max_searches=deep.subagent_max_searches,
             max_page_reads=deep.subagent_max_page_reads,
+            max_cited_lines=max_cited_lines,
         ),
         "model": model,
         "tools": list(tools),
@@ -93,12 +96,16 @@ def researcher_subagent(
 class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
     state_schema = FoundLinesState
 
-    def __init__(self, reader: SourceReader) -> None:
-        """Shows the agent each researcher's findings with the lines they rest on, and
-        keeps those lines, which deep research's note may rest on"""
+    def __init__(self, reader: SourceReader, max_cited_lines: int) -> None:
+        """Shows the agent each researcher's findings with the lines they rest on, each
+        evidence range at most max_cited_lines lines, and keeps those lines, which deep
+        research's note may rest on"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
+
+        self._max_cited_lines = max_cited_lines
+        """Most lines one evidence range may name"""
 
     @override
     async def abefore_agent(
@@ -115,7 +122,7 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
     ) -> ToolMessage | Command[Any]:
         """Runs a researcher and answers with its findings, each with the snapshot
         lines it rests on, leaving out evidence that names no line of a snapshot this
-        research read, and keeps the lines shown"""
+        research read or more than max_cited_lines lines, and keeps the lines shown"""
         result = await handler(request)
         if (
             request.tool_call["name"] != "task"
@@ -133,12 +140,22 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
         shown: list[str] = []
         kept: list[str] = []
         left_out: list[str] = []
+        too_long: list[str] = []
         for finding in findings.findings:
             lines = {
                 item: evidence_lines([item], snapshots) for item in finding.evidence
             }
-            rested = {item: found for item, found in lines.items() if found is not None}
-            left_out.extend(item for item in lines if item not in rested)
+            rested = {
+                item: found
+                for item, found in lines.items()
+                if found is not None and len(found) <= self._max_cited_lines
+            }
+            left_out.extend(item for item, found in lines.items() if found is None)
+            too_long.extend(
+                item
+                for item, found in lines.items()
+                if found is not None and item not in rested
+            )
             if not rested:
                 continue
             kept.extend(rested)
@@ -170,6 +187,12 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
                             "\nLeft out, as no line of a snapshot this research read: "
                             + ", ".join(left_out)
                             if left_out
+                            else ""
+                        )
+                        + (
+                            f"\nLeft out, as more than {self._max_cited_lines} lines: "
+                            + ", ".join(too_long)
+                            if too_long
                             else ""
                         ),
                         tool_call_id=message.tool_call_id,

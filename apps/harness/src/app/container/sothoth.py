@@ -389,7 +389,7 @@ async def open_sothoth(
                 tell_subject,
                 tell_earlier_answer,
                 *tool_calls,
-                FindingsMiddleware(reader),
+                FindingsMiddleware(reader, gate.max_cited_lines),
                 *(
                     []
                     if run_tokens is None or checkout is None or notes is None
@@ -488,6 +488,7 @@ async def open_sothoth(
                         if not isinstance(middleware, NotePlanMiddleware)
                     ],
                     deep_research,
+                    gate.max_cited_lines,
                     spend,
                     tokens,
                     spent,
