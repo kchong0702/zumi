@@ -485,7 +485,9 @@ async def open_sothoth(
                     [
                         middleware
                         for middleware in tool_calls
-                        if not isinstance(middleware, NotePlanMiddleware)
+                        if not isinstance(
+                            middleware, (WikiFirstMiddleware, NotePlanMiddleware)
+                        )
                     ],
                     deep_research,
                     gate.max_cited_lines,

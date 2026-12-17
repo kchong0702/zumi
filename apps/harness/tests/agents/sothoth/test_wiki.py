@@ -1151,6 +1151,8 @@ async def test_a_wiki_page_the_researcher_reads_reaches_it_marked_untrusted(
     read = next(m for m in model.requests[3] if isinstance(m, ToolMessage))
     assert read.text.startswith("<read_file untrusted>\n")
     assert "A pod runs containers." in read.text
+    assert "Search the user's wiki with `search_wiki`" in model.requests[1][0].text
+    assert "Search the user's wiki with `search_wiki`" not in model.requests[2][0].text
 
 
 async def test_wiki_text_sothoth_greps_reaches_it_marked_untrusted(tmp_path: Path):
