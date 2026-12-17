@@ -123,6 +123,7 @@ async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
         answer="",
         model_usage=[],
         tool_usage=[],
+        cited=[],
     )
 
     with database.connect() as takeover:
