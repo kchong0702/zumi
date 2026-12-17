@@ -30,6 +30,10 @@ from src.infrastructure.sources import (
 _CITING = re.compile(r"src_[0-9a-f]{12}(?::[0-9]+(?:-[0-9]+)?)?", re.IGNORECASE)
 """A source id, with the lines it cites when it has them"""
 
+_FLAG = re.compile(r"^> \[!warning\][^\n]*(?:\n>[^\n]*)*", re.MULTILINE)
+"""An Obsidian warning callout, which flags a line the user wrote that a source
+contradicts"""
+
 _SECTION = re.compile(r"^ {0,3}##[ \t].*$", re.MULTILINE)
 """A section's heading line"""
 
@@ -276,9 +280,9 @@ def _text_problems(
 def _cited(text: str) -> Counter[str]:
     """How often text writes each source id, with the lines it cites, outside the
     citation that ends a video part's quote, which the save checks against the
-    transcript"""
+    transcript, and outside a warning callout flagging a line the user wrote"""
     return Counter(_CITING.findall(text)) - Counter(
-        _CITING.findall("\n".join(video_part_citations(text)))
+        _CITING.findall("\n".join([*video_part_citations(text), *_FLAG.findall(text)]))
     )
 
 

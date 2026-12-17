@@ -51,6 +51,7 @@ RUNS = "What a pod runs"
 FIRST = "Who wrote the first"
 RUNS_TEXT = f"A pod runs one or more containers [{PODS}:2]."
 FIRST_TEXT = f"Dr. Smith wrote the first one in 2015 [{PODS}:3]."
+FLAG = f"> [!warning] The sources say a pod shares a network [{PODS}:4]."
 VIDEO_PART = (
     '<iframe src="https://www.youtube-nocookie.com/embed/abc?start=0"></iframe>\n\n'
     f"> [0:00] A pod.\n> [0:04] It shares a network. [{PODS}:3-4]"
@@ -293,6 +294,7 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
             edit("call-reword", "A pod runs one or more", "A pod runs one or several"),
             edit("call-list", "# Pods", "# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]"),
             edit("call-video", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{VIDEO_PART}"),
+            edit("call-flag", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{FLAG}"),
             AIMessage(RUNS_TEXT),
         ]
     )
@@ -318,8 +320,10 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
     assert results["call-reword"].status == "success"
     assert results["call-list"].status == "success"
     assert results["call-video"].status == "success"
+    assert results["call-flag"].status == "success"
     assert (tmp_path / "k8s/pods.md").read_text() == (
-        f"# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]\n\n{VIDEO_PART}\n\n## {RUNS}\n\n"
+        f"# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]\n\n{FLAG}\n\n{VIDEO_PART}\n\n"
+        f"## {RUNS}\n\n"
         f"{RUNS_TEXT.replace('one or more', 'one or several')}\n"
     )
 
