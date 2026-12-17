@@ -121,8 +121,9 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        """Runs a researcher and answers with its findings, each with the snapshot
-        lines it rests on, leaving out evidence that names no line of a snapshot this
+        """Runs a researcher and answers with its findings, or that it returned none
+        when it ended without them, each with the snapshot lines it rests on, leaving
+        out evidence that names no line of a snapshot this
         research read or more than max_cited_lines lines, and keeps the lines shown"""
         result = await handler(request)
         if (
@@ -136,7 +137,19 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
         try:
             findings = Findings.model_validate_json(message.text)
         except ValidationError:
-            return result
+            return Command(
+                update={
+                    **result.update,
+                    "messages": [
+                        ToolMessage(
+                            "The researcher returned no findings.",
+                            tool_call_id=message.tool_call_id,
+                            name=message.name,
+                            artifact=message.artifact,
+                        )
+                    ],
+                }
+            )
         snapshots = await self._reader.snapshots(request.state["scope_id"])
         shown: list[str] = []
         kept: list[str] = []
