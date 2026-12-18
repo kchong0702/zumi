@@ -2,7 +2,7 @@
 
 Revision ID: 631259c5bdf5
 Revises:
-Create Date: 2026-12-18 02:51:18.841348
+Create Date: 2026-12-18 14:54:25.261672
 
 """
 
@@ -52,7 +52,6 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("hash"),
     )
     op.create_table(
         "research_sources",

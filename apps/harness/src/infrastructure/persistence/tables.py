@@ -211,7 +211,7 @@ research_snapshots = Table(
     "research_snapshots",
     metadata,
     Column("id", Text, primary_key=True),
-    Column("hash", Text, nullable=False, unique=True),
+    Column("hash", Text, nullable=False),
     Column("kind", Text, nullable=False),
     Column("title", Text),
     Column("author", Text),
