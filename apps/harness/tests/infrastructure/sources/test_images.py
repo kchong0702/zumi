@@ -14,7 +14,9 @@ from src.infrastructure.sources import (
     source_line,
     visuals_traced,
 )
-from tests.conftest import DATABASE_URL
+from tests.conftest import DATABASE_URL, USER
+from tests.infrastructure.sources.test_reader import ARTICLE
+from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
     pytest.mark.postgres,
@@ -188,6 +190,39 @@ async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
                 "text": None,
             }
         ]
+
+
+async def test_an_image_saved_from_a_page_is_no_version_of_its_text(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    page = "https://commons.wikimedia.org/wiki/File:Tcp-handshake.svg"
+    libraries = _libraries([])
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == page:
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, content=ARTICLE
+            )
+        return libraries.handler(request)
+
+    site = httpx.MockTransport(answer)
+    reader = _reader(engine, run_id, tmp_path, site)
+    read = await reader.read(page, False)
+    await reader.save_image("commons", "File:Tcp-handshake.svg")
+
+    again = await _reader(engine, _run_of(database, USER), tmp_path, site).read(
+        page, False
+    )
+    _, newer = await _reader(engine, _run_of(database, USER), tmp_path, site).reuse(
+        read.snapshot_id
+    )
+
+    assert again.version == read.version == 1
+    assert newer is None
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT version FROM research_source_versions ORDER BY version")
+        ).scalars().all() == [1, 2]
 
 
 async def test_a_file_that_is_no_image_is_not_saved(

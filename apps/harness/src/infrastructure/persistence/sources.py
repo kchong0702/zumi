@@ -59,6 +59,9 @@ _READ_VERSION = and_(
 )
 """Joins a read to the version it read"""
 
+_NOT_TEXT = (SourceKind.snippet, SourceKind.image)
+"""The kinds of snapshot that aren't a source's text"""
+
 
 def _reads() -> Select:
     """A query for reads with their sources and snapshots"""
@@ -84,9 +87,8 @@ def _kept() -> ColumnElement[bool]:
 async def _version(
     connection: AsyncConnection, source_id: UUID, snapshot_id: str, kind: SourceKind
 ) -> int:
-    """The version of source_id with snapshot_id: for a snippet any such one, else the
-    newest version that isn't a snippet's when it has snapshot_id, else a new version
-    one past the newest"""
+    """The version of source_id with snapshot_id: for a snippet or image any such one,
+    for text the newest text version if it has it; else a new one past the newest"""
     versions = research_source_versions.c
     newest = (
         select(versions.version, versions.snapshot_id)
@@ -98,11 +100,11 @@ async def _version(
         found = (
             await connection.execute(
                 newest.where(versions.snapshot_id == snapshot_id)
-                if kind == SourceKind.snippet
+                if kind in _NOT_TEXT
                 else newest.join(
                     research_snapshots,
                     research_snapshots.c.id == versions.snapshot_id,
-                ).where(research_snapshots.c.kind != SourceKind.snippet)
+                ).where(research_snapshots.c.kind.not_in(_NOT_TEXT))
             )
         ).first()
         if found is not None and found.snapshot_id == snapshot_id:
@@ -322,8 +324,8 @@ async def get_run_user_id(engine: AsyncEngine, run_id: str) -> UUID | None:
 async def get_newer_version(
     engine: AsyncEngine, read: SourceRead
 ) -> SourceVersion | None:
-    """The newest version of read's source that isn't a snippet's, when it is later
-    than read's and its text differs, which makes read out of date"""
+    """The newest text version of read's source, when it is later than read's and its
+    text differs, which makes read out of date"""
     versions = research_source_versions.c
     async with engine.connect() as connection:
         found = (
@@ -335,7 +337,7 @@ async def get_newer_version(
                 )
                 .where(
                     versions.source_id == read.source_id,
-                    research_snapshots.c.kind != SourceKind.snippet,
+                    research_snapshots.c.kind.not_in(_NOT_TEXT),
                 )
                 .order_by(versions.version.desc())
                 .limit(1)
