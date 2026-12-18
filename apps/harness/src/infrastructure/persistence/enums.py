@@ -109,6 +109,30 @@ class SourceKind(StrEnum):
     """An image saved into the wiki from an image library, with no text"""
 
 
+class SourceFinder(StrEnum):
+    user = "user"
+    """The user, by pasting the source's link or uploading it"""
+
+    agent = "agent"
+    """The research agent, by searching or reading on its own"""
+
+
+class QuizType(StrEnum):
+    quick = "quick"
+    """One multiple-choice question after an answer"""
+
+    full = "full"
+    """A quiz the user asked for"""
+
+
+class QuestionFormat(StrEnum):
+    multiple_choice = "multiple_choice"
+    """The user picks one option, marked by code"""
+
+    free_text = "free_text"
+    """The user answers in their own words, marked by a model"""
+
+
 class ExperimentAuthor(StrEnum):
     research_agent = "research_agent"
     """The research agent, through its experiment tools"""

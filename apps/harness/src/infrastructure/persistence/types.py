@@ -10,9 +10,12 @@ from src.infrastructure.persistence.enums import (
     Comparison,
     ExperimentAuthor,
     MessageRole,
+    QuestionFormat,
+    QuizType,
     RunErrorCode,
     RunStatus,
     SourceCheckStatus,
+    SourceFinder,
     SourceKind,
     ThreadKind,
     Verdict,
@@ -404,46 +407,34 @@ class PageNote(BaseModel):
     """What a model wrote the page covers and states, none when it couldn't"""
 
 
-class SourceRead(BaseModel):
+class NewSourceRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     run_id: str
-    """The run that read the source"""
+    """The run that read the snapshot"""
 
-    scope_id: str
-    """The research call that read it: the research agent's work on one message, which
-    its task subagent and a run that took it over share"""
+    snapshot_id: str
+    """The snapshot's id, src_ and the first 12 hex digits of hash, or an image's,
+    img_ and those digits"""
 
-    tool_call_id: str
-    """The tool call that read it"""
+    hash: str
+    """The SHA-256 of text, or of an image's file, in hex"""
 
     kind: SourceKind
     """What the source is, which says how its text was read"""
 
-    url: str
-    """The address the agent asked for"""
+    address: str
+    """The address the source was read from; a source keeps the one first given,
+    without its user and tracking parameters, to download it again"""
 
-    final_url: str | None
-    """The address the source was read from after redirects, none for a snippet"""
+    normalized_address: str
+    """The address without its fragment and tracking parameters, or asset: and an
+    upload's SHA-256"""
 
-    canonical_url: str
-    """The address asked for, normalized, with its fragment and tracking parameters
-    stripped"""
-
-    status: int | None
-    """The HTTP status the source's server answered, none when no HTTP fetch read it"""
-
-    source_id: str | None
-    """The snapshot's id, src_ and the first 12 hex digits of sha256, or an image's,
-    img_ and those digits; none for a snippet"""
-
-    sha256: str | None
-    """The SHA-256 of text, or of an image's file, in hex"""
-
-    extractor: str | None
-    """The libraries and their versions that read the text"""
+    found_by: SourceFinder
+    """Who found the source: the user, by giving its link or file, or the agent"""
 
     title: str | None
     """The source's title, when it has one"""
@@ -456,43 +447,53 @@ class SourceRead(BaseModel):
     """An image's licence, as its library names it, none when it names none and for
     every other source"""
 
-    from_user: bool
-    """Whether the user gave the source, by pasting its link or uploading it"""
-
-    raw_url: str | None
-    """The Zumi API's link to the raw file, kept by its content hash"""
-
-    text: str | None
-    """The snapshot's numbered lines joined by newlines, the first line being 1; none
-    once the run ended without citing it"""
-
-    machine_read: tuple[int, ...]
-    """The lines, counted from 1, whose maths a model read from the original's
-    picture"""
-
     doi: str | None
     """The DOI its doi.org address or the source itself names, none when neither
     names one"""
 
+    text: str | None
+    """The snapshot's lines joined by newlines, the first line being 1; none for an
+    image"""
+
+    page_notes: tuple[PageNote, ...] = ()
+    """The snapshot's pages, each with its note, empty when its text fits one page"""
+
+    ocr_lines: tuple[int, ...] = ()
+    """The lines, counted from 1, whose maths a model read from the original's
+    picture"""
+
+    file_id: str | None = None
+    """The original file in R2, none until the Zumi API keeps it there"""
+
+    read_at: datetime
+    """When the run read it"""
+
+
+class SourceRead(NewSourceRead):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    source_id: UUID
+    """The source read"""
+
+    version: int
+    """The version of the source read, whose text is the snapshot's"""
+
+
+class SourceVersion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    version: int
+    """The version's number, from 1"""
+
+    snapshot_id: str
+    """The snapshot of what the source gave"""
+
     fetched_at: datetime
-    """When the source was fetched; for a reused read, when the read it repeats was"""
-
-    reused: bool
-    """Whether the read repeats an earlier read's snapshot from the ledger instead of
-    fetching the source"""
-
-    etag: str | None = None
-    """The ETag the source's server sent, none when it sent none"""
-
-    last_modified: str | None = None
-    """The Last-Modified the source's server sent, none when it sent none"""
-
-    raw_sha256: str | None = None
-    """The SHA-256 of the raw file the text was read from, in hex"""
-
-    pages: tuple[PageNote, ...] = ()
-    """The snapshot's pages, each with its note, empty when its text fits one page or
-    once the text is dropped"""
+    """When the source gave it"""
 
 
 class SourceCheck(BaseModel):
@@ -535,7 +536,7 @@ class DueSource(BaseModel):
     """The cited snapshot"""
 
     url: str
-    """The address its latest fetch asked for"""
+    """Its source's address"""
 
     status: SourceCheckStatus | None
     """What its last check found, none before its first check"""
@@ -544,7 +545,7 @@ class DueSource(BaseModel):
     """When it was due: checked, or refreshed when its status is changed"""
 
 
-class NewDeclaration(BaseModel):
+class NewExperiment(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -558,40 +559,38 @@ class NewDeclaration(BaseModel):
     hypothesis: str
     """The claim the experiment tests, in plain words"""
 
-    metric: str
+    metric_name: str
     """The metric in metrics.json that decides the verdict"""
 
-    comparison: Comparison
+    operator: Comparison
     """How the metric must compare with threshold for the hypothesis to hold"""
 
     threshold: float
     """The number the metric is compared with"""
 
-    script: str
-    """The Python file that runs the experiment and writes metrics.json"""
+    script_path: str
+    """The Python file in files that runs the experiment and writes metrics.json"""
 
     files: dict[str, str]
     """The experiment's code, by path from its folder"""
 
     code_sha256: str
-    """The SHA-256 of script and files, so a changed script is a new declaration"""
+    """The SHA-256 of script_path and files, so changed code is a new experiment"""
 
-    declared_by: ExperimentAuthor
-    """Who declared it: the research agent, or the user by running edited code"""
+    created_by: ExperimentAuthor
+    """Who wrote it: the research agent, or the user by running edited code"""
 
     run_id: str | None
-    """The research agent's run that declared it, none for the user's"""
-
-    scope_id: str | None
-    """The research call that declared it, none for the user's"""
+    """The research agent's run that declared it, the only run that may run it, none
+    for the user's"""
 
 
-class Declaration(NewDeclaration):
+class Experiment(NewExperiment):
     id: int
-    """The declaration's id, which run_experiment takes"""
+    """The experiment's id, which run_experiment takes"""
 
     created_at: datetime
-    """When it was declared"""
+    """When it was created"""
 
 
 class NewExperimentRun(BaseModel):
@@ -599,14 +598,8 @@ class NewExperimentRun(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    declaration_id: int
-    """The declaration whose code ran"""
-
-    run_id: str | None
-    """The research agent's run that ran it, none when the user ran it"""
-
-    scope_id: str | None
-    """The research call that ran it, none when the user ran it"""
+    experiment_id: int
+    """The experiment whose code ran"""
 
     started_by: ExperimentAuthor
     """Who ran it"""
@@ -639,8 +632,8 @@ class ExperimentRun(NewExperimentRun):
     id: int
     """The run's id, cited as run_<id>"""
 
-    declaration: Declaration
-    """The declaration whose code ran"""
+    experiment: Experiment
+    """The experiment whose code ran"""
 
 
 class ExperimentNote(BaseModel):
@@ -648,8 +641,104 @@ class ExperimentNote(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    note: str
+    note_path: str
     """The note's path from the wiki's root"""
 
     experiment_run_id: int
     """The run whose result the note shows"""
+
+
+class QuizOption(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    text: str
+    """The option as the user sees it"""
+
+    correct: bool
+    """Whether it is the right answer"""
+
+
+class QuizCitation(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    source_id: UUID
+    """The cited source"""
+
+    version: int
+    """The cited version of the source"""
+
+    line_start: int
+    """The first cited line, counted from 1"""
+
+    line_end: int
+    """The last cited line"""
+
+
+class QuizQuestion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    format: QuestionFormat
+    """How the user answers it"""
+
+    question: str
+    """The question"""
+
+    reference_answer: str | None
+    """The answer a right free-text one must agree with"""
+
+    options: tuple[QuizOption, ...]
+    """A multiple-choice question's options, numbered from 1"""
+
+    citations: tuple[QuizCitation, ...]
+    """The source lines that answer it"""
+
+
+class Quiz(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: UUID
+    """The quiz's id"""
+
+    user_id: UUID
+    """The user it was written for"""
+
+    run_id: str | None
+    """The run that wrote it"""
+
+    topic: str
+    """The topic it tests, which its result goes to"""
+
+    type: QuizType
+    """Whether it is one question after an answer or a quiz the user asked for"""
+
+    questions: tuple[QuizQuestion, ...]
+    """Its questions, numbered from 1"""
+
+
+class QuizResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    question_number: int
+    """The question's number, from 1"""
+
+    option_number: int | None
+    """The option picked, for a multiple-choice question"""
+
+    text: str | None
+    """The answer in the user's words, for a free-text question"""
+
+    correct: bool
+    """Whether the answer was right"""
+
+    reason: str
+    """Why, with the right answer when it was wrong"""

@@ -10,23 +10,23 @@ from src.infrastructure.experiments.errors import ExperimentUnrunnable
 class ExperimentSlots:
     def __init__(self, settings: ExperimentSettings) -> None:
         """Counts the experiments this process runs, and those of each user and each
-        research call"""
+        run"""
         self._settings = settings
         self._running = 0
         self._held: Counter[str] = Counter()
 
     @contextmanager
-    def held(self, user_id: UUID, scope_id: str | None) -> Iterator[None]:
-        """Holds a slot while one of the user's experiments runs, in research call
-        scope_id or, when none, from the editor; raises ExperimentUnrunnable when the
-        process runs max_running already, the user max_running_per_user or the
-        research call max_running_per_call"""
+    def held(self, user_id: UUID, run_id: str | None) -> Iterator[None]:
+        """Holds a slot while one of the user's experiments runs, in run run_id or,
+        when none, from the editor; raises ExperimentUnrunnable when the process runs
+        max_running already, the user max_running_per_user or the run
+        max_running_per_run"""
         caps = {
             f"user {user_id}": self._settings.max_running_per_user,
             **(
                 {}
-                if scope_id is None
-                else {f"research call {scope_id}": self._settings.max_running_per_call}
+                if run_id is None
+                else {f"run {run_id}": self._settings.max_running_per_run}
             ),
         }
         if self._running >= self._settings.max_running:

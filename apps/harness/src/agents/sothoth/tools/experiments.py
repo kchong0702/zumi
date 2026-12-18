@@ -2,7 +2,6 @@ from functools import partial, update_wrapper
 
 import structlog
 from langchain.agents.middleware import ToolCallRequest
-from langchain.tools import ToolRuntime
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, SecretStr, create_model
@@ -19,16 +18,16 @@ from src.infrastructure.experiments import (
     ExperimentUnrunnable,
     checked_code,
     code_sha256,
+    execute_experiment,
     experiment_card,
-    run_declaration,
     write_code,
 )
 from src.infrastructure.persistence import (
     Comparison,
     ExperimentAuthor,
-    NewDeclaration,
-    create_declaration,
-    get_declaration,
+    NewExperiment,
+    create_experiment,
+    get_experiment,
     get_run_user_id,
 )
 from src.infrastructure.wiki import Checkout, last_author
@@ -53,17 +52,16 @@ async def _declare_experiment(
     run_id: str,
     name: str,
     hypothesis: str,
-    metric: str,
-    comparison: Comparison,
+    metric_name: str,
+    operator: Comparison,
     threshold: float,
-    script: str,
+    script_path: str,
     files: dict[str, str],
-    runtime: ToolRuntime,
 ) -> str:
     """Declares an experiment before it runs: the claim it tests, the prediction that
     decides its verdict, and its code, saved in the user's wiki"""
     try:
-        checked_code(script, files, settings.max_code_bytes)
+        checked_code(script_path, files, settings.max_code_bytes)
     except ExperimentUnrunnable as error:
         raise ToolException(str(error)) from error
     folder = f"{EXPERIMENTS}/{name}"
@@ -75,28 +73,27 @@ async def _declare_experiment(
             f"The user edited {folder}, so its code is theirs: declare your "
             "experiment under another name"
         )
-    declaration = await create_declaration(
+    experiment = await create_experiment(
         engine,
-        NewDeclaration(
+        NewExperiment(
             user_id=await get_run_user_id(engine, run_id),
             name=name,
             hypothesis=hypothesis,
-            metric=metric,
-            comparison=comparison,
+            metric_name=metric_name,
+            operator=operator,
             threshold=threshold,
-            script=script,
+            script_path=script_path,
             files=files,
-            code_sha256=code_sha256(script, files),
-            declared_by=ExperimentAuthor.research_agent,
+            code_sha256=code_sha256(script_path, files),
+            created_by=ExperimentAuthor.research_agent,
             run_id=run_id,
-            scope_id=runtime.state["scope_id"],
         ),
     )
     if checkout is not None:
         write_code(checkout.path, name, files)
     return (
-        f"Declared {name} as declaration {declaration.id}. Run it with "
-        f"run_experiment and declaration {declaration.id}. To change its code, "
+        f"Declared {name} as experiment {experiment.id}. Run it with "
+        f"run_experiment and experiment_id {experiment.id}. To change its code, "
         "declare it again."
     )
 
@@ -118,7 +115,7 @@ def declare_experiment_tool(
         name="declare_experiment",
         args_schema=create_model(
             "DeclareExperimentArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             name=(
                 str,
                 Field(
@@ -130,19 +127,19 @@ def declare_experiment_tool(
                 str,
                 Field(min_length=1, description="The claim it tests, in one sentence"),
             ),
-            metric=(
+            metric_name=(
                 str,
                 Field(
                     pattern=METRIC_PATTERN,
                     description="The metric in metrics.json that decides the verdict",
                 ),
             ),
-            comparison=(
+            operator=(
                 Comparison,
                 Field(description="How the metric must compare with threshold"),
             ),
             threshold=(float, Field(description="The number the metric is held to")),
-            script=(
+            script_path=(
                 str,
                 Field(description="The Python file in files that runs it"),
             ),
@@ -150,7 +147,6 @@ def declare_experiment_tool(
                 dict[str, str],
                 Field(description="Every file of its code, by path in its folder"),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )
@@ -163,31 +159,28 @@ async def _run_experiment(
     e2b_api_key: SecretStr,
     slots: ExperimentSlots,
     run_id: str,
-    declaration: int,
-    runtime: ToolRuntime,
+    experiment_id: int,
 ) -> str:
     """Runs a declared experiment's code in a sandbox of its own, while slots has room
-    for it, its user and its research call, and logs its output, metrics and verdict;
-    the user sees the result as a card"""
-    found = await get_declaration(engine, declaration)
-    if found is None or found.scope_id != runtime.state["scope_id"]:
+    for it, its user and its run, and logs its output, metrics and verdict; the user
+    sees the result as a card"""
+    found = await get_experiment(engine, experiment_id)
+    if found is None or found.run_id != run_id:
         raise ToolException(
-            f"No declaration {declaration} in this turn: declare the experiment "
+            f"No experiment {experiment_id} in this turn: declare the experiment "
             "with declare_experiment first"
         )
     try:
-        with slots.held(found.user_id, found.scope_id):
+        with slots.held(found.user_id, run_id):
             async with open_sandbox(
                 sandbox, sandbox.template, e2b_api_key, run_id
             ) as opened:
-                run = await run_declaration(
+                run = await execute_experiment(
                     engine,
                     opened.start,
                     settings,
                     found,
                     ExperimentAuthor.research_agent,
-                    run_id,
-                    found.scope_id,
                 )
     except ExperimentUnrunnable as error:
         raise ToolException(str(error)) from error
@@ -234,12 +227,11 @@ def run_experiment_tool(
         name="run_experiment",
         args_schema=create_model(
             "RunExperimentArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
-            declaration=(
+            __config__=ConfigDict(extra="forbid"),
+            experiment_id=(
                 int,
-                Field(description="The id declare_experiment gave the declaration"),
+                Field(description="The id declare_experiment gave the experiment"),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )

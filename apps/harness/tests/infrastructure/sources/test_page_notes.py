@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import SourcesSettings
 from tests.conftest import DATABASE_URL, USER
-from tests.infrastructure.sources.test_reader import SCOPE, _reader
+from tests.infrastructure.sources.test_reader import _reader
 from tests.infrastructure.sources.test_reuse import PAGES, PODS, _run_of
 
 pytestmark = [
@@ -35,7 +35,7 @@ async def test_a_later_fetch_notes_only_the_pages_an_earlier_one_has_no_note_on(
 
     fetched = await _reader(
         engine, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=first
-    ).read(PODS, SCOPE, "call-1", from_user=True)
+    ).read(PODS, from_user=True)
     again = await _reader(
         engine,
         _run_of(database, USER),
@@ -43,15 +43,15 @@ async def test_a_later_fetch_notes_only_the_pages_an_earlier_one_has_no_note_on(
         PAGES,
         settings=SETTINGS,
         write_note=second,
-    ).read(PODS, "scope-b", "call-2", from_user=False)
+    ).read(PODS, from_user=False)
 
-    assert [page.note for page in fetched.pages] == [
+    assert [page.note for page in fetched.page_notes] == [
         "Covers Pods.",
         None,
         "Covers spec.",
     ]
     assert [page.split()[0] for page in noted] == ["It"]
-    assert [page.note for page in again.pages] == [
+    assert [page.note for page in again.page_notes] == [
         "Covers Pods.",
         "Covers It.",
         "Covers spec.",
@@ -70,7 +70,7 @@ async def test_only_the_first_max_noted_pages_are_noted_even_by_a_later_fetch(
 
     fetched = await _reader(
         engine, run_id, tmp_path, PAGES, settings=settings, write_note=write_note
-    ).read(PODS, SCOPE, "call-1", from_user=True)
+    ).read(PODS, from_user=True)
     await _reader(
         engine,
         _run_of(database, USER),
@@ -78,9 +78,9 @@ async def test_only_the_first_max_noted_pages_are_noted_even_by_a_later_fetch(
         PAGES,
         settings=settings,
         write_note=write_note,
-    ).read(PODS, "scope-b", "call-2", from_user=False)
+    ).read(PODS, from_user=False)
 
-    assert [(page.start, page.note) for page in fetched.pages] == [
+    assert [(page.start, page.note) for page in fetched.page_notes] == [
         (1, "Covers Pods."),
         (4, "Covers It."),
         (7, None),
@@ -105,7 +105,7 @@ async def test_a_page_note_is_written_from_at_most_page_chars_characters(
         {notes: (200, "text/plain", b"a" * 200 + b"\nb\nc\n")},
         settings=SETTINGS,
         write_note=write_note,
-    ).read(notes, SCOPE, "call-1", from_user=True)
+    ).read(notes, from_user=True)
 
     assert noted == ["a" * 80, "b\nc"]
 
@@ -124,13 +124,13 @@ async def test_a_text_read_twice_at_once_is_noted_once(
         engine, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=write_note
     )
     first, second = await asyncio.gather(
-        reader.read(PODS, SCOPE, "call-1", from_user=True),
-        reader.read(PODS, "scope-b", "call-2", from_user=False),
+        reader.read(PODS, from_user=True),
+        reader.read(PODS, from_user=False),
     )
 
     assert len(noted) == 3
-    assert first.pages == second.pages
-    assert [page.note for page in second.pages] == [
+    assert first.page_notes == second.page_notes
+    assert [page.note for page in second.page_notes] == [
         "Covers Pods.",
         "Covers It.",
         "Covers spec.",
@@ -153,16 +153,16 @@ async def test_a_read_cancelled_while_its_pages_are_noted_leaves_the_notes_to_ot
     reader = _reader(
         engine, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=write_note
     )
-    cancelled = asyncio.create_task(reader.read(PODS, SCOPE, "call-1", from_user=True))
+    cancelled = asyncio.create_task(reader.read(PODS, from_user=True))
     await started.wait()
     cancelled.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cancelled
     finish.set()
-    read = await reader.read(PODS, "scope-b", "call-2", from_user=False)
+    read = await reader.read(PODS, from_user=False)
 
     assert len(noted) == 3
-    assert [page.note for page in read.pages] == [
+    assert [page.note for page in read.page_notes] == [
         "Covers Pods.",
         "Covers It.",
         "Covers spec.",

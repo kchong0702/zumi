@@ -2,16 +2,16 @@ import re
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import UTC
 from typing import Any, NotRequired, override
-from uuid import uuid4
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.agents.learner.quizzes import WRITE_QUIZ
+from src.infrastructure.persistence import SOURCES_CITED
 from src.infrastructure.sources import (
     CITATION,
     SourceReader,
@@ -35,15 +35,11 @@ _LISTED = re.compile(
 class SourcesState(AgentState):
     pasted_links: NotRequired[list[str]]
     """The canonical addresses of the links and uploaded files' references in the
-    thread's messages that started a research call, with those Zumi hands over with
-    its task"""
+    thread's messages the agent started on, with those Zumi hands over with its
+    task"""
 
     turn_message_id: NotRequired[str | None]
-    """The id of the message that started the research call"""
-
-    scope_id: NotRequired[str]
-    """The research call: a new id each time the agent starts on a message, which a
-    resumed run keeps and the task subagent is given"""
+    """The id of the message the agent last started on"""
 
 
 class _Hit(BaseModel):
@@ -120,8 +116,7 @@ def without_source_list(answer: str) -> str:
 
 def _answer(state: SourcesState) -> str:
     """The text, without source lists, of every message the agent wrote since the
-    message that started this research call, and the citations of each quiz it
-    wrote since"""
+    message it started on"""
     messages = state["messages"]
     start = next(
         (
@@ -131,27 +126,10 @@ def _answer(state: SourcesState) -> str:
         ),
         0,
     )
-    written = {
-        message.tool_call_id
-        for message in messages[start:]
-        if isinstance(message, ToolMessage) and message.status == "success"
-    }
     return "\n".join(
-        [
-            *(
-                without_source_list(message.text)
-                for message in messages[start:]
-                if isinstance(message, AIMessage)
-            ),
-            *(
-                question["citations"]
-                for message in messages[start:]
-                if isinstance(message, AIMessage)
-                for call in message.tool_calls
-                if call["name"] == WRITE_QUIZ and call["id"] in written
-                for question in call["args"]["questions"]
-            ),
-        ]
+        without_source_list(message.text)
+        for message in messages[start:]
+        if isinstance(message, AIMessage)
     )
 
 
@@ -159,8 +137,8 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Leaves out the search results the research call already read and records
-        the rest as partial reads"""
+        """Leaves out the search results the run already read and records the rest as
+        partial reads"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -172,8 +150,8 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         """Calls the tool, leaving out of a web_search answer each result whose
-        canonical address the research call already read with a snapshot, and
-        recording each result left in the ledger"""
+        normalized address the run already read with a snapshot, and recording each
+        result left in the ledger"""
         result = await handler(request)
         if (
             request.tool_call["name"] != "web_search"
@@ -187,10 +165,7 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
             found = _Found.model_validate(content)
         except ValidationError:
             return result
-        read = {
-            read.canonical_url
-            for read in await self._reader.reads(request.state["scope_id"])
-        }
+        read = {read.normalized_address for read in await self._reader.reads()}
         dropped = {
             number
             for number, hit in enumerate(found.results, 1)
@@ -221,13 +196,7 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
             if left is not None and number in dropped:
                 continue
             try:
-                await self._reader.record_snippet(
-                    request.state["scope_id"],
-                    result.tool_call_id,
-                    hit.url,
-                    hit.title,
-                    hit.text,
-                )
+                await self._reader.record_snippet(hit.url, hit.title, hit.text)
             except SourceUnreadable:
                 structlog.stdlib.get_logger().info(
                     "a search result's address can't be read", url=hit.url
@@ -249,11 +218,10 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def abefore_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call, adding the links in the message that started it,
-        which the user gave, to those of the thread's earlier ones"""
+        """Notes the message the agent starts on, adding the links in it, which the
+        user gave, to those of the thread's earlier ones"""
         message = state["messages"][-1]
         return {
-            "scope_id": uuid4().hex,
             "turn_message_id": message.id,
             "pasted_links": sorted(
                 {
@@ -267,17 +235,18 @@ class SourcesMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Leaves in the wiki only the snapshots this research call wrote that the
-        wiki's pages cite"""
-        await self._reader.keep_cited_snapshots(state["scope_id"])
+        """Leaves in the wiki only the snapshots this reader wrote that the wiki's
+        pages cite"""
+        await self._reader.keep_cited_snapshots()
         return None
 
 
-class UncitedReadsMiddleware(AgentMiddleware[SourcesState]):
+class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Drops the ledger's text of the reads the agent left uncited when it ends"""
+        """Says which snapshots the agent's answer and the wiki's notes cite when it
+        ends, so the run's end marks its reads of them cited"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -286,9 +255,12 @@ class UncitedReadsMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Drops the text of the reads this research call made that its answer and the
-        wiki's pages leave uncited"""
-        await self._reader.drop_uncited(state["scope_id"], _answer(state))
+        """Sends the ids of the snapshots the answer since the message the agent
+        started on cites, and of those and the images the wiki's pages cite or show,
+        as the sources_cited event"""
+        await adispatch_custom_event(
+            SOURCES_CITED, sorted(self._reader.cited_ids(_answer(state)))
+        )
         return None
 
 
@@ -296,7 +268,7 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Lists after the answer the sources it cites, with when each was fetched"""
+        """Lists after the answer the sources it cites, with when each was read"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -306,18 +278,17 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Replaces the source list at the end of the answer with one of the snapshots
-        it cites, in order, each with its title, address and fetch time"""
+        it cites, in order, each with its title, address and the time the run read
+        it"""
         answer = state["messages"][-1]
         if not isinstance(answer, AIMessage) or not answer.text:
             return None
         text = without_source_list(answer.text)
-        reads = {
-            read.source_id: read for read in await self._reader.reads(state["scope_id"])
-        }
+        reads = {read.snapshot_id: read for read in await self._reader.reads()}
         listed = "".join(
             f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
-            f"{read.canonical_url}, fetched "
-            f"{read.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
+            f"{read.normalized_address}, read "
+            f"{read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
             for source_id in dict.fromkeys(CITATION.findall(text))
             if (read := reads.get(source_id)) is not None
         )

@@ -23,8 +23,8 @@ from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.grader import GraderMiddleware
 from src.agents.sothoth.sources_middleware import (
+    CitedReadsMiddleware,
     SourcesMiddleware,
-    UncitedReadsMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
@@ -141,7 +141,7 @@ def _graph(
         recursion_limit=settings.recursion_limit,
         tools=[fetch_source_tool(reader, 2000, 100)],
         middleware=[
-            UncitedReadsMiddleware(reader),
+            CitedReadsMiddleware(reader),
             HumanInTheLoopMiddleware(
                 {
                     "write_research_plan": {

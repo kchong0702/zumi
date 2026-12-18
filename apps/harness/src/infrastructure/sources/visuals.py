@@ -211,10 +211,10 @@ async def _video_part_fails(
             f"its video part of {video} quotes {snapshot}, which isn't the captions of "
             "a video you read. Read the video with fetch_source and quote its snapshot"
         )
-    if youtube_video(read.url) != video:
+    if youtube_video(read.address) != video:
         return (
             f"its video part plays {video} but quotes {snapshot}, the captions of "
-            f"{youtube_video(read.url)}"
+            f"{youtube_video(read.address)}"
         )
     lines = read.text.split("\n")
     first = int(cited["first"])

@@ -1,5 +1,13 @@
 import re
-from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qs,
+    parse_qsl,
+    unquote,
+    unquote_plus,
+    urlencode,
+    urlsplit,
+    urlunsplit,
+)
 
 from src.infrastructure.sources.errors import SourceUnreadable
 
@@ -41,6 +49,30 @@ def upload_sha256(url: str) -> str | None:
     return found.group(1) if found else None
 
 
+def _tracks(key: str) -> bool:
+    """Whether the query parameter key only tracks a click"""
+    return key.lower().startswith("utm_") or key.lower() in _TRACKERS
+
+
+def public_address(url: str) -> str:
+    """url without its user and tracking parameters, the rest as given; raises
+    SourceUnreadable for one that isn't a valid address"""
+    try:
+        parts = urlsplit(url)
+    except ValueError as error:
+        raise SourceUnreadable(f"{url} is not a valid address") from error
+    return urlunsplit(
+        parts._replace(
+            netloc=parts.netloc.rpartition("@")[2],
+            query="&".join(
+                pair
+                for pair in parts.query.split("&")
+                if not _tracks(unquote_plus(pair.partition("=")[0]))
+            ),
+        )
+    )
+
+
 def canonical(url: str) -> str:
     """url without its fragment, user, default port and tracking parameters, its query
     sorted, or an uploaded file's reference as it is; raises SourceUnreadable for one
@@ -59,7 +91,7 @@ def canonical(url: str) -> str:
     query = sorted(
         (key, value)
         for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if not key.lower().startswith("utm_") and key.lower() not in _TRACKERS
+        if not _tracks(key)
     )
     return urlunsplit(
         (

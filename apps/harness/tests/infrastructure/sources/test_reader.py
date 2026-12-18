@@ -32,12 +32,6 @@ CHROMIUM_CONTAINER = os.environ.get("ZUMI_HARNESS_TEST_CHROMIUM_CONTAINER", "")
 """A running container with chromium-headless-shell, standing in for the
 extraction sandbox"""
 
-SCOPE = "scope-1"
-"""The research call the tests' reads belong to"""
-
-OTHER_SCOPE = "scope-2"
-"""Another research call"""
-
 pytestmark = [
     pytest.mark.postgres,
     pytest.mark.skipif(
@@ -74,7 +68,6 @@ ARTICLE_LINES = [
 CODE = "import os\n\n\ndef main():\n    return os.sep\n"
 
 BLOCKS = {
-    "extractor": "docling 2.158.0",
     "pages": 1,
     "blocks": [
         {"kind": "text", "text": "Attention is all you need. It says so."},
@@ -168,9 +161,12 @@ def _ledger(database: Engine) -> list[dict[str, object]]:
             dict(row._mapping)
             for row in connection.execute(
                 text(
-                    "SELECT tool_call_id, kind, url, final_url, canonical_url, status, "
-                    "source_id, sha256, from_user, raw_url, text IS NOT NULL AS kept "
-                    "FROM source_reads ORDER BY id"
+                    "SELECT kind, address, normalized_address, version, "
+                    "snapshot_id, hash, found_by FROM research_reads "
+                    "JOIN research_sources ON research_sources.id = source_id "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "JOIN research_snapshots ON research_snapshots.id = snapshot_id "
+                    "ORDER BY research_reads.id"
                 )
             )
         ]
@@ -196,40 +192,33 @@ async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences
     )
 
     read = await reader.read(
-        "https://example.org/pods?utm_source=feed#top", SCOPE, "call-1", from_user=False
+        "https://example.org/pods?utm_source=feed#top", from_user=False
     )
 
     sha256 = hashlib.sha256("\n".join(ARTICLE_LINES).encode()).hexdigest()
-    assert read.source_id == f"src_{sha256[:12]}"
+    assert read.snapshot_id == f"src_{sha256[:12]}"
     assert read.text == "\n".join(ARTICLE_LINES)
-    front, body = _snapshot(tmp_path, read.source_id)
+    front, body = _snapshot(tmp_path, read.snapshot_id)
     assert body == [f"[{n}] {line}" for n, line in enumerate(ARTICLE_LINES, start=1)]
     assert front == {
-        "id": read.source_id,
+        "id": read.snapshot_id,
         "sha256": sha256,
         "kind": "page",
-        "extractor": read.extractor,
         "machine_read": [],
     }
     assert read.title == "Pods"
-    assert str(read.extractor).startswith("trafilatura ")
     assert kept.files == [
         (hashlib.sha256(ARTICLE).hexdigest(), "text/html", ARTICLE, False)
     ]
     assert _ledger(database) == [
         {
-            "tool_call_id": "call-1",
             "kind": "page",
-            "url": "https://example.org/pods?utm_source=feed#top",
-            "final_url": "https://example.org/pods?utm_source=feed",
-            "canonical_url": "https://example.org/pods",
-            "status": 200,
-            "source_id": read.source_id,
-            "sha256": sha256,
-            "from_user": False,
-            "raw_url": "https://zumi.test/api/sources/"
-            + hashlib.sha256(ARTICLE).hexdigest(),
-            "kept": True,
+            "address": "https://example.org/pods#top",
+            "normalized_address": "https://example.org/pods",
+            "version": 1,
+            "snapshot_id": read.snapshot_id,
+            "hash": sha256,
+            "found_by": "agent",
         }
     ]
 
@@ -242,13 +231,13 @@ async def test_the_same_text_always_gets_the_same_id_and_lines(
     (tmp_path / "b").mkdir()
 
     first = await _reader(engine, run_id, tmp_path / "a", pages).read(
-        "https://example.org/pods", SCOPE, "call-1", from_user=False
+        "https://example.org/pods", from_user=False
     )
     again = await _reader(engine, run_id, tmp_path / "b", pages).read(
-        "https://example.org/pods", OTHER_SCOPE, "call-2", from_user=False
+        "https://example.org/pods", from_user=False
     )
 
-    assert (first.source_id, first.text) == (again.source_id, again.text)
+    assert (first.snapshot_id, first.text) == (again.snapshot_id, again.text)
 
 
 async def test_a_github_file_becomes_a_snapshot_numbered_by_its_lines(
@@ -267,13 +256,13 @@ async def test_a_github_file_becomes_a_snapshot_numbered_by_its_lines(
         },
     )
 
-    read = await reader.read(
-        "https://github.com/acme/tool/blob/main/src/run.py", SCOPE, "call-1", False
-    )
+    read = await reader.read("https://github.com/acme/tool/blob/main/src/run.py", False)
 
     assert read.kind == "code"
-    assert read.canonical_url == "https://github.com/acme/tool/blob/main/src/run.py"
-    assert _snapshot(tmp_path, str(read.source_id))[1] == [
+    assert (
+        read.normalized_address == "https://github.com/acme/tool/blob/main/src/run.py"
+    )
+    assert _snapshot(tmp_path, str(read.snapshot_id))[1] == [
         "[1] import os",
         "[2] ",
         "[3] ",
@@ -288,11 +277,11 @@ async def test_a_youtube_video_becomes_a_snapshot_of_its_timed_captions(
     kept = Kept()
     reader = _reader(engine, run_id, tmp_path, {}, kept=kept)
 
-    read = await reader.read("https://youtu.be/dQw4w9WgXcQ?t=5", SCOPE, "call-1", False)
+    read = await reader.read("https://youtu.be/dQw4w9WgXcQ?t=5", False)
 
     assert read.kind == "transcript"
-    assert read.canonical_url == "https://youtu.be/dQw4w9WgXcQ?t=5"
-    assert _snapshot(tmp_path, str(read.source_id))[1] == [
+    assert read.normalized_address == "https://youtu.be/dQw4w9WgXcQ?t=5"
+    assert _snapshot(tmp_path, str(read.snapshot_id))[1] == [
         "[1] [0:00] Hello and welcome.",
         "[2] [1:02:05] Pods run containers.",
     ]
@@ -315,9 +304,9 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
         sandbox=sandbox,
     )
 
-    read = await reader.read("https://example.org/paper.pdf", SCOPE, "call-1", False)
+    read = await reader.read("https://example.org/paper.pdf", False)
 
-    front, body = _snapshot(tmp_path, str(read.source_id))
+    front, body = _snapshot(tmp_path, str(read.snapshot_id))
     assert body == [
         "[1] Attention is all you need.",
         "[2] It says so.",
@@ -327,8 +316,6 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
     ]
     assert front["kind"] == "pdf"
     assert front["machine_read"] == [3]
-    assert str(front["extractor"]).startswith("docling 2.158.0, pysbd ")
-    assert str(front["extractor"]).endswith(", split_chars 10000")
     assert b"%PDF-1.4 paper" in sandbox.uploaded.values()
     assert "blocks.json formulas" in sandbox.commands[0]
 
@@ -352,30 +339,26 @@ async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
         uploads=uploads,
     )
 
-    read = await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+    read = await reader.read(f"asset:{sha256}", True)
 
     assert str(read.text).split("\n")[:2] == [
         "Attention is all you need.",
         "It says so.",
     ]
-    assert _snapshot(tmp_path, str(read.source_id))[0]["kind"] == "pdf"
+    assert _snapshot(tmp_path, str(read.snapshot_id))[0]["kind"] == "pdf"
     assert uploads.asked == [(sha256, 1000)]
     assert pdf in sandbox.uploaded.values()
     assert sandbox.commands[0].endswith("blocks.json formulas 30) > /dev/null 2>&1")
     assert not kept.files
     assert _ledger(database) == [
         {
-            "tool_call_id": "call-1",
             "kind": "pdf",
-            "url": f"asset:{sha256}",
-            "final_url": None,
-            "canonical_url": f"asset:{sha256}",
-            "status": None,
-            "source_id": read.source_id,
-            "sha256": read.sha256,
-            "from_user": True,
-            "raw_url": None,
-            "kept": True,
+            "address": f"asset:{sha256}",
+            "normalized_address": f"asset:{sha256}",
+            "version": 1,
+            "snapshot_id": read.snapshot_id,
+            "hash": read.hash,
+            "found_by": "user",
         }
     ]
 
@@ -400,7 +383,7 @@ async def test_an_uploaded_page_or_text_file_is_read_by_its_kind(
         engine, run_id, tmp_path, {}, uploads=Uploads({sha256: (media_type, content)})
     )
 
-    read = await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+    read = await reader.read(f"asset:{sha256}", True)
 
     assert str(read.text).split("\n") == lines
 
@@ -423,7 +406,7 @@ async def test_an_upload_with_more_pages_than_an_upload_may_have_is_refused(
     )
 
     with pytest.raises(SourceUnreadable, match="has 31 pages, more than the 30"):
-        await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+        await reader.read(f"asset:{sha256}", True)
     assert _ledger(database) == []
 
 
@@ -444,7 +427,7 @@ async def test_an_upload_the_run_cannot_fetch_is_unreadable(
     reader = _reader(engine, run_id, tmp_path, {}, uploads=uploads)
 
     with pytest.raises((SourceUnreadable, UploadUnreadable), match=refusal):
-        await reader.read(f"asset:{'a' * 64}", SCOPE, "call-1", True)
+        await reader.read(f"asset:{'a' * 64}", True)
 
 
 async def test_an_upload_of_a_kind_fetch_source_does_not_read_is_refused(
@@ -457,7 +440,7 @@ async def test_an_upload_of_a_kind_fetch_source_does_not_read_is_refused(
     )
 
     with pytest.raises(SourceUnreadable, match="is image/png, which can't be read"):
-        await reader.read(f"asset:{sha256}", SCOPE, "call-1", True)
+        await reader.read(f"asset:{sha256}", True)
 
 
 async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
@@ -471,17 +454,20 @@ async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
             "page.html": b"<html><body><p>Rendered by the app. It works.</p></body></html>"
         }
     )
-    pages = {"https://app.example.org/": (200, "text/html", shell)}
+    pages = {
+        "https://app.example.org/": (200, "text/html", shell),
+        "https://app.example.org/other": (200, "text/html", shell),
+    }
 
     read = await _reader(engine, run_id, tmp_path, pages, sandbox=sandbox).read(
-        "https://app.example.org/", SCOPE, "call-1", False
+        "https://app.example.org/", False
     )
 
     assert read.text == "Rendered by the app.\nIt works."
     assert "--dump-dom https://app.example.org/" in sandbox.commands[0]
     with pytest.raises(SourceUnreadable, match="no sandbox"):
         await _reader(engine, run_id, tmp_path, pages).read(
-            "https://app.example.org/", OTHER_SCOPE, "call-2", False
+            "https://app.example.org/other", False
         )
 
 
@@ -500,20 +486,23 @@ async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
         asked,
     )
 
-    first = await reader.read("https://example.org/pods", SCOPE, "call-1", False)
+    first = await reader.read("https://example.org/pods", False)
     tracked = await reader.read(
-        "https://example.org/pods?utm_campaign=x&fbclid=1", SCOPE, "call-2", False
+        "https://example.org/pods?utm_campaign=x&fbclid=1", False
     )
-    moved = await reader.read("https://example.org/old", SCOPE, "call-3", False)
+    moved = await reader.read("https://example.org/old", False)
 
     assert tracked == first
-    assert moved.source_id == first.source_id
+    assert moved.snapshot_id == first.snapshot_id
     assert asked == [
         "https://example.org/pods",
         "https://example.org/old",
         "https://example.org/pods",
     ]
-    assert [row["tool_call_id"] for row in _ledger(database)] == ["call-1", "call-3"]
+    assert [row["address"] for row in _ledger(database)] == [
+        "https://example.org/pods",
+        "https://example.org/old",
+    ]
 
 
 async def test_a_read_records_the_doi_its_address_or_page_names(
@@ -534,19 +523,25 @@ async def test_a_read_records_the_doi_its_address_or_page_names(
                     b'<meta name="citation_doi" content="doi:10.1000/nodes"><title>',
                 ).replace(b"Pods", b"Nodes"),
             ),
+            "https://example.org/jobs": (
+                200,
+                "text/html",
+                ARTICLE.replace(b"Pods", b"Jobs"),
+            ),
         },
     )
 
-    by_address = await reader.read("https://doi.org/10.1000/Pods", SCOPE, "c-1", False)
-    by_page = await reader.read("https://example.org/nodes", SCOPE, "c-2", False)
-    without = await reader.read("https://example.org/pods", OTHER_SCOPE, "c-3", False)
+    by_address = await reader.read("https://doi.org/10.1000/Pods", False)
+    by_page = await reader.read("https://example.org/nodes", False)
+    without = await reader.read("https://example.org/jobs", False)
 
     assert by_address.doi == "10.1000/Pods"
     assert by_page.doi == "10.1000/nodes"
     assert without.doi is None
-    assert [read.doi for read in await reader.reads(SCOPE)] == [
+    assert [read.doi for read in await reader.reads()] == [
         "10.1000/Pods",
         "10.1000/nodes",
+        None,
     ]
 
 
@@ -564,16 +559,16 @@ async def test_the_same_text_at_another_address_reuses_the_snapshot(
         },
     )
 
-    first = await reader.read("https://example.org/pods", SCOPE, "call-1", False)
-    second = await reader.read("https://mirror.example.net/p", SCOPE, "call-2", False)
+    first = await reader.read("https://example.org/pods", False)
+    second = await reader.read("https://mirror.example.net/p", False)
 
-    assert second.source_id == first.source_id
-    assert [row["canonical_url"] for row in _ledger(database)] == [
+    assert second.snapshot_id == first.snapshot_id
+    assert [row["normalized_address"] for row in _ledger(database)] == [
         "https://example.org/pods",
         "https://mirror.example.net/p",
     ]
     assert list((tmp_path / "sources").iterdir()) == [
-        tmp_path / "sources" / f"{first.source_id}.md"
+        tmp_path / "sources" / f"{first.snapshot_id}.md"
     ]
 
 
@@ -589,16 +584,14 @@ async def test_a_link_the_user_gave_is_marked_theirs_and_kept_private(
         kept=kept,
     )
 
-    read = await reader.read(
-        "https://example.org/pods", SCOPE, "call-1", from_user=True
-    )
+    read = await reader.read("https://example.org/pods", from_user=True)
 
-    assert read.from_user
+    assert read.found_by == "user"
     assert kept.files[0][3] is True
 
 
-async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_the_answers_in_the_ledger(
-    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_count_as_cited(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     other = ARTICLE.replace(b"Pods", b"Nodes").replace(b'href="/pods"', b"")
     third = ARTICLE.replace(b"Pods", b"Jobs").replace(b'href="/pods"', b"")
@@ -612,48 +605,43 @@ async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_the_answers_in_t
             "https://example.org/jobs": (200, "text/html", third),
         },
     )
-    pods = await reader.read("https://example.org/pods", SCOPE, "call-1", False)
-    nodes = await reader.read("https://example.org/nodes", SCOPE, "call-2", False)
-    jobs = await reader.read("https://example.org/jobs", SCOPE, "call-3", False)
+    pods = await reader.read("https://example.org/pods", False)
+    nodes = await reader.read("https://example.org/nodes", False)
+    jobs = await reader.read("https://example.org/jobs", False)
     (tmp_path / "k8s").mkdir()
     (tmp_path / "k8s/pods.md").write_text(
-        f"A pod runs containers [{pods.source_id}:2]."
+        f"A pod runs containers [{pods.snapshot_id}:2]."
     )
-    (tmp_path / "sources/index.md").write_text(f"{nodes.source_id}")
+    (tmp_path / "sources/index.md").write_text(f"{nodes.snapshot_id}")
 
-    await reader.keep_cited_snapshots(SCOPE)
-    await reader.drop_uncited(SCOPE, f"Jobs finish [{jobs.source_id}:2-3].")
+    await reader.keep_cited_snapshots()
 
     assert sorted(path.name for path in (tmp_path / "sources").iterdir()) == sorted(
-        ["index.md", f"{pods.source_id}.md"]
+        ["index.md", f"{pods.snapshot_id}.md"]
     )
-    assert [(row["source_id"], row["kept"]) for row in _ledger(database)] == [
-        (pods.source_id, True),
-        (nodes.source_id, False),
-        (jobs.source_id, True),
-    ]
+    assert reader.cited_ids(f"Jobs finish [{jobs.snapshot_id}:2-3].") == {
+        pods.snapshot_id,
+        jobs.snapshot_id,
+    }
 
 
-async def test_a_search_result_counts_as_read_but_partial_with_no_snapshot(
+async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     await _reader(engine, run_id, tmp_path, {}).record_snippet(
-        SCOPE, "call-1", "https://example.org/pods?utm_source=x", "Pods", "A pod runs…"
+        "https://example.org/pods?utm_source=x", "Pods", "A pod runs…"
     )
 
+    sha256 = text_sha256("A pod runs…")
     assert _ledger(database) == [
         {
-            "tool_call_id": "call-1",
             "kind": "snippet",
-            "url": "https://example.org/pods?utm_source=x",
-            "final_url": None,
-            "canonical_url": "https://example.org/pods",
-            "status": None,
-            "source_id": None,
-            "sha256": None,
-            "from_user": False,
-            "raw_url": None,
-            "kept": True,
+            "address": "https://example.org/pods",
+            "normalized_address": "https://example.org/pods",
+            "version": 1,
+            "snapshot_id": source_id(sha256),
+            "hash": sha256,
+            "found_by": "agent",
         }
     ]
 
@@ -662,12 +650,12 @@ async def test_a_search_result_with_nul_characters_is_kept_without_them(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     await _reader(engine, run_id, tmp_path, {}).record_snippet(
-        SCOPE, "call-1", "https://example.org/pods", "Po\x00ds", "A pod\x00 runs…"
+        "https://example.org/pods", "Po\x00ds", "A pod\x00 runs…"
     )
 
     with database.connect() as connection:
         assert connection.execute(
-            text("SELECT title, text FROM source_reads")
+            text("SELECT title, text FROM research_snapshots")
         ).one() == ("Pods", "A pod runs…")
 
 
@@ -696,14 +684,14 @@ async def test_reading_the_same_text_twice_writes_the_same_snapshot_file(
     (tmp_path / "b").mkdir()
 
     first = await _reader(engine, run_id, tmp_path / "a", pages, kept=Kept()).read(
-        "https://example.org/pods", SCOPE, "call-1", from_user=True
+        "https://example.org/pods", from_user=True
     )
     second = await _reader(engine, run_id, tmp_path / "b", pages).read(
-        "https://example.org/pods#x", OTHER_SCOPE, "call-2", from_user=False
+        "https://example.org/pods#x", from_user=False
     )
 
-    assert first.source_id == second.source_id
-    name = f"sources/{first.source_id}.md"
+    assert first.snapshot_id == second.snapshot_id
+    name = f"sources/{first.snapshot_id}.md"
     assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
 
 
@@ -718,7 +706,7 @@ async def test_a_snapshot_file_holding_other_lines_is_written_again(
     )
 
     await _reader(engine, run_id, tmp_path, pages).read(
-        "https://example.org/pods", SCOPE, "call-1", False
+        "https://example.org/pods", False
     )
 
     assert _snapshot(tmp_path, pods_id)[1] == [
@@ -731,14 +719,14 @@ async def test_a_snapshot_file_whose_front_matter_alone_differs_is_kept(
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
-    kept = f"---\nid: {pods_id}\nextractor: older\n---\n\n" + "".join(
+    kept = f"---\nid: {pods_id}\nkind: older\n---\n\n" + "".join(
         f"[{number}] {line}\n" for number, line in enumerate(ARTICLE_LINES, start=1)
     )
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources" / f"{pods_id}.md").write_text(kept)
 
     await _reader(engine, run_id, tmp_path, pages).read(
-        "https://example.org/pods", SCOPE, "call-1", False
+        "https://example.org/pods", False
     )
 
     assert (tmp_path / "sources" / f"{pods_id}.md").read_text() == kept
@@ -755,14 +743,14 @@ async def test_a_text_whose_id_a_snapshot_of_another_text_has_cannot_be_read(
 
     with pytest.raises(SourceUnreadable, match=f"Another text has the id {pods_id}"):
         await _reader(engine, run_id, tmp_path, pages).read(
-            "https://example.org/pods", SCOPE, "call-1", False
+            "https://example.org/pods", False
         )
 
     assert (tmp_path / "sources" / f"{pods_id}.md").read_text() == held
     assert _ledger(database) == []
 
 
-async def test_a_text_whose_id_the_research_call_read_for_another_text_cannot_be_read(
+async def test_a_text_whose_id_a_stored_snapshot_of_another_text_has_cannot_be_read(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
@@ -770,22 +758,36 @@ async def test_a_text_whose_id_the_research_call_read_for_another_text_cannot_be
     with database.begin() as connection:
         connection.execute(
             text(
-                "INSERT INTO source_reads (run_id, scope_id, tool_call_id, kind, url, "
-                "canonical_url, source_id, sha256, from_user, text) VALUES (:run, "
-                ":scope, 'call-0', 'page', :url, :url, :id, :sha256, false, 'Other.')"
+                "INSERT INTO research_snapshots (id, hash, kind, text) VALUES "
+                "(:id, :hash, 'page', 'Other.')"
             ),
-            {
-                "run": run_id,
-                "scope": SCOPE,
-                "url": "https://example.org/other",
-                "id": pods_id,
-                "sha256": f"{pods_id[4:]}{'0' * 52}",
-            },
+            {"id": pods_id, "hash": f"{pods_id[4:]}{'0' * 52}"},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (gen_random_uuid(), :url, :url)"
+            ),
+            {"url": "https://example.org/other"},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) SELECT id, 1, :id FROM research_sources"
+            ),
+            {"id": pods_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by) "
+                "SELECT :run, id, 1, 'agent' FROM research_sources"
+            ),
+            {"run": run_id},
         )
 
     with pytest.raises(SourceUnreadable, match=f"Another text has the id {pods_id}"):
         await _reader(engine, run_id, tmp_path, pages).read(
-            "https://example.org/pods", SCOPE, "call-1", False
+            "https://example.org/pods", False
         )
 
     assert len(_ledger(database)) == 1
@@ -808,11 +810,11 @@ async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_
         asked,
     )
 
-    first = await reader.read("https://evil.example.net/", SCOPE, "call-1", False)
-    second = await reader.read("https://example.org/pods", SCOPE, "call-2", False)
+    first = await reader.read("https://evil.example.net/", False)
+    second = await reader.read("https://example.org/pods", False)
 
-    assert first.canonical_url == "https://evil.example.net/"
-    assert second.canonical_url == "https://example.org/pods"
+    assert first.normalized_address == "https://evil.example.net/"
+    assert second.normalized_address == "https://example.org/pods"
     assert asked == ["https://evil.example.net/", "https://example.org/pods"]
 
 
@@ -834,10 +836,10 @@ async def test_a_page_naming_a_page_read_earlier_as_canonical_is_read_itself(
         },
     )
 
-    pods = await reader.read("https://example.org/pods", SCOPE, "call-1", False)
-    nodes = await reader.read("https://example.org/nodes", SCOPE, "call-2", False)
+    pods = await reader.read("https://example.org/pods", False)
+    nodes = await reader.read("https://example.org/nodes", False)
 
-    assert nodes.source_id != pods.source_id
+    assert nodes.snapshot_id != pods.snapshot_id
     assert "Nodes" in str(nodes.text)
 
 
@@ -852,7 +854,7 @@ async def test_a_page_with_no_text_cannot_be_read(
     )
 
     with pytest.raises(SourceUnreadable, match="no sandbox|No text"):
-        await reader.read("https://example.org/", SCOPE, "call-1", False)
+        await reader.read("https://example.org/", False)
 
 
 async def test_line_breaks_and_nested_lists_keep_words_apart(
@@ -867,7 +869,7 @@ async def test_line_breaks_and_nested_lists_keep_words_apart(
         engine, run_id, tmp_path, {"https://example.org/": (200, "text/html", page)}
     )
 
-    read = await reader.read("https://example.org/", SCOPE, "call-1", False)
+    read = await reader.read("https://example.org/", False)
 
     assert "Roses are red Violets are blue." in str(read.text).split("\n")
     assert "redViolets" not in str(read.text)
@@ -884,26 +886,24 @@ async def test_a_text_file_with_nul_bytes_is_kept_without_them(
         {"https://example.org/a.txt": (200, "text/plain", b"a\x00b\nc\n")},
     )
 
-    read = await reader.read("https://example.org/a.txt", SCOPE, "call-1", False)
+    read = await reader.read("https://example.org/a.txt", False)
 
     assert read.text == "ab\nc"
 
 
-async def test_dropping_uncited_reads_keeps_snapshots_the_run_did_not_write(
-    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+async def test_keeping_cited_snapshots_keeps_snapshots_the_reader_did_not_write(
+    engine: AsyncEngine, run_id: str, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     earlier = await _reader(engine, run_id, tmp_path, pages).read(
-        "https://example.org/pods", OTHER_SCOPE, "call-1", False
+        "https://example.org/pods", False
     )
     reader = _reader(engine, run_id, tmp_path, pages)
-    await reader.read("https://example.org/pods", SCOPE, "call-2", False)
+    await reader.read("https://example.org/pods", False)
 
-    await reader.keep_cited_snapshots(SCOPE)
-    await reader.drop_uncited(SCOPE, "No citations.")
+    await reader.keep_cited_snapshots()
 
-    assert (tmp_path / "sources" / f"{earlier.source_id}.md").exists()
-    assert [row["kept"] for row in _ledger(database)] == [True, False]
+    assert (tmp_path / "sources" / f"{earlier.snapshot_id}.md").exists()
 
 
 async def test_a_sandbox_output_bigger_than_max_bytes_is_not_taken_in():
@@ -938,12 +938,11 @@ async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
         settings=SourcesSettings(split_chars=100),
     )
 
-    read = await reader.read("https://example.org/", SCOPE, "call-1", False)
+    read = await reader.read("https://example.org/", False)
 
     lines = str(read.text).split("\n")
     assert max(len(line) for line in lines) <= 100
     assert " ".join(lines) == words
-    assert str(read.extractor).endswith(", split_chars 100")
 
 
 @pytest.mark.parametrize("url", ["http://[::1", "http://[::1/#part", "http://a:b:c/"])
@@ -1006,12 +1005,11 @@ async def test_docling_in_a_sandbox_reads_a_real_pdf(
         settings=SourcesSettings(pdf_formulas=False),
     )
 
-    read = await reader.read("https://example.org/k8s.pdf", SCOPE, "call-1", False)
+    read = await reader.read("https://example.org/k8s.pdf", False)
 
     assert (
         read.text == "Pods run containers.\nNodes run pods.\nA service routes traffic."
     )
-    assert str(read.extractor).startswith("docling 2.")
     assert not any("Loading weights" in output for output in sandbox.outputs)
 
 

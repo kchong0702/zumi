@@ -30,9 +30,7 @@ async def _fetch_source(
             raise ToolException(
                 f"{url} isn't a file the user gave in this conversation, so it can't be read"
             )
-        read = await reader.read(
-            url, runtime.state["scope_id"], runtime.tool_call_id, from_user
-        )
+        read = await reader.read(url, from_user)
     except (SourceUnreadable, UploadUnreadable) as error:
         raise ToolException(str(error)) from error
     return numbered_lines("fetch_source", read, start, page_chars, listed_pages, "")

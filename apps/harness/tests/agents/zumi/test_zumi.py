@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, override
 from uuid import UUID, uuid4
 
+import httpx
 import jwt
 import mlflow
 import pytest
@@ -40,11 +41,13 @@ from src.agents.memory import MemoryStore
 from src.app.agui.runner import TOOLS_UNAVAILABLE
 from src.app.app import create_app
 from src.app.container import Container
+from src.app.container import sothoth as sothoth_container
 from src.app.container.sothoth import open_sothoth
 from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine, create_pool
+from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
 from tests.conftest import (
     DATABASE_URL,
@@ -57,6 +60,7 @@ from tests.conftest import (
     support_verdict,
     topic_tags,
 )
+from tests.infrastructure.sources.test_refresh import OLD, PAGE, Site
 
 pytestmark = [
     pytest.mark.postgres,
@@ -647,6 +651,52 @@ def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace, in 1843."}
     ]
+
+
+def test_a_runs_end_marks_cited_the_reads_its_answer_cites(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        sothoth_container, "PublicTransport", lambda: httpx.MockTransport(Site(OLD))
+    )
+    pods = source_id(text_sha256("A pod runs containers.\nIt shares a network."))
+    research = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "fetch_source",
+                        "args": {"url": PAGE},
+                        "id": "c-fetch",
+                    }
+                ],
+            ),
+            AIMessage(f"A pod runs containers [{pods}:1]."),
+        ]
+    )
+
+    with _app(UncallableChatModel(replies=[]), research, browser) as client:
+        response = client.post(
+            "/sothoth",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "sothoth", "note", "computing"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Pods?"}],
+            },
+        )
+        events = [event for _, event in _events(response)]
+
+    assert not any(e["type"] == "CUSTOM" for e in events)
+    assert _rows(
+        database,
+        "SELECT snapshot_id, cited FROM research_reads "
+        "JOIN research_source_versions USING (source_id, version)",
+    ) == [{"snapshot_id": pods, "cited": True}]
 
 
 def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
@@ -1635,9 +1685,13 @@ async def test_the_researcher_records_search_results_and_browses_only_with_brows
         "browser_navigate",
     ]
     assert hub.ran == ["web_search"]
-    assert _rows(database, "SELECT kind, url FROM source_reads") == [
-        {"kind": "snippet", "url": "https://example.org/pods"}
-    ]
+    assert _rows(
+        database,
+        "SELECT kind, address FROM research_reads "
+        "JOIN research_sources ON research_sources.id = source_id "
+        "JOIN research_source_versions USING (source_id, version) "
+        "JOIN research_snapshots ON research_snapshots.id = snapshot_id",
+    ) == [{"kind": "snippet", "address": "https://example.org/pods"}]
     assert opened == []
     assert (browsed.status, browsed.text) == (
         "error",

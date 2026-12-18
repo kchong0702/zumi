@@ -207,84 +207,220 @@ run_tool_usage = Table(
 """How often each agent of a run called each tool, how often it failed and how
 long it took"""
 
-source_reads = Table(
-    "source_reads",
+research_snapshots = Table(
+    "research_snapshots",
     metadata,
-    Column("id", BigInteger, Identity(), primary_key=True),
-    Column("run_id", Text, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False),
-    Column("scope_id", Text, nullable=False),
-    Column("tool_call_id", Text, nullable=False),
+    Column("id", Text, primary_key=True),
+    Column("hash", Text, nullable=False),
     Column("kind", Text, nullable=False),
-    Column("url", Text, nullable=False),
-    Column("final_url", Text),
-    Column("canonical_url", Text, nullable=False),
-    Column("status", Integer),
-    Column("source_id", Text),
-    Column("sha256", Text),
-    Column("extractor", Text),
     Column("title", Text),
     Column("author", Text),
     Column("licence", Text),
-    Column("from_user", Boolean, nullable=False),
-    Column("raw_url", Text),
-    Column("text", Text),
-    Column("machine_read", ARRAY(Integer), nullable=False, server_default="{}"),
     Column("doi", Text),
+    Column("text", Text),
+    Column("page_notes", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("ocr_lines", ARRAY(Integer), nullable=False, server_default="{}"),
+    Column("file_id", Text),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""Each distinct content a run read, stored once: a source's text, a search result's
+text or a saved image, by the id citations name"""
+
+research_sources = Table(
+    "research_sources",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("normalized_address", Text, nullable=False, unique=True),
+    Column("address", Text, nullable=False),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""Each address a run read, shared by all users: a link without its fragment and
+tracking parameters, or asset: and an upload's SHA-256, with the address as first
+given, without its user and tracking parameters, to download again"""
+
+research_source_versions = Table(
+    "research_source_versions",
+    metadata,
+    Column(
+        "source_id",
+        Uuid,
+        ForeignKey("research_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("version", Integer, primary_key=True),
+    Column("snapshot_id", Text, ForeignKey("research_snapshots.id"), nullable=False),
     Column(
         "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    Column("reused", Boolean, nullable=False, server_default=text("false")),
-    Column("etag", Text),
-    Column("last_modified", Text),
-    Column("raw_sha256", Text),
-    Column("pages", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
-    CheckConstraint(
-        "(source_id IS NULL) = (sha256 IS NULL)", name="ck_source_reads_hashed"
-    ),
-    Index("ix_source_reads_run_id", "run_id"),
-    Index("ix_source_reads_scope_id_canonical_url", "scope_id", "canonical_url"),
-    Index("ix_source_reads_scope_id_source_id", "scope_id", "source_id"),
-    Index("ix_source_reads_source_id", "source_id"),
-    Index("ix_source_reads_canonical_url", "canonical_url"),
+    Index("ix_research_source_versions_snapshot_id", "snapshot_id"),
 )
-"""The ledger: every source a run read, with the snapshot its text became, or a search
-snippet it saw, which counts as read but partial and has no snapshot"""
+"""What a source gave at one time, numbered from 1"""
 
-quiz_answers = Table(
-    "quiz_answers",
+research_reads = Table(
+    "research_reads",
     metadata,
-    Column("user_id", Uuid, primary_key=True),
-    Column("quiz_id", Text, primary_key=True),
-    Column("marks", JSONB, nullable=False),
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column("source_id", Uuid, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("found_by", Text, nullable=False),
+    Column("cited", Boolean, nullable=False, server_default=text("false")),
+    Column(
+        "read_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    ForeignKeyConstraint(
+        ["source_id", "version"],
+        [
+            "research_source_versions.source_id",
+            "research_source_versions.version",
+        ],
+    ),
+    UniqueConstraint("run_id", "source_id", "version"),
+    Index("ix_research_reads_source_id_version", "source_id", "version"),
+)
+"""Each version of a source a run read, and whether the run cited it"""
+
+quizzes = Table(
+    "quizzes",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("user_id", Uuid, nullable=False),
+    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
+    Column("topic", Text, nullable=False),
+    Column("type", Text, nullable=False),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""Each quiz a run wrote for a user, on the topic its result goes to"""
+
+quiz_questions = Table(
+    "quiz_questions",
+    metadata,
+    Column(
+        "quiz_id",
+        Uuid,
+        ForeignKey("quizzes.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("question_number", Integer, primary_key=True),
+    Column("format", Text, nullable=False),
+    Column("question", Text, nullable=False),
+    Column("reference_answer", Text),
+    CheckConstraint(
+        "(format = 'free_text') = (reference_answer IS NOT NULL)",
+        name="ck_quiz_questions_reference_answer",
+    ),
+)
+"""Each question of a quiz, numbered from 1"""
+
+quiz_options = Table(
+    "quiz_options",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column("option_number", Integer, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("correct", Boolean, nullable=False),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    Index(
+        "ix_quiz_options_correct",
+        "quiz_id",
+        "question_number",
+        unique=True,
+        postgresql_where=text("correct"),
+    ),
+)
+"""Each option of a multiple-choice question, numbered from 1, exactly one correct"""
+
+quiz_citations = Table(
+    "quiz_citations",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column("source_id", Uuid, primary_key=True),
+    Column("version", Integer, primary_key=True),
+    Column("line_start", Integer, primary_key=True),
+    Column("line_end", Integer, nullable=False),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["source_id", "version"],
+        [
+            "research_source_versions.source_id",
+            "research_source_versions.version",
+        ],
+    ),
+    CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
+    Index("ix_quiz_citations_source_id_version", "source_id", "version"),
+)
+"""The lines of a source's version that answer each question"""
+
+quiz_responses = Table(
+    "quiz_responses",
+    metadata,
+    Column("quiz_id", Uuid, primary_key=True),
+    Column("question_number", Integer, primary_key=True),
+    Column("option_number", Integer),
+    Column("text", Text),
+    Column("correct", Boolean, nullable=False),
+    Column("reason", Text, nullable=False),
     Column(
         "answered_at",
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
     ),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number"],
+        ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["quiz_id", "question_number", "option_number"],
+        [
+            "quiz_options.quiz_id",
+            "quiz_options.question_number",
+            "quiz_options.option_number",
+        ],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "num_nonnulls(option_number, text) = 1", name="ck_quiz_responses_answer"
+    ),
 )
-"""Each quiz's answers as marked, at most once per quiz"""
+"""The user's answer to each question, as marked, once per question"""
 
-experiment_declarations = Table(
-    "experiment_declarations",
+experiments = Table(
+    "experiments",
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column("user_id", Uuid, nullable=False),
     Column("name", Text, nullable=False),
     Column("hypothesis", Text, nullable=False),
-    Column("metric", Text, nullable=False),
-    Column("comparison", Text, nullable=False),
+    Column("metric_name", Text, nullable=False),
+    Column("operator", Text, nullable=False),
     Column("threshold", Double, nullable=False),
-    Column("script", Text, nullable=False),
+    Column("script_path", Text, nullable=False),
     Column("files", JSONB, nullable=False),
     Column("code_sha256", Text, nullable=False),
-    Column("declared_by", Text, nullable=False),
+    Column("created_by", Text, nullable=False),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
-    Column("scope_id", Text),
     Column(
         "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    Index("ix_experiment_declarations_user_id_name", "user_id", "name"),
+    Index("ix_experiments_user_id_name", "user_id", "name"),
 )
 """Each experiment declared before it runs: its hypothesis, prediction, metric and
 the code its runs execute, a new row whenever the code changes"""
@@ -294,13 +430,11 @@ experiment_runs = Table(
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column(
-        "declaration_id",
+        "experiment_id",
         BigInteger,
-        ForeignKey("experiment_declarations.id", ondelete="CASCADE"),
+        ForeignKey("experiments.id", ondelete="CASCADE"),
         nullable=False,
     ),
-    Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
-    Column("scope_id", Text),
     Column("started_by", Text, nullable=False),
     Column("started_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True), nullable=False),
@@ -309,8 +443,7 @@ experiment_runs = Table(
     Column("metrics", JSONB, nullable=False),
     Column("verdict", Text, nullable=False),
     Column("error", Text),
-    Index("ix_experiment_runs_declaration_id", "declaration_id"),
-    Index("ix_experiment_runs_scope_id", "scope_id"),
+    Index("ix_experiment_runs_experiment_id", "experiment_id"),
 )
 """The log of every experiment run: what its code printed, the metrics it wrote and
 its verdict"""
@@ -320,7 +453,7 @@ experiment_notes = Table(
     metadata,
     Column("user_id", Uuid, primary_key=True),
     Column("name", Text, primary_key=True),
-    Column("note", Text, nullable=False),
+    Column("note_path", Text, nullable=False),
     Column(
         "experiment_run_id",
         BigInteger,

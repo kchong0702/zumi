@@ -214,10 +214,10 @@ def _escaped(text: str) -> str:
 def source_line(read: SourceRead) -> str:
     """The line a note shows under the image read saved: its title linking the page
     that describes it, its author and its licence"""
-    link = quote(read.url, safe=":/?#[]@!$&'*+,;=%~")
+    link = quote(read.address, safe=":/?#[]@!$&'*+,;=%~")
     return "Source: " + ", ".join(
         [
-            f"[{_escaped(read.title or read.url)}]({link})",
+            f"[{_escaped(read.title or read.address)}]({link})",
             *([] if read.author is None else [f"by {_escaped(read.author)}"]),
             *([] if read.licence is None else [_escaped(read.licence)]),
         ]

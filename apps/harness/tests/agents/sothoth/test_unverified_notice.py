@@ -40,7 +40,7 @@ class _NothingRead(SourceReader):
         """Stands in for the reader of a research call that read no source"""
 
     @override
-    async def reads(self, scope_id: str) -> list[SourceRead]:
+    async def reads(self) -> list[SourceRead]:
         return []
 
 
@@ -54,7 +54,7 @@ async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
     raise httpx.ConnectError("The gateway is down")
 
 
-async def _no_results(scope_id: str) -> dict[int, dict[str, float]]:
+async def _no_results() -> dict[int, dict[str, float]]:
     """Stands in for a research call that ran no experiment"""
     return {}
 
@@ -90,7 +90,7 @@ async def _nothing_written() -> frozenset[str]:
     return frozenset()
 
 
-async def _accuracy(scope_id: str) -> dict[int, dict[str, float]]:
+async def _accuracy() -> dict[int, dict[str, float]]:
     """Stands in for a research call whose run 1 logged an accuracy of 0.9"""
     return {1: {"accuracy": 0.9}}
 
@@ -118,7 +118,6 @@ async def _gated(
                     answer, response_metadata={"normalized_finish_reason": "stop"}
                 )
             ],
-            "scope_id": "scope",
             "completion_gate": rounds or [],
             **(
                 {}
@@ -256,7 +255,7 @@ async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
     assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
 
 
-async def _many(scope_id: str) -> dict[int, dict[str, float]]:
+async def _many() -> dict[int, dict[str, float]]:
     """Stands in for a research call whose run 1 logged 200 metrics, 0 to 199"""
     return {1: {f"m{index}": float(index) for index in range(200)}}
 

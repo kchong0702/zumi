@@ -57,9 +57,9 @@ def write_snapshot(wiki: Path, read: SourceRead) -> bool:
     """Writes read's snapshot into the wiki unless a file numbering its lines is there,
     writing over one that numbers other lines, which the caller checked is not another
     text's, and says whether it made a new file"""
-    if read.source_id is None or read.text is None:
+    if read.text is None:
         return False
-    path = snapshot_path(wiki, read.source_id)
+    path = snapshot_path(wiki, read.snapshot_id)
     body = "".join(
         f"[{number}] {line}\n"
         for number, line in enumerate(read.text.split("\n"), start=1)
@@ -70,11 +70,10 @@ def write_snapshot(wiki: Path, read: SourceRead) -> bool:
     path.parent.mkdir(exist_ok=True)
     front = yaml.safe_dump(
         {
-            "id": read.source_id,
-            "sha256": read.sha256,
+            "id": read.snapshot_id,
+            "sha256": read.hash,
             "kind": str(read.kind),
-            "extractor": read.extractor,
-            "machine_read": list(read.machine_read),
+            "machine_read": list(read.ocr_lines),
         },
         sort_keys=False,
         allow_unicode=True,

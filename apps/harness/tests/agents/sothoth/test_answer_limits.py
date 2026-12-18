@@ -66,7 +66,6 @@ async def _gated(
                     answer, response_metadata={"normalized_finish_reason": "stop"}
                 )
             ],
-            "scope_id": "scope",
             "completion_gate": rounds or [],
         },
         Runtime(),

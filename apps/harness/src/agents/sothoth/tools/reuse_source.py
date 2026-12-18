@@ -1,7 +1,6 @@
 from datetime import UTC
 from functools import partial, update_wrapper
 
-from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
@@ -15,35 +14,27 @@ async def _reuse_source(
     listed_pages: int,
     source_id: str,
     start: int | None,
-    runtime: ToolRuntime,
 ) -> str:
     """Reads a snapshot a wiki page or earlier turn cites as fetched, without the web,
-    saying if its address later had other text: whole, its pages, or from start"""
+    saying if its source later had other text: whole, its pages, or from start"""
     try:
-        read, latest = await reader.reuse(
-            source_id, runtime.state["scope_id"], runtime.tool_call_id
-        )
+        read, newer = await reader.reuse(source_id)
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
-    fetched = read.fetched_at.astimezone(UTC)
-    checked = latest.fetched_at.astimezone(UTC)
     return numbered_lines(
         "reuse_source",
         read,
         start,
         page_chars,
         listed_pages,
-        f" Fetched {fetched:%Y-%m-%d %H:%M} UTC, shown as fetched then, without the "
-        "web. "
+        f" Read {read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC, shown as read then, "
+        "without the web. "
         + (
-            "No later read of its address is on record."
-            if checked <= fetched
-            else f"Its address was read again {checked:%Y-%m-%d %H:%M} UTC and its "
-            "text was the same."
-            if latest.source_id == read.source_id
-            else f"Its address was read again {checked:%Y-%m-%d %H:%M} UTC and its "
-            f"text had changed, to {latest.source_id}, so these lines may be out of "
-            "date."
+            "No later version of its source has other text."
+            if newer is None
+            else f"Its source had other text, {newer.snapshot_id}, when fetched "
+            f"{newer.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC, so these lines "
+            "may be out of date."
         ),
     )
 
@@ -60,7 +51,7 @@ def reuse_source_tool(
         name="reuse_source",
         args_schema=create_model(
             "ReuseSourceArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             source_id=(
                 str,
                 Field(
@@ -78,7 +69,6 @@ def reuse_source_tool(
                     "source's pages with a note on each",
                 ),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )

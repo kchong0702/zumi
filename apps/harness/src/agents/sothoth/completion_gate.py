@@ -106,8 +106,9 @@ Retracted = Callable[[str], Awaitable[bool | None]]
 WrittenPages = Callable[[], Awaitable[frozenset[str]]]
 """The files the run wrote in the wiki, by their paths from its root"""
 
-Results = Callable[[str], Awaitable[Mapping[int, Mapping[str, float]]]]
-"""The metrics each experiment run of a research call logged, by run id"""
+Results = Callable[[], Awaitable[Mapping[int, Mapping[str, float]]]]
+"""The metrics each experiment run the run's research agent started logged, by
+experiment run id"""
 
 _SUPPORT_CHECKS: frozenset[GateCheck] = frozenset({"supported", "support_unchecked"})
 """The checks the support model makes; the others are code checks"""
@@ -576,10 +577,10 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         fails unverified and writes each cited result's value"""
         super().__init__()
         self._reader = reader
-        """Reads the research call's snapshots from the ledger"""
+        """Reads the run's snapshots from the ledger"""
 
         self._results = results
-        """Reads the research call's experiment results"""
+        """Reads the run's experiment results"""
 
         self._check_support = check_support
         """The support check"""
@@ -764,13 +765,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 "messages": [HumanMessage(_unfinished_prompt())],
                 "jump_to": "model",
             }
-        reads = await self._reader.reads(state["scope_id"])
-        snapshots = {
-            read.source_id: read.text.split("\n")
-            for read in reads
-            if read.source_id is not None and read.text is not None
-        }
-        logged = await self._results(state["scope_id"])
+        reads = await self._reader.reads()
+        snapshots = {read.snapshot_id: (read.text or "").split("\n") for read in reads}
+        logged = await self._results()
         values = {
             run: {metric: rendered(value) for metric, value in metrics.items()}
             for run, metrics in logged.items()
@@ -812,7 +809,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 if citation.source_id in snapshots
             }
         )
-        dois = {read.source_id: read.doi for read in reads if read.doi is not None}
+        dois = {read.snapshot_id: read.doi for read in reads if read.doi is not None}
         retractions = dict(
             zip(
                 cited,

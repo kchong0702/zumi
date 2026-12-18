@@ -16,7 +16,7 @@ from src.infrastructure.experiments.code import METRIC_PATTERN, METRICS_FILE
 from src.infrastructure.experiments.errors import ExperimentUnrunnable
 from src.infrastructure.persistence import (
     Comparison,
-    Declaration,
+    Experiment,
     ExperimentAuthor,
     ExperimentRun,
     NewExperimentRun,
@@ -63,21 +63,21 @@ def _meets(value: float, comparison: Comparison, threshold: float) -> bool:
 async def _ran(
     sandbox: AsyncSandbox,
     settings: ExperimentSettings,
-    declaration: Declaration,
+    experiment: Experiment,
     printed: Callable[[str], None],
 ) -> tuple[datetime, datetime, int, dict[str, float], str | None]:
-    """When the declaration's script started and ended, run on its files in a folder
+    """When the experiment's script started and ended, run on its files in a folder
     of their own in sandbox handing printed what it prints, its exit code, metrics and
     failure"""
     folder = f"{settings.folder}/{uuid4().hex}"
-    for path, text in declaration.files.items():
+    for path, text in experiment.files.items():
         await sandbox.files.write(f"{folder}/{path}", text.encode())
     started_at = datetime.now(UTC)
     exit_code, error = 0, None
     try:
         async with asyncio.timeout(settings.timeout_s):
             await sandbox.commands.run(
-                f"cd {shlex.quote(folder)} && python {shlex.quote(declaration.script)}",
+                f"cd {shlex.quote(folder)} && python {shlex.quote(experiment.script_path)}",
                 on_stdout=printed,
                 on_stderr=printed,
                 timeout=0,
@@ -114,17 +114,15 @@ async def _ran(
     )
 
 
-async def run_declaration(
+async def execute_experiment(
     engine: AsyncEngine,
     start: Callable[[], Awaitable[AsyncSandbox]],
     settings: ExperimentSettings,
-    declaration: Declaration,
+    experiment: Experiment,
     started_by: ExperimentAuthor,
-    run_id: str | None,
-    scope_id: str | None,
     on_output: Callable[[str], None] | None = None,
 ) -> ExperimentRun:
-    """Runs the declaration's script in the sandbox start starts, handing on_output
+    """Runs the experiment's script in the sandbox start starts, handing on_output
     what it prints as it prints it, and logs the run with the last of its output, its
     metrics and verdict; a run the sandbox fails is logged failed and raises
     ExperimentUnrunnable, and a cancelled one is logged failed before it ends"""
@@ -140,7 +138,7 @@ async def run_declaration(
     raised: BaseException | None = None
     try:
         started_at, finished_at, exit_code, metrics, error = await _ran(
-            await start(), settings, declaration, printed
+            await start(), settings, experiment, printed
         )
     except asyncio.CancelledError as cancelled:
         raised = cancelled
@@ -153,15 +151,13 @@ async def run_declaration(
         raised = ExperimentUnrunnable(f"The sandbox failed: {type(failed).__name__}")
         started_at, finished_at = attempted_at, datetime.now(UTC)
         exit_code, metrics, error = -1, {}, str(raised)
-    if error is None and declaration.metric not in metrics:
-        error = f"{METRICS_FILE} has no {declaration.metric}"
+    if error is None and experiment.metric_name not in metrics:
+        error = f"{METRICS_FILE} has no {experiment.metric_name}"
     run = await asyncio.shield(
         create_experiment_run(
             engine,
             NewExperimentRun(
-                declaration_id=declaration.id,
-                run_id=run_id,
-                scope_id=scope_id,
+                experiment_id=experiment.id,
                 started_by=started_by,
                 started_at=started_at,
                 finished_at=finished_at,
@@ -172,9 +168,9 @@ async def run_declaration(
                 if error is not None
                 else Verdict.supported
                 if _meets(
-                    metrics[declaration.metric],
-                    declaration.comparison,
-                    declaration.threshold,
+                    metrics[experiment.metric_name],
+                    experiment.operator,
+                    experiment.threshold,
                 )
                 else Verdict.refuted,
                 error=error,

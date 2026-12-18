@@ -1,18 +1,20 @@
 import json
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.learner import Level, get_levels
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.tools import mark_quiz_tool, write_quiz_tool
 from src.core.config import LearnerSettings, QuizSettings
+from src.infrastructure.persistence import SourceFinder, SourceKind, SourceRead
 from tests.conftest import DATABASE_URL, USER, RememberingStore, ScriptedChatModel
 
 pytestmark = [
@@ -24,14 +26,59 @@ pytestmark = [
 
 SOURCE = "src_aaaaaaaaaaaa"
 
+READ = SourceRead(
+    run_id="run",
+    source_id=uuid4(),
+    version=1,
+    snapshot_id=SOURCE,
+    hash=SOURCE,
+    kind=SourceKind.page,
+    address="https://example.org/pods",
+    normalized_address="https://example.org/pods",
+    found_by=SourceFinder.agent,
+    title=None,
+    author=None,
+    licence=None,
+    doi=None,
+    text="Pods run containers.\nEach pod gets an IP.",
+    read_at=datetime.now(UTC),
+)
+
 
 class _Reader:
-    async def snapshots(self, scope_id: str) -> dict[str, list[str]]:
-        """Two lines of one snapshot, read by the research call scope"""
-        return (
-            {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
-            if scope_id == "scope"
-            else {}
+    async def reads(self) -> list[SourceRead]:
+        """The one source the run read"""
+        return [READ]
+
+    async def snapshots(self) -> dict[str, list[str]]:
+        """Two lines of one snapshot the run read"""
+        return {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
+
+
+@pytest.fixture
+def snapshot(database: Engine) -> None:
+    """Keeps the version of the source _Reader read in the ledger"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_snapshots (id, hash, kind, text) "
+                "VALUES (:id, :id, 'page', 'Pods run containers.')"
+            ),
+            {"id": SOURCE},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (:id, :address, :address)"
+            ),
+            {"id": READ.source_id, "address": READ.address},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) VALUES (:id, 1, :snapshot)"
+            ),
+            {"id": READ.source_id, "snapshot": SOURCE},
         )
 
 
@@ -61,6 +108,7 @@ OPEN = {
 
 def _graph(
     engine: AsyncEngine,
+    run_id: str,
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
     store: InMemoryStore,
@@ -69,7 +117,7 @@ def _graph(
     return create_agent(
         model,
         [
-            write_quiz_tool(lambda: store, UUID(USER), _Reader(), QuizSettings(), 3),
+            write_quiz_tool(engine, UUID(USER), run_id, _Reader(), QuizSettings(), 3),
             mark_quiz_tool(
                 engine,
                 lambda: store,
@@ -89,8 +137,9 @@ def _tool_results(result: dict) -> list[str]:
     return [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
 
 
+@pytest.mark.usefixtures("snapshot")
 async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model(
-    engine: AsyncEngine,
+    engine: AsyncEngine, run_id: str
 ):
     store = InMemoryStore()
     memory = RememberingStore()
@@ -112,12 +161,10 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It says the pod gets an IP.", right=True)]
     )
-    graph = _graph(engine, model, marker, store, memory)
+    graph = _graph(engine, run_id, model, marker, store, memory)
     config = {"configurable": {"thread_id": "t"}}
 
-    first = await graph.ainvoke(
-        {"messages": [HumanMessage("Quiz me on pods")], "scope_id": "scope"}, config
-    )
+    first = await graph.ainvoke({"messages": [HumanMessage("Quiz me on pods")]}, config)
     refused, saved = _tool_results(first)
     assert "The quiz isn't sound:" in refused
     assert "Question 1 has 2 correct options; give it exactly one." in refused
@@ -147,7 +194,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
         ]
     )
     second = await graph.ainvoke(
-        {"messages": [HumanMessage("1: Containers, 2: an IP")], "scope_id": "scope"},
+        {"messages": [HumanMessage("1: Containers, 2: an IP")]},
         config,
     )
     marks = _tool_results(second)[-1]
@@ -179,14 +226,13 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
             AIMessage("Done."),
         ]
     )
-    third = await graph.ainvoke(
-        {"messages": [HumanMessage("Again")], "scope_id": "scope"}, config
-    )
+    third = await graph.ainvoke({"messages": [HumanMessage("Again")]}, config)
     assert f"Quiz {shown['quiz_id']} was already answered." in _tool_results(third)[-1]
 
 
+@pytest.mark.usefixtures("snapshot")
 async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
-    engine: AsyncEngine,
+    engine: AsyncEngine, run_id: str
 ):
     store = InMemoryStore()
     model = ScriptedChatModel(
@@ -201,12 +247,10 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         ]
     )
     graph = _graph(
-        engine, model, ScriptedChatModel(replies=[]), store, RememberingStore()
+        engine, run_id, model, ScriptedChatModel(replies=[]), store, RememberingStore()
     )
     config = {"configurable": {"thread_id": "t"}}
-    first = await graph.ainvoke(
-        {"messages": [HumanMessage("What is a pod?")], "scope_id": "scope"}, config
-    )
+    first = await graph.ainvoke({"messages": [HumanMessage("What is a pod?")]}, config)
     quiz_id = json.loads(_tool_results(first)[0])["quiz_id"]
     model.replies.extend(
         [
@@ -214,9 +258,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
             AIMessage("Not quite."),
         ]
     )
-    second = await graph.ainvoke(
-        {"messages": [HumanMessage("Containers")], "scope_id": "scope"}, config
-    )
+    second = await graph.ainvoke({"messages": [HumanMessage("Containers")]}, config)
     assert _tool_results(second)[-1].splitlines() == [
         "1. wrong: The right option is 2: VMs",
         "Recorded: not passed, on Pods.",

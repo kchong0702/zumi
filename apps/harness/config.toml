@@ -211,7 +211,7 @@ metrics_timeout_s = 30
 folder = "/tmp/zumi-experiments"
 max_running = 8
 max_running_per_user = 2
-max_running_per_call = 3
+max_running_per_run = 3
 retry_after_s = 5
 
 [diagrams]

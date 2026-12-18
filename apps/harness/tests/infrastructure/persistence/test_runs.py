@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -19,6 +20,7 @@ from src.infrastructure.persistence import (
     create_run,
     get_or_create_thread,
     list_deep_research_runs,
+    list_run_events,
     update_run_end,
 )
 from tests.conftest import DATABASE_URL
@@ -230,3 +232,117 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     }
 
     assert (len(made) == 1) == unique
+
+
+async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite(
+    engine: AsyncEngine, database: Engine
+):
+    run = await _pending(engine)
+    quiz = uuid4()
+    with database.begin() as connection:
+        for snapshot in (
+            "src_aaaaaaaaaaaa",
+            "src_bbbbbbbbbbbb",
+            "src_cccccccccccc",
+            "src_eeeeeeeeeeee",
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO research_snapshots (id, hash, kind, text) "
+                    "VALUES (:id, :id, 'page', 'A line.')"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_sources (id, normalized_address, address) "
+                    "VALUES (gen_random_uuid(), :id, :id)"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_source_versions (source_id, version, "
+                    "snapshot_id) SELECT id, 1, :id FROM research_sources "
+                    "WHERE normalized_address = :id"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_reads (run_id, source_id, version, "
+                    "found_by) SELECT :run, id, 1, 'agent' FROM research_sources "
+                    "WHERE normalized_address = :id"
+                ),
+                {"run": run, "id": snapshot},
+            )
+        connection.execute(
+            text(
+                "INSERT INTO quizzes (id, user_id, run_id, topic, type) "
+                "VALUES (:quiz, gen_random_uuid(), :run, 'Pods', 'quick')"
+            ),
+            {"quiz": quiz, "run": run},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO quiz_questions (quiz_id, question_number, format, "
+                "question) VALUES (:quiz, 1, 'multiple_choice', 'What runs?')"
+            ),
+            {"quiz": quiz},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO quiz_citations (quiz_id, question_number, source_id, "
+                "version, line_start, line_end) SELECT :quiz, 1, id, 1, 1, 1 "
+                "FROM research_sources WHERE normalized_address = 'src_eeeeeeeeeeee'"
+            ),
+            {"quiz": quiz},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO run_events (run_id, agent, event) VALUES (:run, 'sothoth', "
+                '\'{"type": "CUSTOM", "name": "sources_cited", '
+                '"value": ["src_aaaaaaaaaaaa", "src_dddddddddddd"]}\'), '
+                '(:run, \'sothoth\', \'{"type": "CUSTOM", '
+                '"name": "sources_cited", "value": ["src_cccccccccccc"]}\')'
+            ),
+            {"run": run},
+        )
+
+    async with engine.connect() as connection:
+        await update_run_end(
+            connection,
+            run,
+            None,
+            "greeter",
+            RunEnd(
+                status=RunStatus.finished,
+                error_code=None,
+                error=None,
+                event=RunFinishedEvent(thread_id="t", run_id=run),
+                first_token_at=None,
+                finished_at=datetime.now(UTC),
+                answer="",
+                model_usage=[],
+                tool_usage=[],
+            ),
+        )
+
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT snapshot_id, cited FROM research_reads "
+                "JOIN research_source_versions USING (source_id, version) "
+                "ORDER BY snapshot_id"
+            )
+        ).all() == [
+            ("src_aaaaaaaaaaaa", True),
+            ("src_bbbbbbbbbbbb", False),
+            ("src_cccccccccccc", True),
+            ("src_eeeeeeeeeeee", True),
+        ]
+    _, events = await list_run_events(engine, run, 0)
+    assert [json.loads(event.data)["type"] for event in events] == [
+        "RUN_STARTED",
+        "RUN_FINISHED",
+    ]

@@ -22,13 +22,13 @@ from src.app.container import Container
 from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import WikiAccess
 from src.core.config import ExperimentSettings, SandboxSettings, get_settings
-from src.infrastructure.experiments import code_sha256, run_declaration, write_code
+from src.infrastructure.experiments import code_sha256, execute_experiment, write_code
 from src.infrastructure.persistence import (
     Comparison,
     ExperimentAuthor,
-    NewDeclaration,
+    NewExperiment,
     Verdict,
-    create_declaration,
+    create_experiment,
     list_experiment_runs,
 )
 from src.infrastructure.wiki import open_checkout, save_checkout
@@ -139,34 +139,31 @@ async def _ran_by_the_agent(engine: AsyncEngine, run_id: str, api: ZumiApiStandI
         (checkout.path / "k8s/pods.md").write_text(PODS)
         write_code(checkout.path, "modulo-hits", files)
         await save_checkout(checkout, settings.wiki, granted, _never, (), "seed")
-    declaration = await create_declaration(
+    experiment = await create_experiment(
         engine,
-        NewDeclaration(
+        NewExperiment(
             user_id=UUID(USER),
             name="modulo-hits",
             hypothesis="Nine in ten numbers aren't multiples of ten.",
-            metric="accuracy",
-            comparison=Comparison.at_least,
+            metric_name="accuracy",
+            operator=Comparison.at_least,
             threshold=0.8,
-            script="score.py",
+            script_path="score.py",
             files=files,
             code_sha256=code_sha256("score.py", files),
-            declared_by=ExperimentAuthor.research_agent,
+            created_by=ExperimentAuthor.research_agent,
             run_id=run_id,
-            scope_id="scope-1",
         ),
     )
     async with open_sandbox(
         SandboxSettings(), "zumi-code", SecretStr("key"), run_id
     ) as sandbox:
-        return await run_declaration(
+        return await execute_experiment(
             engine,
             sandbox.start,
             ExperimentSettings(),
-            declaration,
+            experiment,
             ExperimentAuthor.research_agent,
-            run_id,
-            "scope-1",
         )
 
 

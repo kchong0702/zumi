@@ -25,6 +25,7 @@ from src.agents.sothoth.completion_gate import GateState, relisted
 from src.agents.sothoth.deep_research import ResearchPlan
 from src.agents.untrusted import untrusted
 from src.infrastructure import log_check
+from src.infrastructure.persistence import SourceFinder
 from src.infrastructure.sources import SourceReader
 
 
@@ -98,7 +99,7 @@ class GraderMiddleware(RubricMiddleware):
             on_evaluation=partial(_log_grade, name),
         )
         self._reader = reader
-        """Reads the research call's ledger"""
+        """Reads the run's ledger"""
 
         self._new_model = model
         """Makes the grader's chat model when it first grades, so one that can't be
@@ -155,7 +156,7 @@ class GraderMiddleware(RubricMiddleware):
             ),
             None,
         )
-        reads = await self._reader.reads(state["scope_id"])
+        reads = await self._reader.reads()
         steps = "\n".join(
             f"{number}. {sub_question}: "
             + (
@@ -167,9 +168,10 @@ class GraderMiddleware(RubricMiddleware):
             for number, sub_question in enumerate(plan["sub_questions"], 1)
         )
         ledger = "\n".join(
-            f"{read.source_id}: {read.title or 'untitled'}, {read.final_url or read.url}"
+            f"{read.snapshot_id}: {read.title or 'untitled'}, "
+            f"{read.address}"
             + ("" if read.doi is None else f", DOI {read.doi}")
-            + (", given by the user" if read.from_user else "")
+            + (", given by the user" if read.found_by == SourceFinder.user else "")
             for read in reads
         )
         return [

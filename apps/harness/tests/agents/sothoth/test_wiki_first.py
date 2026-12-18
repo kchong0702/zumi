@@ -192,7 +192,7 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
 
     async with open_checkout(wiki, access) as checkout:
         earlier = await _reader(engine, run_id, checkout.path).read(
-            "https://example.org/pods", "earlier", "call-0", from_user=False
+            "https://example.org/pods", from_user=False
         )
         (checkout.path / "k8s").mkdir()
         (checkout.path / "k8s/pods.md").write_text(f"# Pods\n\n{CONTAINERS}\n")
@@ -235,23 +235,23 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         <= model.offered_tools[0]
     )
     assert re.match(
-        rf"Source {PODS_ID}, lines 1 to 9 of 9\. Fetched \d{{4}}-\d\d-\d\d \d\d:\d\d "
-        r"UTC, shown as fetched then, without the web\. No later read of its "
-        r"address is on record\.",
+        rf"Source {PODS_ID}, lines 1 to 9 of 9\. Read \d{{4}}-\d\d-\d\d \d\d:\d\d "
+        r"UTC, shown as read then, without the web\. No later version of its "
+        r"source has other text\.",
         reused,
     )
     assert "<reuse_source untrusted>" in reused
-    assert state["messages"][-1].text == (
-        f"{CONTAINERS}\n\nSources, as fetched:\n- {PODS_ID}: Pods, "
-        "https://example.org/pods, fetched "
-        f"{earlier.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
-    )
     assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
     with database.connect() as connection:
-        assert connection.execute(
-            text("SELECT source_id, reused FROM source_reads WHERE run_id = :run"),
+        read_at = connection.execute(
+            text("SELECT read_at FROM research_reads WHERE run_id = :run"),
             {"run": later},
-        ).all() == [(PODS_ID, True)]
+        ).scalar_one()
+    assert read_at > earlier.read_at
+    assert state["messages"][-1].text == (
+        f"{CONTAINERS}\n\nSources, as fetched:\n- {PODS_ID}: Pods, "
+        f"https://example.org/pods, read {read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+    )
 
 
 @pytest.mark.postgres

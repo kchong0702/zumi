@@ -15,12 +15,12 @@ def _page_list(
 ) -> str:
     """read's first listed_pages pages, each its line range and note, inside <tool
     untrusted>, after how to open one and how to cite"""
-    pages = read.pages or tuple(
+    pages = read.page_notes or tuple(
         PageNote(start=start, end=end, note=None)
         for start, end in line_ranges(lines, page_chars)
     )
     return (
-        f"Source {read.source_id}, {len(lines)} lines, "
+        f"Source {read.snapshot_id}, {len(lines)} lines, "
         f"{sum(len(line) for line in lines)} characters, in {len(pages)} pages.{about} "
         "Each page is listed with a note a model wrote on it, which you can't cite, or "
         "with (no note) when it has none. Open a page by calling "
@@ -32,11 +32,11 @@ def _page_list(
             if len(pages) > listed_pages
             else ""
         )
-        + f" Cite one line as [{read.source_id}:12] and several as "
-        f"[{read.source_id}:12-14].\n"
+        + f" Cite one line as [{read.snapshot_id}:12] and several as "
+        f"[{read.snapshot_id}:12-14].\n"
         + untrusted(
             tool,
-            f"Title: {read.title or 'none'}\nURL: {read.canonical_url}\n"
+            f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
                 f"Lines {page.start} to {page.end}: {page.note or '(no note)'}"
                 for page in pages[:listed_pages]
@@ -60,7 +60,7 @@ def numbered_lines(
         return _page_list(tool, read, lines, page_chars, listed_pages, about)
     start = start or 1
     if start > len(lines):
-        raise ToolException(f"{read.source_id} has only {len(lines)} lines")
+        raise ToolException(f"{read.snapshot_id} has only {len(lines)} lines")
     end = page_end(lines, start, page_chars)
     rest = (
         f" Call {tool} again with start {end + 1} for the rest."
@@ -68,12 +68,12 @@ def numbered_lines(
         else ""
     )
     return (
-        f"Source {read.source_id}, lines {start} to {end} of {len(lines)}.{about} Cite "
-        f"one line as [{read.source_id}:12] and several as [{read.source_id}:12-14]."
+        f"Source {read.snapshot_id}, lines {start} to {end} of {len(lines)}.{about} Cite "
+        f"one line as [{read.snapshot_id}:12] and several as [{read.snapshot_id}:12-14]."
         f"{rest}\n"
         + untrusted(
             tool,
-            f"Title: {read.title or 'none'}\nURL: {read.canonical_url}\n"
+            f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
                 f"[{number}] {line}"
                 if len(line) <= page_chars

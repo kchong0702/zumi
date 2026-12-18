@@ -23,6 +23,7 @@ from src.agents.sothoth.untrusted import untrusted
 from src.core.config import SourceRefreshSettings, WikiSettings
 from src.infrastructure.persistence import (
     SourceCheckStatus,
+    SourceFinder,
     count_refresh_tokens,
     create_or_update_source_check,
     get_kept_source,
@@ -305,12 +306,12 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             return {**refreshed, "outcome": RefreshOutcome.no_wiki}, {}, ""
         try:
             new = await self._reader.read(
-                old.url, state["scope_id"], f"refresh-{old_id}", old.from_user
+                old.address, old.found_by == SourceFinder.user
             )
         except SourceUnreadable as error:
             return {**refreshed, "outcome": RefreshOutcome.unreadable}, {}, str(error)
-        refreshed["new"] = new.source_id
-        if new.source_id == old_id or new.source_id is None or new.text is None:
+        refreshed["new"] = new.snapshot_id
+        if new.snapshot_id == old_id or new.text is None:
             return {**refreshed, "outcome": RefreshOutcome.unchanged}, {}, ""
         pages = await asyncio.to_thread(_citing_pages, self._wiki, old_id)
         notes = {} if self._notes is None else await self._notes(state, set(pages))
@@ -318,7 +319,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             path = self._wiki / page
             text = path.read_bytes().decode(errors="surrogateescape")
             moved = moved_citations(
-                text, old_id, old.text.split("\n"), new.source_id, new.text.split("\n")
+                text,
+                old_id,
+                old.text.split("\n"),
+                new.snapshot_id,
+                new.text.split("\n"),
             )
             if await user_lines(self._wiki_settings, self._wiki, page):
                 refreshed["user_pages"].append(page)

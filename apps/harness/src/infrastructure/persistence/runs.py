@@ -38,6 +38,10 @@ from src.infrastructure.persistence.enums import (
 )
 from src.infrastructure.persistence.tables import (
     messages,
+    quiz_citations,
+    quizzes,
+    research_reads,
+    research_source_versions,
     run_events,
     run_model_usage,
     run_owners,
@@ -118,6 +122,16 @@ class Heartbeat(BaseModel):
 
 _ACTIVE = (RunStatus.registering, RunStatus.pending, RunStatus.running)
 """The statuses of a run that hasn't ended, of which a thread has at most one"""
+
+SOURCES_CITED = "sources_cited"
+"""The name of the custom event that lists the snapshot ids a run cites, which is
+recorded but never sent"""
+
+_SOURCES_CITED_EVENT = and_(
+    run_events.c.type == EventType.CUSTOM,
+    run_events.c.event["name"].astext == SOURCES_CITED,
+)
+"""Whether a run event is a sources_cited event"""
 
 _THREAD_VIEW = (threads.c.id, threads.c.kind, threads.c.subject, threads.c.created_at)
 """The columns a ThreadView reads"""
@@ -601,10 +615,11 @@ async def update_run_end(
     agent: str,
     end: RunEnd,
 ) -> EndedRun | None:
-    """Ends the run in one transaction with its terminal event, answer and usage, and
-    the news its thread's parent thread is owed, if any and unless LangGraph refused
-    its resume: only while owner holds the run and it is running, or, with no owner,
-    while it is registering or pending. The news a wake run claimed and its agent
+    """Ends the run in one transaction with its terminal event, answer and usage, its
+    reads of the snapshots its sources_cited events list or its quizzes cite marked
+    cited, and the news its thread's parent thread is owed, if any and unless LangGraph
+    refused its resume: only while owner holds the run and it is running, or, with no
+    owner, while it is registering or pending. The news a wake run claimed and its agent
     hasn't heard is dropped once it finished, and is owed again otherwise, counting the
     wake as failed with it when it ended as an error. Says which client sent the run it
     ended and whether it was still registering, or None when it ended none"""
@@ -665,6 +680,28 @@ async def update_run_end(
                     ),
                 )
             )
+        await connection.execute(
+            update(research_reads)
+            .where(
+                research_reads.c.run_id == run_id,
+                research_source_versions.c.source_id == research_reads.c.source_id,
+                research_source_versions.c.version == research_reads.c.version,
+                or_(
+                    research_source_versions.c.snapshot_id.in_(
+                        select(
+                            func.jsonb_array_elements_text(run_events.c.event["value"])
+                        ).where(run_events.c.run_id == run_id, _SOURCES_CITED_EVENT)
+                    ),
+                    exists().where(
+                        quiz_citations.c.source_id == research_reads.c.source_id,
+                        quiz_citations.c.version == research_reads.c.version,
+                        quizzes.c.id == quiz_citations.c.quiz_id,
+                        quizzes.c.run_id == run_id,
+                    ),
+                ),
+            )
+            .values(cited=True)
+        )
         if end.answer:
             await connection.execute(
                 insert(messages).values(
@@ -696,8 +733,8 @@ async def update_run_end(
 async def list_run_events(
     engine: AsyncEngine, run_id: str, after: int
 ) -> tuple[bool, list[RecordedEvent]]:
-    """Whether the run hasn't ended, and its events recorded after the event id after,
-    in order; read in that order, so an ended run's events are all there"""
+    """Whether the run hasn't ended, and its events recorded after the event id after
+    but sources_cited ones, in order"""
     async with engine.connect() as connection:
         running = (
             await connection.scalar(select(runs.c.status).where(runs.c.id == run_id))
@@ -706,7 +743,11 @@ async def list_run_events(
         rows = (
             await connection.execute(
                 select(run_events.c.id, cast(run_events.c.event, Text).label("data"))
-                .where(run_events.c.run_id == run_id, run_events.c.id > after)
+                .where(
+                    run_events.c.run_id == run_id,
+                    run_events.c.id > after,
+                    ~_SOURCES_CITED_EVENT,
+                )
                 .order_by(run_events.c.id)
             )
         ).all()

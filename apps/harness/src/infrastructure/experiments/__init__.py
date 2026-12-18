@@ -15,7 +15,7 @@ from src.infrastructure.experiments.results import (
     rendered,
     with_note_block,
 )
-from src.infrastructure.experiments.run import run_declaration
+from src.infrastructure.experiments.run import execute_experiment
 from src.infrastructure.experiments.slots import ExperimentSlots
 from src.infrastructure.experiments.types import ExperimentCard
 
@@ -29,11 +29,11 @@ __all__ = [
     "ExperimentUnrunnable",
     "checked_code",
     "code_sha256",
+    "execute_experiment",
     "experiment_card",
     "note_block",
     "read_code",
     "rendered",
-    "run_declaration",
     "with_note_block",
     "write_code",
 ]

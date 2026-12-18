@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from functools import partial, update_wrapper
 from uuid import UUID, uuid4
 
-from langchain.tools import ToolRuntime
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.store.base import BaseStore
@@ -22,42 +21,52 @@ from src.agents.learner.quizzes import (
     ChoiceQuestion,
     Mark,
     Question,
-    Quiz,
     answers_by_question,
-    get_quiz,
+    find_quiz,
     mark_choice,
     record_marks,
-    save_quiz,
     sound_failures,
 )
 from src.agents.memory import MemoryStore
 from src.agents.sothoth.completion_gate import code_failures
 from src.agents.sothoth.mark_answer import mark_answer
 from src.core.config import LearnerSettings, QuizSettings
+from src.infrastructure.persistence import (
+    QuestionFormat,
+    Quiz,
+    QuizCitation,
+    QuizOption,
+    QuizQuestion,
+    QuizType,
+    create_quiz,
+)
 from src.infrastructure.sources import SourceReader, claims
 
 
 async def _write_quiz(
-    store: Callable[[], BaseStore],
+    engine: AsyncEngine,
     user_id: UUID,
+    run_id: str,
     reader: SourceReader,
     max_cited_lines: int,
     topic: str,
     questions: list[Question],
     check: bool,
-    runtime: ToolRuntime,
 ) -> str:
     """Saves a quiz, or a check question, on topic once it is sound and answers with
     its id and questions for the user, without the answers"""
-    snapshots = await reader.snapshots(runtime.state["scope_id"])
+    reads = {read.snapshot_id: read for read in await reader.reads()}
+    snapshots = {
+        snapshot_id: read.text.split("\n") for snapshot_id, read in reads.items()
+    }
     failures = sound_failures(questions, check)
-    for number, question in enumerate(questions, 1):
-        cited = claims(question.citations)
-        if not any(claim.citations for claim in cited):
+    cited = [claims(question.citations) for question in questions]
+    for number, question_claims in enumerate(cited, 1):
+        if not any(claim.citations for claim in question_claims):
             failures.append(f"Question {number} cites no source line.")
         failures += [
             f"Question {number}: {failure['reason']}"
-            for claim in cited
+            for claim in question_claims
             for failure in code_failures(claim, snapshots, {}, {}, max_cited_lines, {})
         ]
     if failures:
@@ -65,11 +74,45 @@ async def _write_quiz(
             "The quiz isn't sound:\n"
             + "\n".join(f"- {failure}" for failure in failures)
         )
-    quiz = Quiz(id=uuid4().hex, topic=topic, check=check, questions=tuple(questions))
-    await save_quiz(store(), user_id, quiz)
+    quiz = Quiz(
+        id=uuid4(),
+        user_id=user_id,
+        run_id=run_id,
+        topic=topic,
+        type=QuizType.quick if check else QuizType.full,
+        questions=tuple(
+            QuizQuestion(
+                format=QuestionFormat.multiple_choice
+                if isinstance(question, ChoiceQuestion)
+                else QuestionFormat.free_text,
+                question=question.question,
+                reference_answer=None
+                if isinstance(question, ChoiceQuestion)
+                else question.reference_answer,
+                options=tuple(
+                    QuizOption(text=option.text, correct=option.correct)
+                    for option in question.options
+                )
+                if isinstance(question, ChoiceQuestion)
+                else (),
+                citations=tuple(
+                    QuizCitation(
+                        source_id=reads[citation.source_id].source_id,
+                        version=reads[citation.source_id].version,
+                        line_start=citation.first,
+                        line_end=citation.last,
+                    )
+                    for claim in question_claims
+                    for citation in claim.citations
+                ),
+            )
+            for question, question_claims in zip(questions, cited, strict=True)
+        ),
+    )
+    await create_quiz(engine, quiz)
     return json.dumps(
         {
-            "quiz_id": quiz.id,
+            "quiz_id": quiz.id.hex,
             "topic": topic,
             "check": check,
             "questions": [
@@ -86,22 +129,24 @@ async def _write_quiz(
 
 
 def write_quiz_tool(
-    store: Callable[[], BaseStore],
+    engine: AsyncEngine,
     user_id: UUID,
+    run_id: str,
     reader: SourceReader,
     settings: QuizSettings,
     max_cited_lines: int,
 ) -> BaseTool:
     """write_quiz, which checks a quiz is sound against the snapshots reader holds for
-    the research call and keeps it in store for user_id"""
+    run_id and records it for user_id through engine"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
-            partial(_write_quiz, store, user_id, reader, max_cited_lines), _write_quiz
+            partial(_write_quiz, engine, user_id, run_id, reader, max_cited_lines),
+            _write_quiz,
         ),
         name=WRITE_QUIZ,
         args_schema=create_model(
             "WriteQuizArgs",
-            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+            __config__=ConfigDict(extra="forbid"),
             topic=(str, Field(min_length=1, description="The topic the quiz tests")),
             questions=(
                 list[Question],
@@ -118,7 +163,6 @@ def write_quiz_tool(
                     description="True for one check question ending an answer",
                 ),
             ),
-            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
         handle_tool_error=True,
     )
@@ -138,12 +182,13 @@ async def _mark_quiz(
     """Marks the user's answers to a quiz, records the result in what they know and
     says how each answer was marked"""
     try:
-        quiz = await get_quiz(store(), user_id, quiz_id)
+        quiz = await find_quiz(engine, user_id, quiz_id)
+        ordered = answers_by_question(quiz, answers)
         marks: list[Mark] = []
         for number, (question, answer) in enumerate(
-            zip(quiz.questions, answers_by_question(quiz, answers), strict=True), 1
+            zip(quiz.questions, ordered, strict=True), 1
         ):
-            if isinstance(question, ChoiceQuestion):
+            if question.format == QuestionFormat.multiple_choice:
                 marks.append(mark_choice(number, question, answer))
                 continue
             judged = await mark_answer(
@@ -166,6 +211,7 @@ async def _mark_quiz(
             store(),
             user_id,
             quiz,
+            ordered,
             marks,
             datetime.now(UTC),
             pass_share,
@@ -194,9 +240,9 @@ def mark_quiz_tool(
     learner: LearnerSettings,
     memory: MemoryStore | None,
 ) -> BaseTool:
-    """mark_quiz, which marks user_id's answers to a quiz in store, choice answers by
-    code and open ones with mark_model, and records the result, once per quiz, through
-    engine"""
+    """mark_quiz, which marks user_id's answers to a quiz engine holds, choice answers
+    by code and open ones with mark_model, keeps them once per quiz and records the
+    result in the learner model in store"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(
