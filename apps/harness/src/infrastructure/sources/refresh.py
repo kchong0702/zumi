@@ -11,7 +11,6 @@ from src.infrastructure.persistence import (
     ResearchSourceCheckState,
     ResearchSourceCheckStatus,
     ScheduledJob,
-    create_refreshes,
     create_source_version,
     get_checked_source,
 )
@@ -127,14 +126,22 @@ class ResearchSourceChecker:
                 None,
                 None,
                 None,
-            ).check(source.address, source.snapshot_id, state.etag, state.last_modified)
+            ).check(
+                source.address,
+                source.snapshot_id,
+                state.etag if state.snapshot_id == source.snapshot_id else None,
+                state.last_modified
+                if state.snapshot_id == source.snapshot_id
+                else None,
+            )
         except SourceUnreadable:
             fresh = None
-        if fresh is not None and fresh.changed_to is not None:
-            if await create_source_version(connection, source_id, fresh.changed_to):
-                await create_refreshes(connection, source_id)
-            else:
-                fresh = None
+        if (
+            fresh is not None
+            and fresh.changed_to is not None
+            and not await create_source_version(connection, source_id, fresh.changed_to)
+        ):
+            fresh = None
         status = (
             ResearchSourceCheckStatus.unreadable
             if fresh is None
@@ -150,6 +157,11 @@ class ResearchSourceChecker:
             else job.every,
             state=ResearchSourceCheckState(
                 status=status,
+                snapshot_id=state.snapshot_id
+                if fresh is None
+                else source.snapshot_id
+                if fresh.changed_to is None
+                else fresh.changed_to.snapshot_id,
                 etag=state.etag if fresh is None else fresh.etag,
                 last_modified=state.last_modified
                 if fresh is None

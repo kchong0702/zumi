@@ -146,6 +146,25 @@ def _retried(database: Engine, source: UUID) -> bool:
         )
 
 
+def _ended_before(database: Engine, run_id: str) -> None:
+    """Starts run_id a day ago, as the runner does, after every other run ended 8 days
+    ago"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE runs SET finished_at = now() - interval '8 days'"
+                " WHERE id <> :run"
+            ),
+            {"run": run_id},
+        )
+        connection.execute(
+            text(
+                "UPDATE runs SET started_at = now() - interval '1 day' WHERE id = :run"
+            ),
+            {"run": run_id},
+        )
+
+
 async def _refresh(
     run_id: str, model: ScriptedChatModel, browser, wiki: WikiSettings, source: UUID
 ) -> dict:
@@ -513,17 +532,11 @@ async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sw
             ),
             {"run": _run_of(database, USER), "source": source},
         )
+    _ended_before(database, run_id)
     _serve(monkeypatch, NEW)
 
     state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
     with database.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE runs SET finished_at = now() - interval '8 days'"
-                " WHERE id <> :run"
-            ),
-            {"run": run_id},
-        )
         cited = connection.execute(
             text(
                 "SELECT version, cited FROM research_reads WHERE run_id <> :run"
@@ -546,6 +559,49 @@ async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sw
         ).all() == [(2, True)]
 
 
+async def test_a_refresh_leaves_cited_the_reads_of_a_run_that_ended_after_it_started(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    earlier = _run_of(database, USER)
+    source = await _cite(engine, earlier, Site(OLD))
+    await _changed(engine, database, source)
+    await _seed_note(wiki_api.access, wiki, "# Pods\n\nPods run containers.\n")
+    _ended_before(database, run_id)
+    later = _run_of(database, USER)
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by,"
+                " cited) VALUES (:run, :source, 1, 'agent', true)"
+            ),
+            {"run": later, "source": source},
+        )
+        connection.execute(
+            text("UPDATE runs SET finished_at = now() WHERE id = :run"),
+            {"run": later},
+        )
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT run_id = :later, cited FROM research_reads"
+                " WHERE version = 1 ORDER BY 1"
+            ),
+            {"later": later},
+        ).all() == [(False, False), (True, True)]
+
+
 async def test_a_user_whose_refresh_found_no_page_citing_the_source_gets_no_refresh_on_its_next_change(
     database: Engine,
     engine: AsyncEngine,
@@ -559,6 +615,7 @@ async def test_a_user_whose_refresh_found_no_page_citing_the_source_gets_no_refr
     source = await _cite(engine, _run_of(database, USER), Site(OLD))
     await _changed(engine, database, source)
     await _seed_note(wiki_api.access, wiki, "# Pods\n\nPods run containers.\n")
+    _ended_before(database, run_id)
     _serve(monkeypatch, NEW)
 
     state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)

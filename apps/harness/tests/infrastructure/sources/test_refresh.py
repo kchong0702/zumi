@@ -30,6 +30,7 @@ from src.infrastructure.sources import (
     pinned,
 )
 from tests.conftest import DATABASE_URL, USER
+from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
     pytest.mark.postgres,
@@ -301,6 +302,79 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
     assert _retries(database) == [
         (f"{user}:{source_id}", {"attempts": 0}, True) for user in users
     ]
+
+
+async def test_a_run_that_reads_a_change_refreshes_each_user_citing_older_text_once(
+    engine: AsyncEngine, run_id: str, database: Engine
+):
+    source_id = await _cite(engine, run_id, Site(OLD))
+    await _read(engine, _run_of(database, str(uuid4())), Site(NEW))
+    sent = _refreshes(database)
+
+    checked = await _check(
+        engine, database, _checker(engine, httpx.MockTransport(Site(NEW))), source_id
+    )
+
+    assert [version for version, _ in _versions(database)] == [1, 2]
+    assert sent == [{"userId": USER, "sourceId": str(source_id)}]
+    assert _retries(database) == [(f"{USER}:{source_id}", {"attempts": 0}, True)]
+    assert checked is not None
+    assert checked.state["status"] == ResearchSourceCheckStatus.unchanged
+    assert _refreshes(database) == sent
+
+
+async def test_a_check_after_a_run_read_a_change_asks_without_the_etag_it_kept(
+    engine: AsyncEngine, run_id: str, database: Engine
+):
+    site = Site(OLD, etag='"v1"')
+    source_id = await _cite(engine, run_id, site)
+    checker = _checker(engine, httpx.MockTransport(site))
+    await _check(engine, database, checker, source_id)
+    await _read(engine, _run_of(database, USER), Site(NEW))
+
+    back = await _check(engine, database, checker, source_id)
+
+    assert "If-None-Match" not in site.asked[-1].headers
+    assert back is not None
+    assert back.state["status"] == ResearchSourceCheckStatus.changed
+    [(_, first), _, (_, third)] = _versions(database)
+    assert third == first
+
+
+async def test_a_user_who_cites_only_a_search_result_of_a_changed_source_gets_no_refresh(
+    engine: AsyncEngine, run_id: str, database: Engine
+):
+    site = Site(OLD)
+    source_id = await _cite(engine, run_id, site)
+    searcher = uuid4()
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "WITH snapshot AS (INSERT INTO research_snapshots (id, hash, kind,"
+                " text) VALUES ('src_snippet', 'snippet', 'snippet',"
+                " 'Pods run containers.') RETURNING id),"
+                " version AS (INSERT INTO research_source_versions (source_id,"
+                " version, snapshot_id) SELECT :source, 2, id FROM snapshot"
+                " RETURNING version),"
+                " thread AS (INSERT INTO threads (user_id, kind)"
+                " VALUES (:user, 'general') RETURNING id),"
+                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
+                " SELECT 'search-run', id, 'app', 'finished', '{}' FROM thread)"
+                " INSERT INTO research_reads (run_id, source_id, version, found_by,"
+                " cited) SELECT 'search-run', :source, version, 'agent', true"
+                " FROM version"
+            ),
+            {"user": searcher, "source": source_id},
+        )
+    site.page = NEW
+
+    await _check(
+        engine, database, _checker(engine, httpx.MockTransport(site)), source_id
+    )
+
+    assert _refreshes(database) == [{"userId": USER, "sourceId": str(source_id)}]
+    async with engine.begin() as connection:
+        assert not await create_refresh(connection, searcher, source_id)
 
 
 async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(

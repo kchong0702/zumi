@@ -102,11 +102,107 @@ def _kept() -> ColumnElement[bool]:
     )
 
 
+def _newest_text(source_id: UUID) -> Select:
+    """A query for the newest text version of source_id, not a search result's or an
+    image's"""
+    versions = research_source_versions.c
+    return (
+        select(versions.version, versions.snapshot_id)
+        .join(research_snapshots, research_snapshots.c.id == versions.snapshot_id)
+        .where(
+            versions.source_id == source_id,
+            research_snapshots.c.kind.not_in(_NOT_TEXT),
+        )
+        .order_by(versions.version.desc())
+        .limit(1)
+    )
+
+
+def _outdated_users(source_id: UUID) -> Select:
+    """A query for the users whose cited reads point to a text version of source_id
+    older than its newest, with other text"""
+    versions = research_source_versions.c
+    newest = _newest_text(source_id).subquery()
+    outdated = (
+        select(versions.version)
+        .join(
+            newest,
+            and_(
+                versions.version < newest.c.version,
+                versions.snapshot_id != newest.c.snapshot_id,
+            ),
+        )
+        .join(research_snapshots, research_snapshots.c.id == versions.snapshot_id)
+        .where(
+            versions.source_id == source_id,
+            research_snapshots.c.kind.not_in(_NOT_TEXT),
+        )
+    )
+    return (
+        select(threads.c.user_id)
+        .join(runs, runs.c.thread_id == threads.c.id)
+        .join(research_reads, research_reads.c.run_id == runs.c.id)
+        .where(
+            research_reads.c.source_id == source_id,
+            research_reads.c.cited,
+            research_reads.c.version.in_(outdated),
+        )
+        .distinct()
+    )
+
+
+def _refresh(user_id: UUID, source_id: UUID) -> dict[str, object]:
+    """The outbox row of a refreshes message for user_id about source_id"""
+    return {
+        "subject": Subject.refreshes,
+        "message": Refresh(user_id=user_id, source_id=source_id).model_dump(
+            mode="json", by_alias=True
+        ),
+    }
+
+
+async def _create_refreshes(connection: AsyncConnection, source_id: UUID) -> None:
+    """Adds a refreshes message to the outbox for each user whose cited reads point to
+    an older text version of source_id with other text than its newest, and a
+    retry_research_refresh job per user due the next midnight UTC, resetting an
+    existing one"""
+    users = list(await connection.scalars(_outdated_users(source_id)))
+    if not users:
+        return
+    await connection.execute(
+        insert(outbox), [_refresh(user, source_id) for user in users]
+    )
+    retries = upsert(scheduled_jobs).values(
+        [
+            {
+                "kind": JobKind.retry_research_refresh,
+                "subject": f"{user}:{source_id}",
+                "next_run_at": func.date_trunc("day", func.now(), "UTC")
+                + timedelta(days=1),
+                "every": timedelta(days=1),
+                "state": ResearchRefreshRetryState(attempts=0).model_dump(mode="json"),
+            }
+            for user in users
+        ]
+    )
+    await connection.execute(
+        retries.on_conflict_do_update(
+            index_elements=[scheduled_jobs.c.kind, scheduled_jobs.c.subject],
+            set_={
+                "next_run_at": retries.excluded.next_run_at,
+                "every": retries.excluded.every,
+                "state": retries.excluded.state,
+            },
+        )
+    )
+
+
 async def _version(
     connection: AsyncConnection, source_id: UUID, snapshot_id: str, kind: SourceKind
 ) -> int:
     """The version of source_id with snapshot_id: for a snippet or image any such one,
-    for text the newest text version if it has it; else a new one past the newest"""
+    for text the newest text version if it has it; else a new one past the newest,
+    refreshing each user citing older text when it is text"""
     versions = research_source_versions.c
     newest = (
         select(versions.version, versions.snapshot_id)
@@ -140,6 +236,8 @@ async def _version(
             .returning(versions.version)
         )
         if added is not None:
+            if kind not in _NOT_TEXT:
+                await _create_refreshes(connection, source_id)
             return added
 
 
@@ -447,22 +545,6 @@ async def create_research_source_checks(
         )
 
 
-def _newest_text(source_id: UUID) -> Select:
-    """A query for the newest text version of source_id, not a search result's or an
-    image's"""
-    versions = research_source_versions.c
-    return (
-        select(versions.version, versions.snapshot_id)
-        .join(research_snapshots, research_snapshots.c.id == versions.snapshot_id)
-        .where(
-            versions.source_id == source_id,
-            research_snapshots.c.kind.not_in(_NOT_TEXT),
-        )
-        .order_by(versions.version.desc())
-        .limit(1)
-    )
-
-
 async def get_checked_source(
     connection: AsyncConnection, source_id: UUID
 ) -> CheckedSource | None:
@@ -486,95 +568,20 @@ async def get_checked_source(
 async def create_source_version(
     connection: AsyncConnection, source_id: UUID, snapshot: NewSnapshot
 ) -> int | None:
-    """Stores snapshot once and adds it as source_id's next version unless it is the
-    newest text version's text; the version, None when another text holds the
-    snapshot's id"""
+    """Stores snapshot once and adds it as source_id's next version, refreshing each
+    user citing older text, unless it is the newest text version's text; the version,
+    None when another text holds the snapshot's id"""
     if not await _insert_snapshot(connection, snapshot):
         return None
     return await _version(connection, source_id, snapshot.snapshot_id, snapshot.kind)
-
-
-def _outdated_users(source_id: UUID) -> Select:
-    """A query for the users whose cited reads point to a version of source_id older
-    than its newest text version, with other text"""
-    versions = research_source_versions.c
-    newest = _newest_text(source_id).subquery()
-    outdated = (
-        select(versions.version)
-        .join(
-            newest,
-            and_(
-                versions.version < newest.c.version,
-                versions.snapshot_id != newest.c.snapshot_id,
-            ),
-        )
-        .where(versions.source_id == source_id)
-    )
-    return (
-        select(threads.c.user_id)
-        .join(runs, runs.c.thread_id == threads.c.id)
-        .join(research_reads, research_reads.c.run_id == runs.c.id)
-        .where(
-            research_reads.c.source_id == source_id,
-            research_reads.c.cited,
-            research_reads.c.version.in_(outdated),
-        )
-        .distinct()
-    )
-
-
-def _refresh(user_id: UUID, source_id: UUID) -> dict[str, object]:
-    """The outbox row of a refreshes message for user_id about source_id"""
-    return {
-        "subject": Subject.refreshes,
-        "message": Refresh(user_id=user_id, source_id=source_id).model_dump(
-            mode="json", by_alias=True
-        ),
-    }
-
-
-async def create_refreshes(connection: AsyncConnection, source_id: UUID) -> None:
-    """Adds a refreshes message to the outbox for each user whose cited reads point to
-    an older version of source_id with other text than its newest, and a
-    retry_research_refresh job per user due the next midnight UTC, resetting an
-    existing one"""
-    users = list(await connection.scalars(_outdated_users(source_id)))
-    if not users:
-        return
-    await connection.execute(
-        insert(outbox), [_refresh(user, source_id) for user in users]
-    )
-    retries = upsert(scheduled_jobs).values(
-        [
-            {
-                "kind": JobKind.retry_research_refresh,
-                "subject": f"{user}:{source_id}",
-                "next_run_at": func.date_trunc("day", func.now(), "UTC")
-                + timedelta(days=1),
-                "every": timedelta(days=1),
-                "state": ResearchRefreshRetryState(attempts=0).model_dump(mode="json"),
-            }
-            for user in users
-        ]
-    )
-    await connection.execute(
-        retries.on_conflict_do_update(
-            index_elements=[scheduled_jobs.c.kind, scheduled_jobs.c.subject],
-            set_={
-                "next_run_at": retries.excluded.next_run_at,
-                "every": retries.excluded.every,
-                "state": retries.excluded.state,
-            },
-        )
-    )
 
 
 async def create_refresh(
     connection: AsyncConnection, user_id: UUID, source_id: UUID
 ) -> bool:
     """Adds a refreshes message to the outbox for user_id when user_id's cited reads
-    point to an older version of source_id with other text than its newest; whether it
-    did"""
+    point to an older text version of source_id with other text than its newest;
+    whether it did"""
     users = _outdated_users(source_id).subquery()
     if await connection.scalar(select(users).where(users.c.user_id == user_id)) is None:
         return False
@@ -599,8 +606,9 @@ async def delete_research_refresh_retry(
 async def uncite_reads(
     engine: AsyncEngine, run_id: str, source_id: UUID, cited: Collection[str]
 ) -> None:
-    """Marks uncited run_id's user's reads of source_id whose snapshot isn't one of
-    cited"""
+    """Marks uncited the reads of source_id by run_id's user's runs that ended before
+    run_id started whose snapshot isn't one of cited"""
+    run = runs.alias("run")
     async with engine.begin() as connection:
         await connection.execute(
             update(research_reads)
@@ -610,7 +618,13 @@ async def uncite_reads(
                 research_reads.c.run_id.in_(
                     select(runs.c.id)
                     .join(threads, threads.c.id == runs.c.thread_id)
-                    .where(threads.c.user_id == _run_user(run_id))
+                    .where(
+                        threads.c.user_id == _run_user(run_id),
+                        runs.c.finished_at
+                        < select(run.c.started_at)
+                        .where(run.c.id == run_id)
+                        .scalar_subquery(),
+                    )
                 ),
                 _READ_VERSION,
                 research_source_versions.c.snapshot_id.not_in(cited),

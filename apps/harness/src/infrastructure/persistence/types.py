@@ -574,6 +574,9 @@ class ResearchSourceCheckState(BaseModel):
     status: ResearchSourceCheckStatus | None = None
     """What the last check found, none before the first"""
 
+    snapshot_id: str | None = None
+    """The snapshot the source had when it last sent etag and last_modified"""
+
     etag: str | None = None
     """The ETag the source last sent, which the next check asks with"""
 
@@ -618,8 +621,7 @@ class Refresh(BaseModel):
     )
 
     user_id: UUID
-    """The user whose cited reads or quiz citations point to an older version of the
-    source"""
+    """The user whose cited reads point to an older version of the source"""
 
     source_id: UUID
     """The source that has a new version"""
