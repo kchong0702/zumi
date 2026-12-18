@@ -89,6 +89,24 @@ async def test_a_source_reused_then_asked_for_again_is_not_fetched_again(
     assert again.read_at > fetched.read_at
 
 
+async def test_an_out_of_date_reuse_asked_for_again_is_fetched_again(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    old = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, False)
+    changed = {PODS: (200, "text/html", ARTICLE.replace(b"2015", b"2014"))}
+    new = await _reader(engine, _run_of(database, USER), tmp_path, changed).read(
+        PODS, False
+    )
+    asked: list[str] = []
+    reader = _reader(engine, _run_of(database, USER), tmp_path, changed, asked)
+
+    await reader.reuse(old.snapshot_id)
+    again = await reader.read(PODS, from_user=False)
+
+    assert asked == [PODS]
+    assert (again.snapshot_id, again.version) == (new.snapshot_id, new.version)
+
+
 async def test_another_users_snapshot_is_never_reused(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):

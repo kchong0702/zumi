@@ -345,11 +345,14 @@ class SourceReader:
             self._written.add(read.snapshot_id)
 
     async def read(self, url: str, from_user: bool) -> SourceRead:
-        """The snapshot of url the run read, or its earlier read of url, pages noted;
-        raises SourceUnreadable for no text or when another text has its id"""
+        """The snapshot of url the run read, pages noted, or its earlier read of url when
+        up to date; raises SourceUnreadable for no text or another text with its id"""
         asked = canonical(url)
         earlier = await get_run_read(self._engine, self._run_id, asked)
-        if earlier is not None:
+        if (
+            earlier is not None
+            and await get_newer_version(self._engine, earlier) is None
+        ):
             self._write(earlier)
             return earlier
         fetched = await self._fetch(url)
