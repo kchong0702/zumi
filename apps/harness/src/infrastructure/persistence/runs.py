@@ -56,7 +56,6 @@ from src.infrastructure.persistence.types import (
     LatestRun,
     ModelTokens,
     OutboxMessage,
-    ParentThread,
     PendingRun,
     ProviderCalls,
     RunEnd,
@@ -64,6 +63,7 @@ from src.infrastructure.persistence.types import (
     RunView,
     StaleRun,
     ThreadMessage,
+    ThreadOwner,
     ThreadView,
     UnreadableRun,
     Wake,
@@ -291,10 +291,8 @@ async def get_latest_run(engine: AsyncEngine, thread_id: UUID) -> LatestRun:
     return LatestRun.model_validate(row._asdict())
 
 
-async def get_parent_thread(
-    engine: AsyncEngine, thread_id: UUID
-) -> ParentThread | None:
-    """The thread with its kind and user, none once it is gone"""
+async def get_thread_owner(engine: AsyncEngine, thread_id: UUID) -> ThreadOwner | None:
+    """The thread's kind and user, none once it is gone"""
     async with engine.connect() as connection:
         thread = (
             await connection.execute(
@@ -303,7 +301,7 @@ async def get_parent_thread(
                 )
             )
         ).first()
-    return None if thread is None else ParentThread.model_validate(thread._asdict())
+    return None if thread is None else ThreadOwner.model_validate(thread._asdict())
 
 
 async def list_deep_research_runs(
@@ -445,8 +443,7 @@ async def _insert_event(
 async def _insert_outbox(
     connection: AsyncConnection, subject: Subject, message: Wake | RunStarted
 ) -> None:
-    """Adds message on subject to the outbox, for the relay to publish once the
-    transaction commits"""
+    """Adds message on subject to the outbox in the connection's transaction"""
     await connection.execute(
         insert(outbox).values(
             subject=subject, message=message.model_dump(mode="json", by_alias=True)
@@ -684,7 +681,7 @@ async def update_run_end(
         )
 
 
-async def delete_outbox_messages(
+async def relay_outbox(
     engine: AsyncEngine, publish: Callable[[OutboxMessage], Awaitable[None]]
 ) -> None:
     """Hands each outbox message no other process holds to publish, oldest first, and

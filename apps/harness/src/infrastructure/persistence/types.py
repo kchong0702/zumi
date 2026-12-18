@@ -201,19 +201,19 @@ class RunView(BaseModel):
     """When the run ended"""
 
 
-class ParentThread(BaseModel):
+class ThreadOwner(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     id: UUID
-    """The thread whose agent started the thread"""
+    """The thread"""
 
     kind: ThreadKind
-    """That thread's kind, which decides its agent"""
+    """Its kind, which decides its agent"""
 
     user_id: UUID
-    """The user both threads belong to"""
+    """The user it belongs to"""
 
 
 class Wake(BaseModel):

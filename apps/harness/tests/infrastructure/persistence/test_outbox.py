@@ -22,7 +22,7 @@ from src.infrastructure.persistence import (
     RunStatus,
     Subject,
     Wake,
-    delete_outbox_messages,
+    relay_outbox,
     update_run_end,
 )
 from tests.app.agui.test_router import _rows
@@ -174,9 +174,9 @@ async def test_a_wake_left_by_a_crash_before_its_relay_is_relayed_on_the_next_pa
         raise Crash
 
     with pytest.raises(Crash):
-        await delete_outbox_messages(engine, unreachable)
+        await relay_outbox(engine, unreachable)
     kept = _rows(database, "SELECT subject FROM outbox")
-    await delete_outbox_messages(engine, lambda message: publish(jetstream, message))
+    await relay_outbox(engine, lambda message: publish(jetstream, message))
     relayed = await _wakes(jetstream, nats_streams)
     await connection.close()
 
@@ -199,9 +199,9 @@ async def test_a_wake_published_before_a_crash_kept_its_row_is_dropped_when_publ
         raise Crash
 
     with pytest.raises(Crash):
-        await delete_outbox_messages(engine, crash_after_publishing)
+        await relay_outbox(engine, crash_after_publishing)
     kept = _rows(database, "SELECT subject FROM outbox")
-    await delete_outbox_messages(engine, lambda message: publish(jetstream, message))
+    await relay_outbox(engine, lambda message: publish(jetstream, message))
     relayed = await _wakes(jetstream, nats_streams)
     await connection.close()
 

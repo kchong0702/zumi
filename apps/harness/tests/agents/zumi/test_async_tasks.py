@@ -250,7 +250,7 @@ def _publish_wake(database: Engine, settings: NatsSettings) -> None:
 
 def _held_wakes(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
     """Holds every wake the runner reads until the returned event is set"""
-    woken = Runner._wake
+    woken = Runner._wake_thread
     may_wake = threading.Event()
 
     async def wake(self: Runner, message: Msg) -> None:
@@ -259,7 +259,7 @@ def _held_wakes(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
             await asyncio.sleep(0.05)
         await woken(self, message)
 
-    monkeypatch.setattr(Runner, "_wake", wake)
+    monkeypatch.setattr(Runner, "_wake_thread", wake)
     return may_wake
 
 
@@ -563,7 +563,7 @@ def test_a_wake_while_zumi_is_busy_comes_again_and_wakes_zumi_once_its_run_ends(
         replies=[AIMessage("Hello."), AIMessage("Your plan is ready.")]
     )
     research = _HeldChatModel(replies=[WRITE_PLAN])
-    woken = Runner._wake
+    woken = Runner._wake_thread
     deliveries: list[int] = []
     tried = threading.Event()
 
@@ -574,7 +574,7 @@ def test_a_wake_while_zumi_is_busy_comes_again_and_wakes_zumi_once_its_run_ends(
         await woken(self, message)
         tried.set()
 
-    monkeypatch.setattr(Runner, "_wake", wake)
+    monkeypatch.setattr(Runner, "_wake_thread", wake)
 
     with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
         _run(client, realm, QUESTION, mode="deep_research")
@@ -1044,7 +1044,7 @@ def test_a_research_mode_question_is_researched_while_a_notification_waits(
     async def busy_parent(self: Runner, message: Msg) -> None:
         """Stands in for a wake that finds Zumi's thread busy"""
 
-    monkeypatch.setattr(Runner, "_wake", busy_parent)
+    monkeypatch.setattr(Runner, "_wake_thread", busy_parent)
     research = _HeldChatModel(
         replies=[WRITE_PLAN, AIMessage("Charles Babbage designed it.")]
     )

@@ -42,13 +42,13 @@ from src.infrastructure.persistence import (
     claim_pending,
     claim_stale,
     create_run,
-    delete_outbox_messages,
-    get_parent_thread,
     get_run,
+    get_thread_owner,
     list_expired_runs,
     list_run_events,
     listen_run_notifications,
     notify_run_pending,
+    relay_outbox,
     release,
     update_cancel_requested,
     update_heartbeats,
@@ -178,7 +178,7 @@ class Runner:
         deleting each JetStream acknowledged"""
         jetstream = self._jetstream
         if jetstream is not None:
-            await delete_outbox_messages(self._upkeep, partial(publish, jetstream))
+            await relay_outbox(self._upkeep, partial(publish, jetstream))
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, starts a pending run on the free
@@ -418,7 +418,7 @@ class Runner:
             None,
         )
 
-    async def _wake(self, message: Msg) -> None:
+    async def _wake_thread(self, message: Msg) -> None:
         """Starts a run on the thread the wake names, for its agent's
         AsyncTasksMiddleware to tell the news, marks the wake in progress while the run
         goes on and acknowledges it once the run finished or waits for the user; asks
@@ -433,7 +433,7 @@ class Runner:
             await message.term()
             return
         try:
-            parent = await get_parent_thread(self._engine, wake.thread_id)
+            parent = await get_thread_owner(self._engine, wake.thread_id)
             if parent is None:
                 log.warning(
                     "dropping the wake of a gone thread", thread_id=str(wake.thread_id)
@@ -505,7 +505,7 @@ class Runner:
                 structlog.stdlib.get_logger().exception("reading wakes failed")
                 await asyncio.sleep(self._settings.poll_s)
                 continue
-            task = asyncio.create_task(_logged(partial(self._wake, message)))
+            task = asyncio.create_task(_logged(partial(self._wake_thread, message)))
             self._wakes.add(task)
             task.add_done_callback(self._wakes.discard)
             task.add_done_callback(lambda _: free.release())
