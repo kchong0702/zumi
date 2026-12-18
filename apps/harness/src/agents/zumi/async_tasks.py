@@ -38,7 +38,6 @@ from src.infrastructure.persistence import (
     RunExists,
     RunStatus,
     ThreadKind,
-    delete_task_notifications,
     get_latest_run,
     get_or_create_thread,
     get_run,
@@ -335,13 +334,6 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         )
         return _told(runtime, started_text(task), {task["task_id"]: task})
 
-    async def _known(self, task: AsyncTask) -> LatestRun:
-        """The latest run of the task's thread, which Zumi now knows of, so it isn't
-        woken for how the run ended"""
-        run = await get_latest_run(self._engine, UUID(task["thread_id"]))
-        await delete_task_notifications(self._engine, [run.id])
-        return run
-
     async def _latest(
         self, task_id: str, runtime: ToolRuntime
     ) -> tuple[AsyncTask, LatestRun] | str:
@@ -349,7 +341,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         task = (runtime.state.get("async_tasks") or {}).get(task_id)
         if task is None:
             return f"No task {task_id}: pass the task_id start_async_task returned"
-        return task, await self._known(task)
+        return task, await get_latest_run(self._engine, UUID(task["thread_id"]))
 
     async def _check(self, task_id: str, runtime: ToolRuntime) -> str | Command:
         """check_async_task"""
@@ -417,7 +409,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         asked = task_status(run) in ("pending", "running")
         if asked:
             await self._cancel_run("sothoth", task["thread_id"], run.id)
-            run = await self._known(task)
+            run = await get_latest_run(self._engine, UUID(task["thread_id"]))
         status = task_status(run)
         if asked and status == "cancelled":
             answer = "Cancelled the task."
@@ -442,7 +434,9 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     ) -> str | Command:
         """list_async_tasks"""
         seen = {
-            task_id: _seen(task, await self._known(task))
+            task_id: _seen(
+                task, await get_latest_run(self._engine, UUID(task["thread_id"]))
+            )
             for task_id, task in (runtime.state.get("async_tasks") or {}).items()
         }
         shown = [
@@ -464,14 +458,11 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
 
     async def _pulled(self, state: AsyncSubAgentState) -> dict[str, Any] | None:
         """Records the tasks whose runs moved on, with a notification for each run
-        that ended, and drops their owed news, so Zumi isn't woken for them"""
+        that ended"""
         tasks = state.get("async_tasks") or {}
         moved = await moved_on(self._engine, tasks)
         if not moved:
             return None
-        await delete_task_notifications(
-            self._engine, [run.id for run in moved.values()]
-        )
         return {
             "async_tasks": {
                 task_id: _seen(tasks[task_id], run) for task_id, run in moved.items()

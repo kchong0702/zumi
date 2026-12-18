@@ -12,7 +12,6 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
-    PrimaryKeyConstraint,
     Table,
     Text,
     UniqueConstraint,
@@ -146,29 +145,18 @@ messages = Table(
 )
 """The transcript: each run's user text and the agent's final answer"""
 
-task_notifications = Table(
-    "task_notifications",
+outbox = Table(
+    "outbox",
     metadata,
-    Column("run_id", Text, nullable=False),
-    Column("claimed_by", Text),
-    Column("wake_attempts", Integer, nullable=False, server_default=text("0")),
-    PrimaryKeyConstraint("run_id", name="pk_task_notifications"),
-    ForeignKeyConstraint(
-        ["run_id"],
-        ["runs.id"],
-        ondelete="CASCADE",
-        name="fk_task_notifications_run_id_runs",
-    ),
-    ForeignKeyConstraint(
-        ["claimed_by"],
-        ["runs.id"],
-        ondelete="SET NULL",
-        name="fk_task_notifications_claimed_by_runs",
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("subject", Text, nullable=False),
+    Column("message", JSONB, nullable=False),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
 )
-"""Each ended run of a thread another thread started, until that parent thread's
-agent hears how the run ended or the wake run that claimed it, claimed_by, finishes,
-with how many wake runs failed with it, wake_attempts"""
+"""Each NATS message a committed change announces, written in the change's
+transaction and deleted once JetStream acknowledges it"""
 
 run_model_usage = Table(
     "run_model_usage",

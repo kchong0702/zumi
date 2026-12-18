@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "runs.started",
+  "description": "A run the harness started itself, such as a wake, started, so the channel service can stream its events to the user. Carries ids only. A message may arrive more than once, so readers deduplicate on runId.",
+  "type": "object",
+  "properties": {
+    "runId": {
+      "description": "The run that started",
+      "type": "string"
+    },
+    "userId": {
+      "description": "The user whose thread the run is on",
+      "type": "string",
+      "format": "uuid"
+    },
+    "agent": {
+      "description": "The agent the run is on, whose events endpoint, GET /<agent>/runs/<runId>/events, streams it",
+      "type": "string"
+    }
+  },
+  "required": ["runId", "userId", "agent"],
+  "additionalProperties": false
+}

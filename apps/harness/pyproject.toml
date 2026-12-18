@@ -45,10 +45,12 @@ dependencies = [
     "mdit-py-plugins>=0.7.0",
     "fsrs>=6",
     "mlflow-skinny>=3.18.1",
+    "nats-py>=2.17.0",
 ]
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.26.0",
     "langchain-protocol>=0.0.22",
     "markdown-it-py[linkify]>=4.3.0",
     "pyright>=1.1.414",
@@ -70,6 +72,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "postgres: needs a Postgres database (ZUMI_HARNESS_TEST_DATABASE_URL)",
+    "nats: needs a NATS server with JetStream (ZUMI_HARNESS_TEST_NATS_URL)",
 ]
 
 [tool.ruff.lint.per-file-ignores]

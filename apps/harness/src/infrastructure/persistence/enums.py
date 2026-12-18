@@ -81,6 +81,14 @@ class RunChannel(StrEnum):
     """Notified with a run's id when the run waits for a free worker"""
 
 
+class Subject(StrEnum):
+    wakes = "wakes"
+    """A job's run ended, so the agent of the thread that started the job is woken"""
+
+    runs_started = "runs.started"
+    """A run the harness started itself started, so its events can be streamed"""
+
+
 class MessageRole(StrEnum):
     user = "user"
     """The user's text"""
