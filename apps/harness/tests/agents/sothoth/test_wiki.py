@@ -798,7 +798,11 @@ def _ledger(database: Engine) -> list[str]:
     with database.connect() as connection:
         return list(
             connection.execute(
-                text("SELECT snapshot_id FROM research_reads ORDER BY id")
+                text(
+                    "SELECT snapshot_id FROM research_reads "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "ORDER BY id"
+                )
             ).scalars()
         )
 

@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from uuid import uuid4
 
@@ -53,21 +54,22 @@ async def test_a_snapshot_an_earlier_run_fetched_is_reused_without_the_web(
     )
     later = _run_of(database, USER)
 
-    read, latest = await _reader(engine, later, tmp_path / "b", PAGES, asked).reuse(
+    read, newer = await _reader(engine, later, tmp_path / "b", PAGES, asked).reuse(
         fetched.snapshot_id
     )
 
     assert asked == [PODS]
-    assert read == latest == fetched
+    assert read == fetched
+    assert newer is None
     assert (tmp_path / f"b/sources/{fetched.snapshot_id}.md").exists()
     with database.connect() as connection:
-        assert (
-            connection.execute(
-                text("SELECT snapshot_id FROM research_reads WHERE run_id = :run"),
-                {"run": later},
-            ).scalar_one()
-            == fetched.snapshot_id
-        )
+        assert connection.execute(
+            text(
+                "SELECT source_id, version, read_at > :fetched FROM research_reads "
+                "WHERE run_id = :run"
+            ),
+            {"run": later, "fetched": fetched.read_at},
+        ).one() == (fetched.source_id, fetched.version, True)
 
 
 async def test_a_source_reused_then_asked_for_again_is_not_fetched_again(
@@ -97,7 +99,7 @@ async def test_another_users_snapshot_is_never_reused(
         await reader.reuse(fetched.snapshot_id)
 
 
-async def test_a_later_read_of_the_address_that_found_other_text_is_reported(
+async def test_a_later_version_of_the_source_with_other_text_is_reported(
     engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
 ):
     fetched = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, from_user=False)
@@ -108,12 +110,17 @@ async def test_a_later_read_of_the_address_that_found_other_text_is_reported(
         {PODS: (200, "text/html", ARTICLE.replace(b"2015", b"2014"))},
     ).read(PODS, from_user=False)
 
-    read, latest = await _reader(
-        engine, _run_of(database, USER), tmp_path, PAGES
-    ).reuse(fetched.snapshot_id)
+    read, newer = await _reader(engine, _run_of(database, USER), tmp_path, PAGES).reuse(
+        fetched.snapshot_id
+    )
 
     assert read.text == fetched.text
-    assert latest == changed
+    assert newer is not None
+    assert (changed.version, newer.version, newer.snapshot_id) == (
+        2,
+        2,
+        changed.snapshot_id,
+    )
 
 
 async def test_the_latest_read_of_a_snapshot_is_the_one_reused(
@@ -128,12 +135,76 @@ async def test_the_latest_read_of_a_snapshot_is_the_one_reused(
         PODS, from_user=False
     )
 
-    read, latest = await _reader(
+    read, newer = await _reader(
         engine, _run_of(database, USER), tmp_path / "c", PAGES
     ).reuse(fetched.snapshot_id)
 
-    assert read == latest == later
+    assert read == later
+    assert newer is None
     assert later.read_at > fetched.read_at
+    assert later.version == fetched.version == 1
+
+
+async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    changed = {PODS: (200, "text/html", ARTICLE.replace(b"2015", b"2014"))}
+    first = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, False)
+    second = await _reader(engine, _run_of(database, USER), tmp_path, changed).read(
+        PODS, False
+    )
+    back = await _reader(engine, _run_of(database, USER), tmp_path, PAGES).read(
+        PODS, False
+    )
+
+    _, newer = await _reader(engine, _run_of(database, USER), tmp_path, PAGES).reuse(
+        first.snapshot_id
+    )
+
+    assert [read.version for read in (first, second, back)] == [1, 2, 3]
+    assert back.snapshot_id == first.snapshot_id != second.snapshot_id
+    assert newer is None
+
+
+async def test_a_snippet_is_a_version_never_compared_as_the_sources_text(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    fetched = await _reader(engine, run_id, tmp_path, PAGES).read(PODS, False)
+    later = _reader(engine, _run_of(database, USER), tmp_path, PAGES)
+    await later.record_snippet(PODS, "Pods", "A pod runs…")
+    await later.record_snippet(PODS, "Pods", "A pod runs…")
+
+    again = await later.read(PODS, False)
+    _, newer = await _reader(engine, _run_of(database, USER), tmp_path, PAGES).reuse(
+        fetched.snapshot_id
+    )
+
+    assert again.version == fetched.version == 1
+    assert newer is None
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT version FROM research_source_versions ORDER BY version")
+        ).scalars().all() == [1, 2]
+
+
+async def test_two_runs_adding_versions_at_once_get_one_each(
+    engine: AsyncEngine, run_id: str, database: Engine, tmp_path: Path
+):
+    await _reader(engine, run_id, tmp_path, PAGES).read(PODS, False)
+
+    reads = await asyncio.gather(
+        *(
+            _reader(
+                engine,
+                _run_of(database, USER),
+                tmp_path,
+                {PODS: (200, "text/html", ARTICLE.replace(b"2015", year))},
+            ).read(PODS, False)
+            for year in (b"2013", b"2014")
+        )
+    )
+
+    assert sorted(read.version for read in reads) == [2, 3]
 
 
 async def test_page_notes_are_written_once_and_reused_without_the_note_model(

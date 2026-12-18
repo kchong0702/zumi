@@ -169,7 +169,7 @@ class GraderMiddleware(RubricMiddleware):
         )
         ledger = "\n".join(
             f"{read.snapshot_id}: {read.title or 'untitled'}, "
-            f"{read.fetched_url or read.url}"
+            f"{read.address}"
             + ("" if read.doi is None else f", DOI {read.doi}")
             + (", given by the user" if read.found_by == SourceFinder.user else "")
             for read in reads

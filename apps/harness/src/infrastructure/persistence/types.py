@@ -410,7 +410,7 @@ class PageNote(BaseModel):
     """What a model wrote the page covers and states, none when it couldn't"""
 
 
-class SourceRead(BaseModel):
+class NewSourceRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -428,17 +428,13 @@ class SourceRead(BaseModel):
     kind: SourceKind
     """What the source is, which says how its text was read"""
 
-    url: str
-    """The address the agent asked for"""
+    address: str
+    """The address the source was read from; a source keeps the one first given, to
+    download it again"""
 
-    normalized_url: str
-    """The address asked for, with its fragment and tracking parameters stripped"""
-
-    fetched_url: str | None
-    """The address the source was read from after redirects, none for a snippet"""
-
-    http_status: int | None
-    """The HTTP status the source's server answered, none when no HTTP fetch read it"""
+    normalized_address: str
+    """The address without its fragment and tracking parameters, or asset: and an
+    upload's SHA-256"""
 
     found_by: SourceFinder
     """Who found the source: the user, by giving its link or file, or the agent"""
@@ -474,6 +470,29 @@ class SourceRead(BaseModel):
 
     read_at: datetime
     """When the run read it"""
+
+
+class SourceRead(NewSourceRead):
+    source_id: UUID
+    """The source read"""
+
+    version: int
+    """The version of the source read, whose text is the snapshot's"""
+
+
+class SourceVersion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    version: int
+    """The version's number, from 1"""
+
+    snapshot_id: str
+    """The snapshot of what the source gave"""
+
+    fetched_at: datetime
+    """When the source gave it"""
 
 
 class SourceCheck(BaseModel):
@@ -516,7 +535,7 @@ class DueSource(BaseModel):
     """The cited snapshot"""
 
     url: str
-    """The address its latest fetch asked for"""
+    """Its source's address"""
 
     status: SourceCheckStatus | None
     """What its last check found, none before its first check"""
@@ -645,8 +664,11 @@ class QuizCitation(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    snapshot_id: str
-    """The cited snapshot's id"""
+    source_id: UUID
+    """The cited source"""
+
+    version: int
+    """The cited version of the source"""
 
     line_start: int
     """The first cited line, counted from 1"""

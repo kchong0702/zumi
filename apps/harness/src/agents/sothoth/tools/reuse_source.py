@@ -16,29 +16,25 @@ async def _reuse_source(
     start: int | None,
 ) -> str:
     """Reads a snapshot a wiki page or earlier turn cites as fetched, without the web,
-    saying if its address later had other text: whole, its pages, or from start"""
+    saying if its source later had other text: whole, its pages, or from start"""
     try:
-        read, latest = await reader.reuse(source_id)
+        read, newer = await reader.reuse(source_id)
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
-    fetched = read.read_at.astimezone(UTC)
-    checked = latest.read_at.astimezone(UTC)
     return numbered_lines(
         "reuse_source",
         read,
         start,
         page_chars,
         listed_pages,
-        f" Read {fetched:%Y-%m-%d %H:%M} UTC, shown as read then, without the web. "
+        f" Read {read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC, shown as read then, "
+        "without the web. "
         + (
-            "No later read of its address is on record."
-            if checked <= fetched
-            else f"Its address was read again {checked:%Y-%m-%d %H:%M} UTC and its "
-            "text was the same."
-            if latest.snapshot_id == read.snapshot_id
-            else f"Its address was read again {checked:%Y-%m-%d %H:%M} UTC and its "
-            f"text had changed, to {latest.snapshot_id}, so these lines may be out of "
-            "date."
+            "No later version of its source has other text."
+            if newer is None
+            else f"Its source had other text, {newer.snapshot_id}, when fetched "
+            f"{newer.fetched_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC, so these lines "
+            "may be out of date."
         ),
     )
 

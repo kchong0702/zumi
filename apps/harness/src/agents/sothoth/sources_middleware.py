@@ -168,7 +168,7 @@ class SnippetsMiddleware(AgentMiddleware[SourcesState]):
             found = _Found.model_validate(content)
         except ValidationError:
             return result
-        read = {read.normalized_url for read in await self._reader.reads()}
+        read = {read.normalized_address for read in await self._reader.reads()}
         dropped = {
             number
             for number, hit in enumerate(found.results, 1)
@@ -290,7 +290,7 @@ class SourceListMiddleware(AgentMiddleware[SourcesState]):
         reads = {read.snapshot_id: read for read in await self._reader.reads()}
         listed = "".join(
             f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
-            f"{read.normalized_url}, read "
+            f"{read.normalized_address}, read "
             f"{read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
             for source_id in dict.fromkeys(CITATION.findall(text))
             if (read := reads.get(source_id)) is not None

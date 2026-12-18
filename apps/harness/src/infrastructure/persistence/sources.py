@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, func, select
+from langchain_core.utils.uuid import uuid7
+from sqlalchemy import ColumnElement, Select, and_, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as upsert
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.infrastructure.persistence.enums import (
     SourceCheckStatus,
@@ -14,6 +15,8 @@ from src.infrastructure.persistence.enums import (
 from src.infrastructure.persistence.tables import (
     research_reads,
     research_snapshots,
+    research_source_versions,
+    research_sources,
     run_model_usage,
     runs,
     source_checks,
@@ -21,20 +24,22 @@ from src.infrastructure.persistence.tables import (
 )
 from src.infrastructure.persistence.types import (
     DueSource,
+    NewSourceRead,
     PageNote,
     SourceCheck,
     SourceRead,
+    SourceVersion,
 )
 
 _SOURCE_READ = [
     research_reads.c.run_id,
-    research_reads.c.snapshot_id,
+    research_reads.c.source_id,
+    research_reads.c.version,
+    research_source_versions.c.snapshot_id,
     research_snapshots.c.hash,
     research_snapshots.c.kind,
-    research_reads.c.url,
-    research_reads.c.normalized_url,
-    research_reads.c.fetched_url,
-    research_reads.c.http_status,
+    research_sources.c.address,
+    research_sources.c.normalized_address,
     research_reads.c.found_by,
     research_snapshots.c.title,
     research_snapshots.c.author,
@@ -48,11 +53,23 @@ _SOURCE_READ = [
 ]
 """The columns of a SourceRead"""
 
+_READ_VERSION = and_(
+    research_source_versions.c.source_id == research_reads.c.source_id,
+    research_source_versions.c.version == research_reads.c.version,
+)
+"""Joins a read to the version it read"""
+
 
 def _reads() -> Select:
-    """A query for reads with their snapshots"""
-    return select(*_SOURCE_READ).join(
-        research_snapshots, research_snapshots.c.id == research_reads.c.snapshot_id
+    """A query for reads with their sources and snapshots"""
+    return (
+        select(*_SOURCE_READ)
+        .join(research_sources, research_sources.c.id == research_reads.c.source_id)
+        .join(research_source_versions, _READ_VERSION)
+        .join(
+            research_snapshots,
+            research_snapshots.c.id == research_source_versions.c.snapshot_id,
+        )
     )
 
 
@@ -64,10 +81,54 @@ def _kept() -> ColumnElement[bool]:
     )
 
 
-async def create_source_read(engine: AsyncEngine, read: SourceRead) -> bool:
-    """Records that a run read a snapshot, storing the snapshot once, without the NUL
-    characters Postgres can't keep in text, and filling in page notes it lacked;
-    false, recording nothing, when another text holds the snapshot's id"""
+async def _version(
+    connection: AsyncConnection, source_id: UUID, snapshot_id: str, kind: SourceKind
+) -> int:
+    """The version of source_id with snapshot_id: for a snippet any such one, else the
+    newest version that isn't a snippet's when it has snapshot_id, else a new version
+    one past the newest"""
+    versions = research_source_versions.c
+    newest = (
+        select(versions.version, versions.snapshot_id)
+        .where(versions.source_id == source_id)
+        .order_by(versions.version.desc())
+        .limit(1)
+    )
+    while True:
+        found = (
+            await connection.execute(
+                newest.where(versions.snapshot_id == snapshot_id)
+                if kind == SourceKind.snippet
+                else newest.join(
+                    research_snapshots,
+                    research_snapshots.c.id == versions.snapshot_id,
+                ).where(research_snapshots.c.kind != SourceKind.snippet)
+            )
+        ).first()
+        if found is not None and found.snapshot_id == snapshot_id:
+            return found.version
+        added = await connection.scalar(
+            upsert(research_source_versions)
+            .values(
+                source_id=source_id,
+                version=select(func.coalesce(func.max(versions.version), 0) + 1)
+                .where(versions.source_id == source_id)
+                .scalar_subquery(),
+                snapshot_id=snapshot_id,
+            )
+            .on_conflict_do_nothing()
+            .returning(versions.version)
+        )
+        if added is not None:
+            return added
+
+
+async def create_source_read(
+    engine: AsyncEngine, read: NewSourceRead
+) -> SourceRead | None:
+    """Records that a run read a source, storing its text once and a new version of
+    the source when the text differs from its newest; None, recording nothing, when
+    another text holds the snapshot's id"""
     values = {
         name: value.replace("\x00", "") if isinstance(value, str) else value
         for name, value in read.model_dump().items()
@@ -90,32 +151,72 @@ async def create_source_read(engine: AsyncEngine, read: SourceRead) -> bool:
             )
         )
         if held != snapshot["hash"]:
-            return False
+            return None
+        source_id = await connection.scalar(
+            upsert(research_sources)
+            .values(
+                id=uuid7(),
+                normalized_address=values["normalized_address"],
+                address=values["address"],
+            )
+            .on_conflict_do_nothing()
+            .returning(research_sources.c.id)
+        ) or await connection.scalar(
+            select(research_sources.c.id).where(
+                research_sources.c.normalized_address == values["normalized_address"]
+            )
+        )
+        version = await _version(connection, source_id, read.snapshot_id, read.kind)
         await connection.execute(
             upsert(research_reads)
             .values(
-                {
-                    name: value
-                    for name, value in values.items()
-                    if name in research_reads.c
-                }
+                run_id=read.run_id,
+                source_id=source_id,
+                version=version,
+                found_by=read.found_by,
+                read_at=read.read_at,
             )
             .on_conflict_do_nothing()
         )
-    return True
+        found = (
+            await connection.execute(
+                _reads().where(
+                    research_reads.c.run_id == read.run_id,
+                    research_reads.c.source_id == source_id,
+                    research_reads.c.version == version,
+                )
+            )
+        ).one()
+    return SourceRead.model_validate(found._asdict())
+
+
+async def create_read(engine: AsyncEngine, read: SourceRead) -> None:
+    """Records that read's run read read's version of its source"""
+    async with engine.begin() as connection:
+        await connection.execute(
+            upsert(research_reads)
+            .values(
+                run_id=read.run_id,
+                source_id=read.source_id,
+                version=read.version,
+                found_by=read.found_by,
+                read_at=read.read_at,
+            )
+            .on_conflict_do_nothing()
+        )
 
 
 async def get_run_read(
-    engine: AsyncEngine, run_id: str, normalized_url: str
+    engine: AsyncEngine, run_id: str, normalized_address: str
 ) -> SourceRead | None:
-    """The latest snapshot of normalized_url that run_id read"""
+    """The latest snapshot of normalized_address that run_id read"""
     async with engine.connect() as connection:
         found = (
             await connection.execute(
                 _reads()
                 .where(
                     research_reads.c.run_id == run_id,
-                    research_reads.c.normalized_url == normalized_url,
+                    research_sources.c.normalized_address == normalized_address,
                     _kept(),
                 )
                 .order_by(research_reads.c.id.desc())
@@ -174,7 +275,7 @@ async def get_user_source(
         found = (
             await connection.execute(
                 _read_by(_run_user(run_id)).where(
-                    research_reads.c.snapshot_id == snapshot_id, _kept()
+                    research_source_versions.c.snapshot_id == snapshot_id, _kept()
                 )
             )
         ).first()
@@ -189,7 +290,7 @@ async def get_kept_source(
         found = (
             await connection.execute(
                 _read_by(user_id).where(
-                    research_reads.c.snapshot_id == snapshot_id, _kept()
+                    research_source_versions.c.snapshot_id == snapshot_id, _kept()
                 )
             )
         ).first()
@@ -204,7 +305,7 @@ async def get_user_image(
         found = (
             await connection.execute(
                 _read_by(_run_user(run_id)).where(
-                    research_reads.c.snapshot_id == image_id,
+                    research_source_versions.c.snapshot_id == image_id,
                     research_snapshots.c.kind == SourceKind.image,
                 )
             )
@@ -218,19 +319,35 @@ async def get_run_user_id(engine: AsyncEngine, run_id: str) -> UUID | None:
         return (await connection.execute(select(_run_user(run_id)))).scalar()
 
 
-async def get_user_latest_read(
-    engine: AsyncEngine, run_id: str, normalized_url: str
-) -> SourceRead | None:
-    """run_id's user's latest read of normalized_url that wasn't a search result"""
+async def get_newer_version(
+    engine: AsyncEngine, read: SourceRead
+) -> SourceVersion | None:
+    """The newest version of read's source that isn't a snippet's, when it is later
+    than read's and its text differs, which makes read out of date"""
+    versions = research_source_versions.c
     async with engine.connect() as connection:
         found = (
             await connection.execute(
-                _read_by(_run_user(run_id)).where(
-                    research_reads.c.normalized_url == normalized_url
+                select(versions.version, versions.snapshot_id, versions.fetched_at)
+                .join(
+                    research_snapshots,
+                    research_snapshots.c.id == versions.snapshot_id,
                 )
+                .where(
+                    versions.source_id == read.source_id,
+                    research_snapshots.c.kind != SourceKind.snippet,
+                )
+                .order_by(versions.version.desc())
+                .limit(1)
             )
         ).first()
-    return None if found is None else SourceRead.model_validate(found._asdict())
+    if (
+        found is None
+        or found.version <= read.version
+        or found.snapshot_id == read.snapshot_id
+    ):
+        return None
+    return SourceVersion.model_validate(found._asdict())
 
 
 async def list_run_sources(engine: AsyncEngine, run_id: str) -> list[SourceRead]:
@@ -287,16 +404,19 @@ async def list_due_sources(
     longest due first; one never checked is due first_check after its latest read"""
     latest = (
         select(
-            research_reads.c.snapshot_id,
-            research_reads.c.url,
+            research_source_versions.c.snapshot_id,
+            research_sources.c.address,
             research_reads.c.read_at,
         )
-        .ext(distinct_on(research_reads.c.snapshot_id))
+        .ext(distinct_on(research_source_versions.c.snapshot_id))
+        .select_from(research_reads)
+        .join(research_sources, research_sources.c.id == research_reads.c.source_id)
+        .join(research_source_versions, _READ_VERSION)
         .join(runs, runs.c.id == research_reads.c.run_id)
         .join(threads, threads.c.id == runs.c.thread_id)
         .where(threads.c.user_id == user_id, research_reads.c.cited)
         .order_by(
-            research_reads.c.snapshot_id,
+            research_source_versions.c.snapshot_id,
             research_reads.c.read_at.desc(),
             research_reads.c.id.desc(),
         )
@@ -309,7 +429,7 @@ async def list_due_sources(
         found = await connection.execute(
             select(
                 latest.c.snapshot_id.label("source_id"),
-                latest.c.url,
+                latest.c.address.label("url"),
                 source_checks.c.status,
                 due_at.label("due_at"),
             )

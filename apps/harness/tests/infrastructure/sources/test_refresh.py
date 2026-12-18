@@ -152,7 +152,9 @@ async def test_a_version_the_address_pins_is_never_fetched(
     site = Site(OLD)
     source_id = await _cite(engine, run_id, site)
     with database.begin() as connection:
-        connection.execute(text("UPDATE research_reads SET url = :url"), {"url": url})
+        connection.execute(
+            text("UPDATE research_sources SET address = :url"), {"url": url}
+        )
     asked = len(site.asked)
 
     checked = await _checker(engine, site).check(UUID(USER), source_id)

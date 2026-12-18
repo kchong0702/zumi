@@ -236,8 +236,8 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
     )
     assert re.match(
         rf"Source {PODS_ID}, lines 1 to 9 of 9\. Read \d{{4}}-\d\d-\d\d \d\d:\d\d "
-        r"UTC, shown as read then, without the web\. No later read of its "
-        r"address is on record\.",
+        r"UTC, shown as read then, without the web\. No later version of its "
+        r"source has other text\.",
         reused,
     )
     assert "<reuse_source untrusted>" in reused

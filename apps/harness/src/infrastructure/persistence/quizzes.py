@@ -99,7 +99,11 @@ async def get_quiz(engine: AsyncEngine, user_id: UUID, quiz_id: UUID) -> Quiz | 
             await connection.execute(
                 select(quiz_citations)
                 .where(quiz_citations.c.quiz_id == quiz_id)
-                .order_by(quiz_citations.c.snapshot_id, quiz_citations.c.line_start)
+                .order_by(
+                    quiz_citations.c.source_id,
+                    quiz_citations.c.version,
+                    quiz_citations.c.line_start,
+                )
             )
         ).all()
     return Quiz(
@@ -120,7 +124,8 @@ async def get_quiz(engine: AsyncEngine, user_id: UUID, quiz_id: UUID) -> Quiz | 
                 ),
                 citations=tuple(
                     QuizCitation(
-                        snapshot_id=citation.snapshot_id,
+                        source_id=citation.source_id,
+                        version=citation.version,
                         line_start=citation.line_start,
                         line_end=citation.line_end,
                     )

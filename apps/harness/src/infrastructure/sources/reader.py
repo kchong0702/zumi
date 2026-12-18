@@ -12,14 +12,17 @@ from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourcesSettings
 from src.infrastructure.persistence import (
+    NewSourceRead,
     PageNote,
     SourceFinder,
     SourceKind,
     SourceRead,
+    SourceVersion,
+    create_read,
     create_source_read,
+    get_newer_version,
     get_run_read,
     get_snapshot_notes,
-    get_user_latest_read,
     get_user_source,
     list_run_sources,
 )
@@ -105,9 +108,6 @@ class _Fetched(BaseModel):
     final_url: str | None = None
     """The address the file came from after redirects, none when no HTTP fetch read
     it"""
-
-    status: int | None = None
-    """The HTTP status of that fetch"""
 
 
 class SourceReader:
@@ -268,7 +268,6 @@ class SourceReader:
                 raw=raw,
                 media_type=downloaded.media_type,
                 final_url=downloaded.final_url,
-                status=downloaded.status,
             )
         return await self._downloaded(
             url,
@@ -291,7 +290,6 @@ class SourceReader:
             raw=raw,
             media_type=downloaded.media_type,
             final_url=downloaded.final_url,
-            status=downloaded.status,
         )
 
     async def _page_note(
@@ -379,28 +377,29 @@ class SourceReader:
                 fetched.raw,
                 from_user,
             )
-        read = SourceRead(
-            run_id=self._run_id,
-            snapshot_id=source_id(sha256),
-            hash=sha256,
-            kind=fetched.extracted.kind,
-            url=url,
-            normalized_url=asked,
-            fetched_url=fetched.final_url,
-            http_status=fetched.status,
-            found_by=SourceFinder.user if from_user else SourceFinder.agent,
-            title=fetched.extracted.title,
-            author=None,
-            licence=None,
-            doi=address_doi(url)
-            or address_doi(fetched.final_url or url)
-            or fetched.extracted.doi,
-            text=text,
-            page_notes=await asyncio.shield(noting),
-            ocr_lines=fetched.extracted.machine_read,
-            read_at=datetime.now(UTC),
+        read = await create_source_read(
+            self._engine,
+            NewSourceRead(
+                run_id=self._run_id,
+                snapshot_id=source_id(sha256),
+                hash=sha256,
+                kind=fetched.extracted.kind,
+                address=url,
+                normalized_address=asked,
+                found_by=SourceFinder.user if from_user else SourceFinder.agent,
+                title=fetched.extracted.title,
+                author=None,
+                licence=None,
+                doi=address_doi(url)
+                or address_doi(fetched.final_url or url)
+                or fetched.extracted.doi,
+                text=text,
+                page_notes=await asyncio.shield(noting),
+                ocr_lines=fetched.extracted.machine_read,
+                read_at=datetime.now(UTC),
+            ),
         )
-        if not await create_source_read(self._engine, read):
+        if read is None:
             raise clash
         self._write(read)
         return read
@@ -409,9 +408,9 @@ class SourceReader:
         """Whether read's source still has read's text, reading it again unless its
         address pins a version; records nothing, and raises SourceUnreadable when the
         source can't be read"""
-        if pinned(read.url):
+        if pinned(read.address):
             return Freshness(decided_by=CheckMethod.pinned, changed_to=None)
-        fetched = await self._fetch(read.url)
+        fetched = await self._fetch(read.address)
         changed_to = source_id(
             text_sha256(
                 snapshot_text(
@@ -424,10 +423,10 @@ class SourceReader:
             changed_to=None if changed_to == read.snapshot_id else changed_to,
         )
 
-    async def reuse(self, snapshot_id: str) -> tuple[SourceRead, SourceRead]:
+    async def reuse(self, snapshot_id: str) -> tuple[SourceRead, SourceVersion | None]:
         """The run's read of snapshot_id, else the user's latest, recorded as read by
-        the run, and the user's latest read of its address before that; raises
-        SourceUnreadable when the user read no such source"""
+        the run now, and the newer version of its source with other text, if any;
+        raises SourceUnreadable when the user read no such source"""
         held = next(
             (
                 read
@@ -442,31 +441,26 @@ class SourceReader:
                 f"No text of {snapshot_id} is kept, so read its address with "
                 "fetch_source"
             )
-        latest = await get_user_latest_read(
-            self._engine, self._run_id, read.normalized_url
-        )
         if held is None:
             reused = read.model_copy(
                 update={"run_id": self._run_id, "read_at": datetime.now(UTC)}
             )
-            await create_source_read(self._engine, reused)
+            await create_read(self._engine, reused)
             self._write(reused)
-        return read, latest or read
+        return read, await get_newer_version(self._engine, read)
 
     async def record_snippet(self, url: str, title: str, text: str) -> None:
         """Records a search result's text as read but partial"""
         sha256 = text_sha256(text)
         await create_source_read(
             self._engine,
-            SourceRead(
+            NewSourceRead(
                 run_id=self._run_id,
                 snapshot_id=source_id(sha256),
                 hash=sha256,
                 kind=SourceKind.snippet,
-                url=url,
-                normalized_url=canonical(url),
-                fetched_url=None,
-                http_status=None,
+                address=url,
+                normalized_address=canonical(url),
                 found_by=SourceFinder.agent,
                 title=title,
                 author=None,
@@ -504,29 +498,31 @@ class SourceReader:
                 "which isn't an image a note can show"
             )
         sha256 = hashlib.sha256(downloaded.content).hexdigest()
-        read = SourceRead(
-            run_id=self._run_id,
-            snapshot_id=f"img_{sha256[:12]}",
-            hash=sha256,
-            kind=SourceKind.image,
-            url=found.page_url,
-            normalized_url=canonical(found.page_url),
-            fetched_url=downloaded.final_url,
-            http_status=downloaded.status,
-            found_by=SourceFinder.agent,
-            title=found.title,
-            author=found.author,
-            licence=found.licence,
-            doi=None,
-            text=None,
-            read_at=datetime.now(UTC),
+        image_id = f"img_{sha256[:12]}"
+        read = await create_source_read(
+            self._engine,
+            NewSourceRead(
+                run_id=self._run_id,
+                snapshot_id=image_id,
+                hash=sha256,
+                kind=SourceKind.image,
+                address=found.page_url,
+                normalized_address=canonical(found.page_url),
+                found_by=SourceFinder.agent,
+                title=found.title,
+                author=found.author,
+                licence=found.licence,
+                doi=None,
+                text=None,
+                read_at=datetime.now(UTC),
+            ),
         )
-        if not await create_source_read(self._engine, read):
+        if read is None:
             raise SourceUnreadable(
-                f"Another image has the id {read.snapshot_id} that this one gets, so "
-                "it can't be saved"
+                f"Another image has the id {image_id} that this one gets, so it "
+                "can't be saved"
             )
-        path = self._wiki / MEDIA / f"{read.snapshot_id}.{extension}"
+        path = self._wiki / MEDIA / f"{image_id}.{extension}"
         if not path.exists():
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(downloaded.content)

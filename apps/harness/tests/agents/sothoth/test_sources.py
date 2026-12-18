@@ -157,7 +157,11 @@ class _Cited(AsyncCallbackHandler):
             await connection.execute(
                 text(
                     "UPDATE research_reads SET cited = true "
-                    "WHERE run_id = :run AND snapshot_id = ANY(:ids)"
+                    "FROM research_source_versions AS version "
+                    "WHERE run_id = :run "
+                    "AND version.source_id = research_reads.source_id "
+                    "AND version.version = research_reads.version "
+                    "AND version.snapshot_id = ANY(:ids)"
                 ),
                 {"run": self._run_id, "ids": data},
             )
@@ -239,9 +243,12 @@ def _ledger(database: Engine) -> list[tuple[Any, ...]]:
             tuple(row)
             for row in connection.execute(
                 text(
-                    "SELECT kind, normalized_url, snapshot_id, found_by = 'user', "
-                    "cited FROM research_reads JOIN research_snapshots ON "
-                    "research_snapshots.id = snapshot_id ORDER BY research_reads.id"
+                    "SELECT kind, normalized_address, snapshot_id, "
+                    "found_by = 'user', cited FROM research_reads "
+                    "JOIN research_sources ON research_sources.id = source_id "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "JOIN research_snapshots ON research_snapshots.id = snapshot_id "
+                    "ORDER BY research_reads.id"
                 )
             )
         ]
@@ -330,8 +337,9 @@ async def test_a_long_sources_pages_are_noted_once_and_kept_with_its_snapshot(
     with database.connect() as connection:
         kept = connection.execute(
             text(
-                "SELECT snapshot_id, cited, page_notes FROM research_reads JOIN "
-                "research_snapshots ON research_snapshots.id = snapshot_id "
+                "SELECT snapshot_id, cited, page_notes FROM research_reads "
+                "JOIN research_source_versions USING (source_id, version) "
+                "JOIN research_snapshots ON research_snapshots.id = snapshot_id "
                 "ORDER BY research_reads.id"
             )
         ).all()
@@ -605,7 +613,8 @@ async def test_a_snapshot_only_a_quiz_cites_keeps_its_text_out_of_the_wiki(
         assert connection.execute(
             text(
                 "SELECT quizzes.run_id, snapshot_id, line_start, line_end "
-                "FROM quiz_citations JOIN quizzes ON quizzes.id = quiz_id"
+                "FROM quiz_citations JOIN quizzes ON quizzes.id = quiz_id "
+                "JOIN research_source_versions USING (source_id, version)"
             )
         ).all() == [(run_id, nodes_id, 4, 4)]
 

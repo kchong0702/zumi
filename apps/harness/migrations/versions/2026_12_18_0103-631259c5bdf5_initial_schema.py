@@ -55,6 +55,20 @@ def upgrade() -> None:
         sa.UniqueConstraint("hash"),
     )
     op.create_table(
+        "research_sources",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("normalized_address", sa.Text(), nullable=False),
+        sa.Column("address", sa.Text(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("normalized_address"),
+    )
+    op.create_table(
         "source_checks",
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("source_id", sa.Text(), nullable=False),
@@ -105,6 +119,32 @@ def upgrade() -> None:
         unique=True,
         postgresql_nulls_not_distinct=True,
         postgresql_where=sa.text("kind <> 'research'"),
+    )
+    op.create_table(
+        "research_source_versions",
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=False),
+        sa.Column("snapshot_id", sa.Text(), nullable=False),
+        sa.Column(
+            "fetched_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["snapshot_id"],
+            ["research_snapshots.id"],
+        ),
+        sa.ForeignKeyConstraint(
+            ["source_id"], ["research_sources.id"], ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("source_id", "version"),
+    )
+    op.create_index(
+        "ix_research_source_versions_snapshot_id",
+        "research_source_versions",
+        ["snapshot_id"],
+        unique=False,
     )
     op.create_table(
         "runs",
@@ -236,11 +276,8 @@ def upgrade() -> None:
         "research_reads",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=True),
-        sa.Column("snapshot_id", sa.Text(), nullable=False),
-        sa.Column("url", sa.Text(), nullable=False),
-        sa.Column("normalized_url", sa.Text(), nullable=False),
-        sa.Column("fetched_url", sa.Text(), nullable=True),
-        sa.Column("http_status", sa.Integer(), nullable=True),
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("found_by", sa.Text(), nullable=False),
         sa.Column(
             "cited", sa.Boolean(), server_default=sa.text("false"), nullable=False
@@ -253,16 +290,16 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
-            ["snapshot_id"],
-            ["research_snapshots.id"],
+            ["source_id", "version"],
+            ["research_source_versions.source_id", "research_source_versions.version"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("run_id", "snapshot_id"),
+        sa.UniqueConstraint("run_id", "source_id", "version"),
     )
     op.create_index(
-        "ix_research_reads_run_id_normalized_url",
+        "ix_research_reads_source_id_version",
         "research_reads",
-        ["run_id", "normalized_url"],
+        ["source_id", "version"],
         unique=False,
     )
     op.create_table(
@@ -418,7 +455,8 @@ def upgrade() -> None:
         "quiz_citations",
         sa.Column("quiz_id", sa.Uuid(), nullable=False),
         sa.Column("question_number", sa.Integer(), nullable=False),
-        sa.Column("snapshot_id", sa.Text(), nullable=False),
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("line_start", sa.Integer(), nullable=False),
         sa.Column("line_end", sa.Integer(), nullable=False),
         sa.CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
@@ -428,12 +466,18 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["snapshot_id"],
-            ["research_snapshots.id"],
+            ["source_id", "version"],
+            ["research_source_versions.source_id", "research_source_versions.version"],
         ),
         sa.PrimaryKeyConstraint(
-            "quiz_id", "question_number", "snapshot_id", "line_start"
+            "quiz_id", "question_number", "source_id", "version", "line_start"
         ),
+    )
+    op.create_index(
+        "ix_quiz_citations_source_id_version",
+        "quiz_citations",
+        ["source_id", "version"],
+        unique=False,
     )
     op.create_table(
         "quiz_options",
@@ -502,6 +546,7 @@ def downgrade() -> None:
         postgresql_where=sa.text("correct"),
     )
     op.drop_table("quiz_options")
+    op.drop_index("ix_quiz_citations_source_id_version", table_name="quiz_citations")
     op.drop_table("quiz_citations")
     op.drop_table("experiment_notes")
     op.drop_table("quiz_questions")
@@ -514,9 +559,7 @@ def downgrade() -> None:
     op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")
-    op.drop_index(
-        "ix_research_reads_run_id_normalized_url", table_name="research_reads"
-    )
+    op.drop_index("ix_research_reads_source_id_version", table_name="research_reads")
     op.drop_table("research_reads")
     op.drop_table("quizzes")
     op.drop_index("ix_messages_thread_id_created_at", table_name="messages")
@@ -542,6 +585,10 @@ def downgrade() -> None:
     )
     op.drop_table("runs")
     op.drop_index(
+        "ix_research_source_versions_snapshot_id", table_name="research_source_versions"
+    )
+    op.drop_table("research_source_versions")
+    op.drop_index(
         "ix_threads_user_id_kind_subject",
         table_name="threads",
         postgresql_nulls_not_distinct=True,
@@ -551,5 +598,6 @@ def downgrade() -> None:
     op.drop_table("threads")
     op.drop_index("ix_source_checks_next_check_at", table_name="source_checks")
     op.drop_table("source_checks")
+    op.drop_table("research_sources")
     op.drop_table("research_snapshots")
     # ### end Alembic commands ###

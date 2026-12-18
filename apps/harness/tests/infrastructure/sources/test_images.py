@@ -168,16 +168,17 @@ async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
             dict(row._mapping)
             for row in connection.execute(
                 text(
-                    "SELECT kind, url, fetched_url, snapshot_id, hash, title, author, "
-                    "licence, text FROM research_reads JOIN research_snapshots ON "
-                    "research_snapshots.id = snapshot_id"
+                    "SELECT kind, address, snapshot_id, hash, title, author, licence, "
+                    "text FROM research_reads "
+                    "JOIN research_sources ON research_sources.id = source_id "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "JOIN research_snapshots ON research_snapshots.id = snapshot_id"
                 )
             )
         ] == [
             {
                 "kind": "image",
-                "url": "https://commons.wikimedia.org/wiki/File:Tcp-handshake.svg",
-                "fetched_url": FILE_URL,
+                "address": "https://commons.wikimedia.org/wiki/File:Tcp-handshake.svg",
                 "snapshot_id": SVG_ID,
                 "hash": hashlib.sha256(SVG).hexdigest(),
                 "title": "Tcp-handshake",

@@ -55,6 +55,7 @@ async def _write_quiz(
 ) -> str:
     """Saves a quiz, or a check question, on topic once it is sound and answers with
     its id and questions for the user, without the answers"""
+    reads = {read.snapshot_id: read for read in await reader.reads()}
     snapshots = await reader.snapshots()
     failures = sound_failures(questions, check)
     cited = [claims(question.citations) for question in questions]
@@ -94,7 +95,8 @@ async def _write_quiz(
                 else (),
                 citations=tuple(
                     QuizCitation(
-                        snapshot_id=citation.source_id,
+                        source_id=reads[citation.source_id].source_id,
+                        version=reads[citation.source_id].version,
                         line_start=citation.first,
                         line_end=citation.last,
                     )

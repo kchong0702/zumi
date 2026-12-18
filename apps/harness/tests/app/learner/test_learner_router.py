@@ -26,19 +26,32 @@ pytestmark = [
     ),
 ]
 
-SOURCE = "src_aaaaaaaaaaaa"
+SOURCE = uuid4()
 
-CITATIONS = (QuizCitation(snapshot_id=SOURCE, line_start=1, line_end=1),)
+CITATIONS = (QuizCitation(source_id=SOURCE, version=1, line_start=1, line_end=1),)
 
 
 @pytest.fixture
 def snapshot(database: Engine) -> None:
-    """Keeps the snapshot the quizzes cite in the ledger"""
+    """Keeps the version of the source the quizzes cite in the ledger"""
     with database.begin() as connection:
         connection.execute(
             text(
                 "INSERT INTO research_snapshots (id, hash, kind, text) "
-                "VALUES (:id, :id, 'page', 'Pods run containers.')"
+                "VALUES ('src_aaaaaaaaaaaa', 'aaaa', 'page', 'Pods run containers.')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (:id, 'https://example.org/pods', 'https://example.org/pods')"
+            ),
+            {"id": SOURCE},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) VALUES (:id, 1, 'src_aaaaaaaaaaaa')"
             ),
             {"id": SOURCE},
         )

@@ -305,7 +305,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         if self._wiki is None:
             return {**refreshed, "outcome": RefreshOutcome.no_wiki}, {}, ""
         try:
-            new = await self._reader.read(old.url, old.found_by == SourceFinder.user)
+            new = await self._reader.read(
+                old.address, old.found_by == SourceFinder.user
+            )
         except SourceUnreadable as error:
             return {**refreshed, "outcome": RefreshOutcome.unreadable}, {}, str(error)
         refreshed["new"] = new.snapshot_id

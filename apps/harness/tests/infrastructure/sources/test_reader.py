@@ -162,9 +162,11 @@ def _ledger(database: Engine) -> list[dict[str, object]]:
             dict(row._mapping)
             for row in connection.execute(
                 text(
-                    "SELECT kind, url, fetched_url, normalized_url, http_status, "
-                    "snapshot_id, hash, found_by FROM research_reads JOIN "
-                    "research_snapshots ON research_snapshots.id = snapshot_id "
+                    "SELECT kind, address, normalized_address, version, "
+                    "snapshot_id, hash, found_by FROM research_reads "
+                    "JOIN research_sources ON research_sources.id = source_id "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "JOIN research_snapshots ON research_snapshots.id = snapshot_id "
                     "ORDER BY research_reads.id"
                 )
             )
@@ -212,10 +214,9 @@ async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences
     assert _ledger(database) == [
         {
             "kind": "page",
-            "url": "https://example.org/pods?utm_source=feed#top",
-            "fetched_url": "https://example.org/pods?utm_source=feed",
-            "normalized_url": "https://example.org/pods",
-            "http_status": 200,
+            "address": "https://example.org/pods?utm_source=feed#top",
+            "normalized_address": "https://example.org/pods",
+            "version": 1,
             "snapshot_id": read.snapshot_id,
             "hash": sha256,
             "found_by": "agent",
@@ -259,7 +260,9 @@ async def test_a_github_file_becomes_a_snapshot_numbered_by_its_lines(
     read = await reader.read("https://github.com/acme/tool/blob/main/src/run.py", False)
 
     assert read.kind == "code"
-    assert read.normalized_url == "https://github.com/acme/tool/blob/main/src/run.py"
+    assert (
+        read.normalized_address == "https://github.com/acme/tool/blob/main/src/run.py"
+    )
     assert _snapshot(tmp_path, str(read.snapshot_id))[1] == [
         "[1] import os",
         "[2] ",
@@ -278,7 +281,7 @@ async def test_a_youtube_video_becomes_a_snapshot_of_its_timed_captions(
     read = await reader.read("https://youtu.be/dQw4w9WgXcQ?t=5", False)
 
     assert read.kind == "transcript"
-    assert read.normalized_url == "https://youtu.be/dQw4w9WgXcQ?t=5"
+    assert read.normalized_address == "https://youtu.be/dQw4w9WgXcQ?t=5"
     assert _snapshot(tmp_path, str(read.snapshot_id))[1] == [
         "[1] [0:00] Hello and welcome.",
         "[2] [1:02:05] Pods run containers.",
@@ -351,10 +354,9 @@ async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
     assert _ledger(database) == [
         {
             "kind": "pdf",
-            "url": f"asset:{sha256}",
-            "fetched_url": None,
-            "normalized_url": f"asset:{sha256}",
-            "http_status": None,
+            "address": f"asset:{sha256}",
+            "normalized_address": f"asset:{sha256}",
+            "version": 1,
             "snapshot_id": read.snapshot_id,
             "hash": read.hash,
             "found_by": "user",
@@ -498,7 +500,10 @@ async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
         "https://example.org/old",
         "https://example.org/pods",
     ]
-    assert [row["url"] for row in _ledger(database)] == ["https://example.org/pods"]
+    assert [row["address"] for row in _ledger(database)] == [
+        "https://example.org/pods",
+        "https://example.org/old",
+    ]
 
 
 async def test_a_read_records_the_doi_its_address_or_page_names(
@@ -519,12 +524,17 @@ async def test_a_read_records_the_doi_its_address_or_page_names(
                     b'<meta name="citation_doi" content="doi:10.1000/nodes"><title>',
                 ).replace(b"Pods", b"Nodes"),
             ),
+            "https://example.org/jobs": (
+                200,
+                "text/html",
+                ARTICLE.replace(b"Pods", b"Jobs"),
+            ),
         },
     )
 
     by_address = await reader.read("https://doi.org/10.1000/Pods", False)
     by_page = await reader.read("https://example.org/nodes", False)
-    without = await reader.read("https://example.org/pods", False)
+    without = await reader.read("https://example.org/jobs", False)
 
     assert by_address.doi == "10.1000/Pods"
     assert by_page.doi == "10.1000/nodes"
@@ -532,6 +542,7 @@ async def test_a_read_records_the_doi_its_address_or_page_names(
     assert [read.doi for read in await reader.reads()] == [
         "10.1000/Pods",
         "10.1000/nodes",
+        None,
     ]
 
 
@@ -553,8 +564,9 @@ async def test_the_same_text_at_another_address_reuses_the_snapshot(
     second = await reader.read("https://mirror.example.net/p", False)
 
     assert second.snapshot_id == first.snapshot_id
-    assert [row["normalized_url"] for row in _ledger(database)] == [
-        "https://example.org/pods"
+    assert [row["normalized_address"] for row in _ledger(database)] == [
+        "https://example.org/pods",
+        "https://mirror.example.net/p",
     ]
     assert list((tmp_path / "sources").iterdir()) == [
         tmp_path / "sources" / f"{first.snapshot_id}.md"
@@ -625,10 +637,9 @@ async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(
     assert _ledger(database) == [
         {
             "kind": "snippet",
-            "url": "https://example.org/pods?utm_source=x",
-            "fetched_url": None,
-            "normalized_url": "https://example.org/pods",
-            "http_status": None,
+            "address": "https://example.org/pods?utm_source=x",
+            "normalized_address": "https://example.org/pods",
+            "version": 1,
             "snapshot_id": source_id(sha256),
             "hash": sha256,
             "found_by": "agent",
@@ -755,10 +766,24 @@ async def test_a_text_whose_id_a_stored_snapshot_of_another_text_has_cannot_be_r
         )
         connection.execute(
             text(
-                "INSERT INTO research_reads (run_id, snapshot_id, url, "
-                "normalized_url, found_by) VALUES (:run, :id, :url, :url, 'agent')"
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (gen_random_uuid(), :url, :url)"
             ),
-            {"run": run_id, "id": pods_id, "url": "https://example.org/other"},
+            {"url": "https://example.org/other"},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) SELECT id, 1, :id FROM research_sources"
+            ),
+            {"id": pods_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by) "
+                "SELECT :run, id, 1, 'agent' FROM research_sources"
+            ),
+            {"run": run_id},
         )
 
     with pytest.raises(SourceUnreadable, match=f"Another text has the id {pods_id}"):
@@ -789,8 +814,8 @@ async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_
     first = await reader.read("https://evil.example.net/", False)
     second = await reader.read("https://example.org/pods", False)
 
-    assert first.normalized_url == "https://evil.example.net/"
-    assert second.normalized_url == "https://example.org/pods"
+    assert first.normalized_address == "https://evil.example.net/"
+    assert second.normalized_address == "https://example.org/pods"
     assert asked == ["https://evil.example.net/", "https://example.org/pods"]
 
 

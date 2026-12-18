@@ -1,6 +1,6 @@
 import json
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from langchain.agents import create_agent
@@ -14,6 +14,7 @@ from src.agents.learner import Level, get_levels
 from src.agents.sothoth.sources_middleware import SourcesState
 from src.agents.sothoth.tools import mark_quiz_tool, write_quiz_tool
 from src.core.config import LearnerSettings, QuizSettings
+from src.infrastructure.persistence import SourceFinder, SourceKind, SourceRead
 from tests.conftest import DATABASE_URL, USER, RememberingStore, ScriptedChatModel
 
 pytestmark = [
@@ -25,8 +26,30 @@ pytestmark = [
 
 SOURCE = "src_aaaaaaaaaaaa"
 
+READ = SourceRead(
+    run_id="run",
+    source_id=uuid4(),
+    version=1,
+    snapshot_id=SOURCE,
+    hash=SOURCE,
+    kind=SourceKind.page,
+    address="https://example.org/pods",
+    normalized_address="https://example.org/pods",
+    found_by=SourceFinder.agent,
+    title=None,
+    author=None,
+    licence=None,
+    doi=None,
+    text="Pods run containers.\nEach pod gets an IP.",
+    read_at=datetime.now(UTC),
+)
+
 
 class _Reader:
+    async def reads(self) -> list[SourceRead]:
+        """The one source the run read"""
+        return [READ]
+
     async def snapshots(self) -> dict[str, list[str]]:
         """Two lines of one snapshot the run read"""
         return {SOURCE: ["Pods run containers.", "Each pod gets an IP."]}
@@ -34,7 +57,7 @@ class _Reader:
 
 @pytest.fixture
 def snapshot(database: Engine) -> None:
-    """Keeps the snapshot _Reader holds in the ledger"""
+    """Keeps the version of the source _Reader read in the ledger"""
     with database.begin() as connection:
         connection.execute(
             text(
@@ -42,6 +65,20 @@ def snapshot(database: Engine) -> None:
                 "VALUES (:id, :id, 'page', 'Pods run containers.')"
             ),
             {"id": SOURCE},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (:id, :address, :address)"
+            ),
+            {"id": READ.source_id, "address": READ.address},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) VALUES (:id, 1, :snapshot)"
+            ),
+            {"id": READ.source_id, "snapshot": SOURCE},
         )
 
 

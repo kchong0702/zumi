@@ -36,7 +36,7 @@ def _page_list(
         f"[{read.snapshot_id}:12-14].\n"
         + untrusted(
             tool,
-            f"Title: {read.title or 'none'}\nURL: {read.normalized_url}\n"
+            f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
                 f"Lines {page.start} to {page.end}: {page.note or '(no note)'}"
                 for page in pages[:listed_pages]
@@ -73,7 +73,7 @@ def numbered_lines(
         f"{rest}\n"
         + untrusted(
             tool,
-            f"Title: {read.title or 'none'}\nURL: {read.normalized_url}\n"
+            f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
                 f"[{number}] {line}"
                 if len(line) <= page_chars

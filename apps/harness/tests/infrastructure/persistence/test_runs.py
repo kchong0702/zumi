@@ -254,8 +254,24 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
             )
             connection.execute(
                 text(
-                    "INSERT INTO research_reads (run_id, snapshot_id, url, "
-                    "normalized_url, found_by) VALUES (:run, :id, :id, :id, 'agent')"
+                    "INSERT INTO research_sources (id, normalized_address, address) "
+                    "VALUES (gen_random_uuid(), :id, :id)"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_source_versions (source_id, version, "
+                    "snapshot_id) SELECT id, 1, :id FROM research_sources "
+                    "WHERE normalized_address = :id"
+                ),
+                {"id": snapshot},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO research_reads (run_id, source_id, version, "
+                    "found_by) SELECT :run, id, 1, 'agent' FROM research_sources "
+                    "WHERE normalized_address = :id"
                 ),
                 {"run": run, "id": snapshot},
             )
@@ -275,8 +291,9 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
         )
         connection.execute(
             text(
-                "INSERT INTO quiz_citations (quiz_id, question_number, snapshot_id, "
-                "line_start, line_end) VALUES (:quiz, 1, 'src_eeeeeeeeeeee', 1, 1)"
+                "INSERT INTO quiz_citations (quiz_id, question_number, source_id, "
+                "version, line_start, line_end) SELECT :quiz, 1, id, 1, 1, 1 "
+                "FROM research_sources WHERE normalized_address = 'src_eeeeeeeeeeee'"
             ),
             {"quiz": quiz},
         )
@@ -303,7 +320,11 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
 
     with database.connect() as connection:
         assert connection.execute(
-            text("SELECT snapshot_id, cited FROM research_reads ORDER BY snapshot_id")
+            text(
+                "SELECT snapshot_id, cited FROM research_reads "
+                "JOIN research_source_versions USING (source_id, version) "
+                "ORDER BY snapshot_id"
+            )
         ).all() == [
             ("src_aaaaaaaaaaaa", True),
             ("src_bbbbbbbbbbbb", False),

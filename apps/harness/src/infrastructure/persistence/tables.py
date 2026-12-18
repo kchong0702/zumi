@@ -228,31 +228,61 @@ research_snapshots = Table(
 """Each distinct content a run read, stored once: a source's text, a search result's
 text or a saved image, by the id citations name"""
 
+research_sources = Table(
+    "research_sources",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("normalized_address", Text, nullable=False, unique=True),
+    Column("address", Text, nullable=False),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+)
+"""Each address a run read, shared by all users: a link without its fragment and
+tracking parameters, or asset: and an upload's SHA-256, with the address as first
+given, to download again"""
+
+research_source_versions = Table(
+    "research_source_versions",
+    metadata,
+    Column(
+        "source_id",
+        Uuid,
+        ForeignKey("research_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("version", Integer, primary_key=True),
+    Column("snapshot_id", Text, ForeignKey("research_snapshots.id"), nullable=False),
+    Column(
+        "fetched_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    Index("ix_research_source_versions_snapshot_id", "snapshot_id"),
+)
+"""What a source gave at one time, numbered from 1"""
+
 research_reads = Table(
     "research_reads",
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
     Column("run_id", Text, ForeignKey("runs.id", ondelete="SET NULL")),
-    Column(
-        "snapshot_id",
-        Text,
-        ForeignKey("research_snapshots.id"),
-        nullable=False,
-    ),
-    Column("url", Text, nullable=False),
-    Column("normalized_url", Text, nullable=False),
-    Column("fetched_url", Text),
-    Column("http_status", Integer),
+    Column("source_id", Uuid, nullable=False),
+    Column("version", Integer, nullable=False),
     Column("found_by", Text, nullable=False),
     Column("cited", Boolean, nullable=False, server_default=text("false")),
     Column(
         "read_at", DateTime(timezone=True), nullable=False, server_default=func.now()
     ),
-    UniqueConstraint("run_id", "snapshot_id"),
-    Index("ix_research_reads_run_id_normalized_url", "run_id", "normalized_url"),
+    ForeignKeyConstraint(
+        ["source_id", "version"],
+        [
+            "research_source_versions.source_id",
+            "research_source_versions.version",
+        ],
+    ),
+    UniqueConstraint("run_id", "source_id", "version"),
+    Index("ix_research_reads_source_id_version", "source_id", "version"),
 )
-"""Each snapshot a run read, with the address it was read from and whether the run
-cited it"""
+"""Each version of a source a run read, and whether the run cited it"""
 
 quizzes = Table(
     "quizzes",
@@ -316,12 +346,8 @@ quiz_citations = Table(
     metadata,
     Column("quiz_id", Uuid, primary_key=True),
     Column("question_number", Integer, primary_key=True),
-    Column(
-        "snapshot_id",
-        Text,
-        ForeignKey("research_snapshots.id"),
-        primary_key=True,
-    ),
+    Column("source_id", Uuid, primary_key=True),
+    Column("version", Integer, primary_key=True),
     Column("line_start", Integer, primary_key=True),
     Column("line_end", Integer, nullable=False),
     ForeignKeyConstraint(
@@ -329,9 +355,17 @@ quiz_citations = Table(
         ["quiz_questions.quiz_id", "quiz_questions.question_number"],
         ondelete="CASCADE",
     ),
+    ForeignKeyConstraint(
+        ["source_id", "version"],
+        [
+            "research_source_versions.source_id",
+            "research_source_versions.version",
+        ],
+    ),
     CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
+    Index("ix_quiz_citations_source_id_version", "source_id", "version"),
 )
-"""The source lines that answer each question"""
+"""The lines of a source's version that answer each question"""
 
 quiz_responses = Table(
     "quiz_responses",

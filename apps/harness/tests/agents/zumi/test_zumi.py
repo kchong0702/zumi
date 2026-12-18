@@ -692,9 +692,11 @@ def test_a_runs_end_marks_cited_the_reads_its_answer_cites(
         events = [event for _, event in _events(response)]
 
     assert not any(e["type"] == "CUSTOM" for e in events)
-    assert _rows(database, "SELECT snapshot_id, cited FROM research_reads") == [
-        {"snapshot_id": pods, "cited": True}
-    ]
+    assert _rows(
+        database,
+        "SELECT snapshot_id, cited FROM research_reads "
+        "JOIN research_source_versions USING (source_id, version)",
+    ) == [{"snapshot_id": pods, "cited": True}]
 
 
 def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
@@ -1685,9 +1687,11 @@ async def test_the_researcher_records_search_results_and_browses_only_with_brows
     assert hub.ran == ["web_search"]
     assert _rows(
         database,
-        "SELECT kind, url FROM research_reads JOIN research_snapshots "
-        "ON research_snapshots.id = snapshot_id",
-    ) == [{"kind": "snippet", "url": "https://example.org/pods"}]
+        "SELECT kind, address FROM research_reads "
+        "JOIN research_sources ON research_sources.id = source_id "
+        "JOIN research_source_versions USING (source_id, version) "
+        "JOIN research_snapshots ON research_snapshots.id = snapshot_id",
+    ) == [{"kind": "snippet", "address": "https://example.org/pods"}]
     assert opened == []
     assert (browsed.status, browsed.text) == (
         "error",
