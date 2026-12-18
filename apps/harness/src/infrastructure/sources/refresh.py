@@ -1,23 +1,21 @@
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from uuid import UUID
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
 from src.infrastructure.persistence import (
-    DueSource,
-    SourceCheck,
-    SourceCheckStatus,
-    create_or_update_source_check,
-    get_kept_source,
-    get_source_check,
-    list_due_sources,
+    ResearchSourceCheckState,
+    ResearchSourceCheckStatus,
+    ScheduledJob,
+    create_refreshes,
+    create_source_version,
+    get_checked_source,
 )
 from src.infrastructure.sources.citations import claims
-from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.reader import Captions, SourceReader
 
@@ -68,47 +66,19 @@ def moved_citations(
     )
 
 
-def outdated_claims(page: str, old_id: str) -> str:
-    """page with each claim that cites old_id, after the marks that open its line,
-    highlighted as ==[outdated] …==, unless it already is"""
+def outdated_claims(page: str, old_ids: list[str]) -> str:
+    """page with each claim that cites any of old_ids, after the marks that open its
+    line, highlighted as ==[outdated] …==, unless it already is"""
     for claim in reversed(claims(page)):
         start = _LINE_MARKS.match(page, claim.end - len(claim.text)).end()
         if any(
-            citation.source_id == old_id for citation in claim.citations
+            citation.source_id in old_ids for citation in claim.citations
         ) and not page.startswith(f"=={OUTDATED}", start):
             page = f"{page[:start]}=={OUTDATED} {page[start : claim.end]}=={page[claim.end :]}"
     return page
 
 
-def next_check(
-    previous: SourceCheck | None,
-    user_id: UUID,
-    source_id: str,
-    status: SourceCheckStatus,
-    changed_to: str | None,
-    settings: SourceRefreshSettings,
-) -> SourceCheck:
-    """The check of user_id's snapshot source_id that found status now: an unchanged
-    one waits twice as long as the last for the next, up to max_check_days, a changed
-    one is due a refresh now, and any other waits as long as the last"""
-    now = datetime.now(UTC)
-    interval = settings.first_check_days if previous is None else previous.interval_days
-    if status == SourceCheckStatus.unchanged:
-        interval = min(interval * 2, settings.max_check_days)
-    return SourceCheck(
-        user_id=user_id,
-        source_id=source_id,
-        status=status,
-        interval_days=interval,
-        checked_at=now,
-        next_check_at=now
-        if status == SourceCheckStatus.changed
-        else now + timedelta(days=interval),
-        changed_to=changed_to,
-    )
-
-
-class SourceChecker:
+class ResearchSourceChecker:
     def __init__(
         self,
         engine: AsyncEngine,
@@ -117,10 +87,10 @@ class SourceChecker:
         transport: httpx.AsyncBaseTransport,
         captions: Captions,
     ) -> None:
-        """Checks whether the sources users' notes cite still have the cited text,
-        without a model, a sandbox or the wiki"""
+        """Checks whether cited sources still have their newest version's text, without
+        a model, a sandbox or the wiki"""
         self._engine = engine
-        """The harness's database, which holds the ledger and the checks"""
+        """The harness's database, which holds the ledger"""
 
         self._sources = sources
         """Limits on fetching and reading a source"""
@@ -134,32 +104,21 @@ class SourceChecker:
         self._captions = captions
         """Where a video's captions come from"""
 
-    async def due(self, user_id: UUID, limit: int) -> list[DueSource]:
-        """At most limit of the snapshots user_id's notes cite that are due a check, or
-        a refresh run when their status is changed, longest due first"""
-        return await list_due_sources(
-            self._engine,
-            user_id,
-            timedelta(days=self._settings.first_check_days),
-            datetime.now(UTC),
-            limit,
-        )
-
     async def check(
-        self, user_id: UUID, source_id: str
-    ) -> tuple[SourceCheck, CheckMethod | None] | None:
-        """Checks whether the source of user_id's kept snapshot source_id still has its
-        text, or for an outdated one the text it was refreshed to, records what it found
-        and how it told, none when the source couldn't be read; none when the ledger
-        keeps no text of the snapshot"""
-        read = await get_kept_source(self._engine, user_id, source_id)
-        if read is None:
+        self, connection: AsyncConnection, job: ScheduledJob
+    ) -> ScheduledJob | None:
+        """Runs a check_research_source job, adding a version and a refresh for each
+        user citing an older one when the source's text changed, and returns the job
+        with what the check found, or none once the source is gone"""
+        source_id = UUID(job.subject)
+        source = await get_checked_source(connection, source_id)
+        if source is None:
             return None
-        previous = await get_source_check(self._engine, user_id, source_id)
+        state = ResearchSourceCheckState.model_validate(job.state)
         try:
             fresh = await SourceReader(
                 self._engine,
-                read.run_id,
+                "",
                 self._sources,
                 self._transport,
                 self._captions,
@@ -168,24 +127,32 @@ class SourceChecker:
                 None,
                 None,
                 None,
-            ).check(read)
+            ).check(source.address, source.snapshot_id, state.etag, state.last_modified)
         except SourceUnreadable:
             fresh = None
-        check = next_check(
-            previous,
-            user_id,
-            source_id,
-            SourceCheckStatus.unreadable
+        if fresh is not None and fresh.changed_to is not None:
+            if await create_source_version(connection, source_id, fresh.changed_to):
+                await create_refreshes(connection, source_id)
+            else:
+                fresh = None
+        status = (
+            ResearchSourceCheckStatus.unreadable
             if fresh is None
-            else SourceCheckStatus.unchanged
+            else ResearchSourceCheckStatus.unchanged
             if fresh.changed_to is None
-            else SourceCheckStatus.outdated
-            if previous is not None
-            and previous.status == SourceCheckStatus.outdated
-            and fresh.changed_to == previous.changed_to
-            else SourceCheckStatus.changed,
-            None if fresh is None else fresh.changed_to,
-            self._settings,
+            else ResearchSourceCheckStatus.changed
         )
-        await create_or_update_source_check(self._engine, check)
-        return check, None if fresh is None else fresh.decided_by
+        return ScheduledJob(
+            kind=job.kind,
+            subject=job.subject,
+            every=min(job.every * 2, timedelta(days=self._settings.max_check_days))
+            if status == ResearchSourceCheckStatus.unchanged
+            else job.every,
+            state=ResearchSourceCheckState(
+                status=status,
+                etag=state.etag if fresh is None else fresh.etag,
+                last_modified=state.last_modified
+                if fresh is None
+                else fresh.last_modified,
+            ).model_dump(mode="json"),
+        )

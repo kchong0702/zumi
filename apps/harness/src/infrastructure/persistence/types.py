@@ -1,20 +1,21 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 from pydantic.alias_generators import to_camel
 
 from src.infrastructure.persistence.enums import (
     Comparison,
     ExperimentAuthor,
+    JobKind,
     MessageRole,
     QuestionFormat,
     QuizType,
+    ResearchSourceCheckStatus,
     RunErrorCode,
     RunStatus,
-    SourceCheckStatus,
     SourceFinder,
     SourceKind,
     Subject,
@@ -458,13 +459,10 @@ class PageNote(BaseModel):
     """What a model wrote the page covers and states, none when it couldn't"""
 
 
-class NewSourceRead(BaseModel):
+class NewSnapshot(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
-
-    run_id: str
-    """The run that read the snapshot"""
 
     snapshot_id: str
     """The snapshot's id, src_ and the first 12 hex digits of hash, or an image's,
@@ -475,17 +473,6 @@ class NewSourceRead(BaseModel):
 
     kind: SourceKind
     """What the source is, which says how its text was read"""
-
-    address: str
-    """The address the source was read from; a source keeps the one first given,
-    without its user and tracking parameters, to download it again"""
-
-    normalized_address: str
-    """The address without its fragment and tracking parameters, or asset: and an
-    upload's SHA-256"""
-
-    found_by: SourceFinder
-    """Who found the source: the user, by giving its link or file, or the agent"""
 
     title: str | None
     """The source's title, when it has one"""
@@ -515,6 +502,26 @@ class NewSourceRead(BaseModel):
 
     file_id: str | None = None
     """The original file in R2, none until the Zumi API keeps it there"""
+
+
+class NewSourceRead(NewSnapshot):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    run_id: str
+    """The run that read the snapshot"""
+
+    address: str
+    """The address the source was read from; a source keeps the one first given,
+    without its user and tracking parameters, to download it again"""
+
+    normalized_address: str
+    """The address without its fragment and tracking parameters, or asset: and an
+    upload's SHA-256"""
+
+    found_by: SourceFinder
+    """Who found the source: the user, by giving its link or file, or the agent"""
 
     read_at: datetime
     """When the run read it"""
@@ -547,34 +554,61 @@ class SourceVersion(BaseModel):
     """When the source gave it"""
 
 
-class SourceCheck(BaseModel):
+class CheckedSource(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    user_id: UUID
-    """The user whose notes cite the snapshot"""
+    address: str
+    """The address the source is downloaded from"""
 
-    source_id: str
-    """The cited snapshot"""
-
-    status: SourceCheckStatus
-    """What the last check found"""
-
-    interval_days: int
-    """How many days the last check waited for the next"""
-
-    checked_at: datetime
-    """When the source was last checked"""
-
-    next_check_at: datetime
-    """When the source is due to be checked again, or refreshed when it changed"""
-
-    changed_to: str | None
-    """The snapshot the source's text changed to, when a check read it"""
+    snapshot_id: str
+    """The snapshot of its newest text version"""
 
 
-class DueSource(BaseModel):
+class ResearchSourceCheckState(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    status: ResearchSourceCheckStatus | None = None
+    """What the last check found, none before the first"""
+
+    etag: str | None = None
+    """The ETag the source last sent, which the next check asks with"""
+
+    last_modified: str | None = None
+    """The Last-Modified the source last sent, which the next check asks with"""
+
+
+class ResearchRefreshRetryState(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    attempts: int
+    """How many times the refresh was sent again"""
+
+
+class ScheduledJob(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    kind: JobKind
+    """What the job does"""
+
+    subject: str
+    """What the job is about, such as a source's id; empty for a single job"""
+
+    every: timedelta
+    """The gap from one run of the job to the next"""
+
+    state: dict[str, JsonValue]
+    """The job's own facts, as its kind keeps them"""
+
+
+class Refresh(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         frozen=True,
@@ -583,17 +617,12 @@ class DueSource(BaseModel):
         populate_by_name=True,
     )
 
-    source_id: str
-    """The cited snapshot"""
+    user_id: UUID
+    """The user whose cited reads or quiz citations point to an older version of the
+    source"""
 
-    url: str
-    """Its source's address"""
-
-    status: SourceCheckStatus | None
-    """What its last check found, none before its first check"""
-
-    due_at: datetime
-    """When it was due: checked, or refreshed when its status is changed"""
+    source_id: UUID
+    """The source that has a new version"""
 
 
 class NewExperiment(BaseModel):

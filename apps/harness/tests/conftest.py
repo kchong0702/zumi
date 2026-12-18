@@ -446,6 +446,7 @@ def nats_streams(monkeypatch: pytest.MonkeyPatch) -> Iterator[NatsSettings]:
     monkeypatch.setenv(
         "ZUMI_HARNESS_NATS__RUNS_STARTED_STREAM", f"runs_started_{suffix}"
     )
+    monkeypatch.setenv("ZUMI_HARNESS_NATS__REFRESHES_STREAM", f"refreshes_{suffix}")
     monkeypatch.setenv("ZUMI_HARNESS_NATS__RELAY_S", "0.2")
     monkeypatch.setenv("ZUMI_HARNESS_NATS__WAKE_RETRY_S", "1")
     get_settings.cache_clear()
@@ -454,7 +455,11 @@ def nats_streams(monkeypatch: pytest.MonkeyPatch) -> Iterator[NatsSettings]:
 
     async def delete_streams() -> None:
         connection = await nats.connect(NATS_URL)
-        for stream in (settings.wakes_stream, settings.runs_started_stream):
+        for stream in (
+            settings.wakes_stream,
+            settings.runs_started_stream,
+            settings.refreshes_stream,
+        ):
             with suppress(NotFoundError):
                 await connection.jetstream().delete_stream(stream)
         await connection.close()

@@ -132,7 +132,7 @@ class SpendCounter(AsyncCallbackHandler):
 
 class SpendLimitState(AgentState):
     refresh: NotRequired[str | None]
-    """The snapshot a refresh run refreshes, none in a research call"""
+    """The source a refresh run refreshes, by its id, none in a research call"""
 
     answered_in_code: NotRequired[bool]
     """Whether code wrote the research call's answer, which the completion gate then

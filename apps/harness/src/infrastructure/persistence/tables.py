@@ -11,6 +11,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    Interval,
     MetaData,
     Table,
     Text,
@@ -454,17 +455,19 @@ experiment_notes = Table(
 )
 """The note each experiment the user added to one is in, and the run it shows"""
 
-source_checks = Table(
-    "source_checks",
+scheduled_jobs = Table(
+    "scheduled_jobs",
     metadata,
-    Column("user_id", Uuid, primary_key=True),
-    Column("source_id", Text, primary_key=True),
-    Column("status", Text, nullable=False),
-    Column("interval_days", Integer, nullable=False),
-    Column("checked_at", DateTime(timezone=True), nullable=False),
-    Column("next_check_at", DateTime(timezone=True), nullable=False),
-    Column("changed_to", Text),
-    Index("ix_source_checks_next_check_at", "next_check_at"),
+    Column("kind", Text, primary_key=True),
+    Column("subject", Text, primary_key=True),
+    Column("next_run_at", DateTime(timezone=True), nullable=False),
+    Column("every", Interval, nullable=False),
+    Column("last_run_at", DateTime(timezone=True)),
+    Column("state", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column(
+        "created_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    Index("ix_scheduled_jobs_next_run_at", "next_run_at"),
 )
-"""When each snapshot a user's notes cite was last checked against its source, what
-the check found and when the next is due"""
+"""The harness's own repeating jobs, one row per kind and what it is about, each with
+when it runs next, the gap after each run and its own facts"""

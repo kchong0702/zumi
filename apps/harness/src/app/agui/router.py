@@ -115,8 +115,8 @@ class ForwardedProps(BaseModel):
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
 
-    refresh: str | None = Field(default=None, pattern=r"^src_[0-9a-f]{12}$")
-    """The cited snapshot a run on a source refresh thread refreshes, given on those
+    refresh: UUID | None = None
+    """The cited source a run on a source refresh thread refreshes, given on those
     threads only"""
 
     source: Literal["real", "eval"] = "real"

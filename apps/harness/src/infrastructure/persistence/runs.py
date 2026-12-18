@@ -36,6 +36,7 @@ from src.infrastructure.persistence.enums import (
     Subject,
     ThreadKind,
 )
+from src.infrastructure.persistence.sources import create_research_source_checks
 from src.infrastructure.persistence.tables import (
     messages,
     outbox,
@@ -573,14 +574,17 @@ async def update_run_end(
     owner: str | None,
     agent: str,
     end: RunEnd,
+    first_check: timedelta,
+    pinned: Callable[[str], bool],
 ) -> EndedRun | None:
     """Ends the run in one transaction with its terminal event, answer and usage, its
     reads of the snapshots its sources_cited events list or its quizzes cite marked
-    cited, and, when its thread has a parent thread and LangGraph didn't refuse its
-    resume, a wake of the parent in the outbox: only while owner holds the run and it is
-    running, or, with no owner, while it is registering or pending. Says which client
-    sent the run it ended and whether it was still registering, or None when it ended
-    none"""
+    cited, a check job, due first_check from now, for each source it cited that pinned
+    doesn't say never changes, and, when its thread has a parent thread and LangGraph
+    didn't refuse its resume, a wake of the parent in the outbox: only while owner holds
+    the run and it is running, or, with no owner, while it is registering or pending.
+    Says which client sent the run it ended and whether it was still registering, or
+    None when it ended none"""
     run = (
         select(
             runs.c.thread_id,
@@ -653,6 +657,7 @@ async def update_run_end(
             )
             .values(cited=True)
         )
+        await create_research_source_checks(connection, run_id, first_check, pinned)
         if end.answer:
             await connection.execute(
                 insert(messages).values(

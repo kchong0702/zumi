@@ -269,6 +269,9 @@ class NatsSettings(BaseModel):
     )
     """The limits stream of the runs.started subject"""
 
+    refreshes_stream: str = Field(default="refreshes", pattern=r"^[A-Za-z0-9_-]+$")
+    """The work-queue stream of the refreshes subject, which the Zumi API reads"""
+
     runs_started_max_age: timedelta = Field(default=timedelta(hours=24), gt=timedelta())
     """How long the runs.started stream keeps a message"""
 
@@ -736,8 +739,8 @@ class SourceRefreshSettings(BaseModel):
     )
 
     first_check_days: int = Field(default=7, gt=0)
-    """Days from a cited snapshot's latest fetch to the first check of its source, half
-    the wait after a first check that finds it unchanged"""
+    """Days from the run that first cited a source to its first check, half the wait
+    after a first check that finds it unchanged"""
 
     max_check_days: int = Field(default=180, gt=0)
     """Most days between two checks of a source that keeps not changing"""
@@ -748,7 +751,24 @@ class SourceRefreshSettings(BaseModel):
 
     max_repairs: int = Field(default=2, ge=0)
     """Most times a refresh run sends the model back to fix the claims still citing
-    the old snapshot on pages it may change"""
+    an old snapshot on pages it may change"""
+
+    max_refresh_retries: int = Field(default=3, ge=0)
+    """Most times one user's refresh of a changed source is sent again, once a day
+    from the next midnight UTC, while no refresh run finished it"""
+
+
+class ResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    uncited_keep_days: int = Field(default=7, ge=0)
+    """Days an uncited read is kept after its run ended"""
+
+    sweep_every: timedelta = Field(default=timedelta(hours=6), gt=timedelta())
+    """How often old uncited reads, then the sources and snapshots nothing points to,
+    are deleted"""
 
 
 class CompletionGateSettings(BaseModel):
@@ -1291,6 +1311,9 @@ class Settings(BaseSettings):
 
     diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
     """How the research agent's drawer draws diagrams"""
+
+    research: ResearchSettings = Field(default_factory=ResearchSettings)
+    """How long uncited reads are kept"""
 
     source_refresh: SourceRefreshSettings = Field(default_factory=SourceRefreshSettings)
     """How often cited sources are checked, and the model budget for fixing the notes

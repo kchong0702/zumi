@@ -41,8 +41,9 @@ async def put_streams(
     max_deliver: int,
     ack_wait_s: float,
 ) -> None:
-    """Creates or updates both streams and the durable wakes consumer, which delivers
-    a wake at most max_deliver times, again when unacknowledged for ack_wait_s"""
+    """Creates or updates the wakes, runs.started and refreshes streams and the durable
+    wakes consumer, which delivers a wake at most max_deliver times, again when
+    unacknowledged for ack_wait_s"""
     await _put_stream(
         jetstream,
         StreamConfig(
@@ -59,6 +60,15 @@ async def put_streams(
             subjects=[Subject.runs_started],
             retention=RetentionPolicy.LIMITS,
             max_age=settings.runs_started_max_age.total_seconds(),
+            duplicate_window=settings.duplicate_window_s,
+        ),
+    )
+    await _put_stream(
+        jetstream,
+        StreamConfig(
+            name=settings.refreshes_stream,
+            subjects=[Subject.refreshes],
+            retention=RetentionPolicy.WORK_QUEUE,
             duplicate_window=settings.duplicate_window_s,
         ),
     )

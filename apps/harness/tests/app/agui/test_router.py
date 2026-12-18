@@ -1135,12 +1135,12 @@ def test_a_run_without_a_user_message_is_refused_before_anything_is_recorded(
     ("kind", "props"),
     [
         ("source_refresh", {}),
-        ("source_refresh", {"refresh": "src_7f3a"}),
-        ("general", {"refresh": "src_7f3a9c2e81b4"}),
+        ("source_refresh", {"refresh": "src_7f3a9c2e81b4"}),
+        ("general", {"refresh": "01890000-0000-7000-8000-000000000001"}),
     ],
-    ids=["refresh_missing", "not_an_id", "not_a_refresh_thread"],
+    ids=["refresh_missing", "not_a_source_id", "not_a_refresh_thread"],
 )
-def test_only_a_run_on_a_source_refresh_thread_names_the_snapshot_it_refreshes(
+def test_only_a_run_on_a_source_refresh_thread_names_the_source_it_refreshes(
     database: Engine, realm: Realm, kind: str, props: dict[str, str]
 ):
     model = ScriptedChatModel(replies=[AIMessage("Hello!")])
