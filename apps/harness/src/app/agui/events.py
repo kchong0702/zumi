@@ -2,7 +2,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import aclosing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import anyio
@@ -55,6 +55,7 @@ from src.infrastructure.persistence import (
     create_run_event,
     update_run_end,
 )
+from src.infrastructure.sources import pinned
 
 
 def user_text(message: UserMessage) -> str:
@@ -370,6 +371,7 @@ async def _end(
     run_id: str,
     tally: _RunTally,
     event: RunFinishedEvent | RunErrorEvent,
+    first_check: timedelta,
 ) -> EndedRun | None:
     """Ends the run with event, stamped, while owner holds it or, with no owner, while
     it is registering or pending, first sending the saved shared state again when a
@@ -398,7 +400,9 @@ async def _end(
     else:
         agent, stamped = tally.stamped(event)
         end = tally.end(stamped)
-        ended = await update_run_end(connection, run_id, owner, agent, end)
+        ended = await update_run_end(
+            connection, run_id, owner, agent, end, first_check, pinned
+        )
         if ended is not None:
             structlog.stdlib.get_logger().info(
                 "run ended",
@@ -459,6 +463,7 @@ async def end_run(
     run_id: str,
     started_at: datetime,
     event: RunFinishedEvent | RunErrorEvent,
+    first_check: timedelta,
 ) -> EndedRun | None:
     """Ends a run no process works on with event, while owner holds it, or while it
     is registering or pending with no owner; says how the run it ended stood, or None
@@ -470,6 +475,7 @@ async def end_run(
             run_id,
             _RunTally(served.name, served.model_provider, started_at),
             event,
+            first_check,
         )
 
 
@@ -485,6 +491,7 @@ async def _record(
     zumi_api: ZumiApi | None,
     cancels: Collection[str],
     ended: Callable[[], None],
+    first_check: timedelta,
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
     ended and ends it at the Zumi API; a cancel in cancels ends it as cancelled. A run
@@ -509,7 +516,9 @@ async def _record(
             async for event in events:
                 if isinstance(event, RunFinishedEvent | RunErrorEvent):
                     ended_here = (
-                        await _end(connection, owner, turn.run_id, tally, event)
+                        await _end(
+                            connection, owner, turn.run_id, tally, event, first_check
+                        )
                         is not None
                     )
                     finished = True
@@ -535,6 +544,7 @@ async def _record(
                         turn.run_id,
                         tally,
                         cancelled(turn.thread_id, turn.run_id),
+                        first_check,
                     )
                     is not None
                 )
@@ -555,6 +565,7 @@ async def _record(
                         or type(error).__name__,
                         code=RunErrorCode.storage_error,
                     ),
+                    first_check,
                 )
                 is not None
             )
@@ -577,6 +588,7 @@ async def record_run(
     zumi_api: ZumiApi | None,
     cancels: Collection[str],
     ended: Callable[[], None],
+    first_check: timedelta,
 ) -> None:
     """Runs user_id's turn as _record does, traced with the run's answer as the
     trace's output, as an eval run when its forwardedProps say source eval, else as a
@@ -607,5 +619,6 @@ async def record_run(
             zumi_api,
             cancels,
             ended,
+            first_check,
         )
         span.set_outputs(tally.answer)

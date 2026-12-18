@@ -1322,14 +1322,19 @@ def test_a_wake_whose_process_died_after_zumi_answered_ends_with_that_answer(
         worked(self, served, turn, *args, **kwargs)
 
     async def end(
-        connection: Any, owner: str, run_id: str, tally: Any, event: Any
+        connection: Any,
+        owner: str,
+        run_id: str,
+        tally: Any,
+        event: Any,
+        first_check: Any,
     ) -> bool:
         """Ends as the runner does, but hangs at the first wake's end, as a process
         that died once Zumi answered"""
         if run_id in wakes and not died.is_set():
             died.set()
             await asyncio.Event().wait()
-        return await ended(connection, owner, run_id, tally, event)
+        return await ended(connection, owner, run_id, tally, event, first_check)
 
     monkeypatch.setattr(Runner, "_work", work)
     monkeypatch.setattr(events, "_end", end)
@@ -1376,14 +1381,19 @@ def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
         worked(self, served, turn, *args, **kwargs)
 
     async def end(
-        connection: Any, owner: str, run_id: str, tally: Any, event: Any
+        connection: Any,
+        owner: str,
+        run_id: str,
+        tally: Any,
+        event: Any,
+        first_check: Any,
     ) -> bool:
         """Ends as the runner does, but hangs at the end of the first wake once armed,
         as a process that died there"""
         if armed.is_set() and run_id in wakes and not died.is_set():
             died.set()
             await asyncio.Event().wait()
-        return await ended(connection, owner, run_id, tally, event)
+        return await ended(connection, owner, run_id, tally, event, first_check)
 
     monkeypatch.setattr(Runner, "_work", work)
     monkeypatch.setattr(events, "_end", end)

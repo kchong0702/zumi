@@ -64,7 +64,7 @@ its researchers"""
 
 class ResearchLimitsState(DeepResearchState, ToolCallLimitState, EarlierAnswerState):
     refresh: NotRequired[str | None]
-    """The snapshot a refresh run refreshes, none in a research call"""
+    """The source a refresh run refreshes, by its id, none in a research call"""
 
     page_reads: NotRequired[int]
     """The page reads quick research made"""

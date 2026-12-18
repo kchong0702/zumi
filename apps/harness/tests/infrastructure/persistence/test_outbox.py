@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -17,6 +17,7 @@ from src.clients.jetstream import publish, put_streams
 from src.core.config import NatsSettings
 from src.infrastructure.persistence import (
     OutboxMessage,
+    Refresh,
     RunEnd,
     RunErrorCode,
     RunStarted,
@@ -26,6 +27,7 @@ from src.infrastructure.persistence import (
     relay_outbox,
     update_run_end,
 )
+from src.infrastructure.sources import pinned
 from tests.app.agui.test_router import _rows
 from tests.conftest import DATABASE_URL, NATS_URL
 
@@ -104,6 +106,8 @@ async def _end(
                 model_usage=[],
                 tool_usage=[],
             ),
+            timedelta(days=7),
+            pinned,
         )
 
 
@@ -148,6 +152,12 @@ def test_the_harness_writes_messages_its_schemas_accept():
             mode="json", by_alias=True
         ),
         _schema(Subject.runs_started),
+    )
+    jsonschema.validate(
+        Refresh(user_id=uuid4(), source_id=uuid4()).model_dump(
+            mode="json", by_alias=True
+        ),
+        _schema(Subject.refreshes),
     )
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"threadId": str(uuid4())}, _schema(Subject.wakes))
@@ -236,3 +246,28 @@ async def test_a_wake_published_before_a_crash_kept_its_row_is_dropped_when_publ
     assert kept == [{"subject": "wakes"}]
     assert _rows(database, "SELECT id FROM outbox") == []
     assert relayed == [{"threadId": str(zumi), "runId": run}]
+
+
+@pytest.mark.nats
+async def test_a_refresh_is_relayed_to_the_refreshes_stream(
+    database: Engine, engine: AsyncEngine, nats_streams: NatsSettings
+):
+    refresh = Refresh(user_id=uuid4(), source_id=uuid4()).model_dump(
+        mode="json", by_alias=True
+    )
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO outbox (subject, message)"
+                " VALUES ('refreshes', CAST(:message AS jsonb))"
+            ),
+            {"message": json.dumps(refresh)},
+        )
+    connection, jetstream = await _jetstream(nats_streams)
+
+    await relay_outbox(engine, partial(_published, jetstream))
+    relayed = await jetstream.get_msg(nats_streams.refreshes_stream, 1)
+    await connection.close()
+
+    assert _rows(database, "SELECT id FROM outbox") == []
+    assert json.loads(relayed.data or b"") == refresh

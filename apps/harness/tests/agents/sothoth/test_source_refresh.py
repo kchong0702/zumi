@@ -1,6 +1,6 @@
 import shutil
 import subprocess
-from datetime import UTC, datetime, time, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -14,7 +14,7 @@ from src.agents.sothoth.wiki_middleware import NOTES_UNSAVED
 from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings
-from src.infrastructure.persistence import list_due_sources
+from src.infrastructure.persistence import delete_uncited_reads
 from src.infrastructure.sources.lines import snapshot_text, source_id, text_sha256
 from src.infrastructure.sources.pages import page_lines
 from src.infrastructure.wiki import open_checkout, save_checkout
@@ -31,7 +31,15 @@ from tests.agents.sothoth.test_wiki import (
 )
 from tests.agents.zumi.test_zumi import _ActingChatModel
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
-from tests.infrastructure.sources.test_refresh import NEW, OLD, Site, _cite
+from tests.infrastructure.sources.test_refresh import (
+    NEW,
+    OLD,
+    Site,
+    _check,
+    _checker,
+    _cite,
+    _refreshes,
+)
 from tests.infrastructure.sources.test_reuse import _run_of
 
 __all__ = ["browser", "wiki_api", "wiki_repo"]
@@ -42,9 +50,6 @@ NEW_ID = source_id(
     )
 )
 """The id NEW's text gets"""
-
-LATER = datetime.now(UTC) + timedelta(days=3650)
-"""A time every check recorded now is due by"""
 
 pytestmark = [
     pytest.mark.postgres,
@@ -73,16 +78,39 @@ async def _seed_note(access: WikiAccess, wiki: WikiSettings, note: str) -> None:
         await save_checkout(checkout, wiki, granted, _no_redo, (), "seed")
 
 
+def _first_snapshot(database: Engine, source: UUID) -> str:
+    """The snapshot of source's first version"""
+    with database.connect() as connection:
+        return connection.execute(
+            text(
+                "SELECT snapshot_id FROM research_source_versions"
+                " WHERE source_id = :source AND version = 1"
+            ),
+            {"source": source},
+        ).scalar_one()
+
+
+async def _changed(engine: AsyncEngine, database: Engine, source: UUID) -> None:
+    """Runs source's check as the runner does while its address serves NEW"""
+    await _check(
+        engine, database, _checker(engine, httpx.MockTransport(Site(NEW))), source
+    )
+
+
 async def _cited(
     engine: AsyncEngine, database: Engine, access: WikiAccess, wiki: WikiSettings
-) -> str:
-    old = await _cite(engine, _run_of(database, USER), Site(OLD))
+) -> tuple[UUID, str]:
+    """A source USER cited at OLD, whose check found NEW and sent USER its refresh, with
+    a note citing OLD's snapshot; the source and that snapshot"""
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    old = _first_snapshot(database, source)
     await _seed_note(
         access,
         wiki,
         f"# Pods\n\nPods run containers [{old}:1]. They share a network [{old}:2].\n",
     )
-    return old
+    return source, old
 
 
 def _push_as_user(repo: str, clone: Path, note: str) -> None:
@@ -104,20 +132,41 @@ def _push_as_user(repo: str, clone: Path, note: str) -> None:
         subprocess.run(["git", "-C", str(clone), *args], check=True)
 
 
-def _check(database: Engine, source_id: str) -> tuple[str, str | None, datetime]:
+def _retried(database: Engine, source: UUID) -> bool:
+    """Whether USER's refresh of source is still to be sent again"""
     with database.connect() as connection:
-        found = connection.execute(
+        return bool(
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM scheduled_jobs"
+                    " WHERE kind = 'retry_research_refresh' AND subject = :subject"
+                ),
+                {"subject": f"{USER}:{source}"},
+            ).scalar_one()
+        )
+
+
+def _ended_before(database: Engine, run_id: str) -> None:
+    """Starts run_id a day ago, as the runner does, after every other run ended 8 days
+    ago"""
+    with database.begin() as connection:
+        connection.execute(
             text(
-                "SELECT status, changed_to, next_check_at FROM source_checks "
-                "WHERE source_id = :id"
+                "UPDATE runs SET finished_at = now() - interval '8 days'"
+                " WHERE id <> :run"
             ),
-            {"id": source_id},
-        ).one()
-    return found.status, found.changed_to, found.next_check_at
+            {"run": run_id},
+        )
+        connection.execute(
+            text(
+                "UPDATE runs SET started_at = now() - interval '1 day' WHERE id = :run"
+            ),
+            {"run": run_id},
+        )
 
 
 async def _refresh(
-    run_id: str, model: ScriptedChatModel, browser, wiki: WikiSettings, old: str
+    run_id: str, model: ScriptedChatModel, browser, wiki: WikiSettings, source: UUID
 ) -> dict:
     async with _open(
         RunTokenAuth(_zumi_api(), run_id, UUID(USER), registered=True),
@@ -127,7 +176,7 @@ async def _refresh(
         run_id=run_id,
     ) as graph:
         return await graph.ainvoke(
-            {"messages": [HumanMessage("Refresh the notes")], "refresh": old},
+            {"messages": [HumanMessage("Refresh the notes")], "refresh": str(source)},
             {"configurable": {"thread_id": "refresh"}},
         )
 
@@ -142,7 +191,7 @@ async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = ScriptedChatModel(
@@ -158,7 +207,7 @@ async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_
         ]
     )
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     assert state["source_refresh"]["outcome"] == "repairing"
     assert state["source_refresh"]["leftovers"] == [
@@ -169,7 +218,7 @@ async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_
     assert landed == (
         f"# Pods\n\nPods run containers [{new}:1]. Each has one IP address [{new}:2].\n"
     )
-    assert _check(database, old)[:2] == ("refreshed", new)
+    assert not _retried(database, source)
     assert "".join(state["saved_notes"]["k8s/pods.md"]) == landed
 
 
@@ -185,11 +234,11 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "0")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     model = ScriptedChatModel(replies=[])
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     new = NEW_ID
     assert model.requests == []
@@ -200,14 +249,10 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
         f"# Pods\n\nPods run containers [{new}:1]. "
         f"==[outdated] They share a network [{old}:2].==\n"
     )
-    status, changed_to, next_check_at = _check(database, old)
-    assert (status, changed_to) == ("changed", new)
-    assert next_check_at == datetime.combine(
-        datetime.now(UTC).date() + timedelta(days=1), time(), UTC
-    )
+    assert _retried(database, source)
 
 
-async def test_an_unchanged_source_doubles_its_wait_without_a_model(
+async def test_a_source_that_cant_be_read_again_is_retried(
     database: Engine,
     engine: AsyncEngine,
     run_id: str,
@@ -217,17 +262,41 @@ async def test_an_unchanged_source_doubles_its_wait_without_a_model(
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, _ = await _cited(engine, database, wiki_api.access, wiki)
+    monkeypatch.setattr(
+        sothoth_container,
+        "PublicTransport",
+        lambda: httpx.MockTransport(lambda request: httpx.Response(404)),
+    )
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+
+    assert state["source_refresh"]["outcome"] == "unreadable"
+    assert _retried(database, source)
+
+
+async def test_a_source_with_no_older_text_ends_the_refresh_without_a_model(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    old = _first_snapshot(database, source)
+    note = f"# Pods\n\nPods run containers [{old}:1].\n"
+    await _seed_note(wiki_api.access, wiki, note)
     _serve(monkeypatch, OLD)
     model = ScriptedChatModel(replies=[])
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     assert model.requests == []
     assert state["source_refresh"]["outcome"] == "unchanged"
-    status, _, next_check_at = _check(database, old)
-    assert status == "unchanged"
-    assert next_check_at - datetime.now(UTC) > timedelta(days=13)
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text() == note
 
 
 async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_are_left(
@@ -242,12 +311,13 @@ async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "0")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, _run_of(database, USER), Site(OLD))
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    old = _first_snapshot(database, source)
     note = f"# Pods\n\nPods run containers [{old}:1]. They share a network [{old}:2].\n"
     _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
     _serve(monkeypatch, NEW)
 
-    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
 
     assert state["source_refresh"]["leftovers"] == [
         {"page": "pods.md", "claim": f"They share a network [{old}:2]."}
@@ -266,28 +336,20 @@ async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, _run_of(database, USER), Site(OLD))
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    old = _first_snapshot(database, source)
     await _seed_note(
         wiki_api.access, wiki, f"# Pods\n\nPods run containers [{old}:1].\n"
     )
     _serve(monkeypatch, NEW)
 
-    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
 
     assert state["source_refresh"]["outcome"] == "moved"
     assert "lines you wrote" not in state["messages"][-1].text
 
 
-def _tomorrow() -> datetime:
-    return datetime.combine(datetime.now(UTC).date() + timedelta(days=1), time(), UTC)
-
-
-async def _due(engine: AsyncEngine) -> list[str]:
-    due = await list_due_sources(engine, UUID(USER), timedelta(days=7), LATER, 100)
-    return [source.source_id for source in due]
-
-
-async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_stays_due(
+async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_retried(
     database: Engine,
     engine: AsyncEngine,
     run_id: str,
@@ -297,14 +359,14 @@ async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_stays_d
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     sent_back = get_settings().source_refresh.max_repairs
     model = ScriptedChatModel(
         replies=[AIMessage("Nothing to change.") for _ in range(sent_back + 2)]
     )
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     new = NEW_ID
     assert len(model.requests) == 1 + sent_back
@@ -317,12 +379,11 @@ async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_stays_d
         f"# Pods\n\nPods run containers [{new}:1]. "
         f"==[outdated] They share a network [{old}:2].==\n"
     )
-    assert _check(database, old) == ("changed", new, _tomorrow())
-    assert old in await _due(engine)
+    assert _retried(database, source)
     assert "".join(state["saved_notes"]["k8s/pods.md"]) == landed
 
 
-async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
+async def test_a_repair_sent_back_that_then_fixes_the_claim_is_done(
     database: Engine,
     engine: AsyncEngine,
     run_id: str,
@@ -332,7 +393,7 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = ScriptedChatModel(
@@ -349,14 +410,13 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_refreshed(
         ]
     )
 
-    await _refresh(run_id, model, browser, wiki, old)
+    await _refresh(run_id, model, browser, wiki, source)
 
     assert len(model.requests) == 3
-    assert _check(database, old)[:2] == ("refreshed", new)
-    assert old not in await _due(engine)
+    assert not _retried(database, source)
 
 
-async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_due(
+async def test_a_refresh_whose_save_fails_is_retried(
     database: Engine,
     engine: AsyncEngine,
     run_id: str,
@@ -366,7 +426,7 @@ async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     new = NEW_ID
     model = _ActingChatModel(
@@ -383,13 +443,17 @@ async def test_a_refresh_whose_save_fails_records_nothing_so_the_snapshot_stays_
         act=lambda: shutil.rmtree(wiki_api.access.repo_url, ignore_errors=True),
     )
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     assert f"\n\n{NOTES_UNSAVED} " in state["messages"][-1].text
-    assert old in await _due(engine)
+    assert _retried(database, source)
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT cited FROM research_reads WHERE version = 1")
+        ).all() == [(True,)]
 
 
-async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_listed(
+async def test_a_page_the_user_wrote_in_is_listed_and_not_refreshed_again(
     database: Engine,
     engine: AsyncEngine,
     run_id: str,
@@ -399,20 +463,19 @@ async def test_a_page_the_user_wrote_in_keeps_the_old_snapshot_checked_and_liste
     tmp_path: Path,
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cite(engine, _run_of(database, USER), Site(OLD))
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    old = _first_snapshot(database, source)
     note = f"# Pods\n\nPods run containers [{old}:1].\n"
     _push_as_user(wiki_api.access.repo_url, tmp_path / "user", note)
     _serve(monkeypatch, NEW)
 
-    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, old)
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
 
     assert state["source_refresh"]["outcome"] == "moved"
     assert (_landed(wiki_api.access, tmp_path) / "pods.md").read_text() == note
     assert f"- pods.md: Pods run containers [{old}:1]." in state["messages"][-1].text
-    status, changed_to, next_check_at = _check(database, old)
-    assert (status, changed_to) == ("outdated", NEW_ID)
-    assert next_check_at > datetime.now(UTC)
-    assert old in await _due(engine)
+    assert not _retried(database, source)
 
 
 async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_call(
@@ -427,7 +490,7 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
     monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "100")
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
-    old = await _cited(engine, database, wiki_api.access, wiki)
+    source, old = await _cited(engine, database, wiki_api.access, wiki)
     _serve(monkeypatch, NEW)
     read = _call("read_file", "call-1", file_path="/wiki/k8s/pods.md")
     read.usage_metadata = {"input_tokens": 90, "output_tokens": 20, "total_tokens": 110}
@@ -435,11 +498,136 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
         replies=[read, *(AIMessage("Nothing to change.") for _ in range(4))]
     )
 
-    state = await _refresh(run_id, model, browser, wiki, old)
+    state = await _refresh(run_id, model, browser, wiki, source)
 
     assert len(model.requests) == 1
     assert state["source_refresh"]["outcome"] == "over_budget"
     assert f"k8s/pods.md: They share a network [{old}:2]." in state["messages"][-1].text
-    assert _check(database, old) == ("changed", NEW_ID, _tomorrow())
+    assert _retried(database, source)
     landed = (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
     assert f"==[outdated] They share a network [{old}:2].==" in landed
+
+
+async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sweep_deletes_them(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    old = _first_snapshot(database, source)
+    await _seed_note(
+        wiki_api.access, wiki, f"# Pods\n\nPods run containers [{old}:1].\n"
+    )
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by,"
+                " cited) VALUES (:run, :source, 2, 'agent', true)"
+            ),
+            {"run": _run_of(database, USER), "source": source},
+        )
+    _ended_before(database, run_id)
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+    with database.begin() as connection:
+        cited = connection.execute(
+            text(
+                "SELECT version, cited FROM research_reads WHERE run_id <> :run"
+                " ORDER BY version"
+            ),
+            {"run": run_id},
+        ).all()
+    async with engine.begin() as connection:
+        await delete_uncited_reads(connection, timedelta(days=7))
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert cited == [(1, False), (2, True)]
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT version, cited FROM research_reads WHERE run_id <> :run"
+                " ORDER BY version"
+            ),
+            {"run": run_id},
+        ).all() == [(2, True)]
+
+
+async def test_a_refresh_leaves_cited_the_reads_of_a_run_that_ended_after_it_started(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    earlier = _run_of(database, USER)
+    source = await _cite(engine, earlier, Site(OLD))
+    await _changed(engine, database, source)
+    await _seed_note(wiki_api.access, wiki, "# Pods\n\nPods run containers.\n")
+    _ended_before(database, run_id)
+    later = _run_of(database, USER)
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by,"
+                " cited) VALUES (:run, :source, 1, 'agent', true)"
+            ),
+            {"run": later, "source": source},
+        )
+        connection.execute(
+            text("UPDATE runs SET finished_at = now() WHERE id = :run"),
+            {"run": later},
+        )
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT run_id = :later, cited FROM research_reads"
+                " WHERE version = 1 ORDER BY 1"
+            ),
+            {"later": later},
+        ).all() == [(False, False), (True, True)]
+
+
+async def test_a_user_whose_refresh_found_no_page_citing_the_source_gets_no_refresh_on_its_next_change(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    await _seed_note(wiki_api.access, wiki, "# Pods\n\nPods run containers.\n")
+    _ended_before(database, run_id)
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+    await _check(
+        engine,
+        database,
+        _checker(
+            engine,
+            httpx.MockTransport(Site(NEW.replace(b"one IP address", b"two ports"))),
+        ),
+        source,
+    )
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert len(_refreshes(database)) == 1

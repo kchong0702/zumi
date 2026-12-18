@@ -84,7 +84,7 @@ class NotePlanState(DeepResearchState, FoundLinesState):
     wiki's root"""
 
     refresh: NotRequired[str | None]
-    """The snapshot a refresh run refreshes, none in a research call"""
+    """The source a refresh run refreshes, by its id, none in a research call"""
 
 
 class _SectionArgs(BaseModel):

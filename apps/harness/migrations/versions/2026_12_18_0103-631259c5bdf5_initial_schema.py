@@ -81,21 +81,28 @@ def upgrade() -> None:
         sa.UniqueConstraint("normalized_address"),
     )
     op.create_table(
-        "source_checks",
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("source_id", sa.Text(), nullable=False),
-        sa.Column("status", sa.Text(), nullable=False),
-        sa.Column("interval_days", sa.Integer(), nullable=False),
-        sa.Column("checked_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("next_check_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("changed_to", sa.Text(), nullable=True),
-        sa.PrimaryKeyConstraint("user_id", "source_id"),
+        "scheduled_jobs",
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.Column("subject", sa.Text(), nullable=False),
+        sa.Column("next_run_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("every", sa.Interval(), nullable=False),
+        sa.Column("last_run_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "state",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("kind", "subject"),
     )
     op.create_index(
-        "ix_source_checks_next_check_at",
-        "source_checks",
-        ["next_check_at"],
-        unique=False,
+        "ix_scheduled_jobs_next_run_at", "scheduled_jobs", ["next_run_at"], unique=False
     )
     op.create_table(
         "threads",
@@ -586,8 +593,8 @@ def downgrade() -> None:
     )
     op.drop_index("ix_threads_user_id_kind", table_name="threads")
     op.drop_table("threads")
-    op.drop_index("ix_source_checks_next_check_at", table_name="source_checks")
-    op.drop_table("source_checks")
+    op.drop_index("ix_scheduled_jobs_next_run_at", table_name="scheduled_jobs")
+    op.drop_table("scheduled_jobs")
     op.drop_table("research_sources")
     op.drop_table("research_snapshots")
     op.drop_table("outbox")

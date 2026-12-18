@@ -17,7 +17,7 @@ from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.persistence import create_engine, create_pool
 from src.infrastructure.sources import (
     PublicTransport,
-    SourceChecker,
+    ResearchSourceChecker,
     youtube_transcript,
 )
 
@@ -141,6 +141,16 @@ class Container(containers.DeclarativeContainer):
     """The Zumi API, which registers runs and issues their run tokens; none without an
     MCP hub"""
 
+    research_source_checker = providers.Singleton(
+        ResearchSourceChecker,
+        engine=engine,
+        sources=settings.provided.sources,
+        settings=settings.provided.source_refresh,
+        transport=providers.Singleton(PublicTransport),
+        captions=providers.Object(youtube_transcript),
+    )
+    """What checks whether cited sources still have their newest version's text"""
+
     runner = providers.Singleton(
         Runner,
         engine=engine,
@@ -150,10 +160,14 @@ class Container(containers.DeclarativeContainer):
         deep_research=settings.provided.deep_research,
         registration=settings.provided.zumi_api,
         nats=settings.provided.nats,
+        research=settings.provided.research,
+        source_refresh=settings.provided.source_refresh,
+        checker=research_source_checker,
         agents=agents,
         zumi_api=zumi_api,
     )
-    """What works on the agents' runs in this process and takes over stopped ones"""
+    """What works on the agents' runs and the scheduled jobs in this process and takes
+    over stopped runs"""
 
     experiments = providers.Singleton(
         Experiments,
@@ -167,13 +181,3 @@ class Container(containers.DeclarativeContainer):
         maths=settings.provided.maths,
     )
     """How the experiment endpoints run and file the users' experiments"""
-
-    source_checker = providers.Singleton(
-        SourceChecker,
-        engine=engine,
-        sources=settings.provided.sources,
-        settings=settings.provided.source_refresh,
-        transport=providers.Singleton(PublicTransport),
-        captions=providers.Object(youtube_transcript),
-    )
-    """What checks whether the sources users' notes cite still have the cited text"""

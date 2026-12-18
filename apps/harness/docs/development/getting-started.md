@@ -1,6 +1,6 @@
 # Running the harness
 
-The harness needs Postgres for its threads, runs, events, transcript, usage and LangGraph checkpoints, and Keycloak for the tokens every request carries. Hindsight, which keeps what users tell Zumi about themselves, is optional: without `ZUMI_HARNESS_MEMORY__URL` nothing is remembered. NATS JetStream, which wakes Zumi when a background task ends, is optional too: without `ZUMI_HARNESS_NATS__URL` nothing wakes Zumi when a task ends. Read [the architecture overview](../architecture/overview.md#what-postgres-keeps) for what each table holds.
+The harness needs Postgres for its threads, runs, events, transcript, usage and LangGraph checkpoints, and Keycloak for the tokens every request carries. Hindsight, which keeps what users tell Zumi about themselves, is optional: without `ZUMI_HARNESS_MEMORY__URL` nothing is remembered. NATS JetStream, which wakes Zumi when a background task ends and carries source refreshes to the Zumi API, is optional too: without `ZUMI_HARNESS_NATS__URL` nothing wakes Zumi when a task ends and no refresh leaves the outbox. Read [the architecture overview](../architecture/overview.md#what-postgres-keeps) for what each table holds.
 
 ## Locally
 
@@ -130,20 +130,25 @@ ZUMI_HARNESS_TEST_VISUALS_CONTAINER=visuals uv run pytest tests/infrastructure/v
 
 ### Refreshing sources
 
-The Zumi API's scheduled job (#27) will ask `GET /sources/due` for each user's cited snapshots that are due, check each with `POST /sources/<id>/check`, and have the channel service (#25) start a refresh run for each whose status is `changed` (see [refreshing sources](../architecture/overview.md#refreshing-sources)). Neither is built yet, so call them yourself with a user's token, the same one the agents take:
+The harness checks each cited source itself, as a `check_research_source` scheduled job, and when one has new text, or a run reads new text, it adds a version and writes a `refreshes` message to the outbox for each user citing an older version, sending a user's again each day, as a `retry_research_refresh` job, until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API will read `refreshes` and start each refresh run as the user (#131); until it does, start one yourself with a user's token, the same one the agents take:
 
 ```bash
-curl http://127.0.0.1:8300/sources/due -H "Authorization: Bearer $TOKEN"
-curl -X POST http://127.0.0.1:8300/sources/src_7f3a9c2e81b4/check -H "Authorization: Bearer $TOKEN"
 THREAD_ID=$(curl -s http://127.0.0.1:8300/sothoth/threads \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"kind": "source_refresh"}' | jq -r .id)
 curl -N http://127.0.0.1:8300/sothoth \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen | tr A-Z a-z)"'", "forwardedProps": {"refresh": "src_7f3a9c2e81b4"}, "messages": [{"id": "1", "role": "user", "content": "Refresh the notes"}]}'
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen | tr A-Z a-z)"'", "forwardedProps": {"refresh": "'"$SOURCE_ID"'"}, "messages": [{"id": "1", "role": "user", "content": "Refresh the notes"}]}'
 ```
 
-`[source_refresh]` in `config.toml` sets the days until a cited snapshot's first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), and how many times a refresh run sends the model back to fix claims still citing the old snapshot before it highlights them (`max_repairs`). A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing. `harness:migrate` adds the `source_checks` table and the ledger's `etag`, `last_modified` and `raw_sha256`; reads from before it have none of them, so their first check reads the source again and compares its text.
+`SOURCE_ID` is the source's id in `harness.research_sources`. To check a source now rather than when it is due, make its job due and wait up to `[runs] sweep_s` seconds:
+
+```sql
+UPDATE harness.scheduled_jobs SET next_run_at = now()
+WHERE kind = 'check_research_source' AND subject = '<source id>';
+```
+
+`[source_refresh]` in `config.toml` sets the days from a run citing a source to its first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), how many times a refresh run sends the model back to fix claims still citing an old snapshot before it highlights them (`max_repairs`), and how many times one user's refresh is sent again, once a day, while no refresh run finished it (`max_refresh_retries`). `[research]` sets how many days an uncited read is kept after its run ends (`uncited_keep_days`) and how often the sweep deletes them, with the sources and snapshots nothing points to (`sweep_every`). A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing.
 
 ### The completion gate
 

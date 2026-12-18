@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +23,7 @@ from src.infrastructure.persistence import (
     list_run_events,
     update_run_end,
 )
+from src.infrastructure.sources import pinned
 from tests.conftest import DATABASE_URL
 
 pytestmark = [
@@ -139,7 +140,9 @@ async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
         )
         async with engine.connect() as connection:
             ending = asyncio.create_task(
-                update_run_end(connection, run_id, "a", "greeter", end)
+                update_run_end(
+                    connection, run_id, "a", "greeter", end, timedelta(days=7), pinned
+                )
             )
             while True:
                 await asyncio.sleep(0.01)
@@ -234,7 +237,7 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     assert (len(made) == 1) == unique
 
 
-async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite(
+async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_and_checks_their_unpinned_sources(
     engine: AsyncEngine, database: Engine
 ):
     run = await _pending(engine)
@@ -326,6 +329,8 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite(
                 model_usage=[],
                 tool_usage=[],
             ),
+            timedelta(days=7),
+            lambda address: address == "src_cccccccccccc",
         )
 
     with database.connect() as connection:
@@ -339,8 +344,16 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite(
             ("src_aaaaaaaaaaaa", True),
             ("src_bbbbbbbbbbbb", False),
             ("src_cccccccccccc", True),
-            ("src_eeeeeeeeeeee", True),
+            ("src_eeeeeeeeeeee", False),
         ]
+        assert connection.execute(
+            text(
+                "SELECT normalized_address, every, state, next_run_at - now() > "
+                "interval '6 days' AS later FROM scheduled_jobs JOIN research_sources "
+                "ON subject = id::text WHERE kind = 'check_research_source' "
+                "ORDER BY normalized_address"
+            )
+        ).all() == [("src_aaaaaaaaaaaa", timedelta(days=7), {}, True)]
     _, events = await list_run_events(engine, run, 0)
     assert [json.loads(event.data)["type"] for event in events] == [
         "RUN_STARTED",

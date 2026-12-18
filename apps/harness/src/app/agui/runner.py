@@ -5,7 +5,7 @@ import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import aclosing, asynccontextmanager, suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID, uuid4
 
@@ -17,7 +17,7 @@ from nats.errors import TimeoutError as FetchTimeout
 from nats.js import JetStreamContext
 from nats.js.errors import NoStreamResponseError
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.agents.enums import Mode
 from src.app.agui.events import cancelled, end_run, record_run, run_started, stale_end
@@ -28,22 +28,32 @@ from src.core.config import (
     DatabaseSettings,
     DeepResearchSettings,
     NatsSettings,
+    ResearchSettings,
     RunSettings,
+    SourceRefreshSettings,
     ZumiApiSettings,
 )
 from src.infrastructure.persistence import (
+    JobKind,
     OutboxMessage,
+    ResearchRefreshRetryState,
     RunChannel,
     RunErrorCode,
     RunStarted,
     RunStatus,
+    ScheduledJob,
     StaleRun,
     ThreadBusy,
     UnreadableRun,
     Wake,
+    claim_due_job,
     claim_pending,
     claim_stale,
+    create_refresh,
     create_run,
+    create_scheduled_job,
+    delete_scheduled_job,
+    delete_uncited_reads,
     get_run,
     get_thread_owner,
     list_expired_runs,
@@ -55,7 +65,9 @@ from src.infrastructure.persistence import (
     update_cancel_requested,
     update_heartbeats,
     update_run_registered,
+    update_scheduled_job,
 )
+from src.infrastructure.sources import ResearchSourceChecker
 
 HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
@@ -102,6 +114,9 @@ class Runner:
         deep_research: DeepResearchSettings,
         registration: ZumiApiSettings,
         nats: NatsSettings,
+        research: ResearchSettings,
+        source_refresh: SourceRefreshSettings,
+        checker: ResearchSourceChecker,
         agents: Sequence[ServedAgent],
         zumi_api: ZumiApi | None,
     ) -> None:
@@ -131,6 +146,18 @@ class Runner:
 
         self._nats = nats
         """Where the outbox is relayed to and wakes are read from"""
+
+        self._research = research
+        """How long uncited reads are kept and how often they are swept"""
+
+        self._first_check = timedelta(days=source_refresh.first_check_days)
+        """How long after a run cites a source it is first checked"""
+
+        self._max_refresh_retries = source_refresh.max_refresh_retries
+        """Most times one user's refresh of a source is sent again"""
+
+        self._checker = checker
+        """What checks whether cited sources changed"""
 
         self._jetstream: JetStreamContext | None = None
         """JetStream once this process connected to NATS and set its streams up"""
@@ -248,6 +275,7 @@ class Runner:
                 self._zumi_api,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
+                self._first_check,
             ),
             context=contextvars.Context(),
         )
@@ -268,7 +296,9 @@ class Runner:
         owner, while it is registering or pending, relays what its end added to the
         outbox, then ends it at the Zumi API when it registered the run; says whether
         it ended"""
-        ended = await end_run(engine, owner, served, run_id, started_at, event)
+        ended = await end_run(
+            engine, owner, served, run_id, started_at, event, self._first_check
+        )
         if ended is not None:
             self._spawn(_logged(self._relay))
         if (
@@ -689,6 +719,56 @@ class Runner:
         await self._take_over()
         await self.claim()
 
+    async def _run_job(
+        self, connection: AsyncConnection, job: ScheduledJob
+    ) -> ScheduledJob | None:
+        """Runs job by its kind in connection's transaction, and returns it with its new
+        state and gap, none when it is to be deleted"""
+        match job.kind:
+            case JobKind.sweep_research_reads:
+                await delete_uncited_reads(
+                    connection, timedelta(days=self._research.uncited_keep_days)
+                )
+                return job.model_copy(update={"every": self._research.sweep_every})
+            case JobKind.check_research_source:
+                return await self._checker.check(connection, job)
+            case JobKind.retry_research_refresh:
+                user_id, source_id = job.subject.split(":", 1)
+                attempts = ResearchRefreshRetryState.model_validate(job.state).attempts
+                if attempts >= self._max_refresh_retries or not await create_refresh(
+                    connection, UUID(user_id), UUID(source_id)
+                ):
+                    return None
+                return job.model_copy(
+                    update={
+                        "state": ResearchRefreshRetryState(
+                            attempts=attempts + 1
+                        ).model_dump(mode="json")
+                    }
+                )
+
+    async def run_jobs(self) -> None:
+        """Runs each due scheduled job no other process holds, one transaction each, and
+        records it as run; a job that fails is logged and due again after its gap"""
+        async with self._upkeep.connect() as connection:
+            while True:
+                async with connection.begin():
+                    job = await claim_due_job(connection)
+                    if job is None:
+                        return
+                    try:
+                        async with connection.begin_nested():
+                            ran = await self._run_job(connection, job)
+                    except Exception:
+                        structlog.stdlib.get_logger().exception(
+                            "scheduled job failed", kind=job.kind, subject=job.subject
+                        )
+                        ran = job
+                    if ran is None:
+                        await delete_scheduled_job(connection, job)
+                    else:
+                        await update_scheduled_job(connection, ran)
+
     async def _listen(self) -> None:
         """Wakes the readers of runs that record events and cancels the runs someone
         asked to cancel, listening again with backoff after the connection fails"""
@@ -724,15 +804,23 @@ class Runner:
 
     @asynccontextmanager
     async def kept(self) -> AsyncIterator[None]:
-        """Takes over stale runs and starts pending ones, then listens, marks this
-        process's runs alive and sweeps until closed, and, with a NATS url, relays the
-        outbox and reads wakes; then stops the wakes and the workers, hands their runs
-        over and disconnects from NATS"""
+        """Keeps this process's runs, scheduled jobs and, with a NATS url, the outbox
+        relay and wakes going until closed, then hands its runs over"""
         await _logged(self.sweep)
+        await _logged(
+            partial(
+                create_scheduled_job,
+                self._upkeep,
+                JobKind.sweep_research_reads,
+                "",
+                self._research.sweep_every,
+            )
+        )
         upkeep = [
             asyncio.create_task(self._listen()),
             asyncio.create_task(_every(self._settings.heartbeat_s, self._beat)),
             asyncio.create_task(_every(self._settings.sweep_s, self.sweep)),
+            asyncio.create_task(_every(self._settings.sweep_s, self.run_jobs)),
         ]
         if self._nats.url is not None:
             upkeep.append(asyncio.create_task(self._open_nats(self._nats.url)))

@@ -2,8 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from src.infrastructure.persistence import SourceKind
-from src.infrastructure.sources.enums import CheckMethod
+from src.infrastructure.persistence import NewSnapshot, SourceKind
 from src.infrastructure.sources.lines import flat
 
 
@@ -175,8 +174,12 @@ class Freshness(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    decided_by: CheckMethod
-    """How the check told whether the source changed"""
+    changed_to: NewSnapshot | None
+    """The text the source has now, none when it is the newest version's or the server
+    said the file is as it last sent it"""
 
-    changed_to: str | None
-    """The id the source's text has now, none when it is the cited snapshot's text"""
+    etag: str | None = None
+    """The ETag the server sent, none when it sent none or wasn't asked"""
+
+    last_modified: str | None = None
+    """The Last-Modified the server sent, none when it sent none or wasn't asked"""

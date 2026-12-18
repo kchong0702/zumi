@@ -50,6 +50,7 @@ wakes_stream = "wakes"
 wakes_consumer = "harness"
 runs_started_stream = "runs_started"
 runs_started_max_age = "PT24H"
+refreshes_stream = "refreshes"
 duplicate_window_s = 120
 relay_s = 5
 wake_retry_s = 30
@@ -229,11 +230,16 @@ max_bytes = 5000000
 max_renders = 4
 max_questions = 2
 
+[research]
+uncited_keep_days = 7
+sweep_every = "PT6H"
+
 [source_refresh]
 first_check_days = 7
 max_check_days = 180
 daily_repair_tokens = 200000
 max_repairs = 2
+max_refresh_retries = 3
 
 [evals]
 experiment = "zumi"

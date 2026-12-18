@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,7 @@ from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourcesSettings
 from src.infrastructure.persistence import (
+    NewSnapshot,
     NewSourceRead,
     PageNote,
     SourceFinder,
@@ -26,7 +28,6 @@ from src.infrastructure.persistence import (
     get_user_source,
     list_run_sources,
 )
-from src.infrastructure.sources.enums import CheckMethod
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import download
 from src.infrastructure.sources.images import (
@@ -64,7 +65,6 @@ from src.infrastructure.sources.urls import (
     arxiv_paper,
     canonical,
     github_raw,
-    pinned,
     public_address,
     upload_sha256,
     youtube_video,
@@ -408,23 +408,58 @@ class SourceReader:
         self._write(read)
         return read
 
-    async def check(self, read: SourceRead) -> Freshness:
-        """Whether read's source still has read's text, reading it again unless its
-        address pins a version; records nothing, and raises SourceUnreadable when the
-        source can't be read"""
-        if pinned(read.address):
-            return Freshness(decided_by=CheckMethod.pinned, changed_to=None)
-        fetched = await self._fetch(read.address)
-        changed_to = source_id(
-            text_sha256(
-                snapshot_text(
-                    tuple(line.replace("\x00", "") for line in fetched.extracted.lines)
-                )
+    async def check(
+        self,
+        address: str,
+        snapshot_id: str,
+        etag: str | None,
+        last_modified: str | None,
+    ) -> Freshness:
+        """The text address has now as a snapshot, unless it is snapshot_id's or the
+        server says the file is as it last sent it, without recording anything;
+        raises SourceUnreadable when the source can't be read or has no text"""
+        downloaded = None
+        if youtube_video(address) is None and arxiv_paper(address) is None:
+            downloaded = await download(
+                github_raw(address) or address,
+                self._settings,
+                self._transport,
+                etag,
+                last_modified,
             )
+            if downloaded.status == HTTPStatus.NOT_MODIFIED:
+                return Freshness(
+                    changed_to=None, etag=etag, last_modified=last_modified
+                )
+        fetched = (
+            await self._fetch(address)
+            if downloaded is None
+            else await self._downloaded(address, downloaded)
         )
+        lines = tuple(line.replace("\x00", "") for line in fetched.extracted.lines)
+        if not any(line.strip() for line in lines):
+            raise SourceUnreadable(f"No text could be read from {address}")
+        text = snapshot_text(lines)
+        sha256 = text_sha256(text)
         return Freshness(
-            decided_by=CheckMethod.text,
-            changed_to=None if changed_to == read.snapshot_id else changed_to,
+            changed_to=None
+            if source_id(sha256) == snapshot_id
+            else NewSnapshot(
+                snapshot_id=source_id(sha256),
+                hash=sha256,
+                kind=fetched.extracted.kind,
+                title=fetched.extracted.title,
+                author=None,
+                licence=None,
+                doi=address_doi(address)
+                or address_doi(fetched.final_url or address)
+                or fetched.extracted.doi,
+                text=text,
+                page_notes=await self._pages(sha256, lines),
+                ocr_lines=fetched.extracted.machine_read,
+            ),
+            etag=None if downloaded is None else downloaded.etag,
+            last_modified=None if downloaded is None else downloaded.last_modified,
         )
 
     async def reuse(self, snapshot_id: str) -> tuple[SourceRead, SourceVersion | None]:
