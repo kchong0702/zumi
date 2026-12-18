@@ -68,7 +68,6 @@ ARTICLE_LINES = [
 CODE = "import os\n\n\ndef main():\n    return os.sep\n"
 
 BLOCKS = {
-    "extractor": "docling 2.158.0",
     "pages": 1,
     "blocks": [
         {"kind": "text", "text": "Attention is all you need. It says so."},

@@ -38,7 +38,7 @@ class _Block(BaseModel):
 
 class _Read(BaseModel):
     model_config = ConfigDict(
-        extra="ignore", frozen=True, use_attribute_docstrings=True
+        extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     pages: int
