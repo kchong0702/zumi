@@ -128,9 +128,8 @@ async def _version(
 async def create_source_read(
     engine: AsyncEngine, read: NewSourceRead
 ) -> SourceRead | None:
-    """Records that a run read a source, storing its text once and a new version of
-    the source when the text differs from its newest; None, recording nothing, when
-    another text holds the snapshot's id"""
+    """Records that a run read a version of a source, storing its snapshot once; None,
+    recording nothing, when another text holds the snapshot's id"""
     values = {
         name: value.replace("\x00", "") if isinstance(value, str) else value
         for name, value in read.model_dump().items()

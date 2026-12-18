@@ -124,9 +124,8 @@ _ACTIVE = (RunStatus.registering, RunStatus.pending, RunStatus.running)
 """The statuses of a run that hasn't ended, of which a thread has at most one"""
 
 SOURCES_CITED = "sources_cited"
-"""The custom event the research agent sends when it ends, listing the snapshot ids
-its answers and the wiki's pages cite, which the run records but never sends and
-its end marks cited"""
+"""The name of the custom event that lists the snapshot ids a run cites, which is
+recorded but never sent"""
 
 _SOURCES_CITED_EVENT = and_(
     run_events.c.type == EventType.CUSTOM,
@@ -618,10 +617,9 @@ async def update_run_end(
 ) -> EndedRun | None:
     """Ends the run in one transaction with its terminal event, answer and usage, its
     reads of the snapshots its sources_cited events list or its quizzes cite marked
-    cited, and the news its
-    thread's parent thread is owed, if any and unless LangGraph refused
-    its resume: only while owner holds the run and it is running, or, with no owner,
-    while it is registering or pending. The news a wake run claimed and its agent
+    cited, and the news its thread's parent thread is owed, if any and unless LangGraph
+    refused its resume: only while owner holds the run and it is running, or, with no
+    owner, while it is registering or pending. The news a wake run claimed and its agent
     hasn't heard is dropped once it finished, and is owed again otherwise, counting the
     wake as failed with it when it ended as an error. Says which client sent the run it
     ended and whether it was still registering, or None when it ended none"""
@@ -736,8 +734,7 @@ async def list_run_events(
     engine: AsyncEngine, run_id: str, after: int
 ) -> tuple[bool, list[RecordedEvent]]:
     """Whether the run hasn't ended, and its events recorded after the event id after
-    but sources_cited, in order; read in that order, so an ended run's events are all
-    there"""
+    but sources_cited ones, in order"""
     async with engine.connect() as connection:
         running = (
             await connection.scalar(select(runs.c.status).where(runs.c.id == run_id))

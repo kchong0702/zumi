@@ -470,6 +470,10 @@ class NewSourceRead(BaseModel):
 
 
 class SourceRead(NewSourceRead):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
     source_id: UUID
     """The source read"""
 
