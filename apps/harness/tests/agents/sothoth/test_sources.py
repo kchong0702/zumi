@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.sources_middleware import (
-    SOURCES_CITED,
     CitedReadsMiddleware,
     SnippetsMiddleware,
     SourcesMiddleware,
@@ -34,6 +33,7 @@ from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.untrusted import untrusted
 from src.core.config import QuizSettings, SourcesSettings, get_settings
+from src.infrastructure.persistence import SOURCES_CITED
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.reader import WriteNote

@@ -35,6 +35,7 @@ from src.infrastructure.persistence.quizzes import (
     get_quiz,
 )
 from src.infrastructure.persistence.runs import (
+    SOURCES_CITED,
     Heartbeat,
     NothingOwed,
     RecordedEvent,
@@ -119,6 +120,7 @@ from src.infrastructure.persistence.types import (
 )
 
 __all__ = [
+    "SOURCES_CITED",
     "Comparison",
     "DeepResearchRun",
     "DueSource",

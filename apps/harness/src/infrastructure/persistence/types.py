@@ -165,9 +165,6 @@ class RunEnd(BaseModel):
     tool_usage: list[ToolUsage]
     """Each agent's calls to each tool"""
 
-    cited: list[str]
-    """The ids of the snapshots the run's answers and notes cite"""
-
 
 class RunView(BaseModel):
     model_config = ConfigDict(

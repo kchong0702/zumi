@@ -11,6 +11,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src.infrastructure.persistence import SOURCES_CITED
 from src.infrastructure.sources import (
     CITATION,
     SourceReader,
@@ -20,10 +21,6 @@ from src.infrastructure.sources import (
     links,
     open_fence,
 )
-
-SOURCES_CITED = "sources_cited"
-"""The custom event the research agent sends when it ends, listing the snapshot ids
-its answers and the wiki's pages cite, which the run's end marks cited"""
 
 _SOURCE_LIST = "\n\nSources, as fetched:\n"
 """What starts the list of the sources an answer cites, after it"""

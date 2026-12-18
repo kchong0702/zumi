@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -19,6 +20,7 @@ from src.infrastructure.persistence import (
     create_run,
     get_or_create_thread,
     list_deep_research_runs,
+    list_run_events,
     update_run_end,
 )
 from tests.conftest import DATABASE_URL
@@ -123,7 +125,6 @@ async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
         answer="",
         model_usage=[],
         tool_usage=[],
-        cited=[],
     )
 
     with database.connect() as takeover:
@@ -233,7 +234,7 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     assert (len(made) == 1) == unique
 
 
-async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
+async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite(
     engine: AsyncEngine, database: Engine
 ):
     run = await _pending(engine)
@@ -297,6 +298,16 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
             ),
             {"quiz": quiz},
         )
+        connection.execute(
+            text(
+                "INSERT INTO run_events (run_id, agent, event) VALUES (:run, 'sothoth', "
+                '\'{"type": "CUSTOM", "name": "sources_cited", '
+                '"value": ["src_aaaaaaaaaaaa", "src_dddddddddddd"]}\'), '
+                '(:run, \'sothoth\', \'{"type": "CUSTOM", '
+                '"name": "sources_cited", "value": ["src_cccccccccccc"]}\')'
+            ),
+            {"run": run},
+        )
 
     async with engine.connect() as connection:
         await update_run_end(
@@ -314,7 +325,6 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
                 answer="",
                 model_usage=[],
                 tool_usage=[],
-                cited=["src_aaaaaaaaaaaa", "src_cccccccccccc", "src_dddddddddddd"],
             ),
         )
 
@@ -331,3 +341,8 @@ async def test_a_runs_end_marks_cited_the_reads_its_answers_and_quizzes_cite(
             ("src_cccccccccccc", True),
             ("src_eeeeeeeeeeee", True),
         ]
+    _, events = await list_run_events(engine, run, 0)
+    assert [json.loads(event.data)["type"] for event in events] == [
+        "RUN_STARTED",
+        "RUN_FINISHED",
+    ]
