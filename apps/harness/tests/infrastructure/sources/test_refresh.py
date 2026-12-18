@@ -1,9 +1,10 @@
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from ag_ui.core import RunFinishedEvent
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from youtube_transcript_api import FetchedTranscript
@@ -12,9 +13,13 @@ from src.core.config import SourceRefreshSettings, SourcesSettings
 from src.infrastructure.persistence import (
     JobKind,
     ResearchSourceCheckStatus,
+    RunEnd,
+    RunStatus,
     ScheduledJob,
+    create_refresh,
     create_research_source_checks,
     delete_scheduled_job,
+    update_run_end,
     update_scheduled_job,
 )
 from src.infrastructure.sources import (
@@ -263,7 +268,7 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
 ):
     site = Site(OLD)
     source_id = await _cite(engine, run_id, site)
-    reader, quizzer = uuid4(), uuid4()
+    reader = uuid4()
     with database.begin() as connection:
         connection.execute(
             text(
@@ -276,19 +281,6 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
             ),
             {"user": reader, "source": source_id},
         )
-        connection.execute(
-            text(
-                "WITH quiz AS (INSERT INTO quizzes (id, user_id, topic, type)"
-                " VALUES (gen_random_uuid(), :user, 'Pods', 'quick') RETURNING id),"
-                " question AS (INSERT INTO quiz_questions (quiz_id, question_number,"
-                " format, question) SELECT id, 1, 'multiple_choice', 'What runs?'"
-                " FROM quiz RETURNING quiz_id)"
-                " INSERT INTO quiz_citations (quiz_id, question_number, source_id,"
-                " version, line_start, line_end)"
-                " SELECT quiz_id, 1, :source, 1, 1, 1 FROM question"
-            ),
-            {"user": quizzer, "source": source_id},
-        )
     checker = _checker(engine, httpx.MockTransport(site))
     site.page = NEW
 
@@ -300,15 +292,79 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
     assert changed.state["status"] == ResearchSourceCheckStatus.changed
     assert changed.every == timedelta(days=7)
     assert [version for version, _ in _versions(database)] == [1, 2]
-    users = sorted((USER, str(reader), str(quizzer)))
+    users = sorted((USER, str(reader)))
     assert sorted(sent, key=str) == sorted(
         ({"userId": user, "sourceId": str(source_id)} for user in users), key=str
     )
     assert still.state["status"] == ResearchSourceCheckStatus.unchanged
-    assert len(_refreshes(database)) == 3
+    assert len(_refreshes(database)) == 2
     assert _retries(database) == [
         (f"{user}:{source_id}", {"attempts": 0}, True) for user in users
     ]
+
+
+async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
+    engine: AsyncEngine, run_id: str, database: Engine
+):
+    site = Site(OLD)
+    source_id = await _cite(engine, run_id, site)
+    quizzer = uuid4()
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "WITH thread AS (INSERT INTO threads (user_id, kind)"
+                " VALUES (:user, 'research') RETURNING id),"
+                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
+                " SELECT 'quiz-run', id, 'app', 'pending', '{}' FROM thread)"
+                " INSERT INTO research_reads (run_id, source_id, version, found_by)"
+                " VALUES ('quiz-run', :source, 1, 'agent')"
+            ),
+            {"user": quizzer, "source": source_id},
+        )
+        connection.execute(
+            text(
+                "WITH quiz AS (INSERT INTO quizzes (id, user_id, run_id, topic, type)"
+                " VALUES (gen_random_uuid(), :user, 'quiz-run', 'Pods', 'quick')"
+                " RETURNING id),"
+                " question AS (INSERT INTO quiz_questions (quiz_id, question_number,"
+                " format, question) SELECT id, 1, 'multiple_choice', 'What runs?'"
+                " FROM quiz RETURNING quiz_id)"
+                " INSERT INTO quiz_citations (quiz_id, question_number, source_id,"
+                " version, line_start, line_end)"
+                " SELECT quiz_id, 1, :source, 1, 1, 1 FROM question"
+            ),
+            {"user": quizzer, "source": source_id},
+        )
+    async with engine.connect() as connection:
+        await update_run_end(
+            connection,
+            "quiz-run",
+            None,
+            "sothoth",
+            RunEnd(
+                status=RunStatus.finished,
+                error_code=None,
+                error=None,
+                event=RunFinishedEvent(thread_id="t", run_id="quiz-run"),
+                first_token_at=None,
+                finished_at=datetime.now(UTC),
+                answer="",
+                model_usage=[],
+                tool_usage=[],
+            ),
+            timedelta(days=7),
+            pinned,
+        )
+    site.page = NEW
+
+    await _check(
+        engine, database, _checker(engine, httpx.MockTransport(site)), source_id
+    )
+
+    assert _refreshes(database) == [{"userId": USER, "sourceId": str(source_id)}]
+    assert _retries(database) == [(f"{USER}:{source_id}", {"attempts": 0}, True)]
+    async with engine.begin() as connection:
+        assert not await create_refresh(connection, quizzer, source_id)
 
 
 async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot_and_refreshes_no_one_citing_that_text(

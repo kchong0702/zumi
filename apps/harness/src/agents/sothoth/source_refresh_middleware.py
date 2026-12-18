@@ -29,12 +29,14 @@ from src.infrastructure.persistence import (
     get_kept_source,
     get_run_user_id,
     list_older_texts,
+    uncite_reads,
 )
 from src.infrastructure.sources import (
     OUTDATED,
     SOURCES,
     SourceReader,
     SourceUnreadable,
+    cited,
     claims,
     moved_citations,
     outdated_claims,
@@ -483,8 +485,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
     async def aafter_agent(
         self, state: SourceRefreshState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Deletes the user's retry of the refresh when the run finished it, and lists
-        the claims still citing an old snapshot on pages with lines the user wrote"""
+        """Marks uncited the user's reads of the source no saved page cites, deletes the
+        user's retry of the refresh when the run finished it, and lists the claims still
+        citing an old snapshot on pages with lines the user wrote"""
         refreshed = state.get("source_refresh")
         if refreshed is None or refreshed["outcome"] not in (
             RefreshOutcome.unchanged,
@@ -493,6 +496,13 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             RefreshOutcome.repairing,
         ):
             return None
+        if not state.get("wiki_unsaved"):
+            await uncite_reads(
+                self._engine,
+                self._run_id,
+                UUID(refreshed["source"]),
+                await asyncio.to_thread(cited, self._wiki, ""),
+            )
         unchanged = refreshed["outcome"] == RefreshOutcome.unchanged
         own, users = (
             ([], [])

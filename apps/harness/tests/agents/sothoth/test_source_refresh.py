@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from src.agents.sothoth.wiki_middleware import NOTES_UNSAVED
 from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings
+from src.infrastructure.persistence import delete_uncited_reads
 from src.infrastructure.sources.lines import snapshot_text, source_id, text_sha256
 from src.infrastructure.sources.pages import page_lines
 from src.infrastructure.wiki import open_checkout, save_checkout
@@ -36,6 +38,7 @@ from tests.infrastructure.sources.test_refresh import (
     _check,
     _checker,
     _cite,
+    _refreshes,
 )
 from tests.infrastructure.sources.test_reuse import _run_of
 
@@ -425,6 +428,10 @@ async def test_a_refresh_whose_save_fails_is_retried(
 
     assert f"\n\n{NOTES_UNSAVED} " in state["messages"][-1].text
     assert _retried(database, source)
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT cited FROM research_reads WHERE version = 1")
+        ).all() == [(True,)]
 
 
 async def test_a_page_the_user_wrote_in_is_listed_and_not_refreshed_again(
@@ -480,3 +487,90 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
     assert _retried(database, source)
     landed = (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
     assert f"==[outdated] They share a network [{old}:2].==" in landed
+
+
+async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sweep_deletes_them(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    old = _first_snapshot(database, source)
+    await _seed_note(
+        wiki_api.access, wiki, f"# Pods\n\nPods run containers [{old}:1].\n"
+    )
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_reads (run_id, source_id, version, found_by,"
+                " cited) VALUES (:run, :source, 2, 'agent', true)"
+            ),
+            {"run": _run_of(database, USER), "source": source},
+        )
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE runs SET finished_at = now() - interval '8 days'"
+                " WHERE id <> :run"
+            ),
+            {"run": run_id},
+        )
+        cited = connection.execute(
+            text(
+                "SELECT version, cited FROM research_reads WHERE run_id <> :run"
+                " ORDER BY version"
+            ),
+            {"run": run_id},
+        ).all()
+    async with engine.begin() as connection:
+        await delete_uncited_reads(connection, timedelta(days=7))
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert cited == [(1, False), (2, True)]
+    with database.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT version, cited FROM research_reads WHERE run_id <> :run"
+                " ORDER BY version"
+            ),
+            {"run": run_id},
+        ).all() == [(2, True)]
+
+
+async def test_a_user_whose_refresh_found_no_page_citing_the_source_gets_no_refresh_on_its_next_change(
+    database: Engine,
+    engine: AsyncEngine,
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source = await _cite(engine, _run_of(database, USER), Site(OLD))
+    await _changed(engine, database, source)
+    await _seed_note(wiki_api.access, wiki, "# Pods\n\nPods run containers.\n")
+    _serve(monkeypatch, NEW)
+
+    state = await _refresh(run_id, ScriptedChatModel(replies=[]), browser, wiki, source)
+    await _check(
+        engine,
+        database,
+        _checker(
+            engine,
+            httpx.MockTransport(Site(NEW.replace(b"one IP address", b"two ports"))),
+        ),
+        source,
+    )
+
+    assert state["source_refresh"]["outcome"] == "moved"
+    assert len(_refreshes(database)) == 1

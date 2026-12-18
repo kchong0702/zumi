@@ -95,6 +95,7 @@ from src.infrastructure.persistence.sources import (
     get_user_source,
     list_older_texts,
     list_run_sources,
+    uncite_reads,
 )
 from src.infrastructure.persistence.tables import metadata
 from src.infrastructure.persistence.types import (
@@ -257,6 +258,7 @@ __all__ = [
     "open_postgres",
     "relay_outbox",
     "release",
+    "uncite_reads",
     "update_cancel_requested",
     "update_heartbeats",
     "update_run_end",

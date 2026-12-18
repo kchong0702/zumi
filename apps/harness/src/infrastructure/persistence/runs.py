@@ -40,8 +40,6 @@ from src.infrastructure.persistence.sources import create_research_source_checks
 from src.infrastructure.persistence.tables import (
     messages,
     outbox,
-    quiz_citations,
-    quizzes,
     research_reads,
     research_source_versions,
     run_events,
@@ -578,11 +576,11 @@ async def update_run_end(
     pinned: Callable[[str], bool],
 ) -> EndedRun | None:
     """Ends the run in one transaction with its terminal event, answer and usage, its
-    reads of the snapshots its sources_cited events list or its quizzes cite marked
-    cited, a check job, due first_check from now, for each source it cited that pinned
-    doesn't say never changes, and, when its thread has a parent thread and LangGraph
-    didn't refuse its resume, a wake of the parent in the outbox: only while owner holds
-    the run and it is running, or, with no owner, while it is registering or pending.
+    reads of the snapshots its sources_cited events list marked cited, a check job,
+    due first_check from now, for each source it cited that pinned doesn't say never
+    changes, and, when its thread has a parent thread and LangGraph didn't refuse its
+    resume, a wake of the parent in the outbox: only while owner holds the run and it
+    is running, or, with no owner, while it is registering or pending.
     Says which client sent the run it ended and whether it was still registering, or
     None when it ended none"""
     run = (
@@ -641,18 +639,10 @@ async def update_run_end(
                 research_reads.c.run_id == run_id,
                 research_source_versions.c.source_id == research_reads.c.source_id,
                 research_source_versions.c.version == research_reads.c.version,
-                or_(
-                    research_source_versions.c.snapshot_id.in_(
-                        select(
-                            func.jsonb_array_elements_text(run_events.c.event["value"])
-                        ).where(run_events.c.run_id == run_id, _SOURCES_CITED_EVENT)
-                    ),
-                    exists().where(
-                        quiz_citations.c.source_id == research_reads.c.source_id,
-                        quiz_citations.c.version == research_reads.c.version,
-                        quizzes.c.id == quiz_citations.c.quiz_id,
-                        quizzes.c.run_id == run_id,
-                    ),
+                research_source_versions.c.snapshot_id.in_(
+                    select(
+                        func.jsonb_array_elements_text(run_events.c.event["value"])
+                    ).where(run_events.c.run_id == run_id, _SOURCES_CITED_EVENT)
                 ),
             )
             .values(cited=True)

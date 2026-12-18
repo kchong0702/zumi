@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -15,6 +15,7 @@ from sqlalchemy import (
     insert,
     or_,
     select,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -28,7 +29,6 @@ from src.infrastructure.persistence.enums import (
 from src.infrastructure.persistence.tables import (
     outbox,
     quiz_citations,
-    quizzes,
     research_reads,
     research_snapshots,
     research_source_versions,
@@ -495,8 +495,8 @@ async def create_source_version(
 
 
 def _outdated_users(source_id: UUID) -> Select:
-    """A query for the users whose cited reads or quiz citations point to a version of
-    source_id older than its newest text version, with other text"""
+    """A query for the users whose cited reads point to a version of source_id older
+    than its newest text version, with other text"""
     versions = research_source_versions.c
     newest = _newest_text(source_id).subquery()
     outdated = (
@@ -519,14 +519,7 @@ def _outdated_users(source_id: UUID) -> Select:
             research_reads.c.cited,
             research_reads.c.version.in_(outdated),
         )
-        .union(
-            select(quizzes.c.user_id)
-            .join(quiz_citations, quiz_citations.c.quiz_id == quizzes.c.id)
-            .where(
-                quiz_citations.c.source_id == source_id,
-                quiz_citations.c.version.in_(outdated),
-            )
-        )
+        .distinct()
     )
 
 
@@ -541,9 +534,9 @@ def _refresh(user_id: UUID, source_id: UUID) -> dict[str, object]:
 
 
 async def create_refreshes(connection: AsyncConnection, source_id: UUID) -> None:
-    """Adds a refreshes message to the outbox for each user whose cited reads or quiz
-    citations point to an older version of source_id with other text than its newest,
-    and a retry_research_refresh job per user due the next midnight UTC, resetting an
+    """Adds a refreshes message to the outbox for each user whose cited reads point to
+    an older version of source_id with other text than its newest, and a
+    retry_research_refresh job per user due the next midnight UTC, resetting an
     existing one"""
     users = list(await connection.scalars(_outdated_users(source_id)))
     if not users:
@@ -579,9 +572,9 @@ async def create_refreshes(connection: AsyncConnection, source_id: UUID) -> None
 async def create_refresh(
     connection: AsyncConnection, user_id: UUID, source_id: UUID
 ) -> bool:
-    """Adds a refreshes message to the outbox for user_id when user_id's cited reads or
-    quiz citations point to an older version of source_id with other text than its
-    newest; whether it did"""
+    """Adds a refreshes message to the outbox for user_id when user_id's cited reads
+    point to an older version of source_id with other text than its newest; whether it
+    did"""
     users = _outdated_users(source_id).subquery()
     if await connection.scalar(select(users).where(users.c.user_id == user_id)) is None:
         return False
@@ -600,6 +593,29 @@ async def delete_research_refresh_retry(
                 scheduled_jobs.c.subject
                 == cast(_run_user(run_id), Text) + f":{source_id}",
             )
+        )
+
+
+async def uncite_reads(
+    engine: AsyncEngine, run_id: str, source_id: UUID, cited: Collection[str]
+) -> None:
+    """Marks uncited run_id's user's reads of source_id whose snapshot isn't one of
+    cited"""
+    async with engine.begin() as connection:
+        await connection.execute(
+            update(research_reads)
+            .where(
+                research_reads.c.source_id == source_id,
+                research_reads.c.cited,
+                research_reads.c.run_id.in_(
+                    select(runs.c.id)
+                    .join(threads, threads.c.id == runs.c.thread_id)
+                    .where(threads.c.user_id == _run_user(run_id))
+                ),
+                _READ_VERSION,
+                research_source_versions.c.snapshot_id.not_in(cited),
+            )
+            .values(cited=False)
         )
 
 

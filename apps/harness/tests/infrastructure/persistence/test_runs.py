@@ -237,7 +237,7 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     assert (len(made) == 1) == unique
 
 
-async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite_and_checks_their_unpinned_sources(
+async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_and_checks_their_unpinned_sources(
     engine: AsyncEngine, database: Engine
 ):
     run = await _pending(engine)
@@ -344,7 +344,7 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite_and_
             ("src_aaaaaaaaaaaa", True),
             ("src_bbbbbbbbbbbb", False),
             ("src_cccccccccccc", True),
-            ("src_eeeeeeeeeeee", True),
+            ("src_eeeeeeeeeeee", False),
         ]
         assert connection.execute(
             text(
@@ -353,10 +353,7 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_and_quizzes_cite_and_
                 "ON subject = id::text WHERE kind = 'check_research_source' "
                 "ORDER BY normalized_address"
             )
-        ).all() == [
-            (address, timedelta(days=7), {}, True)
-            for address in ("src_aaaaaaaaaaaa", "src_eeeeeeeeeeee")
-        ]
+        ).all() == [("src_aaaaaaaaaaaa", timedelta(days=7), {}, True)]
     _, events = await list_run_events(engine, run, 0)
     assert [json.loads(event.data)["type"] for event in events] == [
         "RUN_STARTED",
