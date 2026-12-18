@@ -35,15 +35,14 @@ async def connect_jetstream(settings: NatsSettings, url: str, name: str) -> Clie
     )
 
 
-async def subscribe_wakes(
+async def put_streams(
     jetstream: JetStreamContext,
     settings: NatsSettings,
     max_deliver: int,
     ack_wait_s: float,
-) -> JetStreamContext.PullSubscription:
-    """Creates or updates the wakes and runs.started streams and the harness's durable
-    wakes consumer, which delivers a wake up to max_deliver times and again when it
-    isn't acknowledged within ack_wait_s, and pulls from that consumer"""
+) -> None:
+    """Creates or updates both streams and the durable wakes consumer, which delivers
+    a wake at most max_deliver times, again when unacknowledged for ack_wait_s"""
     await _put_stream(
         jetstream,
         StreamConfig(
@@ -73,9 +72,6 @@ async def subscribe_wakes(
             max_deliver=max_deliver,
             ack_wait=ack_wait_s,
         ),
-    )
-    return await jetstream.pull_subscribe_bind(
-        durable=settings.wakes_consumer, stream=settings.wakes_stream
     )
 
 

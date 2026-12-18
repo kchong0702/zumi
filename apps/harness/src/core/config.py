@@ -219,8 +219,8 @@ class RunSettings(BaseModel):
     """Longest cancel_async_task waits for the task's run it cancels to end"""
 
     max_wake_attempts: int = Field(default=3, ge=1)
-    """Most times JetStream delivers one wake, counting those the parent thread was
-    busy for; after them the thread's next run tells the news"""
+    """Most times JetStream delivers one wake that fails; waiting for a busy thread
+    uses none, and after them the thread's next run tells the news"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
@@ -280,8 +280,7 @@ class NatsSettings(BaseModel):
     """How often a process publishes the outbox rows left unpublished"""
 
     wake_retry_s: float = Field(default=30, gt=0)
-    """How long JetStream waits to deliver a wake again after the parent thread was
-    busy or the wake failed"""
+    """How long JetStream waits to deliver a wake again after it failed"""
 
     @model_validator(mode="after")
     def _duplicates_dropped_within_max_age(self) -> Self:

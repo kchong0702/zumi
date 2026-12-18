@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,7 +13,7 @@ from nats.js import JetStreamContext
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.clients.jetstream import publish, subscribe_wakes
+from src.clients.jetstream import publish, put_streams
 from src.core.config import NatsSettings
 from src.infrastructure.persistence import (
     OutboxMessage,
@@ -110,8 +111,14 @@ async def _jetstream(settings: NatsSettings) -> tuple[Client, JetStreamContext]:
     """A connection to the test's NATS with the harness's streams set up"""
     connection = await nats.connect(NATS_URL)
     jetstream = connection.jetstream()
-    await subscribe_wakes(jetstream, settings, 3, 30)
+    await put_streams(jetstream, settings, 3, 30)
     return connection, jetstream
+
+
+async def _published(jetstream: JetStreamContext, message: OutboxMessage) -> bool:
+    """Publishes the message as the runner does when JetStream has it"""
+    await publish(jetstream, message)
+    return True
 
 
 async def _wakes(jetstream: JetStreamContext, settings: NatsSettings) -> list[object]:
@@ -162,6 +169,27 @@ async def test_only_a_task_run_whose_resume_wasnt_refused_writes_a_wake(
     ]
 
 
+async def test_a_message_that_fails_to_publish_holds_up_none_after_it(
+    database: Engine, engine: AsyncEngine
+):
+    _, first = _task_run(database)
+    _, second = _task_run(database)
+    await _end(engine, first)
+    await _end(engine, second)
+    tried: list[str] = []
+
+    async def failing_first(message: OutboxMessage) -> bool:
+        tried.append(json.loads(message.message)["runId"])
+        return len(tried) > 1
+
+    await relay_outbox(engine, failing_first)
+
+    assert tried == [first, second]
+    assert _rows(database, "SELECT message->>'runId' AS run FROM outbox") == [
+        {"run": first}
+    ]
+
+
 @pytest.mark.nats
 async def test_a_wake_left_by_a_crash_before_its_relay_is_relayed_on_the_next_pass(
     database: Engine, engine: AsyncEngine, nats_streams: NatsSettings
@@ -170,13 +198,13 @@ async def test_a_wake_left_by_a_crash_before_its_relay_is_relayed_on_the_next_pa
     await _end(engine, run)
     connection, jetstream = await _jetstream(nats_streams)
 
-    async def unreachable(message: OutboxMessage) -> None:
+    async def unreachable(message: OutboxMessage) -> bool:
         raise Crash
 
     with pytest.raises(Crash):
         await relay_outbox(engine, unreachable)
     kept = _rows(database, "SELECT subject FROM outbox")
-    await relay_outbox(engine, lambda message: publish(jetstream, message))
+    await relay_outbox(engine, partial(_published, jetstream))
     relayed = await _wakes(jetstream, nats_streams)
     await connection.close()
 
@@ -194,14 +222,14 @@ async def test_a_wake_published_before_a_crash_kept_its_row_is_dropped_when_publ
     await _end(engine, run)
     connection, jetstream = await _jetstream(nats_streams)
 
-    async def crash_after_publishing(message: OutboxMessage) -> None:
+    async def crash_after_publishing(message: OutboxMessage) -> bool:
         await publish(jetstream, message)
         raise Crash
 
     with pytest.raises(Crash):
         await relay_outbox(engine, crash_after_publishing)
     kept = _rows(database, "SELECT subject FROM outbox")
-    await relay_outbox(engine, lambda message: publish(jetstream, message))
+    await relay_outbox(engine, partial(_published, jetstream))
     relayed = await _wakes(jetstream, nats_streams)
     await connection.close()
 

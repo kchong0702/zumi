@@ -15,13 +15,14 @@ from fastapi.sse import ServerSentEvent
 from nats.aio.msg import Msg
 from nats.errors import TimeoutError as FetchTimeout
 from nats.js import JetStreamContext
+from nats.js.errors import NoStreamResponseError
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.agents.enums import Mode
 from src.app.agui.events import cancelled, end_run, record_run, run_started, stale_end
 from src.app.agui.served_agent import ServedAgent
-from src.clients.jetstream import connect_jetstream, publish, subscribe_wakes
+from src.clients.jetstream import connect_jetstream, publish, put_streams
 from src.clients.zumi_api import ZumiApi
 from src.core.config import (
     DatabaseSettings,
@@ -31,6 +32,7 @@ from src.core.config import (
     ZumiApiSettings,
 )
 from src.infrastructure.persistence import (
+    OutboxMessage,
     RunChannel,
     RunErrorCode,
     RunStarted,
@@ -173,12 +175,35 @@ class Runner:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def _publish(
+        self, jetstream: JetStreamContext, message: OutboxMessage
+    ) -> bool:
+        """Publishes the outbox message and says whether JetStream has it, setting the
+        streams up again when its stream is missing"""
+        log = structlog.stdlib.get_logger()
+        try:
+            await publish(jetstream, message)
+            return True
+        except NoStreamResponseError:
+            log.warning(
+                "a stream is missing, so it is set up again", subject=message.subject
+            )
+            await put_streams(
+                jetstream,
+                self._nats,
+                self._settings.max_wake_attempts,
+                self._settings.dead_after_s,
+            )
+        except Exception:
+            log.exception("relaying an outbox message failed", outbox_id=message.id)
+        return False
+
     async def _relay(self) -> None:
         """Publishes the outbox's messages to JetStream once this process is connected,
         deleting each JetStream acknowledged"""
         jetstream = self._jetstream
         if jetstream is not None:
-            await relay_outbox(self._upkeep, partial(publish, jetstream))
+            await relay_outbox(self._upkeep, partial(self._publish, jetstream))
 
     def _forget(self, turn: RunAgentInput, task: asyncio.Task[None]) -> None:
         """Drops the run's worker once it stopped, starts a pending run on the free
@@ -418,30 +443,43 @@ class Runner:
             None,
         )
 
-    async def _wake_thread(self, message: Msg) -> None:
-        """Starts a run on the thread the wake names, for its agent's
-        AsyncTasksMiddleware to tell the news, marks the wake in progress while the run
-        goes on and acknowledges it once the run finished or waits for the user; asks
-        JetStream for it again after wake_retry_s when the thread is busy or the run
-        failed or was cancelled, and drops a wake it can't read or whose thread is
-        gone"""
-        log = structlog.stdlib.get_logger()
-        try:
-            wake = Wake.model_validate_json(message.data)
-        except ValidationError:
-            log.exception("dropping a wake that can't be read")
-            await message.term()
+    async def _until_ended(self, run_id: str) -> None:
+        """Waits until the run ended"""
+        async with aclosing(self.events(run_id, sys.maxsize)) as events:
+            async for _ in events:
+                pass
+
+    async def _retry_wake(self, message: Msg, thread_id: UUID) -> None:
+        """Asks JetStream for the failed wake again after wake_retry_s, or drops it with
+        a warning on its last delivery"""
+        if message.metadata.num_delivered < self._settings.max_wake_attempts:
+            await message.nak(self._nats.wake_retry_s)
             return
+        structlog.stdlib.get_logger().warning(
+            "dropping a wake that failed on its last delivery", thread_id=str(thread_id)
+        )
+        await message.term()
+
+    async def _wake_thread(
+        self, message: Msg, wake: Wake, free: asyncio.Semaphore
+    ) -> None:
+        """Starts a run on the wake's thread once no run holds it, taking a slot of free
+        only to start and follow it, and acknowledges, retries or drops the wake"""
+        log = structlog.stdlib.get_logger()
+        held = False
+        beating = asyncio.create_task(
+            _every(self._settings.heartbeat_s, message.in_progress)
+        )
         try:
-            parent = await get_thread_owner(self._engine, wake.thread_id)
-            if parent is None:
+            thread = await get_thread_owner(self._engine, wake.thread_id)
+            if thread is None:
                 log.warning(
                     "dropping the wake of a gone thread", thread_id=str(wake.thread_id)
                 )
                 await message.term()
                 return
             turn = RunAgentInput(
-                thread_id=str(parent.id),
+                thread_id=str(thread.id),
                 run_id=str(uuid4()),
                 state={},
                 messages=[],
@@ -449,66 +487,76 @@ class Runner:
                 context=[],
                 forwarded_props={"mode": Mode.normal},
             )
-            await self.start(
-                self._kinds[parent.kind],
-                parent.id,
-                parent.user_id,
-                WAKE_CLIENT,
-                turn,
-                None,
-                None,
+            while True:
+                await free.acquire()
+                held = True
+                try:
+                    await self.start(
+                        self._kinds[thread.kind],
+                        thread.id,
+                        thread.user_id,
+                        WAKE_CLIENT,
+                        turn,
+                        None,
+                        None,
+                    )
+                    break
+                except ThreadBusy as busy:
+                    free.release()
+                    held = False
+                    if busy.running_run_id is not None:
+                        log.info(
+                            "the thread is busy, so its wake waits for its run",
+                            thread_id=str(wake.thread_id),
+                            run_id=busy.running_run_id,
+                        )
+                        await self._until_ended(busy.running_run_id)
+            await self._until_ended(turn.run_id)
+            run = await get_run(
+                self._engine, [thread.kind], thread.user_id, turn.run_id
             )
-        except ThreadBusy:
-            log.info(
-                "the parent thread is busy, so its wake comes again",
-                thread_id=str(wake.thread_id),
-            )
-            await message.nak(self._nats.wake_retry_s)
-            return
+            if run is not None and run.status in (
+                RunStatus.finished,
+                RunStatus.interrupted,
+            ):
+                await message.ack()
+            else:
+                await self._retry_wake(message, wake.thread_id)
         except Exception:
-            log.exception(
-                "waking the parent thread failed", thread_id=str(wake.thread_id)
-            )
-            await message.nak(self._nats.wake_retry_s)
-            return
-        beating = asyncio.create_task(
-            _every(self._settings.heartbeat_s, message.in_progress)
-        )
-        try:
-            async with aclosing(self.events(turn.run_id, sys.maxsize)) as events:
-                async for _ in events:
-                    pass
+            log.exception("waking the thread failed", thread_id=str(wake.thread_id))
+            await self._retry_wake(message, wake.thread_id)
         finally:
             beating.cancel()
-        run = await get_run(self._engine, [parent.kind], parent.user_id, turn.run_id)
-        if run is not None and run.status in (
-            RunStatus.finished,
-            RunStatus.interrupted,
-        ):
-            await message.ack()
-        else:
-            await message.nak(self._nats.wake_retry_s)
+            if held:
+                free.release()
 
     async def _read_wakes(self, wakes: JetStreamContext.PullSubscription) -> None:
-        """Starts a wake for each message of the wakes stream, at most max_workers at
-        once, carrying on after any fetch that fails"""
+        """Starts a wake for each message of the wakes stream whenever fewer than
+        max_workers wakes start or run, dropping those it can't read"""
+        log = structlog.stdlib.get_logger()
         free = asyncio.Semaphore(self._settings.max_workers)
         while True:
-            await free.acquire()
+            async with free:
+                pass
             try:
                 [message] = await wakes.fetch(1, timeout=self._settings.poll_s)
             except FetchTimeout:
-                free.release()
                 continue
             except Exception:
-                free.release()
-                structlog.stdlib.get_logger().exception("reading wakes failed")
+                log.exception("reading wakes failed")
                 await asyncio.sleep(self._settings.poll_s)
                 continue
-            task = asyncio.create_task(_logged(partial(self._wake_thread, message)))
+            try:
+                wake = Wake.model_validate_json(message.data)
+            except ValidationError:
+                log.exception("dropping a wake that can't be read")
+                await _logged(message.term)
+                continue
+            task = asyncio.create_task(
+                _logged(partial(self._wake_thread, message, wake, free))
+            )
             self._wakes.add(task)
             task.add_done_callback(self._wakes.discard)
-            task.add_done_callback(lambda _: free.release())
 
     async def _open_nats(self, url: str) -> None:
         """Connects to NATS, sets its streams and the wakes consumer up, trying again
@@ -518,11 +566,15 @@ class Runner:
             jetstream = connection.jetstream()
             while True:
                 try:
-                    wakes = await subscribe_wakes(
+                    await put_streams(
                         jetstream,
                         self._nats,
                         self._settings.max_wake_attempts,
                         self._settings.dead_after_s,
+                    )
+                    wakes = await jetstream.pull_subscribe_bind(
+                        durable=self._nats.wakes_consumer,
+                        stream=self._nats.wakes_stream,
                     )
                     break
                 except Exception:

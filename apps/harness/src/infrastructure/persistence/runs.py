@@ -682,24 +682,31 @@ async def update_run_end(
 
 
 async def relay_outbox(
-    engine: AsyncEngine, publish: Callable[[OutboxMessage], Awaitable[None]]
+    engine: AsyncEngine, publish: Callable[[OutboxMessage], Awaitable[bool]]
 ) -> None:
     """Hands each outbox message no other process holds to publish, oldest first, and
-    deletes it once publish returns, all in one transaction, so a publish that raises
-    keeps every message for the next pass"""
-    async with engine.begin() as connection:
-        rows = await connection.execute(
-            select(
-                outbox.c.id,
-                outbox.c.subject,
-                cast(outbox.c.message, Text).label("message"),
-            )
-            .order_by(outbox.c.id)
-            .with_for_update(skip_locked=True)
-        )
-        for row in rows.all():
-            await publish(OutboxMessage.model_validate(row._asdict()))
-            await connection.execute(delete(outbox).where(outbox.c.id == row.id))
+    deletes it in the same transaction when publish says it was published"""
+    after = 0
+    while True:
+        async with engine.begin() as connection:
+            row = (
+                await connection.execute(
+                    select(
+                        outbox.c.id,
+                        outbox.c.subject,
+                        cast(outbox.c.message, Text).label("message"),
+                    )
+                    .where(outbox.c.id > after)
+                    .order_by(outbox.c.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+            ).first()
+            if row is None:
+                return
+            after = row.id
+            if await publish(OutboxMessage.model_validate(row._asdict())):
+                await connection.execute(delete(outbox).where(outbox.c.id == row.id))
 
 
 async def list_run_events(
