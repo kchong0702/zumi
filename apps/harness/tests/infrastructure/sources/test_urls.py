@@ -1,7 +1,7 @@
 import pytest
 
 from src.infrastructure.sources import SourceUnreadable, canonical, links
-from src.infrastructure.sources.urls import address_doi
+from src.infrastructure.sources.urls import address_doi, public_address
 
 
 def test_canonical_drops_the_fragment_user_default_port_and_tracking_parameters():
@@ -11,6 +11,16 @@ def test_canonical_drops_the_fragment_user_default_port_and_tracking_parameters(
     )
     assert canonical("http://example.org") == "http://example.org/"
     assert canonical("http://example.org:8080/x") == "http://example.org:8080/x"
+
+
+def test_a_public_address_drops_only_the_user_and_tracking_parameters():
+    assert (
+        public_address(
+            "HTTPS://me:secret@Example.org:443/pods?b=2&utm_source=x&fbclid=1&a=1#top"
+        )
+        == "https://Example.org:443/pods?b=2&a=1#top"
+    )
+    assert public_address(f"asset:{'a' * 64}") == f"asset:{'a' * 64}"
 
 
 def test_canonical_keeps_parameters_that_only_look_like_tracking_ones():

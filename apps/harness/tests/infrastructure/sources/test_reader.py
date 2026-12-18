@@ -213,7 +213,7 @@ async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences
     assert _ledger(database) == [
         {
             "kind": "page",
-            "address": "https://example.org/pods?utm_source=feed#top",
+            "address": "https://example.org/pods#top",
             "normalized_address": "https://example.org/pods",
             "version": 1,
             "snapshot_id": read.snapshot_id,
@@ -636,7 +636,7 @@ async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(
     assert _ledger(database) == [
         {
             "kind": "snippet",
-            "address": "https://example.org/pods?utm_source=x",
+            "address": "https://example.org/pods",
             "normalized_address": "https://example.org/pods",
             "version": 1,
             "snapshot_id": source_id(sha256),

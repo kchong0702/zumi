@@ -240,7 +240,7 @@ research_sources = Table(
 )
 """Each address a run read, shared by all users: a link without its fragment and
 tracking parameters, or asset: and an upload's SHA-256, with the address as first
-given, to download again"""
+given, without its user and tracking parameters, to download again"""
 
 research_source_versions = Table(
     "research_source_versions",

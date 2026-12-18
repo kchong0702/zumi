@@ -426,8 +426,8 @@ class NewSourceRead(BaseModel):
     """What the source is, which says how its text was read"""
 
     address: str
-    """The address the source was read from; a source keeps the one first given, to
-    download it again"""
+    """The address the source was read from; a source keeps the one first given,
+    without its user and tracking parameters, to download it again"""
 
     normalized_address: str
     """The address without its fragment and tracking parameters, or asset: and an
