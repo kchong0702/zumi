@@ -31,7 +31,7 @@ Examples in this codebase:
 | Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                                                                               |
 | Wire singletons and dependencies                   | `dependency-injector` containers                                                                                                           |
 | Tell another service of a change once it commits   | An `outbox` row written in the change's transaction, relayed to NATS JetStream with its id as `Nats-Msg-Id`                                |
-| Hand a wake to one free process and try it again   | A JetStream work-queue stream with one durable consumer, `nak` with a delay and `max_deliver`                                              |
+| Hand a wake to one free process and try it again   | A JetStream work-queue stream with one durable consumer, `in_progress` while it waits, `nak` with a delay and `max_deliver`                |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
 
