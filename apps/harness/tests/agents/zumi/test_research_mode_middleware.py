@@ -21,7 +21,6 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from openai import RateLimitError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.agents.sothoth.test_notes import _shown
 
 from src.agents.enums import Mode
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
@@ -31,6 +30,7 @@ from src.app.agui import ServedAgent
 from src.app.agui.events import _SharedState
 from src.core.config import DeepResearchSettings
 from src.features.runs.enums import ThreadKind
+from tests.agents.sothoth.test_notes import _shown
 from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
 from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.app.agui.test_events import _run, _states
