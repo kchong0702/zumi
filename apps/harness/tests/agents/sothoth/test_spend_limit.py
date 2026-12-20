@@ -1,0 +1,145 @@
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.agents.sothoth.spend_limit_middleware import (
+    SPEND_REACHED,
+    SpendLimitMiddleware,
+)
+from src.core.config import SpendSettings
+from src.features.runs.repository import create_usage
+from src.features.runs.schemas import ModelUsage, ToolUsage
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+
+async def _spent(
+    sessions: async_sessionmaker[AsyncSession],
+    usd: str,
+    searches: int = 0,
+    run_id: str = "",
+) -> None:
+    """Records a model call that cost usd, and searches Tavily answered at a cent each,
+    of the user's run run_id, else of a new one"""
+    run_id = run_id or str(uuid4())
+    await create_usage(
+        sessions,
+        UUID(USER),
+        run_id,
+        ModelUsage(
+            agent="research-agent",
+            provider="openai",
+            model="gpt-6-luna",
+            input_tokens=0,
+            output_tokens=0,
+            reasoning_tokens=0,
+            cached_input_tokens=0,
+            cache_write_input_tokens=0,
+            usd=Decimal(usd),
+        ),
+    )
+    for _ in range(searches):
+        await create_usage(
+            sessions,
+            UUID(USER),
+            run_id,
+            ToolUsage(
+                agent="research-agent",
+                tool="web_search",
+                provider="tavily",
+                failed=False,
+                duration_ms=0,
+                usd=Decimal("0.01"),
+            ),
+        )
+
+
+async def _ask(
+    sessions: async_sessionmaker[AsyncSession], **given: object
+) -> tuple[str, ScriptedChatModel]:
+    """The research call's answer to a question, and its model"""
+    model = ScriptedChatModel(replies=[AIMessage("Pods run containers.")])
+    graph = create_agent(
+        model,
+        [],
+        middleware=[
+            SpendLimitMiddleware(sessions, UUID(USER), SpendSettings(daily_usd=5.0))
+        ],
+    )
+    state = await graph.ainvoke(
+        {"messages": [HumanMessage("What does a pod run?")], **given}
+    )
+    return state["messages"][-1].text, model
+
+
+async def test_research_is_refused_once_the_users_spend_today_reached_the_limit(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    await _spent(sessions, "5")
+
+    answer, model = await _ask(sessions)
+
+    assert answer == (
+        f"{SPEND_REACHED} of $5.00, so I can't start this research. The limit "
+        "resets at midnight UTC."
+    )
+    assert model.requests == []
+
+
+async def test_research_is_refused_on_what_a_run_still_going_spent(
+    sessions: async_sessionmaker[AsyncSession], run_id: str
+):
+    await _spent(sessions, "5", run_id=run_id)
+
+    answer, model = await _ask(sessions)
+
+    assert answer.startswith(SPEND_REACHED)
+    assert model.requests == []
+
+
+async def test_paid_searches_count_toward_the_users_spend_today(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    await _spent(sessions, "4", searches=100)
+
+    answer, model = await _ask(sessions)
+
+    assert answer.startswith(SPEND_REACHED)
+    assert model.requests == []
+
+
+async def test_research_under_the_limit_or_spent_before_today_goes_ahead(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    await _spent(sessions, "100", searches=1)
+    with database.begin() as connection:
+        for table in ("run_model_usage", "run_tool_usage"):
+            connection.execute(
+                text(f"UPDATE {table} SET created_at = now() - interval '2 days'")
+            )
+    await _spent(sessions, "4", searches=99)
+
+    answer, _ = await _ask(sessions)
+
+    assert answer == "Pods run containers."
+
+
+async def test_a_refresh_run_is_never_refused(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    await _spent(sessions, "100")
+
+    answer, _ = await _ask(sessions, refresh="src_000000000000")
+
+    assert answer == "Pods run containers."

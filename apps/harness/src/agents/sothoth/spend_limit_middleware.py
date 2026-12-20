@@ -1,0 +1,79 @@
+from datetime import UTC, datetime, time
+from decimal import Decimal
+from typing import Any, NotRequired, override
+from uuid import UUID
+
+from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain_core.messages import AIMessage
+from langgraph.runtime import Runtime
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.core.config import SpendSettings
+from src.features.runs.repository import get_spend
+
+SPEND_REACHED = "You reached today's research spend limit"
+"""What starts the research agent's answer when the user's spend today reached the
+limit"""
+
+
+async def spent_today(
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID
+) -> Decimal:
+    """The US dollars user_id's runs cost since midnight UTC, those still going
+    included"""
+    return await get_spend(
+        sessions, user_id, datetime.combine(datetime.now(UTC).date(), time(), UTC)
+    )
+
+
+class SpendLimitState(AgentState):
+    refresh: NotRequired[str | None]
+    """The source a refresh run refreshes, by its id, none in a research call"""
+
+    answered_in_code: NotRequired[bool]
+    """Whether code wrote the research call's answer, which the completion gate then
+    leaves as it is"""
+
+
+class SpendLimitMiddleware(AgentMiddleware[SpendLimitState]):
+    state_schema = SpendLimitState
+
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        user_id: UUID,
+        settings: SpendSettings,
+    ) -> None:
+        """Refuses to start research for user_id once their runs spent [spend]
+        daily_usd since midnight UTC"""
+        super().__init__()
+        self._sessions = sessions
+        """Sessions on the harness's tables, which hold what each call cost"""
+
+        self._user_id = user_id
+        """The user the research is for"""
+
+        self._settings = settings
+        """The day's limit"""
+
+    @override
+    @hook_config(can_jump_to=["end"])
+    async def abefore_agent(
+        self, state: SpendLimitState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Ends a research call, but not a refresh run, before any model call with an
+        answer code wrote once the user's spend today reached the limit"""
+        if state.get("refresh") is not None:
+            return None
+        if await spent_today(self._sessions, self._user_id) < self._settings.daily_usd:
+            return None
+        return {
+            "messages": [
+                AIMessage(
+                    f"{SPEND_REACHED} of ${self._settings.daily_usd:.2f}, so I can't "
+                    "start this research. The limit resets at midnight UTC."
+                )
+            ],
+            "answered_in_code": True,
+            "jump_to": "end",
+        }
