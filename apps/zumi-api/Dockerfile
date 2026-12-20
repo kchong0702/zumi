@@ -9,7 +9,8 @@ FROM zumi-api-chef AS zumi-api-planner
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
 COPY apps/zumi-api apps/zumi-api
-COPY crates crates
+COPY lib/keycloak-auth lib/keycloak-auth
+COPY lib/telemetry lib/telemetry
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -22,7 +23,8 @@ RUN cargo chef cook --release --package zumi-api --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
 COPY apps/zumi-api apps/zumi-api
-COPY crates crates
+COPY lib/keycloak-auth lib/keycloak-auth
+COPY lib/telemetry lib/telemetry
 
 RUN cargo build --release --package zumi-api --bin zumi-api
 
