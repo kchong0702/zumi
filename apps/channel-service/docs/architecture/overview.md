@@ -1,0 +1,168 @@
+# Channel service architecture
+
+The channel service is the only service Zumi's apps talk to. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/running.md) to start it.
+
+```mermaid
+flowchart LR
+  app[Tauri app] -- "WebSocket /ws, Keycloak token" --> socket
+  subgraph channel[channel service]
+    socket[socket] --> users[Users: one hub per user]
+    socket --> relays[Relays: one task per run]
+    relays --> users
+  end
+  socket -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
+  relays -- "token exchange, aud zumi-harness" --> keycloak
+  relays -- "RunAgentInput, SSE events" --> harness[Zumi harness]
+  relays --> runs[(channel schema: agent_runs)]
+```
+
+## Modules
+
+The crate is one Cargo package, `channel-service`, with a library and a thin binary.
+
+| Module          | Holds                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves             |
+| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak, `Users`, `Relays` and the router for `/health` and `/ws`      |
+| `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                           |
+| `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                           |
+| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
+| `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes  |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                |
+| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                         |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                  |
+
+`Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `Source`, such as a WhatsApp channel or a schedule, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
+
+## Libraries
+
+| Need              | Library                                                  | Also considered                                                                                      |
+| ----------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| HTTP and sockets  | `axum` 0.8 with `ws`                                     | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
+| Token check       | `keycloak-auth` (on `axum-keycloak-auth`)                | Already the workspace's crate for this                                                               |
+| HTTP client       | `reqwest` 0.12                                           | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
+| SSE               | `sse-stream`                                             | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
+| Reconnect backoff | Computed in `relay`, jitter from `fastrand`              | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
+| Postgres          | `sqlx` 0.9, runtime queries                              | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
+| Migrations        | `sqlx::migrate!`, reversible, embedded                   | `refinery`, which has no down migrations                                                             |
+| Config            | `figment` with `dotenvy`                                 | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
+| Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`          | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
+| Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp` |                                                                                                      |
+
+## Tokens
+
+`keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, discovered at `[auth] url`, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-channel` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer`, so an ID token is refused, and that `sub` is a UUID, the user's Keycloak id. It keeps the keys and fetches them again when a token names a key ID it doesn't know. It allows 60 s of clock skew, the library's default. The skew applies only to this check: an open socket still closes at its token's `exp`, which `User::expires_at` carries.
+
+Before each call to the harness, the relay exchanges the user's app token with `Keycloak::exchange`. It authenticates as `zumi-channel` with `[auth] client_secret` in the form body and sends `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the app token as `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token` and `audience=zumi-harness` (`[harness] audience`). The exchanged token expires with the app token, so the service exchanges again for every connect, reconnect and cancel, with the freshest app token among the user's open sockets.
+
+## The socket
+
+`GET /ws` upgrades to a WebSocket.
+
+- **Auth.** The app sends `Authorization: Bearer <token>` on the upgrade. A token that fails the check gets 401 before the upgrade. Without the header, the first message must be `{"type":"auth","token":...}` within `[websocket] auth_timeout` (10 s), or the service closes the socket with code 4401. At most `[websocket] max_unauthenticated` (64) sockets may wait for their auth message at once; past that, a request without the header gets 503 before the upgrade.
+- **Origin.** A request whose `Origin` matches none of `[websocket] allowed_origins` (such as `tauri://localhost`) and isn't the service's own host gets 403. A request with no `Origin` is allowed.
+- **Ready.** Once authenticated, the service sends `{"type":"ready"}`.
+- **Expiry.** The service closes the socket with 4401 at its token's `exp`, with no leeway. The app sends `{"type":"auth","token":...}` with a refreshed token before then, which moves the close to the new token's `exp`. A refreshed token that fails the check, or names another user, closes the socket with 4401.
+- **Keepalive.** The service pings every `[websocket] ping_interval`. A ping or message that fails or takes longer than `[websocket] write_timeout` closes the socket. A socket that falls more than `[websocket] send_buffer` events behind, rounded up to a power of two by Tokio's broadcast channel, is closed with 1008. A message from the app larger than 32 KiB, the limit Go's `coder/websocket` had, closes the socket.
+
+From the app:
+
+| Message                                     | Does                                                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text":...}` | Starts a run of `[harness] agent` with `runId` = `id`. See [reusing a message id](#reusing-a-message-id) |
+| `{"type":"resume","runId","lastEventId"}`   | Relays the run's events after `lastEventId` again, replacing any relay of that run                       |
+| `{"type":"cancel","runId"}`                 | Asks the harness to cancel the run; its terminal event then arrives as usual                             |
+| `{"type":"auth","token"}`                   | Replaces the socket's token                                                                              |
+
+To the app:
+
+| Message                                                                | When                                                                  |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `{"type":"ready"}`                                                     | The socket is authenticated                                           |
+| `{"type":"event","runId","eventId","event":{...}}`                     | Every AG-UI event of the user's runs; `eventId` is the harness's id   |
+| `{"type":"status","runId","state":"reconnecting","attempt","retryAt"}` | The harness stream dropped; the next try is at `retryAt`              |
+| `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
+| `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
+
+Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409: the user already has a run going), `run_ended`, `harness_error` and `internal`. A run that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
+
+The service handles a `cancel` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
+
+Every socket of a user gets every event of that user's runs, within one process. The app keeps the highest `eventId` it has per run, drops events at or below it, and sends that id in `resume`. An event the channel service makes itself, such as the give-up `RUN_ERROR`, has no `eventId`.
+
+### Reusing a message id
+
+| The `id` is                                | The service                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------ |
+| New                                        | Posts the run to the harness                                                   |
+| Another user's recorded run                | Answers `not_found`, as for a run that doesn't exist                           |
+| The user's recorded run, still `running`   | Relays its events from the start (`Last-Event-ID` 0), without posting it again |
+| The user's recorded run that ended         | Answers `run_ended`: the app sends a new message with a new id                 |
+| A run already being relayed in the process | Does nothing more: every socket of the user already gets its events            |
+
+## Relaying a run
+
+`Relays` keeps one relay task per run in the process, in a map from `RunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
+
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /<agent>` with the `RunAgentInput`: `threadId` is the user id, `messages` holds the one user message, and `state`, `tools`, `context` and `forwardedProps` are empty) or asks for its events (`GET /<agent>/runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
+
+The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
+
+A refusal from the harness (a 4xx other than 408 and 429) isn't retried: the relay sends an `error` and stops. A 4xx from Keycloak's token exchange is retried, since the app may be refreshing its token, and the relay stops anyway when the user's last socket closes. An event the relay can't read, one without its own `id:`, with an id that isn't a number, with data that isn't JSON, or larger than `[harness] max_event_bytes`, ends the run as with giving up, except that the `RUN_ERROR` code is `malformed_event` and the message "The assistant sent a reply that could not be read. Send your message again.". Retrying would read the same event again.
+
+```mermaid
+sequenceDiagram
+  participant A as app
+  participant C as channel service
+  participant K as Keycloak
+  participant H as harness
+  A->>C: message {id, text}
+  C->>K: exchange the app token (audience zumi-harness)
+  C->>H: POST /sothoth (runId = id)
+  H-->>C: SSE events 101, 102
+  C-->>A: event 101, 102, to every socket of the user
+  Note over C,H: the stream drops
+  C-->>A: status reconnecting, attempt 1, retryAt
+  C->>K: exchange again
+  C->>H: GET /sothoth/runs/{id}/events, Last-Event-ID 102
+  H-->>C: SSE events 103 to RUN_FINISHED
+  C-->>A: status reconnected, then events 103 onwards
+  Note over A,C: the app leaves: the relay stops, the run goes on at the harness
+  A->>C: resume {runId, lastEventId}
+  C->>H: GET /sothoth/runs/{id}/events, Last-Event-ID
+```
+
+## What Postgres keeps
+
+The service's tables live in the `channel` schema (`[database] schema_name`), created by the migrations embedded from `migrations/`. Every connection sets `search_path` to the schema, so the queries name tables without it, and sqlx keeps its versions in `channel._sqlx_migrations`.
+
+| Column                                   | Holds                                                                                                                                                                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                                     | The run's id, the same at the harness                                                                                                                                                                         |
+| `user_id`                                | The user's Keycloak id                                                                                                                                                                                        |
+| `source`                                 | `app`, `channel` or `schedule`                                                                                                                                                                                |
+| `channel_id`                             | Set exactly when `source` is `channel`, which a `CHECK` enforces                                                                                                                                              |
+| `agent`                                  | The harness agent running it                                                                                                                                                                                  |
+| `status`                                 | A `RunStatus` as text, with a `CHECK`: `running`, then `finished` (`RUN_FINISHED`), `cancelled` (`RUN_FINISHED` whose `outcome.type` is `cancelled`) or `error` (`RUN_ERROR`, giving up or a malformed event) |
+| `last_event_id`                          | The highest event id relayed, at most `[relay] persist_interval` behind while the run is relayed                                                                                                              |
+| `owner`, `heartbeat_at`                  | The process relaying the run, and when it last claimed or recorded the run                                                                                                                                    |
+| `created_at`, `active_at`, `finished_at` | When the run was recorded, last relayed an event, and ended                                                                                                                                                   |
+
+`agent_runs` is indexed on `(user_id, created_at)` and, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner, and a relay that follows an existing run claims it first by setting `owner` and `heartbeat_at`. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing, the relay stops without sending the event, and the other process relays the run. A write to a row that doesn't exist, because recording the run failed, counts as held. When the claim itself fails, the relay sends `internal` and stops, and the app can `resume`. `heartbeat_at` moves only when the relay claims the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
+
+A relay writes `last_event_id` and `active_at` at most once every `[relay] persist_interval` (1 s), and once more when it stops. It records the run's end, with its status and the terminal event's id, before it sends that event, so an app that closes its socket on `RUN_FINISHED` can't cut the write short. A failed write is logged and the relay goes on, since `resume` uses the app's own `lastEventId`.
+
+A run whose end no relay sees, because the app left before it ended and never resumed it, stays `running`. The lease sweeper (#25) will reconcile such runs with the harness.
+
+## Observability
+
+`telemetry` sends `tracing` logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. `tower-http`'s `TraceLayer` traces every request except `/ws`, whose span would last as long as the socket. Each relay is a `relay run` span. Unlike the Go version, the service sends no metrics and passes no trace context to Keycloak or the harness.
+
+## Stopping
+
+On SIGINT or SIGTERM the binary stops accepting connections, cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `[app] shutdown_timeout` for the relays to finish their last writes. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs.
+
+## Settings
+
+`config.toml` holds every URL, limit and timeout. Environment variables with the `ZUMI_CHANNEL_` prefix override it, and `__` separates the section from the key, such as `ZUMI_CHANNEL_APP__PORT` or `ZUMI_CHANNEL_DATABASE__URL`. The `.env` next to `config.toml` is read into the environment first and never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. `Config::load` refuses unknown keys, empty required settings, zero durations and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.

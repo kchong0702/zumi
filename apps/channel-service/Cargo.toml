@@ -1,0 +1,38 @@
+[package]
+name = "channel-service"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+dotenvy = "0.15"
+fastrand = "2"
+figment = { version = "0.10", features = ["toml", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+humantime-serde = "1"
+keycloak-auth = { path = "../../crates/keycloak-auth" }
+opentelemetry = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+opentelemetry_sdk = { version = "0.33", features = ["trace"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "migrate", "macros"] }
+sse-stream = "0.3"
+thiserror = "2"
+time = { version = "0.3", features = ["serde", "formatting"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tower-http = { version = "0.6", features = ["trace"] }
+tracing = "0.1"
+tracing-opentelemetry = "0.34"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[dev-dependencies]
+figment = { version = "0.10", features = ["toml", "env", "test"] }
+jsonwebtoken = "9"
+tokio-tungstenite = "0.29"

@@ -1,0 +1,65 @@
+{
+  "name": "channel-service",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/channel-service",
+  "tags": ["type:app", "scope:backend"],
+  "targets": {
+    "bootstrap": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "cwd": "apps/channel-service"
+      }
+    },
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "options": {
+        "command": "cargo run -p channel-service",
+        "cwd": "apps/channel-service"
+      }
+    },
+    "migrate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo run -p channel-service migrate",
+        "cwd": "apps/channel-service"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo clippy -p channel-service --all-targets -- -D warnings"
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p channel-service"
+      }
+    },
+    "format:check": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo fmt -p channel-service --check"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "options": {
+        "command": "cargo test -p channel-service",
+        "cwd": "apps/channel-service"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "docker compose build channel-service"
+      }
+    }
+  }
+}
