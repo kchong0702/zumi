@@ -77,6 +77,7 @@ known-first-party = ["src", "tests"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/core/runners/runner.py" = ["BLE001"]
 "src/infrastructure/message_queues/nats.py" = ["BLE001"]
+"src/jobs/sources.py" = ["BLE001"]
 "src/shared/outbox/worker.py" = ["BLE001"]
 
 [dependency-groups]
