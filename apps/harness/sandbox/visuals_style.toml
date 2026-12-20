@@ -1,0 +1,24 @@
+background = "#000000"
+font = "Noto Sans"
+stroke_width = 4
+dot_radius = 0.08
+frame_rate = 15
+
+[frame]
+width = 14
+height = 8
+pixel_width = 840
+pixel_height = 480
+
+[colours]
+text = "#ececec"
+accent = "#58c4dd"
+highlight = "#ffd166"
+positive = "#83c167"
+negative = "#fc6255"
+muted = "#888888"
+
+[font_sizes]
+small = 28
+normal = 36
+large = 48
