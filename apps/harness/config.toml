@@ -1,0 +1,334 @@
+reasoning_effort = "low"
+max_tokens = 32000
+recursion_limit = 350
+
+[app]
+name = "harness"
+env = "dev"
+version = "0.1.0"
+
+host = "127.0.0.1"
+port = 8300
+workers = 1
+log_level = "info"
+access_log = true
+
+[observability]
+service_name = "harness"
+log_level = "INFO"
+log_format = "console"
+
+tracing_enabled = false
+metrics_enabled = false
+instrumentations = ["langchain"]
+
+[observability.trace_redaction]
+hide_inputs = false
+hide_outputs = false
+
+[database]
+url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
+schema_name = "harness"
+pool_size = 5
+upkeep_pool_size = 2
+
+[runs]
+heartbeat_s = 10
+sweep_s = 15
+dead_after_s = 30
+resume_within_s = 600
+poll_s = 5
+max_workers = 4
+max_attempts = 3
+pending_timeout_s = 600
+wake_cancel_s = 20
+cancel_wait_s = 20
+max_wake_attempts = 3
+
+[nats]
+wakes_stream = "wakes"
+wakes_consumer = "harness"
+runs_started_stream = "runs_started"
+runs_started_max_age = "PT24H"
+refreshes_stream = "refreshes"
+duplicate_window_s = 120
+relay_s = 5
+wake_retry_s = 30
+
+[auth]
+issuer = "http://localhost:8180/realms/zumi"
+jwks_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
+audience = "zumi-harness"
+leeway_s = 30
+algorithms = ["RS256"]
+token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+client_id = "zumi-harness"
+
+[browser]
+transport = "stdio"
+command = "npx"
+
+[sandbox]
+domain = "e2b.app"
+template = "zumi-code"
+browser_template = "zumi-browser"
+extract_template = "zumi-extract"
+draw_template = "zumi-draw"
+visuals_template = "zumi-visuals"
+lean_template = "zumi-lean"
+lean_memory_mb = 4096
+lean_max_olean_bytes = 64000000
+lean_max_output_chars = 20000
+lean_max_print_steps = 50000
+lean_max_declarations_bytes = 10000000
+timeout_s = 1800
+command_timeout_s = 300
+internet = false
+
+[mcp_hub]
+audience = "zumi-api"
+timeout_s = 30
+renew_before_s = 30
+
+[zumi_api]
+register_attempts = 3
+register_backoff_s = 2
+register_margin_s = 300
+
+[wiki]
+branch = "main"
+author_name = "Research agent"
+author_email = "research-agent@zumi.invalid"
+commit_message = "Research agent edits"
+git_env = []
+max_media_bytes = 5000000
+git_timeout_s = 60
+max_push_attempts = 5
+max_save_repairs = 2
+search_limit = 10
+notes_max_chars = 100000
+merge_family = "openai"
+merge_model = "gpt-6-luna"
+writer_family = "openai"
+writer_model = "gpt-6-luna"
+writer_max_tokens = 8000
+max_section_chars = 20000
+max_section_failures = 3
+writer_note_chars = 20000
+
+[sources]
+fetch_timeout_s = 30
+max_bytes = 50000000
+user_agent = "Mozilla/5.0 (compatible; zumi-research-agent)"
+page_chars = 20000
+split_chars = 10000
+note_family = "glm"
+note_model = "glm-5.3"
+note_max_tokens = 2000
+max_concurrent_notes = 4
+max_noted_pages = 20
+max_listed_pages = 100
+passage_chars = 1000
+search_results = 5
+render_timeout_s = 60
+render_budget_s = 10
+pdf_timeout_s = 900
+pdf_formulas = true
+transcript_languages = ["en"]
+video_url = "https://www.youtube.com/watch?v="
+embed_url = "https://www.youtube-nocookie.com/embed/"
+oembed_url = "https://www.youtube.com/oembed"
+commons_url = "https://commons.wikimedia.org/w/api.php"
+openverse_url = "https://api.openverse.org/v1/images/"
+image_results = 10
+max_video_parts = 5
+upload_max_bytes = 20000000
+upload_max_pages = 300
+
+[visuals]
+render_timeout_s = 300
+max_bytes = 20000000
+max_scene_s = 60
+
+[maths]
+timeout_s = 10
+max_chars = 4000
+max_per_page = 200
+
+[completion_gate]
+max_cited_lines = 3
+max_repairs = 2
+max_concurrent_checks = 4
+max_claims = 200
+max_answer_chars = 40000
+support_family = "glm"
+support_model = "glm-5.3"
+support_max_tokens = 4000
+
+[crossref]
+url = "https://api.crossref.org/"
+timeout_s = 10
+max_connections = 4
+retraction_types = ["retraction", "partial_retraction", "withdrawal", "removal"]
+
+[deep_research]
+max_rounds = 3
+max_plan_refusals = 3
+resume_within_s = 14400
+max_report_chars = 20000
+grader = "deep_research_grader"
+max_grades = 3
+max_s = 1800
+max_subagents = 5
+subagent_max_searches = 10
+subagent_max_page_reads = 15
+
+[quick_research]
+max_searches = 3
+max_page_reads = 5
+max_s = 120
+
+[spend]
+daily_usd = 5.0
+
+[spend.tool_prices]
+tavily = 0.008
+exa = 0.005
+brave = 0.005
+
+[spend.prices."glm-5.3"]
+input_usd_per_mtok = 0.6
+output_usd_per_mtok = 2.2
+
+[spend.prices.claude-opus-5-5]
+input_usd_per_mtok = 5.0
+output_usd_per_mtok = 25.0
+
+[spend.prices.claude-sonnet-5-5]
+input_usd_per_mtok = 3.0
+output_usd_per_mtok = 15.0
+
+[spend.prices.gpt-6-luna]
+input_usd_per_mtok = 1.25
+output_usd_per_mtok = 10.0
+
+[experiments]
+timeout_s = 300
+max_code_bytes = 200000
+max_output_chars = 20000
+max_metrics_bytes = 10000
+metrics_timeout_s = 30
+folder = "/tmp/zumi-experiments"
+max_running = 8
+max_running_per_user = 2
+max_running_per_run = 3
+retry_after_s = 5
+
+[diagrams]
+render_timeout_s = 120
+max_bytes = 5000000
+max_renders = 4
+max_questions = 2
+
+[research]
+uncited_keep_days = 7
+sweep_every = "PT6H"
+
+[source_refresh]
+first_check_days = 7
+max_check_days = 180
+daily_repair_tokens = 200000
+max_repairs = 2
+max_refresh_retries = 3
+
+[evals]
+experiment = "zumi"
+review_queue = "failures"
+max_comment_chars = 2000
+mlflow_timeout_s = 5
+mlflow_retries = 0
+mlflow_workers = 2
+shutdown_grace_s = 5
+reconnect_s = 30
+dataset = "research-cases"
+draft_family = "glm"
+draft_model = "glm-5.3"
+draft_max_tokens = 4000
+harness_url = "http://127.0.0.1:8300"
+trace_wait_s = 60
+run_timeout_s = 1800
+trials = 3
+case_pass_percent = 66
+gate_max_regressed_percent = 0
+weekly_passed_percent = 100
+weekly_failed_percent = 0
+calibration_agreement_percent = 90
+calibration_min_labels = 50
+
+[summarization]
+trigger_tokens = 100000
+keep_messages = 20
+
+[memory]
+timeout_s = 10
+recall_budget = "low"
+recall_max_tokens = 1024
+retain_async = true
+
+[learner]
+tag_family = "glm"
+tag_model = "glm-5.3"
+tag_max_tokens = 2000
+max_topics = 5
+max_listed_topics = 500
+known_retrievability = 0.9
+repeat_gap_days = 14
+max_log = 20
+
+[quiz]
+max_questions = 10
+pass_share = 0.8
+mark_family = "glm"
+mark_model = "glm-5.3"
+mark_max_tokens = 2000
+
+[models]
+glm = ["glm-5.3"]
+claude = ["claude-opus-5-5", "claude-sonnet-5-5"]
+openai = ["gpt-6-luna"]
+
+[[agents]]
+name = "sothoth"
+path = "src/agents/sothoth/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"
+
+[[agents]]
+name = "zumi"
+path = "src/agents/zumi/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"
+
+[[agents]]
+name = "drawer"
+path = "src/agents/drawer/profile.yaml"
+family = "openai"
+model = "gpt-6-luna"
+
+[[judges]]
+name = "deep_research_grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"
+
+[[judges]]
+name = "answered"
+family = "glm"
+model = "glm-5.3"
+sample_rate = 1.0
+gateway_endpoint = "glm-5.3"
+
+[[judges]]
+name = "checklist"
+family = "glm"
+model = "glm-5.3"
