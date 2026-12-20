@@ -732,6 +732,48 @@ class CrossrefSettings(BaseModel):
     """The types of update, in a work's updated-by, that make it retracted"""
 
 
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_rounds: int = Field(default=3, ge=1)
+    """Most rounds deep research takes on its plan before its report is checked"""
+
+    max_plan_refusals: int = Field(default=3, ge=0)
+    """Most times a research call sends a proposed plan back to the model; the next
+    plan that fails its checks ends the research with no plan"""
+
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there; less than [completion_gate]
+    max_answer_chars"""
+
+    grader: str | None = None
+    """The name of the [[judges]] table that grades each deep research report against
+    its rubric once the completion gate let it through; none leaves reports
+    ungraded"""
+
+    max_grades: int = Field(default=3, ge=1)
+    """Most times the grader grades one report; the report is sent back after each
+    grade but the last that finds a rubric item missing"""
+
+    max_s: float = Field(default=1800, gt=0)
+    """Most seconds one deep research job researches, counted from when the user
+    starts its plan; past it, the job stops researching and writes its report"""
+
+    max_subagents: int = Field(default=5, ge=1)
+    """Most researcher subagents one deep research job starts, one per sub-question;
+    a plan has at most this many sub-questions"""
+
+    subagent_max_searches: int = Field(default=10, ge=0)
+    """Most web_search calls one researcher subagent makes"""
+
+    subagent_max_page_reads: int = Field(default=15, ge=0)
+    """Most fetch_source and browser_navigate calls one researcher subagent makes,
+    each later part of a long source counted"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
