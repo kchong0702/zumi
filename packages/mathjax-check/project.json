@@ -1,0 +1,7 @@
+{
+  "name": "mathjax-check",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "packages/mathjax-check",
+  "tags": ["type:lib", "scope:backend"]
+}

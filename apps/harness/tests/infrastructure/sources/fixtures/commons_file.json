@@ -1,0 +1,39 @@
+{
+  "continue": { "iistart": "2018-05-22T08:59:01Z", "continue": "||" },
+  "query": {
+    "pages": [
+      {
+        "pageid": 11680600,
+        "ns": 6,
+        "title": "File:Tcp-handshake.svg",
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "size": 9431,
+            "width": 376,
+            "height": 336,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/9/98/Tcp-handshake.svg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Tcp-handshake.svg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/11680600",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Tcp-handshake",
+                "source": "mediawiki-metadata"
+              },
+              "Artist": {
+                "value": "<ul><li><a href=\"//commons.wikimedia.org/wiki/File:300px-Tcp-handshake.png\" class=\"mw-redirect\" title=\"File:300px-Tcp-handshake.png\">300px-Tcp-handshake.png</a>: ???</li>\n<li>derivative work: <a href=\"//commons.wikimedia.org/w/index.php?title=User:Snubcube&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Snubcube (page does not exist)\">Snubcube</a> (<a href=\"//commons.wikimedia.org/wiki/User_talk:Snubcube\" title=\"User talk:Snubcube\"><span class=\"signature-talk\">talk</span></a>)</li></ul>",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "CC BY-SA 3.0",
+                "source": "commons-desc-page",
+                "hidden": ""
+              }
+            },
+            "mime": "image/svg+xml"
+          }
+        ]
+      }
+    ]
+  }
+}
