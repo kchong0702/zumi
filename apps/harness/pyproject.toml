@@ -59,7 +59,7 @@ markers = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["src", "tests"]
 
 [dependency-groups]
 dev = [
