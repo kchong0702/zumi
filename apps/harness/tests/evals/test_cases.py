@@ -51,7 +51,6 @@ def test_seeded_cases_load_back_from_the_mlflow_dataset(mlflow_experiment: str):
         mode="deep",
         must_say=("Raft elects a leader.",),
         forbidden_sources=("https://deepresearch-bench.example/",),
-        weekly=True,
         origin="deepresearch-bench",
     )
     grid = EvalCase(

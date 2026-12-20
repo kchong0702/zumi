@@ -54,9 +54,6 @@ class EvalCase(BaseModel):
     """Address prefixes the research agent mustn't fetch, such as a borrowed
     benchmark's own page; a trial that fetches one fails"""
 
-    weekly: bool = False
-    """Whether the weekly rerun runs the case"""
-
     origin: str = "grid"
     """Where the case came from: grid, the user, or the benchmark it was borrowed from"""
 
@@ -151,7 +148,6 @@ def seed_cases(settings: Settings, cases: Iterable[EvalCase]) -> int:
                 "case_id": case.case_id,
                 "output": case.output,
                 "knows": case.knows,
-                "weekly": str(case.weekly).lower(),
                 "origin": case.origin,
             },
         }
