@@ -740,6 +740,43 @@ flowchart LR
   obsidian[Obsidian] -- "the user's own commits" --> gitea
 ```
 
+### Subjects
+
+A subject is a folder at the wiki's top level, such as `argocd/` or `kamal/`, holding the user's pages on it; folders inside it, such as `k8s/networking/`, belong to it.
+
+- **Filed by what it is about.** Which subject a note is about is the model's judgement, so `wiki_middleware.md` tells the research agent to file each note in that subject's folder, even when it was asked in another subject's chat, and no code guesses the topic. What code does hold exactly is that every page a run writes lives in a subject folder: the `FilesystemPermission` rules refuse `write_file` and `edit_file` on a file at `/wiki/` itself with "permission denied", and `plan_note` refuses such a path by the same rules, so a run never adds or changes a page at the wiki's root: the user's own pages are never rewritten, and `wiki_middleware.md` tells the agent it can read root pages but not change them. This is a write rule rather than a page check in `PAGE_CHECKS` because the agent has no tool that deletes a file, so a page it wrote at the root could never be fixed and the check could never pass.
+- **Comparisons.** A note that compares two subjects is saved once, in one of their folders, and linked from a page in the other's folder with a wikilink. This lives only in `wiki_middleware.md`: code can't tell a comparison from any other note, or the same note saved twice in other words, without guessing, so no check enforces it.
+
+`tests/agents/test_builder.py` checks that writing or editing a page at `/wiki/` itself is refused and writing in a new folder is not.
+
+### Subject chats
+
+Each subject has a chat of its own with the research agent: a `note` thread whose `subject` is the folder's name (see [Threads and runs](#threads-and-runs)), which the client opens from the wiki with `POST /threads {"kind": "note", "subject": "kamal"}`. Each chat keeps only its own history, in its own checkpoint thread, and nothing is copied between chats. Chats share what they learn only through the wiki, and later through the learner model (#55) and Hindsight (#42).
+
+- **The chat's subject.** `POST /runs` adds the thread's `subject` to the run's `forwardedProps`, so `ag-ui-langgraph` puts it in the `subject` key of Sothoth's state, and a resumed run keeps it in its input. A client can't set it: a `subject` it sends in `forwardedProps` gets 422. `tell_subject` adds `tell_subject.md` to the system prompt when the key is set, which names the subject and says its folder, `/wiki/<subject>/`, exists once a note is saved in it, tells Sothoth to read a question that names no subject as one about it, to answer every question in the chat it was asked in, and, with the wiki, when the user asks for a note, to save it in the folder of the subject the note is about (see [Subjects](#subjects)). A chat whose run has no wiki still names its subject. A thread takes only a subject that is one folder name (see [Threads and runs](#threads-and-runs)), so the prompt never holds a line break or a path, though nothing checks that the folder exists.
+- **Answered where asked.** The answer streams to the run that asked, on the thread that asked, like any run, so a question about Argo CD in the Kamal chat is answered in the Kamal chat, and its note is filed under `argocd/`.
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant H as Harness
+  participant S as Research agent
+  participant G as Gitea
+  C->>H: POST /threads {"kind": "note", "subject": "kamal"}
+  H-->>C: {"id": T, "subject": "kamal"}
+  C->>H: POST /runs {threadId: T}, "Save a note on how Argo CD sync waves work"
+  H->>S: the message, subject kamal in its state
+  S->>S: plan_note argocd/sync-waves.md, then write_section for each section
+  S-->>C: the answer, on thread T
+  S->>G: push argocd/sync-waves.md when the agent ends
+```
+
+`tests/agents/sothoth/test_wiki.py` checks, with a scripted model, a stand-in Zumi API and a bare repo or Gitea, that a question about Argo CD in the Kamal chat that asks for a note is answered in that chat's transcript, that its note lands under `argocd/`, that each chat's prompt names its own subject, and that the Argo CD chat's model sees none of the Kamal chat's messages.
+
+What the wiki doesn't cover yet:
+
+- **A run that stops loses its edits.** The checkout lives on the process's disk. A run that is cancelled or fails saves nothing, and a run another process takes over starts from a new checkout, so the edits the first process made before it stopped are lost even though the resumed run's checkpoint shows them done.
+
 ## Sources
 
 Every citation the research agent writes points at lines of a snapshot that was captured when it read the source and never changes, so the citation checks can render `[src_7f3a9c2e81b4:12-13]` back into the words it cites (see [Checking citations](#checking-citations)). The code lives in `src/infrastructure/sources/`, and the research agent's side in `src/agents/sothoth/`.
