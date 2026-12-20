@@ -85,7 +85,7 @@ class ResearchRead(AuditMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    run_id: Mapped[str | None] = mapped_column(
+    run_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
     source_id: Mapped[UUID]

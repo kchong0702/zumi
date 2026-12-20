@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from src.core.config import (
     ObservabilitySettings,
+    RunSettings,
     Settings,
 )
 
@@ -56,3 +57,16 @@ def test_otlp_headers_are_secret(monkeypatch):
         settings.observability.otlp_headers.get_secret_value()
         == "Authorization=Basic abc"
     )
+
+
+def test_a_run_lease_shorter_than_two_heartbeats_is_refused():
+    with pytest.raises(ValidationError, match="at least twice heartbeat_s"):
+        RunSettings(heartbeat_s=10, dead_after_s=15)
+
+
+@pytest.mark.parametrize(
+    "field", ["poll_s", "max_workers", "cancel_wait_s", "wake_retry_s"]
+)
+def test_run_settings_below_their_least_are_refused(field: str):
+    with pytest.raises(ValidationError, match=field):
+        RunSettings.model_validate({field: 0})

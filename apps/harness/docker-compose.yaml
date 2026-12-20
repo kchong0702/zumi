@@ -10,9 +10,21 @@ x-harness: &harness
       required: false
   environment:
     ZUMI_HARNESS_DATABASE__URL: postgresql+psycopg://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
+    ZUMI_HARNESS_AUTH__JWKS_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/certs
+    ZUMI_HARNESS_AUTH__TOKEN_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/token
     ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 
 services:
+  agent-runtime-migrate:
+    <<: *harness
+    command: ["agent-runtime", "migrate"]
+    restart: "no"
+    environment:
+      AGENT_RUNTIME_DATABASE__URL: postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   harness-migrate:
     <<: *harness
     command: ["alembic", "upgrade", "head"]
@@ -27,6 +39,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      agent-runtime-migrate:
+        condition: service_completed_successfully
       harness-migrate:
         condition: service_completed_successfully
     healthcheck:

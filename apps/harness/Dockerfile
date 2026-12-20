@@ -1,3 +1,25 @@
+FROM rust:1.100.1-slim-bookworm AS agent-runtime-build
+
+COPY --from=ghcr.io/astral-sh/uv:python3.13-bookworm-slim /usr/local/bin/uv /usr/local/bin/uv
+
+ENV SQLX_OFFLINE=true
+
+WORKDIR /src
+
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+
+COPY apps/channel-service ./apps/channel-service
+
+COPY apps/zumi-api ./apps/zumi-api
+
+COPY lib/keycloak-auth ./lib/keycloak-auth
+
+COPY lib/telemetry ./lib/telemetry
+
+COPY lib/agent-runtime ./lib/agent-runtime
+
+RUN uv build --wheel --out-dir /dist lib/agent-runtime
+
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS harness-build
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -10,7 +32,12 @@ COPY pyproject.toml uv.lock ./
 
 COPY apps/harness/pyproject.toml ./apps/harness/
 
-RUN uv sync --frozen --no-dev --package harness
+COPY lib/agent-runtime/pyproject.toml ./lib/agent-runtime/
+
+COPY --from=agent-runtime-build /dist /dist
+
+RUN uv sync --frozen --no-dev --package harness --no-install-package agent-runtime \
+    && uv pip install --no-deps /dist/agent_runtime-*.whl
 
 COPY apps/harness ./apps/harness
 
