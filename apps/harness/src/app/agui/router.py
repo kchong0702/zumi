@@ -171,7 +171,7 @@ def forwarded_props(
     request: Request,
 ) -> ForwardedProps:
     """The run's forwardedProps; 422 for anything but a known mode and source, 403
-    for an eval source from any client but EVALS_CLIENT_ID"""
+    for an eval source from any client but EVALS_KEYCLOAK_CLIENT_ID"""
     try:
         props = ForwardedProps.model_validate(run.forwarded_props or {})
     except ValidationError as error:
