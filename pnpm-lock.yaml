@@ -79,7 +79,7 @@ importers:
         specifier: ^8.4.4
         version: 8.4.4(yaml@2.9.1)
 
-  packages/mathjax-check:
+  lib/mathjax-check:
     dependencies:
       '@mathjax/mathjax-bbm-font-extension':
         specifier: 4.1.3

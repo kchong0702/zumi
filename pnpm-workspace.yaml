@@ -1,6 +1,6 @@
 packages:
   - apps/*
-  - packages/*
+  - lib/*
 allowBuilds:
   core-js: false
   es5-ext: false
