@@ -610,10 +610,7 @@ class SothothContainer(containers.DeclarativeContainer):
         settings.provided.grader.model,
         models=settings.provided.models,
         reasoning_effort=settings.provided.grader.reasoning_effort,
-        gateway_url=providers.Callable(
-            lambda settings: settings.grader.base_url or settings.gateway_url, settings
-        ),
-        gateway_key=settings.provided.gateway_key,
+        gateway=settings.provided.model_gateway,
     )
     """A new chat model of the judge that grades deep research reports"""
 
