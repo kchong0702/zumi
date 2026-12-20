@@ -67,7 +67,7 @@ class QuizWrite(BaseModel):
     user_id: UUID
     """The user it was written for"""
 
-    run_id: str | None
+    run_id: UUID | None
     """The run that wrote it"""
 
     topic: str

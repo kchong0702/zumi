@@ -1,44 +1,15 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
-from pydantic import BaseModel, ConfigDict
+from ag_ui.core import RunAgentInput
+from agent_runtime import RunStatus
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from src.features.runs.enums import (
-    MessageRole,
-    RunErrorCode,
-    RunStatus,
-    ThreadKind,
-)
-
-
-class ThreadRead(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    id: UUID
-    """The thread's id, the threadId a run names"""
-
-    user_id: UUID
-    """The user it belongs to"""
-
-    kind: ThreadKind
-    """What the conversation is for"""
-
-    subject: str | None
-    """The wiki folder a note thread is about or the work a background thread is for,
-    none for other kinds"""
-
-    created_at: datetime
-    """When the thread was made"""
+from src.agents.enums import Mode
 
 
 class ModelUsage(BaseModel):
@@ -74,6 +45,9 @@ class ModelUsage(BaseModel):
     cache_write_input_tokens: int
     """Input tokens written to the provider's cache"""
 
+    created_at: datetime = Field(default_factory=partial(datetime.now, UTC))
+    """When the call ended, which its saved row keeps"""
+
     cost: Decimal
     """What the call cost"""
 
@@ -105,6 +79,9 @@ class ToolUsage(BaseModel):
     duration_ms: int
     """How long the call took, in milliseconds"""
 
+    created_at: datetime = Field(default_factory=partial(datetime.now, UTC))
+    """When the call ended, which its saved row keeps"""
+
     cost: Decimal
     """What the call cost, 0 for a free tool"""
 
@@ -112,15 +89,25 @@ class ToolUsage(BaseModel):
     """The currency of the cost, such as USD"""
 
 
-class RunOutcome(BaseModel):
+class RunRead(BaseModel):
     model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
     )
+
+    id: UUID
+    """The run's id, the client's runId"""
+
+    thread_id: UUID
+    """The thread the run is on"""
 
     status: RunStatus
     """Where the run is, or how it ended"""
 
-    error_code: RunErrorCode | None
+    error_code: str | None
     """Why the run failed, when it did"""
 
     error: str | None
@@ -133,22 +120,7 @@ class RunOutcome(BaseModel):
     """When the run streamed its first text"""
 
     finished_at: datetime | None
-    """When the run ended, none before it does"""
-
-
-class RunResult(RunOutcome):
-    event: RunFinishedEvent | RunErrorEvent
-    """The terminal event the run sent"""
-
-
-class RunRead(RunOutcome):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    id: str
-    """The run's id, the client's runId"""
-
-    thread_id: UUID
-    """The thread the run is on"""
+    """When the harness handled the run's end, none before it does"""
 
     created_at: datetime
     """When the run was created"""
@@ -159,95 +131,36 @@ class RunEventRead(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: int
-    """The event's row id, which orders a run's events"""
+    id: int | None = None
+    """The stored event's id, which orders a run's events; none for the frames the
+    harness adds, which are not resume points"""
 
     data: str
     """The AG-UI event as JSON"""
 
 
-class DeepResearchProgress(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    thread_id: UUID
-    """The deep research thread"""
-
-    run_id: str
-    """Its latest run, which waits for the user, waits to start or is running"""
-
-    status: Literal["awaiting_approval", "registering", "pending", "running"]
-    """awaiting_approval while the plan waits for the user to start, edit or discard
-    it, registering while the Zumi API registers the run, pending while the run waits
-    for a free worker, running while the agent plans or researches"""
-
-    question: str
-    """What the user asked last on the thread, the question or a follow-up"""
-
-    elapsed_s: float
-    """Seconds since the research of that question started"""
-
-    steps: int | None
-    """How many sub-questions its plan has, none before it is written"""
-
-    steps_done: int | None
-    """How many of them are marked answered or not found, none before the plan is
-    written"""
-
-    round: int | None
-    """The round the research is in, 0 while the plan waits, none before it is
-    written"""
-
-    max_rounds: int | None
-    """Most rounds it takes, none before the plan is written"""
-
-    note: str | None
-    """The wiki note the report updates or creates, none before the plan is written"""
-
-
-class LeasedRun(BaseModel):
+class RunInputWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: str
-    """The run's id"""
-
-    kind: ThreadKind
-    """The kind of the run's thread, which decides its agent"""
+    turn: RunAgentInput
+    """The AG-UI turn the run runs"""
 
     user_id: UUID
-    """The user the run's thread belongs to"""
+    """The user whose thread the run is on"""
 
     client_id: str
     """The client that sent the run, or the harness for a run it started"""
 
-    status: RunStatus
-    """Where the run is, or was just before it ended"""
+    user_text: str | None
+    """The text of the user's message for the transcript, none for a run without one"""
 
-    input: RunAgentInput | None
-    """The turn the run runs, none when the saved one can't be read"""
-
-    started_at: datetime | None
-    """When a process first started the run, none before one did"""
-
-    attempts: int
-    """Times a process took the run over, this time included"""
-
-    resumable: bool
-    """Whether the run hasn't ended and started recently enough to resume, by the
-    database's clock"""
-
-    cancel_requested: bool
-    """Whether someone asked to cancel the run"""
+    registered: bool
+    """Whether the Zumi API registered the run, which only a user's run needs"""
 
 
-class MessageRead(BaseModel):
+class RunConflict(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         frozen=True,
@@ -256,17 +169,46 @@ class MessageRead(BaseModel):
         populate_by_name=True,
     )
 
-    id: UUID
-    """The message's id"""
+    message: str
+    """Why the run was refused"""
 
-    run_id: str
-    """The run the message belongs to"""
+    run_id: UUID | None
+    """The run already running on the thread, or none when the run id is taken on
+    another thread"""
 
-    role: MessageRole
-    """Who wrote it"""
 
-    content: str
-    """Its text"""
+class AnswerToSave(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
 
-    created_at: datetime
-    """When it was written"""
+    run_id: UUID
+    """The run that sent the answer"""
+
+    message_id: str = Field(min_length=1)
+    """The messageId the answer was sent under"""
+
+
+class ForwardedProps(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    mode: Mode = Mode.normal
+    """How the user asked for the message to be answered"""
+
+    refresh: UUID | None = None
+    """The cited source a run on a source refresh thread refreshes, given on those
+    threads only"""
+
+    source: Literal["real", "eval"] = "real"
+    """Whether a user asked, or an eval command, whose run's trace stays out of the
+    online judges and the review queue; eval only from the eval commands' client"""
+
+    save: AnswerToSave | None = None
+    """An earlier answer of the research agent's in the thread to save as a note in
+    the user's wiki"""

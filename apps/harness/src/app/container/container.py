@@ -1,11 +1,33 @@
+from agent_runtime import AgentRuntime, RuntimeObservabilitySettings, RuntimeSettings
+from agent_runtime.langgraph import RuntimeCheckpointer
 from dependency_injector import containers, providers
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from jwt import PyJWKClient
 from langgraph.store.postgres.aio import AsyncPostgresStore
+from pydantic import SecretStr
 
 from src.agents import load_agents
-from src.core.config import get_settings
+from src.core.config import Settings, get_settings
 from src.db import create_engine
+from src.db.engine import psycopg_url
 from src.infrastructure.stores import create_pool
+
+
+def agent_runtime_settings(settings: Settings) -> RuntimeSettings:
+    """The agent runtime's settings, on the harness's database and with its telemetry's
+    format and exporters"""
+    return RuntimeSettings(
+        database_url=SecretStr(psycopg_url(settings.database)),
+        schema_name=settings.agent_runtime.schema_name,
+        observability=RuntimeObservabilitySettings(
+            log_format="text"
+            if settings.observability.log_format == "console"
+            else "json",
+            tracing_enabled=settings.observability.tracing_enabled,
+            metrics_enabled=settings.observability.metrics_enabled,
+            otlp_endpoint=settings.observability.otlp_endpoint,
+        ),
+        overrides=settings.agent_runtime.overrides,
+    )
 
 
 class Container(containers.DeclarativeContainer):
@@ -20,16 +42,28 @@ class Container(containers.DeclarativeContainer):
     engine = providers.Singleton(create_engine, settings.provided.database)
     """The engine on the harness's own tables"""
 
-    pool = providers.Singleton(create_pool, settings.provided.database)
-    """The connection pool LangGraph's checkpointer uses"""
+    runtime_settings = providers.Singleton(agent_runtime_settings, settings)
+    """The agent runtime's settings"""
 
-    checkpointer = providers.Singleton(AsyncPostgresSaver, pool)
-    """Where agents keep each user's lifelong conversation; made inside the running
-    event loop, as AsyncPostgresSaver must be"""
+    runtime = providers.Dependency(instance_of=AgentRuntime)
+    """The agent runtime, which queues, leases and streams the agents' runs and keeps
+    their checkpoints; the app's lifespan starts it in its own task, which the runtime
+    cancels when it dies, and provides it"""
+
+    pool = providers.Singleton(create_pool, settings.provided.database)
+    """The connection pool LangGraph's store uses"""
+
+    checkpointer = providers.Singleton(RuntimeCheckpointer, runtime)
+    """Where agents keep each user's lifelong conversation, in the agent runtime; made
+    inside the running event loop, as RuntimeCheckpointer must be"""
 
     store = providers.Singleton(AsyncPostgresStore, pool)
     """LangGraph's Postgres store: what each user knows, one item per topic; made
     inside the running event loop"""
+
+    jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
+    """The realm's signing keys, fetched once and again only for an unknown key or
+    every five minutes"""
 
     executables = providers.List()
     """Agents served over AG-UI; add an agent's container above and its Executable
