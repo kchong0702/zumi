@@ -2,8 +2,70 @@
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`.
-2. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300`. `GET /health` reports that it is up.
+1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness and the agent runtime, builds the runtime's binary with the Rust toolchain the root `rust-toolchain.toml` pins, and copies `apps/harness/.env.example` to `apps/harness/.env` and `lib/agent-runtime/.env.example` to `lib/agent-runtime/.env`. Fill in the model keys you have. It sets `KEYCLOAK_HARNESS_CLIENT_SECRET` to the realm's development value, `ZUMI_HARNESS_MCP__URL` to the local Zumi API's MCP server, which serves `web_search`, and `ZUMI_HARNESS_MCP__API_URL` to the Zumi API itself, which registers runs and issues their run tokens. Without the Zumi API running, every user run ends as `tools_unavailable` once its registration tries fail; to run the agents with no MCP tools instead, remove `ZUMI_HARNESS_MCP__URL` and `ZUMI_HARNESS_MCP__API_URL` from `.env`. An `.env` made before the MCP server came keeps the unused `TAVILY_API_KEY` and `EXA_API_KEY`; add the variables to it to get search back. An `.env` made before run tokens came has the MCP server's URL without `ZUMI_HARNESS_MCP__API_URL`, which the settings refuse; add it.
+2. Run `pnpm run infra:up`. It starts the collector, Postgres with pgvector on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`), built the first time from `infra/postgres/Dockerfile`, Keycloak on `http://localhost:8180`, Gitea, which holds each user's wiki, on `http://localhost:3300` (`GITEA_HOST_PORT`), Hindsight on `http://127.0.0.1:8890` (`HINDSIGHT_HOST_PORT`), which `ZUMI_HARNESS_MEMORY__URL` in `.env` points at, and MLflow, which keeps every run's trace, on `http://localhost:5500` (`MLFLOW_HOST_PORT`). Postgres creates the `harness` and `hindsight` schemas and MLflow's `mlflow` database the first time its volume is made, and `[database] url` in `config.toml` points at it. A volume made before MLflow came has no `mlflow` database; make it with `docker compose exec postgres createdb -U zumi mlflow`. A volume made before Hindsight came has no `hindsight` schema; Hindsight's migrations create it and the pgvector extension when it starts. That volume was made by `postgres:17-alpine`, which the Dockerfile builds on, adding only pgvector, so its text indexes keep the collation they were built with and need no reindex. Don't run the volume on a Debian-based image such as `pgvector/pgvector:pg17`: glibc sorts text differently from Alpine's musl, so every text index, Keycloak's included, would silently return wrong rows until you `REINDEX DATABASE` each database. Hindsight's image is about 6 GB and the service uses about 1.5 GB of memory. Hindsight extracts what each retain keeps with the retain mission and `HINDSIGHT_LLM_MODEL` (`glm-5.3` by default) on the OpenAI-compatible gateway, at `AIGW_BASE_URL` with `AIGW_API_KEY`; set both in the root `.env` to the values of `ZUMI_HARNESS_MODEL_GATEWAY__URL` and `ZUMI_HARNESS_MODEL_GATEWAY__KEY` in `apps/harness/.env`. Hindsight won't start with a model and no key, so unless both `AIGW_API_KEY` and `AIGW_BASE_URL` are set compose starts it with no model, because a key with no base URL would send the gateway key to api.openai.com (`HINDSIGHT_API_LLM_PROVIDER=none`): it keeps each user message as written, low-value ones included, makes no observations and recalls with its local embedding model. A gateway that is down when Hindsight starts only gets a warning in its log; extraction fails until the gateway is back. A root `.env` made before this has `HINDSIGHT_LLM_PROVIDER`, `HINDSIGHT_LLM_BASE_URL` and `HINDSIGHT_LLM_API_KEY`, which compose no longer reads; set `AIGW_BASE_URL` and `AIGW_API_KEY` instead.
+3. Run `pnpm exec nx run harness:migrate`. It first runs `agent-runtime:migrate`, which creates the `agent_runtime` schema and the runtime's tables in the database of `AGENT_RUNTIME_DATABASE__URL` in `lib/agent-runtime/.env`, the same database as `[database] url`; `[agent_runtime] schema_name` in `config.toml` names that schema to the harness. Then it runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration. A dev database migrated before run ids became UUIDs won't upgrade, because the initial migration was made again with the same revision, and `harness:migrate` doesn't say so; drop its `harness` schema with `DROP SCHEMA harness CASCADE`, then migrate.
+4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
+
+Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node` and the `lib/mathjax-check` package's dependencies, which `pnpm install` at the repo root installs, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
+
+### The wiki
+
+The research agent reads and edits each user's wiki, a private repo on Gitea (see [the wiki](../architecture/overview.md#wiki)). The harness gets each run's repo and token from the Zumi API's `POST /api/wiki-tokens`, which also creates the repo, so it needs no Gitea settings of its own. That endpoint is #60 and isn't built yet: until it is, every run logs "the run runs without the wiki" and the research agent has no wiki. The Zumi API needs a Gitea admin to create users' repos; make one in the local Gitea with:
+
+```bash
+docker compose exec -u git gitea gitea admin user create --admin \
+  --username zumi-admin --password <password> --email zumi-admin@zumi.invalid \
+  --must-change-password=false
+```
+
+Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`, with the message `[wiki] commit_message`. A line counts as the research agent's only when its commit has both, so changing either makes the lines committed under the old ones the user's, which the research agent then never changes. A run is sent back at most `[wiki] max_save_repairs` times, 2 by default, to fix pages that fail a check of the save, such as a change other than an added block to a page the user wrote in; after that the save fails and the run ends with an error. git and `git-lfs` get none of the harness's environment but `PATH`, `HOME`, `LANG` and the variables `[wiki] git_env` names, none by default. Behind a proxy or with a CA of your own, name the ones git needs there, such as `git_env = ["HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE"]`, or set `ZUMI_HARNESS_WIKI__GIT_ENV='["HTTPS_PROXY"]'`.
+
+To call an agent, get a token for `zumi-harness` from the realm, the way the channel service will: sign in as `zumi-app` and exchange the token as `zumi-channel` for the `zumi-harness` audience. Ask Sothoth for a `note` thread with `"subject"` or a new `research` one, or Zumi for your `general` thread, then run on it:
+
+```bash
+THREAD_ID=$(curl -s http://127.0.0.1:8300/threads \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind": "note", "subject": "kamal"}' | jq -r .id)
+curl -N http://127.0.0.1:8300/runs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen)"'", "messages": [{"id": "1", "role": "user", "content": "Hi"}]}'
+curl http://127.0.0.1:8300/threads/$THREAD_ID/messages \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Zumi takes the same body on your `general` thread from `POST /threads`, with `"forwardedProps": {"mode": "research"}`: `normal` (the default), `research` or `deep_research`. Only Zumi reads the mode. Zumi gets the MCP server's read tools but `web_search`, and Sothoth gets `web_search` once it reads `find-sources`, from the Zumi API at `ZUMI_HARNESS_MCP__URL`, with `KEYCLOAK_HARNESS_CLIENT_SECRET`, which is `dev-zumi-harness-secret` with the realm's local development values. The harness registers each run with the Zumi API at `ZUMI_HARNESS_MCP__API_URL`, trying again after a network error or a 5xx answer up to `[zumi_api] register_attempts` (3) times and ending a run it can't register as `tools_unavailable`, and calls the MCP server with the run's tokens, fetching a new one `[mcp] renew_before_s` seconds (30 by default) before the last expires (see [run tokens](../architecture/overview.md#run-tokens)); the Zumi API refuses a run of a user it holds no offline token for, which it keeps once the user signs in through its `POST /api/auth/session`. Start the Zumi API as its own `docs/development/getting-started.md` says.
+
+`GET /threads` lists your threads, newest first, a page at a time with `limit` (default 50, at most 100) and `offset`.
+
+Research is quick or deep (see [research limits](../architecture/overview.md#research-limits)). In `normal` mode Zumi picks: deep research when you ask for it or the question has several separate parts or needs many sources, quick research otherwise. `research` mode is always quick and `deep_research` mode always deep. `[quick_research]` in `config.toml` caps one quick question's searches (`max_searches`, 3), page reads (`max_page_reads`, 5) and seconds (`max_s`, 120); `[deep_research] max_s` (1800) caps one deep research job, `max_subagents` (5) the researchers it gives its sub-questions to, one each, and `subagent_max_searches` (10) and `subagent_max_page_reads` (15) each researcher's searches and page reads. `[spend] daily_limit` (5.0) caps what one user's research may spend in a UTC day, checked while research runs too, priced per model by `[spend.prices]`, which must name every model `[models]` offers. The prices there are placeholders; set them to your providers' prices. A quick answer that stopped at a limit comes after the `CUSTOM` event `research_stopped_at_limit`; send the same question again in `deep_research` mode to keep going.
+
+In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Read the waiting run's events for the interrupt's id, then start, edit or discard the plan with LangChain's decision as the resume payload. `[deep_research] max_rounds` (3 by default) caps its rounds, and `[deep_research] max_plan_refusals` (3) the plans the research agent may propose that fail their checks before the research ends with no plan, as an error with code `plan_refused`. A research run with your wiki writes its report into the plan's note; one without it writes no note:
+
+```sh
+INTERRUPT_ID=$(curl -s http://127.0.0.1:8300/runs/$RUN_ID/events -H "Authorization: Bearer $TOKEN" \
+  | sed -n 's/^data: //p' | jq -r 'select(.type == "RUN_FINISHED") | .outcome.interrupts[0].id')
+curl -N http://127.0.0.1:8300/runs \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen)"'", "messages": [],
+       "resume": [{"interruptId": "'"$INTERRUPT_ID"'", "status": "resolved", "payload": {"type": "approve"}}]}'
+```
+
+Zumi hears in its general thread when the plan waits and when the research ends, with at most `[deep_research] max_report_chars` (20000) characters of the report. A message you send Zumi while it is being told takes the thread from that wake run, which goes back to the queue and runs after it; Zumi's `cancel_async_task` waits up to `[runs] cancel_wait_s` (20) seconds for the task's run to end. Wakes wait in the Postgres table `outbox` (see [deep research](../architecture/overview.md#deep-research)). A wake that finds Zumi's thread busy waits for Zumi's run to end, however long it takes, and then runs. A wake whose run can't be created is tried again after `[runs] wake_retry_s` (30) seconds. Once created, a wake is a run like any other: it resumes after a crash and goes back to the queue after a brief database error. NATS JetStream tells the channel service that a wake run started (see [Outbox and NATS](../architecture/overview.md#outbox-and-nats)): `pnpm run infra:up` starts a NATS server with JetStream on `127.0.0.1:4222` (`NATS_HOST_PORT`), which `ZUMI_HARNESS_NATS__URL` in `.env` points at; set `ZUMI_HARNESS_NATS__CREDENTIALS` to a `.creds` file for Synadia Cloud. Without `ZUMI_HARNESS_NATS__URL` wakes still run and the `outbox` table keeps every message to other services unsent.
+
+The harness runs only the last user message in `messages`. A body without one gets 422 and nothing is recorded.
+
+The run goes on when `curl` stops. To pick it up again, send the same body with the id of the last event you got, or ask for its events:
+
+```bash
+curl -N http://127.0.0.1:8300/runs/$RUN_ID/events \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Last-Event-ID: 41"
+curl -X POST http://127.0.0.1:8300/runs/$RUN_ID/cancel \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ## Sandboxes
 
