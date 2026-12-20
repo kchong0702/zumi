@@ -1,0 +1,174 @@
+import asyncio
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+
+from src.app.app import create_app
+from src.app.container import Container
+from src.features.quizzes.enums import QuestionFormat, QuizType
+from src.features.quizzes.repository import create_quiz
+from src.features.quizzes.schemas import (
+    QuizCitationWrite,
+    QuizOptionWrite,
+    QuizQuestionWrite,
+    QuizWrite,
+)
+from tests.conftest import DATABASE_URL, USER, Realm, RememberingStore
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+SOURCE = uuid4()
+
+CITATIONS = (QuizCitationWrite(source_id=SOURCE, version=1, line_start=1, line_end=1),)
+
+
+@pytest.fixture
+def snapshot(database: Engine) -> None:
+    """Keeps the version of the source the quizzes cite in the ledger"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_snapshots (id, hash, kind, text) "
+                "VALUES ('src_aaaaaaaaaaaa', 'aaaa', 'page', 'Pods run containers.')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address) "
+                "VALUES (:id, 'https://example.org/pods', 'https://example.org/pods')"
+            ),
+            {"id": SOURCE},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO research_source_versions (source_id, version, "
+                "snapshot_id) VALUES (:id, 1, 'src_aaaaaaaaaaaa')"
+            ),
+            {"id": SOURCE},
+        )
+
+
+def _check(quiz_id: UUID) -> QuizWrite:
+    return QuizWrite(
+        id=quiz_id,
+        user_id=UUID(USER),
+        run_id=None,
+        topic="Pods",
+        type=QuizType.quick,
+        questions=(
+            QuizQuestionWrite(
+                format=QuestionFormat.multiple_choice,
+                question="What does a pod run?",
+                reference_answer=None,
+                options=(
+                    QuizOptionWrite(text="Containers", correct=True),
+                    QuizOptionWrite(text="VMs", correct=False),
+                ),
+                citations=CITATIONS,
+            ),
+        ),
+    )
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_level(
+    realm: Realm,
+):
+    check = uuid4()
+    open_quiz = QuizWrite(
+        id=uuid4(),
+        user_id=UUID(USER),
+        run_id=None,
+        topic="Pods",
+        type=QuizType.full,
+        questions=(
+            QuizQuestionWrite(
+                format=QuestionFormat.free_text,
+                question="Why pods?",
+                reference_answer="They group containers.",
+                options=(),
+                citations=CITATIONS,
+            ),
+        ),
+    )
+    with TestClient(create_app(Container())) as client:
+        for quiz in (_check(check), open_quiz):
+            client.portal.call(create_quiz, client.app.state.sessions, quiz)
+
+        answered = client.post(
+            f"/learner/quizzes/{check}/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "choice": 1}],
+        )
+        levels = client.get("/learner/topics", headers=realm.headers())
+        again = client.post(
+            f"/learner/quizzes/{check}/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "choice": 1}],
+        )
+        missing = client.post(
+            "/learner/quizzes/nope/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "choice": 1}],
+        )
+        opened = client.post(
+            f"/learner/quizzes/{open_quiz.id}/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "text": "To group containers"}],
+        )
+        unanswered = client.post(f"/learner/quizzes/{check}/answers", json=[])
+
+    assert answered.status_code == 200
+    assert answered.json() == [{"question": 1, "right": True, "reason": "Right."}]
+    assert [(topic["topic"], topic["level"]) for topic in levels.json()] == [
+        ("Pods", "known")
+    ]
+    assert again.status_code == 409
+    assert missing.status_code == 404
+    assert opened.status_code == 422
+    assert "only a run can mark" in opened.json()["detail"]
+    assert unanswered.status_code in (401, 403)
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Realm):
+    memory = RememberingStore()
+    container = Container()
+    container.memory.override(memory)
+    check = uuid4()
+
+    async def answer_twice(app: object) -> list[int]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://harness"
+        ) as client:
+            responses = await asyncio.gather(
+                *(
+                    client.post(
+                        f"/learner/quizzes/{check}/answers",
+                        headers=realm.headers(),
+                        json=[{"question": 1, "choice": choice}],
+                    )
+                    for choice in (1, 2)
+                )
+            )
+        return sorted(response.status_code for response in responses)
+
+    with TestClient(create_app(container)) as client:
+        client.portal.call(create_quiz, client.app.state.sessions, _check(check))
+        statuses = client.portal.call(answer_twice, client.app)
+
+    assert statuses == [200, 409]
+    assert len(memory.retained) == 1
+    with database.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM quiz_responses")).scalar_one()
+            == 1
+        )
