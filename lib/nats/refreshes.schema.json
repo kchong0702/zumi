@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "refreshes",
+  "description": "A check or a run added a new text version of a source the user cites at an older text version with other text, so the Zumi API starts a refresh run of it on the user's source-refresh thread. Carries ids only.",
+  "type": "object",
+  "properties": {
+    "userId": {
+      "description": "The user whose cited reads point to an older version of the source",
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceId": {
+      "description": "The source that has a new version, the refresh run's forwardedProps.refresh",
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": ["userId", "sourceId"],
+  "additionalProperties": false
+}

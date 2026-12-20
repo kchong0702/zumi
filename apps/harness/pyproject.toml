@@ -65,6 +65,7 @@ known-first-party = ["src"]
 "src/app/agui/events.py" = ["BLE001"]
 "src/app/agui/runner.py" = ["BLE001"]
 "src/infrastructure/event_streams/run_event_stream/postgres.py" = ["BLE001"]
+"src/infrastructure/message_queues/nats.py" = ["BLE001"]
 "src/shared/outbox/worker.py" = ["BLE001"]
 
 [dependency-groups]
