@@ -197,6 +197,37 @@ A run starts with `RUN_STARTED`, streams `TEXT_MESSAGE_*` as the model writes an
 
 `RunUsage` in `src/app/agui/usage.py` counts them. It is a LangChain callback handler added to the run's config, so it sees every model and tool call, a subagent's included, and names the agent from LangChain's `lc_agent_name`. As each call ends it prices it (see [Prices](#prices)) and `create_usage` adds its row to `run_model_usage` or `run_tool_usage` in a transaction of its own, before the run goes on. So the calls a run finished stay counted, once each, however it ends: cancelled, failed, or with its process, and a run taken over adds only the calls it makes itself. A tool call the stop cut short counts as failed, and the run that takes over calls the tool again. A cancel doesn't stop a save, and the worker waits for the last one before it lets the run go. A save that fails is kept, and `saved`, which the worker waits for when the run ends, tries it once more. A row's `created_at` is when the call ended, so the later save counts on the right day, and `create_usage` adds no second row when the first save got through after all. Until then no limit sees that call. One that fails again (`save_usage`) is logged as "a call's usage was not saved" with its tokens and cost, and stays uncounted. A model call's `provider` is the served agent's `model_provider`, so a `glm` model reports `gateway`, not the `openai` LangChain's `ls_provider` gives every OpenAI-compatible client, and its `model` is LangChain's `ls_model_name`. A tool call fails when it raises or returns an error to the model. An MCP tool that reports which service answered names it as `provider` in its structured content, which the adapter puts in the `ToolMessage` artifact's `structured_content`, as the MCP server's `web_search` does with `exa`, `tavily`, `brave`, `searxng` or `public_sites`, and it becomes the call's `provider`.
 
+### Prices
+
+`model_cost` in `src/features/runs/pricing.py` prices a model call from its LangChain `usage_metadata` at the model's `[spend.prices]` per million tokens: input neither read from the cache nor written to it, input read from the cache, input written to it for 5 minutes or for an hour, and output. A model with a `long_request` price costs that instead, for the whole request, when the request's input is over `over_input_tokens`. A tool call costs its provider's `[spend.tool_prices]`, or nothing when it names no provider or a free one. The harness doesn't start with a model in `[models]`, or a paid provider (`PAID_PROVIDERS`: `tavily`, `exa` and `brave`), that has no price, nor with an agent or side model on a model `[models]` doesn't offer.
+
+`[spend] currency`, `USD` by default, is the currency of every price and limit. Each row keeps it beside its `cost`, and every sum adds up only the rows in that currency, so two currencies are never mixed and what was spent in an earlier one stops counting. Babel's `format_currency` writes the amounts in texts.
+
+The prices are the providers' own, in US dollars, read on 2026-12-26:
+
+| Price               | Input | Output | Cached read | Cache write, 5 min | Cache write, 1 h | Source                                             |
+| ------------------- | ----- | ------ | ----------- | ------------------ | ---------------- | -------------------------------------------------- |
+| `glm-5.3`           | 1.40  | 4.40   | 0.26        | 1.40               | 1.40             | `docs.z.ai/guides/overview/pricing`                |
+| `claude-opus-5-5`   | 4.00  | 20.00  | 0.20        | 5.00               | 8.00             | `platform.claude.com/docs/en/about-claude/pricing` |
+| `claude-sonnet-5-5` | 2.00  | 10.00  | 0.10        | 2.50               | 4.00             | `platform.claude.com/docs/en/about-claude/pricing` |
+| `gpt-6-luna`        | 0.10  | 0.50   | 0.01        | 0.125              | 0.125            | `developers.openai.com/api/docs/pricing`           |
+| over 272,000 input  | 0.20  | 0.75   | 0.02        | 0.25               | 0.25             | the same page                                      |
+
+GLM charges nothing extra to write its cache, so a write costs the input price, and OpenAI lists two write prices, 0.125 for a cache kept 30 minutes and 0.25 for one kept 12 hours. Nothing the harness sends asks for the longer one, so both columns hold the first.
+
+| Provider | A call | Source                                                    |
+| -------- | ------ | --------------------------------------------------------- |
+| `tavily` | $0.008 | `docs.tavily.com/documentation/api-credits`, basic search |
+| `exa`    | $0.007 | `exa.ai/pricing`, up to 10 results                        |
+| `brave`  | $0.005 | `api-dashboard.search.brave.com/documentation/pricing`    |
+
+Some costs are estimates, because the provider doesn't report them:
+
+- **A model call that was stopped, failed or ended without usage** (`_estimated` in `src/app/agui/usage.py`) counts the input tokens the provider reported before it stopped, else about what the call sent, its tools included, and as output about the text that arrived, a token for every four characters (LangChain's `count_tokens_approximately`). Reasoning that never arrived isn't in it. Each is logged as "a model call's cost is an estimate". A call the provider refused with an HTTP error before it answered anything costs nothing, nor does one that never reached it because no connection was made (`ConnectError` or `ConnectTimeout` of `httpx2`, which both SDKs use, in the error's causes), such as while the gateway is down. A read that timed out or a stream that dropped is still an estimate, since the provider may charge for it.
+- **A model call the provider's SDK tried again** counts once. `ChatOpenAI` and `ChatAnthropic` try a failed request again by themselves, and an attempt that failed inside the SDK reports nothing the harness could see. The retries stay, since a run would fail without them, so an attempt a provider charged for all the same isn't counted. When the last of them never reached the provider, the call costs nothing, even if an earlier one did.
+
+MLflow's online judges (see [Judges](#judges)) are off until someone runs `python -m src.evals judges sync`, and what they cost isn't a user's, so it isn't counted.
+
 ### Errors
 
 `RUN_ERROR` has a fixed `code`, a `RunErrorCode`:
