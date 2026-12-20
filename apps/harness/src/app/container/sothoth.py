@@ -281,6 +281,7 @@ async def open_sothoth(
             None if checkout is None else checkout.path,
             partial(write_page_note, note_model),
         )
+        stack.push_async_callback(reader.aclose)
         tool_calls = [
             ToolErrorMiddleware(
                 lambda error, request: {
