@@ -15,8 +15,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.agents.sothoth.test_completion_gate import Support
-from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
 
 from src.agents import build_agent, load_agents
 from src.agents.enums import Mode
@@ -40,7 +38,9 @@ from src.features.runs.enums import RunStatus, ThreadKind
 from src.features.runs.repository import create_run, get_or_create_thread
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
+from tests.agents.sothoth.test_completion_gate import Support
 from tests.agents.sothoth.test_sources import _call, _ledger
+from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
 from tests.agents.zumi.test_research_mode_middleware import _zumi
 from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel, event_stream_on
