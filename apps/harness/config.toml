@@ -260,8 +260,6 @@ run_timeout_s = 1800
 trials = 3
 case_pass_percent = 66
 gate_max_regressed_percent = 0
-weekly_passed_percent = 100
-weekly_failed_percent = 0
 calibration_agreement_percent = 90
 calibration_min_labels = 50
 
