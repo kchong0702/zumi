@@ -15,7 +15,7 @@ A Rust crate that checks a Zumi user's Keycloak token and exchanges it for a tok
 ## Using it
 
 ```toml
-keycloak-auth = { path = "../../crates/keycloak-auth" }
+keycloak-auth = { path = "../../lib/keycloak-auth" }
 ```
 
 Build one `Keycloak` inside the Tokio runtime and keep it in the router state as `Arc<Keycloak>`.
