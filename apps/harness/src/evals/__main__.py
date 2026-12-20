@@ -93,7 +93,7 @@ def main() -> None:
         for name, state in calibrations.items()
         if state != "calibrated"
     ]
-    with httpx.Client(base_url=str(settings.evals.harness_url)) as client:
+    with httpx.Client(base_url=str(settings.evals_harness_url)) as client:
         ask = harness_ask(client, eval_token(settings), settings.evals.run_timeout_s)
         comparison, text = run_gate(settings, load_cases(settings), ask, judged, notes)
     print(text)
