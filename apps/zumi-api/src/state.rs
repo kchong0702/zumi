@@ -1,0 +1,81 @@
+use std::sync::Arc;
+
+use anyhow::Context;
+use axum::extract::FromRef;
+use keycloak_auth::Keycloak;
+use sqlx::PgPool;
+
+use crate::{auth::Auth, config::Config, history::History, rerank::Reranker, search::Search};
+
+#[derive(Clone, FromRef)]
+pub(crate) struct AppState {
+    pub(crate) keycloak: Arc<Keycloak>,
+    pub(crate) pool: PgPool,
+    pub(crate) auth: Auth,
+    pub(crate) history: History,
+    pub(crate) search: Arc<Search>,
+}
+
+impl AppState {
+    pub(crate) fn new(config: Config, pool: PgPool) -> anyhow::Result<Self> {
+        let Config {
+            app,
+            auth,
+            harness,
+            search,
+            rerank,
+            sign_in,
+            runs,
+            ..
+        } = config;
+
+        let client = || {
+            reqwest::Client::builder().user_agent(concat!("zumi-api/", env!("CARGO_PKG_VERSION")))
+        };
+
+        let http = client()
+            .timeout(app.client_timeout)
+            .build()
+            .context("failed to build the HTTP client")?;
+
+        let endpoint = format!(
+            "{}/realms/{}/protocol/openid-connect",
+            auth.url.as_str().trim_end_matches('/'),
+            auth.realm
+        );
+
+        let keycloak = Arc::new(
+            Keycloak::new(auth, http.clone()).context("failed to build the Keycloak client")?,
+        );
+
+        let auth = Auth::new(
+            Arc::clone(&keycloak),
+            pool.clone(),
+            http.clone(),
+            endpoint,
+            sign_in,
+            runs,
+        );
+
+        let reranker = Reranker::new(http.clone(), rerank);
+
+        let history = History::new(Arc::clone(&keycloak), http, harness);
+
+        let search = Arc::new(Search::new(
+            client()
+                .timeout(search.timeout)
+                .build()
+                .context("failed to build the search client")?,
+            search,
+            reranker,
+        ));
+
+        Ok(Self {
+            keycloak,
+            pool,
+            auth,
+            history,
+            search,
+        })
+    }
+}

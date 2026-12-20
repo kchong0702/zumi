@@ -45,7 +45,7 @@ async fn run(config: Config, command: Option<Command>) -> anyhow::Result<()> {
     );
 
     match command {
-        None => server::serve(config).await,
+        None => server::serve(config, schema.pool()).await,
         Some(Command::Migrate {
             direction: Direction::Up,
         }) => schema.migrate().await.context("failed to migrate"),
