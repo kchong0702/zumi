@@ -69,6 +69,18 @@ class RunErrorCode(StrEnum):
     tools"""
 
 
+class RunSignal(StrEnum):
+    cancel = "run_cancels"
+    """Someone asked to cancel the run, so the process working on it stops"""
+
+    pending = "run_pending"
+    """The run waits for a free worker, so a process that has one starts it"""
+
+    wake = "run_wakes"
+    """The task run ended, so a process wakes the agent of the thread that started the
+    task"""
+
+
 class MessageRole(StrEnum):
     user = "user"
     """The user's text"""
