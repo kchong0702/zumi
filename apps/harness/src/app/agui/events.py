@@ -1,0 +1,327 @@
+import time
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import jsonpatch
+import structlog
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    EventType,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    StateDeltaEvent,
+    StateSnapshotEvent,
+    SubagentFinishedEvent,
+    SubagentStartedEvent,
+    TextInputContent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    ToolCallArgsEvent,
+    ToolCallStartEvent,
+    UserMessage,
+)
+from ag_ui_langgraph import CustomEventNames, LangGraphAgent
+from anthropic import AnthropicError
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph.state import CompiledStateGraph
+from openai import OpenAIError
+
+from src.app.agui.executable import Executable
+from src.app.agui.run_registry import RunRegistry
+from src.app.agui.usage import RunUsage
+from src.db.engine import BRIEF_DATABASE_ERRORS
+from src.features.quizzes.quizzes import WRITE_QUIZ
+from src.features.runs.enums import RunErrorCode
+
+
+def user_text(message: UserMessage) -> str:
+    """The text of a user message, without its other content such as images"""
+    if isinstance(message.content, str):
+        return message.content
+    return "".join(
+        part.text for part in message.content if isinstance(part, TextInputContent)
+    )
+
+
+def _innermost(error: BaseException) -> BaseException:
+    """The first error inside the exception groups wrapping error"""
+    if isinstance(error, BaseExceptionGroup):
+        return _innermost(error.exceptions[0])
+    return error
+
+
+async def _resumed(
+    graph: CompiledStateGraph, turn: RunAgentInput
+) -> RunAgentInput | AIMessage:
+    """The last AI message the turn's run added when its checkpoint finished the turn,
+    else the turn, after the latest step's node when the checkpoint already took the
+    turn's input"""
+    config: RunnableConfig = {"configurable": {"thread_id": turn.thread_id}}
+    history = [state async for state in graph.aget_state_history(config, limit=2)]
+    if (
+        not history
+        or (turn.resume and history[0].interrupts)
+        or (history[0].metadata or {}).get("run_id") != turn.run_id
+    ):
+        return turn
+    if not history[0].next:
+        before: set[str | None] = set()
+        state = history[0]
+        while state.parent_config:
+            state = await graph.aget_state(state.parent_config)
+            if (state.metadata or {}).get("run_id") != turn.run_id:
+                before = {message.id for message in state.values.get("messages", [])}
+                break
+        return next(
+            (
+                message
+                for message in reversed(history[0].values.get("messages", []))
+                if isinstance(message, AIMessage) and message.id not in before
+            ),
+            AIMessage(""),
+        )
+    if len(history) < 2 or not history[1].next:
+        return turn
+    return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
+
+
+class SharedState:
+    def __init__(self) -> None:
+        """The agent's shared state as last saved and as the run's latest state event
+        holds it"""
+        self.saved: dict[str, object] = {}
+        self.sent: dict[str, object] | None = None
+
+
+async def agent_events(
+    served: Executable,
+    turn: RunAgentInput,
+    user_id: UUID,
+    usage: RunUsage,
+    shared: SharedState,
+    resumed: bool,
+    registered: bool,
+    registry: RunRegistry | None,
+    config: RunnableConfig,
+) -> AsyncIterator[BaseEvent]:
+    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
+    the saved one, as the thread's latest checkpoint holds it, when resumed or the
+    thread's last run stopped partway, not at an interrupt, else once it differs from
+    the saved one, as one snapshot then JSON Patch deltas, without other snapshots,
+    the custom event that repeats a message sent whole or the arguments of
+    write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
+    in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
+    shared state, as the run's state events update it, and the last sent one in
+    shared"""
+    finished = False
+    if resumed:
+        yield CustomEvent(name="run_resumed", value=None)
+    try:
+        async with served.open_graph(
+            UUID(turn.run_id),
+            None
+            if registry is None
+            else registry.run_tokens(UUID(turn.run_id), user_id, registered),
+            user_id,
+        ) as graph:
+            thread = await graph.aget_state(config) if served.shared_state else None
+            shared.saved = {
+                key: thread.values[saved]
+                for key, saved in served.shared_state.items()
+                if thread is not None and saved in thread.values
+            }
+            if thread is not None and (
+                resumed or (thread.next and not thread.interrupts)
+            ):
+                shared.sent = shared.saved
+                yield StateSnapshotEvent(snapshot=shared.saved)
+            goes_on = await _resumed(graph, turn) if resumed else turn
+            if isinstance(goes_on, AIMessage):
+                message_id = goes_on.id or str(uuid4())
+                subagent = None if goes_on.name == served.name else goes_on.name
+                subagent_run_id = message_id if subagent else None
+                if subagent:
+                    yield SubagentStartedEvent(
+                        subagent_run_id=message_id, name=subagent
+                    )
+                if goes_on.text:
+                    yield TextMessageStartEvent(
+                        message_id=message_id,
+                        role="assistant",
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageContentEvent(
+                        message_id=message_id,
+                        delta=goes_on.text,
+                        subagent_run_id=subagent_run_id,
+                    )
+                    yield TextMessageEndEvent(
+                        message_id=message_id, subagent_run_id=subagent_run_id
+                    )
+                if subagent:
+                    yield SubagentFinishedEvent(subagent_run_id=message_id)
+                finished = True
+                yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
+                return
+            agent = LangGraphAgent(
+                name=served.name,
+                graph=graph,
+                config={
+                    **graph.config,
+                    "configurable": {
+                        **graph.config.get("configurable", {}),
+                        **config["configurable"],
+                    },
+                    "callbacks": [usage],
+                    "metadata": {
+                        **graph.config.get("metadata", {}),
+                        "run_id": turn.run_id,
+                    },
+                },
+                enable_legacy_on_interrupt_event=False,
+                emit_interrupt_outcome=True,
+                emit_raw_events=False,
+                subagent_visibility="attributed",
+            )
+            quizzes: set[str] = set()
+            async with aclosing(agent.run(goes_on)) as events:
+                async for event in events:
+                    if isinstance(event, RunErrorEvent) and isinstance(
+                        usage.error, BRIEF_DATABASE_ERRORS
+                    ):
+                        raise usage.error
+                    if (
+                        isinstance(event, ToolCallStartEvent)
+                        and event.tool_call_name == WRITE_QUIZ
+                    ):
+                        quizzes.add(event.tool_call_id)
+                    if (
+                        isinstance(event, ToolCallArgsEvent)
+                        and event.tool_call_id in quizzes
+                    ):
+                        continue
+                    if isinstance(event, StateSnapshotEvent) and served.shared_state:
+                        state = {
+                            key: event.snapshot[key]
+                            for key in served.shared_state
+                            if key in event.snapshot
+                        }
+                        if shared.sent is None and state and state != shared.saved:
+                            shared.sent = state
+                            yield StateSnapshotEvent(snapshot=state)
+                        elif shared.sent is not None and (
+                            delta := jsonpatch.make_patch(shared.sent, state).patch
+                        ):
+                            shared.sent = state
+                            yield StateDeltaEvent(delta=delta)
+                        shared.saved = shared.saved | {
+                            key: event.snapshot[saved]
+                            for key, saved in served.shared_state.items()
+                            if saved in event.snapshot
+                        }
+                        continue
+                    if event.type in (
+                        EventType.RUN_STARTED,
+                        EventType.MESSAGES_SNAPSHOT,
+                        EventType.STATE_SNAPSHOT,
+                    ) or (
+                        isinstance(event, CustomEvent)
+                        and event.name
+                        in (
+                            CustomEventNames.ManuallyEmitMessage,
+                            CustomEventNames.ManuallyEmitState,
+                        )
+                    ):
+                        continue
+                    finished = finished or event.type in (
+                        EventType.RUN_FINISHED,
+                        EventType.RUN_ERROR,
+                    )
+                    yield event
+    except* GeneratorExit:
+        pass
+    except* Exception as errors:
+        error = _innermost(errors)
+        if finished:
+            structlog.stdlib.get_logger().error(
+                "the run failed after its terminal event",
+                agent=served.name,
+                run_id=turn.run_id,
+                exc_info=error,
+            )
+        elif isinstance(error, BRIEF_DATABASE_ERRORS):
+            raise error
+        else:
+            yield RunErrorEvent(
+                message=str(error) or type(error).__name__,
+                code=RunErrorCode.model_error
+                if isinstance(error, OpenAIError | AnthropicError)
+                else RunErrorCode.tool_error,
+            )
+
+
+class RunTally:
+    def __init__(
+        self, served: Executable, started_at: datetime, usage: RunUsage
+    ) -> None:
+        """Starts tallying what one run of the served agent, started at started_at,
+        streams, with the usage its calls count in"""
+        self.agent = served.name
+        self._usage = usage
+        self.shared = SharedState()
+        self._started_at = started_at
+        self.first_token_at: datetime | None = None
+        """When the run streamed its first text"""
+        self._subagents: dict[str, str] = {}
+        self._texts: dict[str, str] = {}
+        self._last_text_id = ""
+
+    def _ms_since_start(self, at: datetime) -> int:
+        """Milliseconds from the run's start to at"""
+        return round((at - self._started_at).total_seconds() * 1000)
+
+    def _agent(self, event: BaseEvent) -> str:
+        """The agent that produced event: the subagent ag-ui-langgraph attributes it
+        to, or the served agent"""
+        if isinstance(event, SubagentStartedEvent):
+            self._subagents[event.subagent_run_id] = event.name
+        subagent_run_id = getattr(event, "subagent_run_id", None)
+        if subagent_run_id is None:
+            return self.agent
+        return self._subagents.get(subagent_run_id, self.agent)
+
+    def stamped[E: BaseEvent](self, event: E) -> E:
+        """The event stamped with its time and the agent that produced it; a terminal
+        event also gets the usage by agent and tool, timings and a code"""
+        agent = self._agent(event)
+        if isinstance(event, TextMessageContentEvent):
+            self.first_token_at = self.first_token_at or datetime.now(UTC)
+            self._texts[event.message_id] = (
+                self._texts.get(event.message_id, "") + event.delta
+            )
+            self._last_text_id = event.message_id
+        metadata = {**(event.metadata or {}), "agent": agent}
+        update: dict[str, object] = {"timestamp": round(time.time() * 1000)}
+        if isinstance(event, RunFinishedEvent | RunErrorEvent):
+            metadata |= {
+                "agentUsage": self._usage.agent_usage(),
+                "toolUsage": self._usage.tool_usage(),
+                "durationMs": self._ms_since_start(datetime.now(UTC)),
+                "timeToFirstTokenMs": None
+                if self.first_token_at is None
+                else self._ms_since_start(self.first_token_at),
+            }
+            if isinstance(event, RunErrorEvent) and not event.code:
+                update["code"] = self._usage.error_code()
+        return event.model_copy(update={**update, "metadata": metadata})
+
+    @property
+    def answer(self) -> str:
+        """The run's last text message so far"""
+        return self._texts.get(self._last_text_id, "")

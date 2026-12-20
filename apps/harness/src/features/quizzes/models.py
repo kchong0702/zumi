@@ -23,7 +23,7 @@ class Quiz(AuditMixin, Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     user_id: Mapped[UUID]
-    run_id: Mapped[str | None] = mapped_column(
+    run_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
     topic: Mapped[str]

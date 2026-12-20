@@ -2,11 +2,14 @@ import asyncio
 import base64
 import json
 import os
+import signal
+import subprocess
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, override
@@ -16,11 +19,14 @@ from uuid import UUID, uuid4
 import jwt
 import nats
 import pytest
+from agent_runtime import AgentRuntime, RuntimeExited
 from cryptography.hazmat.primitives.asymmetric import rsa
 from e2b import AsyncSandbox
+from fastapi.testclient import TestClient
 from hindsight_client import Hindsight
 from langchain_core.language_models import BaseChatModel, LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages.ai import UsageMetadata
 from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
@@ -40,13 +46,20 @@ from opentelemetry.util._once import Once
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
+from src.app.container.container import agent_runtime_settings
 from src.core.config import NatsSettings, Settings, get_settings
+from src.core.runners.runner import Runner
 from src.db import models  # noqa: F401
 from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
+from src.db.engine import psycopg_url
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
+from src.infrastructure.sources.refresh import record_cited_sources
+from src.shared.outbox.schemas import OutboxMessageRead
+from src.shared.outbox.worker import OutboxWorker
 from tests.fixtures.local_e2b import LocalE2B
 
 ISSUER = "http://127.0.0.1/realms/zumi"
@@ -243,6 +256,15 @@ def _outside_any_repo(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key)
 
 
+def with_usage(reply: AIMessage) -> AIMessage:
+    """reply reporting its usage as a provider does, no tokens when its script gives
+    none"""
+    if reply.usage_metadata is not None:
+        return reply
+    none = UsageMetadata(input_tokens=0, output_tokens=0, total_tokens=0)
+    return reply.model_copy(update={"usage_metadata": none})
+
+
 class ScriptedChatModel(BaseChatModel):
     replies: list[AIMessage]
     requests: list[list[BaseMessage]] = Field(default_factory=list)
@@ -285,7 +307,7 @@ class ScriptedChatModel(BaseChatModel):
         return ChatResult(
             generations=[
                 ChatGeneration(
-                    message=reply,
+                    message=with_usage(reply),
                     generation_info={
                         "normalized_finish_reason": "tool_call"
                         if reply.tool_calls
@@ -304,8 +326,8 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         reply = self._generate(messages, stop, run_manager, **kwargs).generations[0]
-        message = reply.message
-        assert isinstance(message, AIMessage)
+        assert isinstance(reply.message, AIMessage)
+        message = with_usage(reply.message)
         yield ChatGenerationChunk(
             generation_info=reply.generation_info,
             message=AIMessageChunk(
@@ -490,11 +512,13 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[Realm]:
 
 @pytest.fixture
 def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
-    """A schema of its own holding the harness's tables, which the app uses; readers
-    look again only after 30 s, so a test that follows a run needs NOTIFY to work, and
-    a user's run waits up to 45 s for a wake it cancels; a failed wake is tried again
-    after 1 s"""
-    schema = f"harness_test_{uuid4().hex[:8]}"
+    """A schema of its own holding the harness's tables and one holding the agent
+    runtime's, which the app uses; wakes are looked for only after 30 s, so a test that
+    wakes a thread needs NOTIFY to work, a failed wake is tried again after 1 s and a
+    dead process's runs go back to the queue after 5 s"""
+    suffix = uuid4().hex[:8]
+    schema = f"harness_test_{suffix}"
+    runtime_schema = f"agent_runtime_test_{suffix}"
     engine = create_engine(
         DATABASE_URL, connect_args={"options": f"-c search_path={schema}"}
     )
@@ -503,21 +527,64 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
         Base.metadata.create_all(connection)
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__URL", DATABASE_URL)
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
+    monkeypatch.setenv("ZUMI_HARNESS_AGENT_RUNTIME__SCHEMA_NAME", runtime_schema)
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_CANCEL_S", "45")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__CANCEL_WAIT_S", "45")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_RETRY_S", "1")
+    monkeypatch.setenv(
+        "ZUMI_HARNESS_AGENT_RUNTIME__OVERRIDES",
+        json.dumps(
+            {
+                "leases.heartbeat": "1s",
+                "leases.dead_after": "5s",
+                "leases.sweep_interval": "1s",
+                "streams.poll_interval": "1s",
+                "ended_runs.retry_after": "1s",
+            }
+        ),
+    )
     get_settings.cache_clear()
+    subprocess.run(
+        ["agent-runtime", "migrate"],
+        env={
+            **os.environ,
+            "AGENT_RUNTIME_DATABASE__URL": psycopg_url(get_settings().database),
+            "AGENT_RUNTIME_DATABASE__SCHEMA_NAME": runtime_schema,
+        },
+        check=True,
+        capture_output=True,
+    )
     yield engine
     with engine.begin() as connection:
         connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        connection.execute(text(f'DROP SCHEMA "{runtime_schema}" CASCADE'))
     engine.dispose()
 
 
+def crash(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the agent runtime of client's app, the newest one running, and stops the
+    app, as a crash of its process does"""
+    stopped: list[int] = []
+    monkeypatch.setattr("src.app.app.signal.raise_signal", stopped.append)
+    [core] = subprocess.run(
+        ["pgrep", "-n", "-P", str(os.getpid()), "agent-runtime"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    os.kill(int(core), signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while not stopped and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert stopped == [signal.SIGTERM]
+    with pytest.raises(RuntimeExited):
+        client.__exit__(None, None, None)
+
+
 @pytest.fixture
-def run_id(database: Engine) -> str:
+def run_id(database: Engine) -> UUID:
     """A run of USER's general thread, in the test's schema"""
-    run = str(uuid4())
+    run = uuid7()
     with database.begin() as connection:
         thread = connection.execute(
             text(
@@ -528,8 +595,8 @@ def run_id(database: Engine) -> str:
         ).scalar_one()
         connection.execute(
             text(
-                "INSERT INTO runs (id, thread_id, client_id, status, input) "
-                "VALUES (:run, :thread, 'zumi-channel', 'running', '{}')"
+                "INSERT INTO runs (id, thread_id, client_id) "
+                "VALUES (:run, :thread, 'zumi-channel')"
             ),
             {"run": run, "thread": thread},
         )
@@ -543,6 +610,38 @@ async def sessions(database: Engine) -> AsyncIterator[async_sessionmaker[AsyncSe
     engine = create_async_engine(settings.database)
     yield async_sessionmaker(engine)
     await engine.dispose()
+
+
+async def _unsent(message: OutboxMessageRead) -> bool:
+    """Fails the test, which relays no message"""
+    pytest.fail(f"{message.subject} was relayed")
+
+
+@pytest.fixture
+async def runner(
+    sessions: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[Runner]:
+    """The app's runner on the test's schemas, with an agent runtime of its own that
+    runs no agent"""
+    settings = get_settings()
+    async with AgentRuntime.start(agent_runtime_settings(settings)) as runtime:
+        yield Runner(
+            sessions,
+            runtime,
+            None,
+            OutboxWorker(
+                sessions,
+                (),
+                _unsent,
+                heartbeat_s=settings.runs.heartbeat_s,
+                dead_after_s=settings.runs.dead_after_s,
+                look_s=settings.nats.relay_s,
+                retry_s=settings.nats.relay_s,
+            ),
+            settings.database,
+            settings.runs,
+            partial(record_cited_sources, settings.source_refresh.first_check_days),
+        )
 
 
 @pytest.fixture

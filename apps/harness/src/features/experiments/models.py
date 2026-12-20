@@ -29,7 +29,7 @@ class Experiment(AuditMixin, Base):
     files: Mapped[dict[str, str]] = mapped_column(JSONB)
     code_sha256: Mapped[str]
     author: Mapped[Author] = mapped_column(EnumText(Author))
-    run_id: Mapped[str | None] = mapped_column(
+    run_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
 
