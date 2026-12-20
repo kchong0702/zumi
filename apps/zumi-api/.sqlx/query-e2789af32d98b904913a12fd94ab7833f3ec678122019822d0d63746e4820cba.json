@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT result AS \"result: Json<CallToolResult>\" FROM tool_results\n                WHERE user_id = $1 AND tool_call_id = $2 AND tool = $3 AND arguments = $4\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "result: Json<CallToolResult>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tool_results",
+            "name": "result"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e2789af32d98b904913a12fd94ab7833f3ec678122019822d0d63746e4820cba"
+}
