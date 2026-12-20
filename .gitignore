@@ -1,0 +1,51 @@
+# compiled output
+dist
+tmp
+out-tsc
+
+# dependencies
+node_modules
+
+# env
+.env
+.env.*
+!.env.example
+
+# IDEs and editors
+/.idea
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# System Files
+.DS_Store
+Thumbs.db
+
+# Nx
+.nx/cache
+.nx/workspace-data
+.nx/polygraph
+.nx/self-healing
+.nx/migrate-runs
+
+# Python
+.python
+.venv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Playwright MCP console logs
+.playwright-mcp/
+# Rust
+/target
+
+# Claude Code
+.claude/worktrees
+.claude/settings.local.json
+
+# Ignore accidental npm lockfiles; this project uses pnpm
+package-lock.json
