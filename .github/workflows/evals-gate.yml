@@ -11,14 +11,13 @@ jobs:
     env:
       MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
       MLFLOW_TRACKING_TOKEN: ${{ secrets.MLFLOW_TRACKING_TOKEN }}
-      AIGW_BASE_URL: ${{ secrets.AIGW_BASE_URL }}
-      AIGW_API_KEY: ${{ secrets.AIGW_API_KEY }}
-      OPENAI_API_KEY: judges-send-the-gateway-key-instead
+      EVALS_MODEL_BASE_URL: ${{ secrets.EVALS_MODEL_BASE_URL }}
+      EVALS_MODEL_API_KEY: ${{ secrets.EVALS_MODEL_API_KEY }}
+      EVALS_MODEL_NAME: ${{ vars.EVALS_MODEL_NAME }}
       EVALS_CLIENT_ID: ${{ secrets.EVALS_CLIENT_ID }}
       EVALS_CLIENT_SECRET: ${{ secrets.EVALS_CLIENT_SECRET }}
       ZUMI_HARNESS_EVALS__HARNESS_URL: ${{ vars.EVALS_HARNESS_URL }}
       ZUMI_HARNESS_AUTH__TOKEN_URL: ${{ vars.EVALS_TOKEN_URL }}
-      ZUMI_HARNESS_JUDGES: ${{ vars.EVALS_JUDGES }}
 
     defaults:
       run:
