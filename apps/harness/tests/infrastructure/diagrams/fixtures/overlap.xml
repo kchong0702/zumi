@@ -1,0 +1,7 @@
+<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="user" value="User" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="60" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="ingress" value="Ingress" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="120" y="90" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="service" value="Service" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="440" y="60" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="sends" value="HTTPS" style="html=1;" edge="1" parent="1" source="user" target="ingress"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="routes" value="" style="html=1;" edge="1" parent="1" source="ingress" target="service"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel>
