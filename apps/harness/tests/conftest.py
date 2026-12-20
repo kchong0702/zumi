@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,13 +49,15 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 
+from src.app.agui.usage import RunUsage
 from src.app.container.container import agent_runtime_settings
-from src.core.config import NatsSettings, Settings, get_settings
+from src.core.config import NatsSettings, Settings, SpendSettings, get_settings
 from src.core.runners.runner import Runner
 from src.db import models  # noqa: F401
 from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.db.engine import psycopg_url
+from src.features.runs.schemas import ModelUsage, ToolUsage
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
 from src.infrastructure.sources.refresh import record_cited_sources
@@ -345,6 +348,55 @@ class ScriptedChatModel(BaseChatModel):
                 ],
             ),
         )
+
+
+class KeptUsage(RunUsage):
+    def __init__(
+        self, spend: SpendSettings, spent_before: Decimal = Decimal(0)
+    ) -> None:
+        """Keeps a run's calls here instead of in the database, for a user whose other
+        calls today cost spent_before"""
+        super().__init__(
+            "research-agent",
+            "openai",
+            spend,
+            async_sessionmaker(),
+            UUID(USER),
+            uuid7(),
+        )
+        self._spent_before = spent_before
+
+    @override
+    async def _save(self, usage: ModelUsage | ToolUsage) -> None:
+        """Saves nothing, as the calls stay here"""
+
+    async def run_spent(self) -> Decimal:
+        """What this run's calls cost"""
+        return sum((call.cost for call in self._calls), Decimal(0))
+
+    async def spent_today(self) -> Decimal:
+        """What the user's calls today cost, this run's included"""
+        return self._spent_before + await self.run_spent()
+
+
+class WaitingChatModel(ScriptedChatModel):
+    called: threading.Event = Field(default_factory=threading.Event)
+    answers: threading.Event = Field(default_factory=threading.Event)
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Answers as ScriptedChatModel does, the first request only once answers is
+        set"""
+        if not self.requests:
+            self.called.set()
+            assert self.answers.wait(10)
+        return super()._generate(messages, stop, run_manager, **kwargs)
 
 
 def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
