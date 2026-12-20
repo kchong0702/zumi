@@ -47,6 +47,7 @@ from src.db import models  # noqa: F401
 from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.infrastructure import configure_run_traces, shutdown_run_traces
+from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
 from src.infrastructure.observability import instrumentation, metrics, tracing
 
 ISSUER = "http://127.0.0.1/realms/zumi"
@@ -547,6 +548,14 @@ async def sessions(database: Engine) -> AsyncIterator[async_sessionmaker[AsyncSe
     engine = create_async_engine(settings.database)
     yield async_sessionmaker(engine)
     await engine.dispose()
+
+
+def event_stream_on(
+    sessions: async_sessionmaker[AsyncSession],
+) -> PostgresRunEventStream:
+    """A process's run event stream on sessions, with the app's settings"""
+    settings = get_settings()
+    return PostgresRunEventStream(sessions, settings.database, settings.runs)
 
 
 @pytest.fixture
