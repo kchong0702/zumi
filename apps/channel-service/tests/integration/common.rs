@@ -84,6 +84,7 @@ pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
             write_timeout: WAIT,
             ping_interval: Duration::from_secs(3600),
             max_unauthenticated: NonZeroUsize::new(64).unwrap(),
+            max_message_bytes: NonZeroUsize::new(32 << 10).unwrap(),
         },
     }
 }

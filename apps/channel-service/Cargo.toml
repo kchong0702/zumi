@@ -8,23 +8,32 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
+fastrand = "2"
 figment = { version = "0.10", features = ["toml", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 humantime-serde = "1"
 keycloak-auth = { path = "../../lib/keycloak-auth" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "uuid", "migrate", "macros"] }
+sse-stream = "0.3"
 telemetry = { path = "../../lib/telemetry" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+thiserror = "2"
+time = { version = "0.3", features = ["serde", "formatting"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower-http = { version = "0.6", features = ["timeout"] }
 tracing = "0.1"
 url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["toml", "env", "test"] }
-tokio = { version = "1", features = ["sync"] }
-tower = { version = "0.5", features = ["util"] }
+jsonwebtoken = "9"
+tokio-tungstenite = "0.29"
