@@ -1,0 +1,386 @@
+import time
+from itertools import count
+from typing import Any, override
+
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatResult
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool, StructuredTool
+from langgraph.checkpoint.memory import InMemorySaver
+
+from src.agents.sothoth.deep_research import DeepResearchMiddleware
+from src.agents.sothoth.research_limits_middleware import (
+    QuickSearchLimitMiddleware,
+    ResearchLimitsMiddleware,
+)
+from src.agents.sothoth.spend_limit_middleware import SpendCounter
+from src.core.config import (
+    DeepResearchSettings,
+    ModelPrice,
+    QuickResearchSettings,
+    SpendSettings,
+)
+from tests.conftest import ScriptedChatModel
+
+_IDS = count()
+"""Numbers each tool call apart"""
+
+ANSWER = AIMessage("Pods run containers. I couldn't cover who wrote the first one.")
+
+SPEND = SpendSettings(
+    daily_usd=1.0,
+    prices={
+        "gpt-6-luna": ModelPrice(input_usd_per_mtok=1000, output_usd_per_mtok=1000)
+    },
+)
+"""A $1 daily limit at which 1,000 tokens of the scripted model cost $1"""
+
+
+def _calls(*names: str, tokens: int = 0) -> AIMessage:
+    return AIMessage(
+        "",
+        tool_calls=[
+            {
+                "name": name,
+                "args": {"url": "https://example.org/", "subagent_type": "researcher"},
+                "id": f"c{next(_IDS)}",
+            }
+            for name in names
+        ],
+        usage_metadata={
+            "input_tokens": tokens,
+            "output_tokens": 0,
+            "total_tokens": tokens,
+        },
+    )
+
+
+SUBAGENT = AIMessage(
+    "A pod runs containers.",
+    usage_metadata={"input_tokens": 700, "output_tokens": 0, "total_tokens": 700},
+)
+"""The task subagent's answer, which spent 700 tokens"""
+
+
+def _tools(ran: list[str]) -> list[BaseTool]:
+    def tool(name: str) -> BaseTool:
+        async def call(
+            url: str, config: RunnableConfig, subagent_type: str = ""
+        ) -> str:
+            ran.append(name)
+            if name == "task":
+                return (
+                    await ScriptedChatModel(replies=[SUBAGENT]).ainvoke(url, config)
+                ).text
+            return f"{name} read {url}"
+
+        return StructuredTool.from_function(
+            coroutine=call, name=name, description=f"Stands in for {name}"
+        )
+
+    return [
+        tool(name)
+        for name in (
+            "web_search",
+            "fetch_source",
+            "browser_navigate",
+            "task",
+            "write_file",
+            "write_quiz",
+            "mark_quiz",
+        )
+    ]
+
+
+async def _research(
+    replies: list[AIMessage],
+    quick: QuickResearchSettings | None = None,
+    deep: DeepResearchSettings | None = None,
+    model: ScriptedChatModel | None = None,
+    spent_today: float = 0,
+    **given: object,
+) -> tuple[dict[str, Any], list[str], list[dict[str, Any]], ScriptedChatModel]:
+    """The state after research on replies, or by model, for a user whose ended runs
+    spent spent_today, the tools that ran, the research_stopped_at_limit events sent
+    and the model"""
+    model = model or ScriptedChatModel(replies=replies)
+    ran: list[str] = []
+    quick = quick or QuickResearchSettings()
+    deep = deep or DeepResearchSettings()
+    tokens = SpendCounter()
+
+    async def spent() -> float:
+        return spent_today
+
+    graph = create_agent(
+        model,
+        _tools(ran),
+        system_prompt="You research.",
+        middleware=[
+            DeepResearchMiddleware(deep, None),
+            ResearchLimitsMiddleware(quick, deep, SPEND, tokens, spent),
+            QuickSearchLimitMiddleware(quick),
+        ],
+        checkpointer=InMemorySaver(),
+    )
+    config: RunnableConfig = {
+        "configurable": {"thread_id": "t"},
+        "recursion_limit": 100,
+        "callbacks": [tokens],
+    }
+    events = [
+        event["data"]
+        async for event in graph.astream_events(
+            {"messages": [HumanMessage("What does a pod run?")], **given},
+            config,
+            version="v2",
+        )
+        if event["event"] == "on_custom_event"
+        and event["name"] == "research_stopped_at_limit"
+    ]
+    return (await graph.aget_state(config)).values, ran, events, model
+
+
+def _failed(state: dict[str, Any]) -> list[str | None]:
+    return [
+        message.name
+        for message in state["messages"]
+        if isinstance(message, ToolMessage) and message.status == "error"
+    ]
+
+
+def _plan(*sub_questions: str) -> AIMessage:
+    return AIMessage(
+        "",
+        tool_calls=[
+            {
+                "name": "write_research_plan",
+                "args": {"sub_questions": list(sub_questions), "note": "p.md"},
+                "id": "plan",
+            }
+        ],
+    )
+
+
+async def test_quick_research_fails_each_search_past_the_limit_and_answers():
+    state, ran, events, _ = await _research(
+        [_calls("web_search", "web_search"), _calls("web_search", "web_search"), ANSWER]
+    )
+
+    assert ran == ["web_search"] * 3
+    assert _failed(state) == ["web_search"]
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] == "searches"
+    assert events == [{"limit": "searches"}]
+
+
+async def test_quick_research_reads_at_most_its_page_reads_counting_each_part():
+    state, ran, events, _ = await _research(
+        [
+            _calls("fetch_source", "fetch_source", "browser_navigate"),
+            _calls("fetch_source", "browser_navigate", "fetch_source", "web_search"),
+            ANSWER,
+        ]
+    )
+
+    assert sorted(ran) == sorted(
+        ["fetch_source"] * 3 + ["browser_navigate"] * 2 + ["web_search"]
+    )
+    assert _failed(state) == ["fetch_source"]
+    assert state["research_limit"] == "page_reads"
+    assert events == [{"limit": "page_reads"}]
+
+
+async def test_quick_research_past_its_time_calls_no_tool_and_answers():
+    state, ran, events, model = await _research(
+        [_calls("fetch_source"), ANSWER], QuickResearchSettings(max_s=1e-6)
+    )
+
+    assert ran == []
+    assert "Quick research reached its time limit" in model.requests[0][0].text
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] == "time"
+    assert events == [{"limit": "time"}]
+
+
+async def test_quick_research_stops_once_todays_spend_and_its_own_reach_the_limit():
+    state, ran, events, model = await _research(
+        [_calls("fetch_source", tokens=100), _calls("fetch_source"), ANSWER],
+        spent_today=0.9,
+    )
+
+    assert ran == []
+    assert _failed(state) == ["fetch_source", "fetch_source"]
+    assert "spend limit for today" in model.requests[1][0].text
+    assert state["research_limit"] == "spend"
+    assert events == [{"limit": "spend"}]
+
+
+async def test_quick_research_stopped_at_its_time_still_writes_notes_and_quizzes():
+    state, ran, events, _ = await _research(
+        [
+            _calls(
+                "fetch_source", "web_search", "write_file", "write_quiz", "mark_quiz"
+            ),
+            ANSWER,
+        ],
+        QuickResearchSettings(max_s=1e-6),
+    )
+
+    assert sorted(ran) == ["mark_quiz", "write_file", "write_quiz"]
+    assert _failed(state) == ["fetch_source", "web_search"]
+    assert state["research_limit"] == "time"
+    assert events == [{"limit": "time"}]
+
+
+class _SlowAnswerChatModel(ScriptedChatModel):
+    @override
+    def _generate(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> ChatResult:
+        result = super()._generate(messages, *args, **kwargs)
+        if not result.generations[0].message.tool_calls:
+            time.sleep(1)
+        return result
+
+
+async def test_an_answer_whose_call_runs_past_the_time_limit_is_not_flagged():
+    state, ran, events, _ = await _research(
+        [_calls("fetch_source"), ANSWER],
+        QuickResearchSettings(max_s=0.5),
+        model=_SlowAnswerChatModel(replies=[_calls("fetch_source"), ANSWER]),
+    )
+
+    assert ran == ["fetch_source"]
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] is None
+    assert events == []
+
+
+async def test_quick_research_within_its_limits_has_no_subagent_and_no_flag():
+    state, ran, events, model = await _research(
+        [_calls("task", "fetch_source", tokens=500), ANSWER], spent_today=0.4
+    )
+
+    assert "task" not in model.offered_tools[0]
+    assert "web_search" in model.offered_tools[0]
+    assert ran == ["fetch_source"]
+    assert _failed(state) == ["task"]
+    assert state["research_limit"] is None
+    assert events == []
+
+
+async def test_a_refresh_run_has_no_research_limits():
+    state, ran, events, _ = await _research(
+        [_calls(*["web_search"] * 4, tokens=2_000), ANSWER], refresh="src_0"
+    )
+
+    assert ran == ["web_search"] * 4
+    assert state["research_limit"] is None
+    assert events == []
+
+
+async def test_saving_an_earlier_answer_has_no_research_limits():
+    state, ran, events, model = await _research(
+        [_calls(*["fetch_source"] * 6, tokens=2_000), ANSWER],
+        answer_to_save="Pods run containers.",
+    )
+
+    assert ran == ["fetch_source"] * 6
+    assert "quick research" not in model.requests[0][0].text
+    assert state["research_limit"] is None
+    assert events == []
+
+
+async def test_deep_research_at_the_spend_limit_writes_its_report_without_another_round():
+    state, ran, events, model = await _research(
+        [
+            _plan("What does a pod run?", "Who wrote it?"),
+            _calls("write_file", tokens=300),
+            AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"url": "x", "subagent_type": "researcher"},
+                        "id": "research",
+                    },
+                    {
+                        "name": "mark_sub_question",
+                        "args": {"number": 2, "status": "not_found"},
+                        "id": "mark",
+                    },
+                ],
+                usage_metadata={
+                    "input_tokens": 100,
+                    "output_tokens": 0,
+                    "total_tokens": 100,
+                },
+            ),
+            ANSWER,
+        ],
+        deep=DeepResearchSettings(max_rounds=3),
+        spent_today=0.6,
+        deep_research=True,
+    )
+
+    assert ran == ["write_file"]
+    assert _failed(state) == ["task"]
+    assert state["plan_marks"] == {"2": {"status": "not_found", "citation": None}}
+    assert "spend limit for today" in model.requests[3][0].text
+    assert len(model.requests) == 4
+    assert state["research_limit"] == "spend"
+    assert state["research_round"] == 1
+    assert events == []
+
+
+async def test_deep_research_under_the_spend_limit_goes_on():
+    state, ran, _, model = await _research(
+        [_plan("What does a pod run?"), _calls("write_file", tokens=300), ANSWER],
+        deep=DeepResearchSettings(max_rounds=2),
+        spent_today=0.6,
+        deep_research=True,
+    )
+
+    assert ran == ["write_file"]
+    assert state["research_limit"] is None
+    assert state["research_round"] == 2
+    assert "spend limit for today" not in model.requests[-1][0].text
+
+
+async def test_deep_research_counts_its_subagents_spend():
+    state, ran, _, model = await _research(
+        [
+            _plan("What does a pod run?"),
+            _calls("task", tokens=400),
+            _calls("task"),
+            ANSWER,
+        ],
+        deep_research=True,
+    )
+
+    assert ran == ["task"]
+    assert _failed(state) == ["task"]
+    assert "spend limit for today" in model.requests[2][0].text
+    assert state["research_limit"] == "spend"
+
+
+async def test_deep_research_whose_answer_reaches_the_spend_limit_starts_no_round():
+    answer = AIMessage(
+        ANSWER.text,
+        usage_metadata={
+            "input_tokens": 1_000,
+            "output_tokens": 0,
+            "total_tokens": 1_000,
+        },
+    )
+    state, _, _, model = await _research(
+        [_plan("What does a pod run?"), answer, ANSWER],
+        deep=DeepResearchSettings(max_rounds=3),
+        deep_research=True,
+    )
+
+    assert len(model.requests) == 2
+    assert state["research_limit"] == "spend"
+    assert state["research_round"] == 1

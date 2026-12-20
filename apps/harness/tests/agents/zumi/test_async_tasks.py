@@ -932,7 +932,7 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
         _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(database, 3)
-        _decide(client, realm, database, {"type": "reject"})
+        events = _decide(client, realm, database, {"type": "reject"})
         _settled(database, 5)
 
     told = zumi.requests[1][-1]
@@ -940,6 +940,77 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
     assert [m.text for m in zumi.requests[2] if m.type == "tool"][-1].endswith(
         "status: cancelled"
     )
+    assert "deep_research_discarded" in [
+        e["name"] for e in events if e["type"] == "CUSTOM"
+    ]
+    assert events[-1]["outcome"] == {"type": "cancelled"}
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "finished"},
+        {"client_id": "zumi-channel", "status": "cancelled"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+    assert _rows(
+        database,
+        "SELECT role FROM messages JOIN threads ON threads.id = messages.thread_id"
+        " WHERE threads.kind = 'research'",
+    ) == [{"role": "user"}]
+
+
+@pytest.mark.parametrize("lost", [0, 1])
+def test_a_discard_whose_replica_died_around_its_last_checkpoint_ends_as_cancelled(
+    database: Engine, realm: Realm, browser: BrowserServer, lost: int
+):
+    zumi = HandingOverChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("You discarded it.")]
+    )
+
+    with _app(zumi, ScriptedChatModel(replies=[WRITE_PLAN]), browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+        _decide(client, realm, database, {"type": "reject"})
+        _settled(database, 5)
+    [discard] = _rows(
+        database, "SELECT id, thread_id FROM runs WHERE status = 'cancelled'"
+    )
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "DELETE FROM checkpoints WHERE checkpoint_id IN (SELECT checkpoint_id"
+                " FROM checkpoints WHERE thread_id = CAST(:thread_id AS text)"
+                " ORDER BY checkpoint_id DESC LIMIT :lost)"
+            ),
+            {**discard, "lost": lost},
+        )
+        connection.execute(
+            text(
+                "DELETE FROM checkpoint_writes WHERE checkpoint_id = (SELECT"
+                " max(checkpoint_id) FROM checkpoints"
+                " WHERE thread_id = CAST(:thread_id AS text))"
+            ),
+            discard,
+        )
+        connection.execute(
+            text("DELETE FROM run_events WHERE run_id = :id AND type <> 'RUN_STARTED'"),
+            discard,
+        )
+        connection.execute(
+            text(
+                "UPDATE runs SET status = 'running', finished_at = NULL,"
+                " heartbeat_at = NULL WHERE id = :id"
+            ),
+            discard,
+        )
+    second = HandingOverChatModel(replies=[AIMessage("You discarded it.")])
+    with _app(second, ScriptedChatModel(replies=[]), browser) as client:
+        events = _events(
+            client.get(f"/runs/{discard['id']}/events", headers=realm.headers())
+        )
+
+    assert events[-1][1]["outcome"] == {"type": "cancelled"}
 
 
 def test_research_whose_plans_keep_failing_reaches_zumi_as_an_error(
