@@ -321,6 +321,44 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+class McpSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The Zumi API's MCP endpoint, such as http://127.0.0.1:8500/api/mcp; no MCP tools
+    are loaded when it is not set"""
+
+    api_url: str | None = None
+    """The Zumi API's base URL, such as http://127.0.0.1:8500, which registers runs and
+    issues their run tokens"""
+
+    audience: str = "zumi-api"
+    """The Zumi API's client, which the caller's token is exchanged for to register a
+    run"""
+
+    timeout_s: float = Field(default=30, gt=0)
+    """Longest wait on the MCP server's or the Zumi API's answer to one request"""
+
+    renew_before_s: float = Field(default=30, ge=0)
+    """How long before a run token or the harness's own token expires that it is
+    fetched again"""
+
+
+class ZumiApiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    register_attempts: int = Field(default=3, ge=1)
+    """Most times the harness tries to register a user's run, trying again only after
+    a network error or a 5xx answer, before it ends as tools_unavailable"""
+
+    register_backoff_s: float = Field(default=2, ge=0)
+    """How long the harness waits between two tries at registering a run"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
