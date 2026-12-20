@@ -706,14 +706,31 @@ def test_a_discarded_plan_reaches_zumi_as_a_cancelled_task(
         _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(client, 3)
-        _decide(client, realm, database, {"type": "reject"})
+        events = _decide(client, realm, database, {"type": "reject"})
         _settled(client, 5)
+        runs = _runs(client, database)
 
     told = zumi.requests[1][-1]
     assert get_notification_metadata(told)["data"]["status"] == "cancelled"
     assert [m.text for m in zumi.requests[2] if m.type == "tool"][-1].endswith(
         "status: cancelled"
     )
+    assert "deep_research_discarded" in [
+        e["name"] for e in events if e["type"] == "CUSTOM"
+    ]
+    assert events[-1]["outcome"] == {"type": "cancelled"}
+    assert runs == [
+        {"client_id": "zumi-channel", "status": "success"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "success"},
+        {"client_id": "zumi-channel", "status": "success"},
+        {"client_id": "harness-wake", "status": "success"},
+    ]
+    assert _rows(
+        database,
+        "SELECT role FROM messages JOIN threads ON threads.id = messages.thread_id"
+        " WHERE threads.kind = 'research'",
+    ) == [{"role": "user"}]
 
 
 def test_research_whose_plans_keep_failing_reaches_zumi_as_an_error(
