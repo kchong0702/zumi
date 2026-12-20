@@ -93,6 +93,6 @@ EVALS_CLIENT = "zumi-evals"
 @pytest.fixture
 def evals_client(monkeypatch: pytest.MonkeyPatch) -> str:
     """Has the harness take runs marked as evals from EVALS_CLIENT"""
-    monkeypatch.setenv("EVALS_CLIENT_ID", EVALS_CLIENT)
+    monkeypatch.setenv("EVALS_KEYCLOAK_CLIENT_ID", EVALS_CLIENT)
     get_settings.cache_clear()
     return EVALS_CLIENT
