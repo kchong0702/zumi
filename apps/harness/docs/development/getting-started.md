@@ -154,7 +154,7 @@ WHERE kind = 'check_research_source' AND subject = '<source id>';
 
 The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_family` and `support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
 
-A deep research report the gate let through is then graded against a rubric (see [grading](../architecture/overview.md#grading)) by the judge `[deep_research] grader` names among the `[[judges]]` tables, `deep_research_grader` on `glm` `glm-5.3`, at most `[deep_research] max_grades` times. It runs through the gateway too, or a judge's own `base_url`; without either it can't run, the harness logs "RubricMiddleware grader failed", and the report is shown as the gate left it, with any item an earlier grade found missing listed under "Couldn't verify:". A judge of the research agent's family is refused when the settings load. Remove `grader` to leave reports ungraded.
+A deep research report the gate let through is then graded against a rubric (see [grading](../architecture/overview.md#grading)) by the judge `[deep_research] grader` names among the `[[judges]]` tables, `deep_research_grader` on `glm` `glm-5.3`, at most `[deep_research] max_grades` times. It runs through the gateway too; without it it can't run, the harness logs "RubricMiddleware grader failed", and the report is shown as the gate left it, with any item an earlier grade found missing listed under "Couldn't verify:". A judge of the research agent's family is refused when the settings load. Remove `grader` to leave reports ungraded.
 
 The gate also asks Crossref's public REST API whether each cited DOI is retracted (see [retractions](../architecture/overview.md#retractions)). `[crossref]` sets its address (`url`), how long one lookup may take (`timeout_s`), how many run at once (`max_connections`) and which update types count as a retraction (`retraction_types`). It needs no key and sends the `[sources] user_agent`. Without a network to reach it, the harness logs "the retraction lookup failed", and each claim citing a source with a DOI is listed under "Couldn't verify:".
 
@@ -173,14 +173,14 @@ curl -X POST http://127.0.0.1:8300/zumi/runs/$RUN_ID/feedback \
   -d '{"rating": "down", "comment": "It missed the question."}'
 ```
 
-The eval commands run with the `evals` dependency group, which `uv sync --all-packages --all-groups` installs, against the MLflow server at `MLFLOW_TRACKING_URI`. To start the online judges once `AIGW_BASE_URL` (an `https` address) and `AIGW_API_KEY` are set:
+The eval commands run with the `evals` dependency group, which `uv sync --all-packages --all-groups` installs, against the MLflow server at `MLFLOW_TRACKING_URI`. The eval judges and `draft` run on one model of their own, not the app's: set `EVALS_MODEL_BASE_URL` to an OpenAI-compatible endpoint, `EVALS_MODEL_API_KEY` to its key and `EVALS_MODEL_NAME` to the model in `.env`. To start the online judges once they are set, with an `https` `EVALS_MODEL_BASE_URL`:
 
 ```bash
 cd apps/harness
 uv run python -m src.evals judges sync
 ```
 
-It starts only judges calibrated on their current model and prompt: label at least 50 traces in MLflow with feedback named after the judge, then run `uv run python -m src.evals calibrate answered`. Run both again after changing a judge's prompt or `[[judges]]` table; `judges stop` stops them. Set `MLFLOW_CRYPTO_KEK_PASSPHRASE` in `.env` to your own passphrase before the first sync anywhere but your own machine, since the server encrypts the gateway key with it and can't read keys saved under another one.
+It starts only judges calibrated on their current model and prompt: label at least 50 traces in MLflow with feedback named after the judge, then run `uv run python -m src.evals calibrate answered`. Run both again after changing a judge's prompt or `EVALS_MODEL_NAME`; `judges stop` stops them. Set `MLFLOW_CRYPTO_KEK_PASSPHRASE` in `.env` to your own passphrase before the first sync anywhere but your own machine, since the server encrypts `EVALS_MODEL_API_KEY` with it and can't read keys saved under another one.
 
 To draft the grid's 20 cases, read and fix them, then add them to the evaluation dataset:
 
@@ -191,7 +191,7 @@ uv run python -m src.evals seed grid.jsonl
 
 Each line of a cases file is one case, such as `{"case_id": "drb-1", "question": "…", "mode": "deep", "must_say": ["…"], "forbidden_sources": ["https://…"], "origin": "deepresearch-bench"}`. Edit cases afterwards in MLflow's dataset view.
 
-The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `EVALS_CLIENT_ID` on the harness being asked too: it runs a run marked as an eval only for that client. Set `OPENAI_API_KEY` to any value: MLflow refuses to call a judge's `openai:/` model without it, though the judges send `AIGW_API_KEY`. Then:
+The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `EVALS_CLIENT_ID` on the harness being asked too: it runs a run marked as an eval only for that client. Then:
 
 ```bash
 uv run python -m src.evals gate --report report.md
@@ -201,16 +201,16 @@ uv run python -m src.evals gate --report report.md
 
 `evals-gate.yml` runs the release gate when started by hand. Add these repository secrets:
 
-| Secret                  | What                                                      |
-| ----------------------- | --------------------------------------------------------- |
-| `MLFLOW_TRACKING_URI`   | The MLflow server                                         |
-| `MLFLOW_TRACKING_TOKEN` | Its bearer token, when it asks for one                    |
-| `AIGW_BASE_URL`         | The OpenAI-compatible model gateway the judges go through |
-| `AIGW_API_KEY`          | Its key                                                   |
-| `EVALS_CLIENT_ID`       | The realm client the eval commands sign in as             |
-| `EVALS_CLIENT_SECRET`   | Its secret                                                |
+| Secret                  | What                                                |
+| ----------------------- | --------------------------------------------------- |
+| `MLFLOW_TRACKING_URI`   | The MLflow server                                   |
+| `MLFLOW_TRACKING_TOKEN` | Its bearer token, when it asks for one              |
+| `EVALS_MODEL_BASE_URL`  | The OpenAI-compatible endpoint the eval judges call |
+| `EVALS_MODEL_API_KEY`   | Its key                                             |
+| `EVALS_CLIENT_ID`       | The realm client the eval commands sign in as       |
+| `EVALS_CLIENT_SECRET`   | Its secret                                          |
 
-And these repository variables: `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint, for `[auth] token_url`), optionally `EVALS_JUDGES` (a JSON array that replaces `[[judges]]`, such as dated model snapshots, which must keep the `deep_research_grader` table) and `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn the workflow off with GitHub's Disable workflow or `gh workflow disable`.
+And these repository variables: `EVALS_MODEL_NAME` (the model the eval judges run on), `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint, for `[auth] token_url`) and optionally `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn the workflow off with GitHub's Disable workflow or `gh workflow disable`.
 
 ## Several processes
 

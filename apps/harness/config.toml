@@ -251,8 +251,6 @@ mlflow_workers = 2
 shutdown_grace_s = 5
 reconnect_s = 30
 dataset = "research-cases"
-draft_family = "glm"
-draft_model = "glm-5.3"
 draft_max_tokens = 4000
 harness_url = "http://127.0.0.1:8300"
 trace_wait_s = 60
@@ -321,12 +319,7 @@ model = "glm-5.3"
 
 [[judges]]
 name = "answered"
-family = "glm"
-model = "glm-5.3"
 sample_rate = 1.0
-gateway_endpoint = "glm-5.3"
 
 [[judges]]
 name = "checklist"
-family = "glm"
-model = "glm-5.3"

@@ -1105,12 +1105,6 @@ class EvalsSettings(BaseModel):
     dataset: str = "research-cases"
     """The MLflow evaluation dataset that holds the test cases"""
 
-    draft_family: Family = "glm"
-    """Model family that drafts the grid's questions"""
-
-    draft_model: str = "glm-5.3"
-    """Exact model that drafts the grid's questions"""
-
     draft_max_tokens: int = Field(default=4_000, gt=0)
     """Most tokens the drafting model writes for one case"""
 
@@ -1149,38 +1143,37 @@ class JudgeSettings(BaseModel):
 
     name: str = Field(pattern=r"^[a-z][a-z_]*$")
     """Judge name, such as answered or deep_research_grader; an eval judge's names its
-    prompt file in src/evals/prompts and its registered MLflow judge"""
+    prompt file in src/evals/prompts, its registered MLflow judge and its MLflow AI
+    Gateway endpoint"""
 
     agent: str | None = None
     """The agent whose answers it grades inside its runs, such as sothoth for the deep
     research grader; none for an eval judge, which grades every agent's answers in
-    the eval workflows and online"""
+    the eval workflows and online on EVALS_MODEL_NAME"""
 
-    family: Family
-    """Model family the judge's model belongs to; never the family of an agent it
-    grades"""
+    family: Family | None = None
+    """Model family a judge of an agent runs on, never that agent's family; none for
+    an eval judge"""
 
-    model: str
-    """Exact model the judge runs on, such as glm-5.3; one [models] offers"""
-
-    base_url: HttpUrl | None = None
-    """The OpenAI-compatible gateway the judge's model is reached through; glm models
-    default to AIGW_BASE_URL"""
+    model: str | None = None
+    """Exact model a judge of an agent runs on, such as glm-5.3, one [models] offers;
+    none for an eval judge"""
 
     sample_rate: float | None = Field(default=None, gt=0, le=1)
-    """Share of real runs' traces the MLflow server grades with the judge once it is
-    live; none for a judge only the eval workflows use"""
-
-    gateway_endpoint: str | None = None
-    """The MLflow AI Gateway endpoint that serves the judge's model to the MLflow
-    server, which grades with it online; needed with sample_rate"""
+    """Share of real runs' traces the MLflow server grades with an eval judge once it
+    is live; none for a judge only the eval workflows use"""
 
     @model_validator(mode="after")
-    def _online_through_mlflows_gateway(self) -> Self:
-        """Refuses a judge graded online without an MLflow AI Gateway endpoint"""
-        if self.sample_rate is not None and self.gateway_endpoint is None:
+    def _only_a_judge_of_an_agent_names_a_model(self) -> Self:
+        """Refuses a judge of an agent without a family and model, and an eval judge
+        with either"""
+        if self.agent is not None and (self.family is None or self.model is None):
             raise ValueError(
-                f"judge {self.name} has a sample_rate but no gateway_endpoint"
+                f"judge {self.name} judges {self.agent} but names no family and model"
+            )
+        if self.agent is None and (self.family is not None or self.model is not None):
+            raise ValueError(
+                f"judge {self.name} is an eval judge, which runs on EVALS_MODEL_NAME and takes no family or model"
             )
         return self
 
@@ -1358,6 +1351,24 @@ class Settings(BaseSettings):
     )
     """That client's secret"""
 
+    evals_model_base_url: HttpUrl | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_BASE_URL", "evals_model_base_url"),
+    )
+    """The OpenAI-compatible endpoint the eval judges and the case drafter call"""
+
+    evals_model_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_API_KEY", "evals_model_api_key"),
+    )
+    """Its key"""
+
+    evals_model_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_NAME", "evals_model_name"),
+    )
+    """The model the eval judges and the case drafter run on there"""
+
     mlflow_tracking_uri: str | None = Field(
         default=None,
         validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
@@ -1473,25 +1484,25 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _judges_grade_other_families(self) -> Self:
-        """Refuses two judges of one name, a judge on a model [models] does not offer,
-        of an agent no [[agents]] table builds or of the family of an agent it grades,
+        """Refuses two judges of one name, a judge of an agent on a model [models] does
+        not offer, of an agent no [[agents]] table builds or of that agent's family,
         and a deep research grader that names no judge of sothoth"""
         names = [judge.name for judge in self.judges]
         if len(names) != len(set(names)):
             raise ValueError("two [[judges]] share a name")
         families = {agent.name: agent.family for agent in self.agents}
         for judge in self.judges:
+            if judge.agent is None:
+                continue
             if judge.model not in self.models.get(judge.family, ()):
                 raise ValueError(
                     f"judge {judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
                 )
-            if judge.agent is not None and judge.agent not in families:
+            if judge.agent not in families:
                 raise ValueError(
                     f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
                 )
-            if judge.family in (
-                families.values() if judge.agent is None else {families[judge.agent]}
-            ):
+            if judge.family == families[judge.agent]:
                 raise ValueError(
                     f"judge {judge.name} is a {judge.family} model, the family of an agent it grades"
                 )
