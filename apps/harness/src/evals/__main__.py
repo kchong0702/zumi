@@ -5,13 +5,13 @@ from pathlib import Path
 
 import httpx
 import mlflow
+from langchain_openai import ChatOpenAI
 
-from src.clients.llm_providers import llm_provider
 from src.core.config import get_settings
 from src.evals.calibration import calibrate, calibration
 from src.evals.cases import draft_grid, load_cases, read_cases, seed_cases
 from src.evals.gate import run_gate
-from src.evals.judges import build_judge, stop_judges, sync_judges
+from src.evals.judges import build_judge, evals_model, stop_judges, sync_judges
 from src.evals.trials import eval_token, harness_ask
 
 
@@ -45,15 +45,14 @@ def main() -> None:
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(settings.evals.experiment)
     if args.command == "draft":
+        base_url, key, model = evals_model(settings)
         cases = asyncio.run(
             draft_grid(
-                lambda: llm_provider(
-                    settings.evals.draft_family,
-                    settings.evals.draft_model,
-                    reasoning_effort="low",
+                lambda: ChatOpenAI(
+                    model=model,
+                    base_url=str(base_url),
+                    api_key=key,
                     max_tokens=settings.evals.draft_max_tokens,
-                    gateway_url=settings.gateway_url,
-                    gateway_key=settings.gateway_key,
                 )
             )
         )
