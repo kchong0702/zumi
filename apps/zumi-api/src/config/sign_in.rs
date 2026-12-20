@@ -1,0 +1,37 @@
+use std::time::Duration;
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use secrecy::SecretString;
+use serde::{Deserialize, Deserializer, de};
+use validator::Validate;
+
+use super::validation::{non_empty_secret, positive};
+
+pub struct TokenKey(pub [u8; 32]);
+
+impl<'de> Deserialize<'de> for TokenKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        BASE64_STANDARD
+            .decode(encoded)
+            .ok()
+            .and_then(|key| key.try_into().ok())
+            .map(Self)
+            .ok_or_else(|| de::Error::custom("must be 32 bytes in standard base64"))
+    }
+}
+
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    #[validate(length(min = 1, message = "must not be empty"))]
+    pub client_id: String,
+    #[serde(deserialize_with = "non_empty_secret")]
+    pub client_secret: SecretString,
+    pub token_key: TokenKey,
+    #[validate(length(min = 1, message = "must not be empty"))]
+    pub app_scope: String,
+    #[serde(with = "humantime_serde")]
+    #[validate(custom(function = "positive"))]
+    pub session_idle: Duration,
+}

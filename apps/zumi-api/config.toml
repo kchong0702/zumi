@@ -1,0 +1,81 @@
+[app]
+env = "dev"
+host = "127.0.0.1"
+port = 8500
+request_timeout = "10s"
+shutdown_timeout = "10s"
+
+[observability]
+service_name = "zumi-api"
+log_level = "info"
+log_format = "json"
+tracing_enabled = false
+otlp_endpoint = "http://localhost:4318"
+
+[database]
+url = "postgresql://zumi:zumi@localhost:5433/zumi"
+schema_name = "zumi_api"
+acquire_timeout = "2s"
+
+[auth]
+url = "http://localhost:8180"
+public_url = "http://localhost:8180"
+realm = "zumi"
+client_id = "zumi-api"
+
+[harness]
+url = "http://127.0.0.1:8300"
+audience = "zumi-harness"
+agents = ["zumi", "sothoth"]
+
+[hub]
+audience = "zumi-hub"
+allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+max_tool_call_id_bytes = 255
+
+[search]
+order = ["exa", "tavily", "brave", "searxng", "site_apis"]
+default_results = 5
+max_results = 10
+max_text_chars = 500
+timeout = "4s"
+
+[search.exa]
+url = "https://api.exa.ai"
+highlight_chars = 2000
+
+[search.tavily]
+url = "https://api.tavily.com"
+
+[search.brave]
+url = "https://api.search.brave.com"
+
+[search.searxng]
+url = ""
+
+[search.site_apis]
+openalex_url = "https://api.openalex.org"
+arxiv_url = "https://export.arxiv.org"
+github_url = "https://api.github.com"
+wikipedia_url = "https://en.wikipedia.org"
+stack_exchange_url = "https://api.stackexchange.com"
+
+[search.rerank]
+url = ""
+api = "tei"
+depth = 20
+max_chars = 2000
+timeout = "5s"
+
+[sign_in]
+client_id = "zumi-app"
+app_scope = "openid app"
+session_idle = "30d"
+
+[runs]
+harness_client_id = "zumi-harness"
+max_age = "24h"
+
+[runs.scopes]
+zumi = ["search", "browse"]
+sothoth = ["search", "browse"]

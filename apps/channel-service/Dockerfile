@@ -8,6 +8,7 @@ FROM channel-service-chef AS channel-service-planner
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
+COPY apps/zumi-api apps/zumi-api
 COPY lib/keycloak-auth lib/keycloak-auth
 COPY lib/telemetry lib/telemetry
 
@@ -21,6 +22,7 @@ RUN cargo chef cook --release --locked --package channel-service --recipe-path r
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
+COPY apps/zumi-api apps/zumi-api
 COPY lib/keycloak-auth lib/keycloak-auth
 COPY lib/telemetry lib/telemetry
 

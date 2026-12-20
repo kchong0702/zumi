@@ -1,0 +1,65 @@
+{
+  "name": "zumi-api",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/zumi-api",
+  "tags": ["type:app", "scope:backend"],
+  "targets": {
+    "bootstrap": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "cwd": "apps/zumi-api"
+      }
+    },
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "options": {
+        "command": "cargo run -p zumi-api",
+        "cwd": "apps/zumi-api"
+      }
+    },
+    "migrate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo run -p zumi-api migrate",
+        "cwd": "apps/zumi-api"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo clippy -p zumi-api --all-targets -- -D warnings"
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p zumi-api"
+      }
+    },
+    "format:check": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo fmt -p zumi-api --check"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "options": {
+        "command": "cargo test -p zumi-api",
+        "cwd": "apps/zumi-api"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "docker compose build zumi-api"
+      }
+    }
+  }
+}
