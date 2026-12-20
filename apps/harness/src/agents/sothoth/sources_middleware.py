@@ -1,0 +1,300 @@
+import re
+from collections.abc import Awaitable, Callable, Collection, Sequence
+from datetime import UTC
+from typing import Any, NotRequired, override
+
+import structlog
+from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
+from langchain_core.callbacks import adispatch_custom_event
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from src.features.sources.constants import SOURCES_CITED
+from src.infrastructure.sources import (
+    CITATION,
+    SourceReader,
+    SourceUnreadable,
+    canonical,
+    fenced,
+    links,
+    open_fence,
+)
+
+_SOURCE_LIST = "\n\nSources, as fetched:\n"
+"""What starts the list of the sources an answer cites, after it"""
+
+_LISTED = re.compile(
+    rf"\r?\n\r?\n{re.escape(_SOURCE_LIST.strip())}\r?\n- src_[0-9a-f]{{12}}: [^\n]*"
+    r"(?:\n- src_[0-9a-f]{12}: [^\n]*)*\s*\Z"
+)
+"""A source list at the end of an answer, its lines ending in LF or CRLF"""
+
+
+class SourcesState(AgentState):
+    pasted_links: NotRequired[list[str]]
+    """The canonical addresses of the links and uploaded files' references in the
+    thread's messages the agent started on, with those Zumi hands over with its
+    task"""
+
+    turn_message_id: NotRequired[str | None]
+    """The id of the message the agent last started on"""
+
+
+class _Hit(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    title: str
+    """The result's title"""
+
+    url: str
+    """The result's address"""
+
+    text: str
+    """The result's snippet or page text"""
+
+
+class _Found(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    results: list[_Hit] = Field(default_factory=list)
+    """What the search found"""
+
+
+def _read_before(url: str, read: Collection[str]) -> bool:
+    """Whether url's canonical address is one of read, never for an address that
+    can't be read"""
+    try:
+        return canonical(url) in read
+    except SourceUnreadable:
+        return False
+
+
+def _without_results(
+    text: str, hits: Sequence[_Hit], dropped: Collection[int]
+) -> str | None:
+    """text, web_search's answer listing hits inside <web_search untrusted>, without the
+    results numbered in dropped and the rest numbered again from 1; none when a result
+    doesn't start where the MCP server writes it"""
+    starts: list[int] = []
+    for number, hit in enumerate(hits, 1):
+        start = text.find(
+            f"\n{number}. {hit.title}\nURL: {hit.url}\n", starts[-1] if starts else 0
+        )
+        if start < 0:
+            return None
+        starts.append(start)
+    end = text.rfind("\n</web_search>")
+    if end < starts[-1]:
+        return None
+    kept = [
+        (number, text[start:stop])
+        for number, (start, stop) in enumerate(zip(starts, [*starts[1:], end]), 1)
+        if number not in dropped
+    ]
+    listed = "".join(
+        f"\n{new}. {block.removeprefix(f'\n{number}. ')}"
+        for new, (number, block) in enumerate(kept, 1)
+    )
+    return f"{text[: starts[0]]}{listed or '\nNo results.\n'}{text[end:]}"
+
+
+def without_source_list(answer: str) -> str:
+    """answer without the source list at its end, unless fenced code holds it"""
+    listed = _LISTED.search(answer)
+    if listed is None or any(
+        start <= listed.start() < end for start, end in fenced(answer)
+    ):
+        return answer
+    return answer[: listed.start()]
+
+
+def _answer(state: SourcesState) -> str:
+    """The text, without source lists, of every message the agent wrote since the
+    message it started on"""
+    messages = state["messages"]
+    start = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.id == state.get("turn_message_id")
+        ),
+        0,
+    )
+    return "\n".join(
+        without_source_list(message.text)
+        for message in messages[start:]
+        if isinstance(message, AIMessage)
+    )
+
+
+class SnippetsMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Leaves out the search results the run already read and records the rest as
+        partial reads"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Calls the tool, leaving out of a web_search answer each result whose
+        normalized address the run already read with a snapshot, and recording each
+        result left in the ledger"""
+        result = await handler(request)
+        if (
+            request.tool_call["name"] != "web_search"
+            or not isinstance(result, ToolMessage)
+            or result.status != "success"
+            or not isinstance(result.artifact, dict)
+        ):
+            return result
+        content = result.artifact.get("structured_content") or {}
+        try:
+            found = _Found.model_validate(content)
+        except ValidationError:
+            return result
+        read = {read.normalized_address for read in await self._reader.reads()}
+        dropped = {
+            number
+            for number, hit in enumerate(found.results, 1)
+            if _read_before(hit.url, read)
+        }
+        left = (
+            _without_results(result.text, found.results, dropped) if dropped else None
+        )
+        if left is not None:
+            result = result.model_copy(
+                update={
+                    "content": f"{left}\nLeft out {len(dropped)} of the results: "
+                    "you already read their pages in this research.",
+                    "artifact": {
+                        **result.artifact,
+                        "structured_content": {
+                            **content,
+                            "results": [
+                                hit
+                                for number, hit in enumerate(content["results"], 1)
+                                if number not in dropped
+                            ],
+                        },
+                    },
+                }
+            )
+        for number, hit in enumerate(found.results, 1):
+            if left is not None and number in dropped:
+                continue
+            try:
+                await self._reader.record_snippet(hit.url, hit.title, hit.text)
+            except SourceUnreadable:
+                structlog.stdlib.get_logger().info(
+                    "a search result's address can't be read", url=hit.url
+                )
+        return result
+
+
+class SourcesMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Notes the user's links and takes the snapshots the agent read that no wiki
+        page cites out of the wiki when it ends"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def abefore_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Notes the message the agent starts on, adding the links in it, which the
+        user gave, to those of the thread's earlier ones"""
+        message = state["messages"][-1]
+        return {
+            "turn_message_id": message.id,
+            "pasted_links": sorted(
+                {
+                    *state.get("pasted_links", ()),
+                    *(links(message.text) if isinstance(message, HumanMessage) else ()),
+                }
+            ),
+        }
+
+    @override
+    async def aafter_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Leaves in the wiki only the snapshots this reader wrote that the wiki's
+        pages cite"""
+        await self._reader.keep_cited_snapshots()
+        return None
+
+
+class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Says which snapshots the agent's answer and the wiki's notes cite when it
+        ends, so the run's end marks its reads of them cited"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def aafter_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Sends the ids of the snapshots the answer since the message the agent
+        started on cites, and of those and the images the wiki's pages cite or show,
+        as the sources_cited event"""
+        await adispatch_custom_event(
+            SOURCES_CITED, sorted(self._reader.cited_ids(_answer(state)))
+        )
+        return None
+
+
+class SourceListMiddleware(AgentMiddleware[SourcesState]):
+    state_schema = SourcesState
+
+    def __init__(self, reader: SourceReader) -> None:
+        """Lists after the answer the sources it cites, with when each was read"""
+        super().__init__()
+        self._reader = reader
+        """Reads and records the run's sources"""
+
+    @override
+    async def aafter_agent(
+        self, state: SourcesState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Replaces the source list at the end of the answer with one of the snapshots
+        it cites, in order, each with its title, address and the time the run read
+        it"""
+        answer = state["messages"][-1]
+        if not isinstance(answer, AIMessage) or not answer.text:
+            return None
+        text = without_source_list(answer.text)
+        reads = {read.snapshot_id: read for read in await self._reader.reads()}
+        listed = "".join(
+            f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
+            f"{read.normalized_address}, read "
+            f"{read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
+            for source_id in dict.fromkeys(CITATION.findall(text))
+            if (read := reads.get(source_id)) is not None
+        )
+        fence = open_fence(text)
+        closed = f"{text}\n{fence}" if fence else text
+        content = f"{closed}{_SOURCE_LIST}{listed.rstrip()}" if listed else text
+        if content == answer.text:
+            return None
+        return {"messages": [answer.model_copy(update={"content": content})]}
