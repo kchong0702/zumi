@@ -27,10 +27,8 @@ use zumi_api::config::{
     ProviderSettings, Rerank, RerankApi, Runs, Search, SignIn, Site,
 };
 
-const TEST_KEY: &[u8] =
-    include_bytes!("../../../../crates/keycloak-auth/tests/fixtures/test-key.pem");
-const TEST_JWK: &str =
-    include_str!("../../../../crates/keycloak-auth/tests/fixtures/test-jwk.json");
+const TEST_KEY: &[u8] = include_bytes!("../../../../lib/keycloak-auth/tests/fixtures/test-key.pem");
+const TEST_JWK: &str = include_str!("../../../../lib/keycloak-auth/tests/fixtures/test-jwk.json");
 
 pub const CLIENT_SECRET: &str = "api-secret";
 pub const APP_SECRET: &str = "app-secret";
