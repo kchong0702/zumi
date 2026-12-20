@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE offline_tokens SET ciphertext = $3, nonce = $4, updated_at = now() WHERE user_id = $1 AND ciphertext = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac930ad91c9e4120c35775d41eb59c2313c28c0816f5bf9bbe53a67b52017754"
+}

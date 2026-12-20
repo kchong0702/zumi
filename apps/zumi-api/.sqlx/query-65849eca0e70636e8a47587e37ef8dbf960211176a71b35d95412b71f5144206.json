@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO offline_tokens (user_id, ciphertext, nonce) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET ciphertext = $2, nonce = $3, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65849eca0e70636e8a47587e37ef8dbf960211176a71b35d95412b71f5144206"
+}

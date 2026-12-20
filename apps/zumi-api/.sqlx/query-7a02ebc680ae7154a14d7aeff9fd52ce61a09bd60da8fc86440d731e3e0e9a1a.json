@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT runs.scope,\n                runs.ended_at IS NULL AND runs.created_at > now() - $3::interval AS \"active!\",\n                offline_tokens.ciphertext AS \"ciphertext?\", offline_tokens.nonce AS \"nonce?\"\n            FROM runs LEFT JOIN offline_tokens USING (user_id)\n            WHERE runs.id = $1 AND runs.user_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "ciphertext?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "offline_tokens",
+            "name": "ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "nonce?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "offline_tokens",
+            "name": "nonce"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Interval"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true
+    ]
+  },
+  "hash": "7a02ebc680ae7154a14d7aeff9fd52ce61a09bd60da8fc86440d731e3e0e9a1a"
+}
