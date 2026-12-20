@@ -1,3 +1,4 @@
+import os
 from collections.abc import Collection
 from pathlib import Path
 
@@ -9,72 +10,55 @@ from mlflow.genai.judges import make_judge
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.scorers import ScorerSamplingConfig, get_scorer
 from mlflow.tracking._tracking_service.utils import _get_store
+from pydantic import HttpUrl, SecretStr
 
 from src.agents.prompt import read_prompt
-from src.core.config import JudgeSettings, Settings
-from src.evals.errors import JudgeNotConfigured, JudgeUnkeyed, JudgeUnreachable
+from src.core.config import Settings
+from src.evals.errors import EvalsModelUnset, JudgeNotConfigured
 
 PROMPTS = Path(__file__).with_name("prompts")
 """The folder that holds each judge's prompt, named after the judge"""
 
 
-def judge_settings(settings: Settings, name: str) -> JudgeSettings:
-    """The [[judges]] table of the eval judge named name, one of no agent; raises
-    JudgeNotConfigured"""
-    found = next(
-        (
-            judge
-            for judge in settings.judges
-            if judge.name == name and judge.agent is None
-        ),
-        None,
-    )
-    if found is None:
-        raise JudgeNotConfigured(name)
-    return found
+def evals_model(settings: Settings) -> tuple[HttpUrl, SecretStr, str]:
+    """EVALS_MODEL_BASE_URL, EVALS_MODEL_API_KEY and EVALS_MODEL_NAME; raises
+    EvalsModelUnset when one is unset"""
+    base_url = settings.evals_model_base_url
+    key = settings.evals_model_api_key
+    name = settings.evals_model_name
+    if base_url is None or key is None or name is None:
+        raise EvalsModelUnset()
+    return base_url, key, name
 
 
 def build_judge(settings: Settings, name: str, online: bool) -> Judge:
-    """The MLflow judge of the [[judges]] table named name: on its MLflow AI Gateway
-    endpoint when online, for the MLflow server, else on its model, glm through the
-    gateway with the gateway's key"""
-    judge = judge_settings(settings, name)
+    """The eval judge named name: on its MLflow AI Gateway endpoint when online, for
+    the MLflow server, else on the evals model; raises JudgeNotConfigured"""
+    if not any(judge.name == name and judge.agent is None for judge in settings.judges):
+        raise JudgeNotConfigured(name)
     instructions = read_prompt(PROMPTS / f"{name}.md")
     if online:
         return make_judge(
             name=name,
             instructions=instructions,
-            model=f"gateway:/{judge.gateway_endpoint}",
+            model=f"gateway:/{name}",
             feedback_value_type=bool,
         )
-    base_url = judge.base_url or (
-        settings.gateway_url if judge.family == "glm" else None
-    )
-    if judge.family == "glm" and base_url is None:
-        raise JudgeUnreachable(name)
-    key = settings.gateway_key if base_url is not None else None
+    base_url, key, model = evals_model(settings)
+    os.environ["OPENAI_API_KEY"] = key.get_secret_value()
     return make_judge(
         name=name,
         instructions=instructions,
-        model=f"{'anthropic' if judge.family == 'claude' else 'openai'}:/{judge.model}",
+        model=f"openai:/{model}",
         feedback_value_type=bool,
-        base_url=None
-        if base_url is None
-        else f"{str(base_url).rstrip('/')}/chat/completions",
-        extra_headers=None
-        if key is None
-        else {"Authorization": f"Bearer {key.get_secret_value()}"},
+        base_url=f"{str(base_url).rstrip('/')}/chat/completions",
     )
 
 
-def _connect(settings: Settings, judge: JudgeSettings) -> None:
-    """Creates the judge's MLflow AI Gateway endpoint, on its model through the
-    gateway with the gateway's key, or puts the key and address in the one there"""
-    base_url = judge.base_url or settings.gateway_url
-    key = settings.gateway_key
-    if base_url is None or key is None or judge.gateway_endpoint is None:
-        raise JudgeUnkeyed(judge.name)
-    name = judge.gateway_endpoint
+def _connect(settings: Settings, name: str) -> None:
+    """Creates the judge's MLflow AI Gateway endpoint, named after it, on the evals
+    model, or puts the evals model in the one there"""
+    base_url, key, model_name = evals_model(settings)
     store = _get_store()
     secret = {"api_key": key.get_secret_value()}
     auth = {"api_base": str(base_url).rstrip("/")}
@@ -96,9 +80,18 @@ def _connect(settings: Settings, judge: JudgeSettings) -> None:
             if model.name == name
         ),
         None,
-    ) or store.create_gateway_model_definition(
-        name=name, secret_id=found.secret_id, provider="openai", model_name=judge.model
     )
+    if model is None:
+        model = store.create_gateway_model_definition(
+            name=name,
+            secret_id=found.secret_id,
+            provider="openai",
+            model_name=model_name,
+        )
+    else:
+        store.update_gateway_model_definition(
+            model_definition_id=model.model_definition_id, model_name=model_name
+        )
     if not any(endpoint.name == name for endpoint in store.list_gateway_endpoints()):
         store.create_gateway_endpoint(
             name=name,
@@ -123,7 +116,7 @@ def sync_judges(settings: Settings, calibrated: Collection[str]) -> list[str]:
             or judge.name not in calibrated
         ):
             continue
-        _connect(settings, judge)
+        _connect(settings, judge.name)
         build_judge(settings, judge.name, online=True).register(name=judge.name).start(
             sampling_config=ScorerSamplingConfig(
                 sample_rate=judge.sample_rate, filter_string="tags.source = 'real'"
