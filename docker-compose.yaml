@@ -1,0 +1,210 @@
+name: zumi
+
+include:
+  - apps/harness/docker-compose.yaml
+  - apps/channel-service/docker-compose.yaml
+  - apps/zumi-api/docker-compose.yaml
+
+x-base: &base
+  env_file:
+    - .env
+
+services:
+  otel-collector:
+    <<: *base
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    restart: always
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infra/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    environment:
+      OTEL_COLLECTOR_CONFIG_EXPAND_ENV: "true"
+      DEPLOYMENT_ENV: "${DEPLOYMENT_ENV:-dev}"
+    ports:
+      - "127.0.0.1:${COLLECTOR_OTLP_GRPC_HOST_PORT:-4317}:4317" # OTLP gRPC
+      - "127.0.0.1:${COLLECTOR_OTLP_HTTP_HOST_PORT:-4318}:4318" # OTLP HTTP
+      - "127.0.0.1:${COLLECTOR_HEALTH_CHECK_HOST_PORT:-13133}:13133" # HEALTH CHECK
+      - "127.0.0.1:${COLLECTOR_ZPAGES_HOST_PORT:-55679}:55679" # ZPAGES
+      - "127.0.0.1:${COLLECTOR_SELF_METRICS_HOST_PORT:-8888}:8888" # collector self-metrics
+
+  postgres:
+    <<: *base
+    build: infra/postgres
+    restart: always
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-zumi}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-zumi}"
+      POSTGRES_DB: "${POSTGRES_DB:-zumi}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+
+  nats:
+    <<: *base
+    image: nats:2.12-alpine
+    restart: always
+    command: ["--jetstream", "--store_dir=/data", "--http_port=8222"]
+    volumes:
+      - nats-data:/data
+    ports:
+      - "127.0.0.1:${NATS_HOST_PORT:-4222}:4222"
+
+  keycloak:
+    <<: *base
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: always
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: "jdbc:postgresql://postgres:5432/${POSTGRES_DB:-zumi}"
+      KC_DB_USERNAME: "${POSTGRES_USER:-zumi}"
+      KC_DB_PASSWORD: "${POSTGRES_PASSWORD:-zumi}"
+      KC_DB_SCHEMA: keycloak
+      KC_HOSTNAME: "${KEYCLOAK_URL:-http://localhost:8180}"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${KEYCLOAK_ADMIN_USERNAME:-admin}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:-admin}"
+      KEYCLOAK_CHANNEL_CLIENT_SECRET: "${KEYCLOAK_CHANNEL_CLIENT_SECRET:-dev-zumi-channel-secret}"
+      KEYCLOAK_HARNESS_CLIENT_SECRET: "${KEYCLOAK_HARNESS_CLIENT_SECRET:-dev-zumi-harness-secret}"
+      KEYCLOAK_API_CLIENT_SECRET: "${KEYCLOAK_API_CLIENT_SECRET:-dev-zumi-api-secret}"
+      KEYCLOAK_APP_CLIENT_SECRET: "${KEYCLOAK_APP_CLIENT_SECRET:-dev-zumi-app-secret}"
+    volumes:
+      - ./infra/keycloak/realm:/opt/keycloak/data/import:ro
+      - ./apps/keycloak-theme/dist_keycloak:/opt/keycloak/providers:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"status": "UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8180}:8080"
+
+  gitea:
+    <<: *base
+    image: gitea/gitea:28.4.0
+    restart: always
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__server__ROOT_URL: "${GITEA_URL:-http://localhost:3300}/"
+      GITEA__server__LFS_START_SERVER: "true"
+      GITEA__repository__DEFAULT_BRANCH: main
+      GITEA__repository__DEFAULT_PRIVATE: private
+      GITEA__service__DISABLE_REGISTRATION: "true"
+    volumes:
+      - gitea-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:3000/api/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:${GITEA_HOST_PORT:-3300}:3000"
+
+  hindsight:
+    <<: *base
+    image: ghcr.io/vectorize-io/hindsight-api:1.3.2
+    restart: always
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        export HINDSIGHT_API_LLM_PROVIDER=none;
+        if [ -n "$$HINDSIGHT_API_LLM_API_KEY" ] && [ -n "$$HINDSIGHT_API_LLM_BASE_URL" ]; then
+        export HINDSIGHT_API_LLM_PROVIDER=openai; fi;
+        exec /app/start-all.sh
+    environment:
+      HINDSIGHT_API_DATABASE_URL: "postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}"
+      HINDSIGHT_API_DATABASE_SCHEMA: hindsight
+      HINDSIGHT_API_LLM_BASE_URL: "${AIGW_BASE_URL:-}"
+      HINDSIGHT_API_LLM_API_KEY: "${AIGW_API_KEY:-}"
+      HINDSIGHT_API_LLM_MODEL: "${HINDSIGHT_LLM_MODEL:-glm-5.3}"
+      HINDSIGHT_ENABLE_CP: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/health')"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    ports:
+      - "127.0.0.1:${HINDSIGHT_HOST_PORT:-8890}:8888"
+
+  mlflow:
+    <<: *base
+    image: zumi-mlflow:dev
+    build: infra/mlflow
+    restart: always
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/mlflow
+      - --artifacts-destination=/mlartifacts
+      - --serve-artifacts
+      - --allowed-hosts=localhost:*,127.0.0.1:*,mlflow:*
+    environment:
+      MLFLOW_CRYPTO_KEK_PASSPHRASE: ${MLFLOW_CRYPTO_KEK_PASSPHRASE:-mlflow-default-kek-passphrase-for-development-only}
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:${MLFLOW_HOST_PORT:-5500}:5000"
+
+  reranker:
+    profiles: ["rerank"]
+    image: "${RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10}"
+    restart: on-failure:3
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
+    volumes:
+      - reranker-data:/data
+    ports:
+      - "127.0.0.1:${RERANKER_HOST_PORT:-8787}:80"
+
+volumes:
+  postgres-data:
+  nats-data:
+  gitea-data:
+  mlflow-artifacts:
+  reranker-data:
+
+networks:
+  default:
+    name: zumi

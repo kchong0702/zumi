@@ -1,0 +1,44 @@
+name: Release gate
+
+on:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: ${{ vars.EVALS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 360
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_TOKEN: ${{ secrets.MLFLOW_TRACKING_TOKEN }}
+      EVALS_MODEL_BASE_URL: ${{ secrets.EVALS_MODEL_BASE_URL }}
+      EVALS_MODEL_API_KEY: ${{ secrets.EVALS_MODEL_API_KEY }}
+      EVALS_MODEL_NAME: ${{ vars.EVALS_MODEL_NAME }}
+      EVALS_KEYCLOAK_CLIENT_ID: ${{ secrets.EVALS_KEYCLOAK_CLIENT_ID }}
+      EVALS_KEYCLOAK_CLIENT_SECRET: ${{ secrets.EVALS_KEYCLOAK_CLIENT_SECRET }}
+      EVALS_KEYCLOAK_TOKEN_URL: ${{ vars.EVALS_KEYCLOAK_TOKEN_URL }}
+      EVALS_HARNESS_URL: ${{ vars.EVALS_HARNESS_URL }}
+
+    defaults:
+      run:
+        working-directory: apps/harness
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install dependencies
+        run: uv sync --package harness --locked --group evals
+
+      - name: Run the release gate
+        run: uv run python -m src.evals gate --report "$RUNNER_TEMP/report.md"
+
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/report.md" ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
