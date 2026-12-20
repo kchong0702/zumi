@@ -71,15 +71,16 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
-    """A stand-in for the OpenAI-compatible model gateway the judges go through, which
-    AIGW_BASE_URL and AIGW_API_KEY point at"""
+    """A stand-in for the OpenAI-compatible endpoint the eval judges call, which
+    EVALS_MODEL_BASE_URL, EVALS_MODEL_API_KEY and EVALS_MODEL_NAME point at"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _GatewayHandler)
     found = Gateway(url=f"http://127.0.0.1:{server.server_port}/v1")
     _GatewayHandler.gateway = found
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("AIGW_BASE_URL", found.url)
-    monkeypatch.setenv("AIGW_API_KEY", "gateway-key")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("EVALS_MODEL_BASE_URL", found.url)
+    monkeypatch.setenv("EVALS_MODEL_API_KEY", "evals-key")
+    monkeypatch.setenv("EVALS_MODEL_NAME", "judge-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     get_settings.cache_clear()
     yield found
     server.shutdown()
