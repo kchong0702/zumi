@@ -32,7 +32,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 | Module          | Holds                                                                                                        |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `main.rs`       | The binary: loads the config, then serves                                                                    |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves           |
 | `lib.rs`        | The module list and the public names                                                                         |
 | `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                        |
 | `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`           |
@@ -59,6 +59,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app    |
 | Postgres                 | `sqlx` 0.9, queries checked by the compiler                                                                                           | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one        |
 | Migrations               | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                  |
+| Commands                 | `clap`                                                                                                                                | Reading `std::env::args` by hand                                                                          |
 | Config                   | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                    |
 | Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                    |
 | MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |

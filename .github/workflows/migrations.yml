@@ -136,3 +136,9 @@ jobs:
         run: |
           cargo run -p zumi-api migrate down
           cargo run -p zumi-api migrate
+
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features rustls,postgres
+
+      - name: Check the saved queries match (cargo sqlx prepare)
+        run: cargo sqlx prepare --check --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dzumi_api"
