@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.infrastructure.maths.errors import MathJaxFailed, MathJaxTimedOut
 
-_SCRIPT = Path(__file__).parents[5] / "packages" / "mathjax-check" / "check.mjs"
+_SCRIPT = Path(__file__).parents[5] / "lib" / "mathjax-check" / "check.mjs"
 """The Node script that renders equations with MathJax"""
 
 
