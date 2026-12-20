@@ -45,3 +45,4 @@ send_buffer = 256
 write_timeout = "10s"
 ping_interval = "30s"
 max_unauthenticated = 64
+max_message_bytes = 32768
