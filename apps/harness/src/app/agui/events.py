@@ -35,12 +35,14 @@ from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.graph import START
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.learner.quizzes import WRITE_QUIZ
+from src.agents.sothoth.deep_research import PLAN_DISCARDED
 from src.app.actor import set_actor, user_actor
 from src.app.agui.run_registry import RunRegistry
 from src.app.agui.served_agent import ServedAgent
@@ -186,7 +188,13 @@ async def _agent_events(
                 if subagent:
                     yield SubagentFinishedEvent(subagent_run_id=message_id)
                 finished = True
-                yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
+                yield RunFinishedEvent(
+                    thread_id=turn.thread_id,
+                    run_id=turn.run_id,
+                    outcome=RunFinishedCancelledOutcome()
+                    if goes_on.additional_kwargs.get(PLAN_DISCARDED)
+                    else None,
+                )
                 return
             agent = LangGraphAgent(
                 name=served.name,
@@ -205,8 +213,21 @@ async def _agent_events(
                 subagent_visibility="attributed",
             )
             quizzes: set[str] = set()
+            discarded = False
+            if goes_on is not turn:
+                state = await graph.aget_state(
+                    {"configurable": {"thread_id": turn.thread_id}}
+                )
+                last = state.values["messages"][-1]
+                discarded = (
+                    START not in state.next and PLAN_DISCARDED in last.additional_kwargs
+                )
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
+                    if isinstance(event, CustomEvent) and event.name == PLAN_DISCARDED:
+                        discarded = True
+                    if discarded and isinstance(event, RunFinishedEvent):
+                        event.outcome = RunFinishedCancelledOutcome()
                     if (
                         isinstance(event, ToolCallStartEvent)
                         and event.tool_call_name == WRITE_QUIZ
