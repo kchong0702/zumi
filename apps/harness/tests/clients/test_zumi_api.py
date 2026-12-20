@@ -5,6 +5,10 @@ import jwt
 import pytest
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+
+from src.clients.errors import UploadUnreadable
+from src.clients.zumi_api import RunTokenAuth, ZumiApi, zumi_api_client
+from src.core.config import get_settings
 from tests.agents.zumi.test_zumi import (
     RUN_ID,
     SOMEONE_ELSE,
@@ -13,10 +17,6 @@ from tests.agents.zumi.test_zumi import (
     _serve,
     _zumi_api,
 )
-
-from src.clients.errors import UploadUnreadable
-from src.clients.zumi_api import RunTokenAuth, ZumiApi, zumi_api_client
-from src.core.config import get_settings
 from tests.conftest import USER, Realm
 
 PDF = b"%PDF-1.4 a paper"

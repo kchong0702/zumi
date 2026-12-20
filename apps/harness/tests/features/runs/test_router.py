@@ -48,6 +48,7 @@ from tests.features.conftest import (
     _run,
     _served,
     _sse,
+    _text,
     _thread,
 )
 
@@ -168,12 +169,6 @@ def registry() -> Iterator[None]:
     REGISTRY_ANSWERS.clear()
     yield
     REGISTRY_ANSWERS.set()
-
-
-def _text(events: list[Event]) -> str:
-    return "".join(
-        str(e["delta"]) for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"
-    )
 
 
 def test_a_run_streams_the_reply_as_sse_with_each_events_recorded_id(
