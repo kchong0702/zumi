@@ -4,11 +4,11 @@
 !rust-toolchain.toml
 !apps/channel-service
 !apps/zumi-api
-!crates
+!lib/keycloak-auth
 apps/channel-service/.env
 apps/channel-service/docs
 apps/channel-service/tests
 apps/zumi-api/.env
 apps/zumi-api/docs
 apps/zumi-api/tests
-crates/*/tests
+lib/keycloak-auth/tests
