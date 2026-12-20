@@ -6,7 +6,7 @@ from mlflow.entities import Feedback
 from src.agents.prompt import prompt_version
 from src.core.config import Settings
 from src.evals.errors import TooFewLabels
-from src.evals.judges import PROMPTS, build_judge, judge_settings
+from src.evals.judges import PROMPTS, build_judge
 
 Calibration = Literal["calibrated", "failed", "uncalibrated"]
 """Whether a judge's latest calibration on its current model and prompt passed,
@@ -17,7 +17,7 @@ def _filter(settings: Settings, name: str) -> str:
     """The MLflow run filter for calibrations of the judge's current model and prompt"""
     return (
         f"tags.kind = 'calibration' and tags.judge = '{name}' "
-        f"and params.model = '{judge_settings(settings, name).model}' "
+        f"and params.model = '{settings.evals_model_name}' "
         f"and params.prompt_version = '{prompt_version(PROMPTS / f'{name}.md')}'"
     )
 
@@ -39,7 +39,7 @@ def record_calibration(
     ):
         mlflow.log_params(
             {
-                "model": judge_settings(settings, name).model,
+                "model": settings.evals_model_name,
                 "prompt_version": prompt_version(PROMPTS / f"{name}.md"),
             }
         )
