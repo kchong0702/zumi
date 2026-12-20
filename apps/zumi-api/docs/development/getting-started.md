@@ -6,8 +6,9 @@ The Zumi API needs Keycloak to sign users in and to check, exchange and issue to
 
 1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/zumi-api/.env.example` to `apps/zumi-api/.env`, which holds the development secrets of the `zumi-api` and `zumi-app` clients, a development `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` for the offline tokens, the Exa, Tavily and Brave keys and the SearXNG URL, empty, and the database URL, `ZUMI_API_DATABASE__URL`. An `.env` copied before the sign-in change lacks `ZUMI_API_SIGN_IN__CLIENT_SECRET` and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`; copy them from `.env.example`. An `.env` copied before the search providers and the reranker got their own tables has names the config refuses as unknown: give each search provider's variable the prefix `ZUMI_API_SEARCH__PROVIDERS__`, as in `.env.example`, and rename `ZUMI_API_SEARCH__RERANK__*` to `ZUMI_API_RERANK__*`. An older `.env` also has the encryption key as `ZUMI_API_SIGN_IN__TOKEN_KEY`; rename it to `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`. Anywhere but a laptop, set a real key: `openssl rand -base64 32`. With them empty, `web_search` asks only the public sites, which need no key.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `zumi_api` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `ZUMI_API_DATABASE__URL` in `.env`.
-3. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
-4. Run `pnpm exec nx run zumi-api:dev`. The server listens on `127.0.0.1:8500`. `GET /health` answers `{"status":"ok","version":...}`.
+3. Run `pnpm exec nx run zumi-api:migrate`. It runs `cargo run -p zumi-api migrate`, which creates the `zumi_api` schema when missing and applies the embedded migrations, keeping their versions in `zumi_api._sqlx_migrations`. `cargo run -p zumi-api migrate down` reverts every migration.
+4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
+5. Run `pnpm exec nx run zumi-api:dev`. The server listens on `127.0.0.1:8500`. `GET /health` answers `{"status":"ok","version":...}`.
 
 ### Reranker
 
@@ -66,9 +67,19 @@ curl -H "Authorization: Bearer $RUN_TOKEN" -H "Run-Id: $RUN_ID" -H 'Accept: appl
 
 `docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `ZUMI_API_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`ZUMI_API_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the `zumi-api` and `zumi-app` client secrets from `apps/zumi-api/.env`, which must match the root `KEYCLOAK_API_CLIENT_SECRET` and `KEYCLOAK_APP_CLIENT_SECRET`, and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8500` (`API_HOST_PORT`). The image is built with cargo-chef and runs on distroless `cc` as `nonroot`, like the channel service's. Build it with `pnpm exec nx run zumi-api:build`. Both Rust Dockerfiles copy every workspace member, since Cargo won't load the workspace without them.
 
+The one-shot `zumi-api-migrate` service runs the same image with `migrate` once Postgres is healthy, and `zumi-api` starts only after it exits successfully and Keycloak is healthy.
+
 It adds `zumi-api` to `[mcp] allowed_hosts`, so the harness can reach the MCP server at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[mcp] allowed_hosts` must include the host name in the harness's `[mcp] url`. The MCP server answers any other host with 403, and the harness then runs without MCP tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
 
 The service calls the harness at `API_HARNESS_URL`, `http://harness:8000` by default. This repository's compose project doesn't run the harness yet, so set `API_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
+
+## Migrations
+
+To add a table, install the CLI once with `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features rustls,postgres`, then run `cargo sqlx migrate add <name>` in `apps/zumi-api`, and write the SQL in the two files it creates. Name tables without a schema: the connection's `search_path` picks it. `sqlx::migrate!` embeds the files in the binary, and `build.rs` rebuilds it when they change.
+
+The compiler checks every query against the answers saved in `.sqlx/`, so a build needs no database. After you change a query or a table, run `pnpm exec nx run zumi-api:prepare` and commit `.sqlx/`. It migrates your development database, then asks it about each query.
+
+The `Migrations` GitHub workflow applies the migrations to a fresh Postgres, reverts them, applies them again and checks that `.sqlx/` matches the queries.
 
 ## Checks
 
