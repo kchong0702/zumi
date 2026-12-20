@@ -52,13 +52,18 @@ class Trial(BaseModel):
 
 
 def eval_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
-    """An Authorization header with a new access token of the eval client EVALS_CLIENT_ID
-    from the realm at [auth] token_url on each call; raises EvalsSignedOut"""
-    client_id = settings.evals_client_id
-    secret = settings.evals_client_secret
+    """An Authorization header with a new access token of the Keycloak client
+    EVALS_KEYCLOAK_CLIENT_ID on each call; raises EvalsSignedOut"""
+    client_id = settings.evals_keycloak_client_id
+    secret = settings.evals_keycloak_client_secret
     if client_id is None or secret is None:
         raise EvalsSignedOut
-    auth = settings.auth.model_copy(update={"client_id": client_id})
+    auth = settings.auth.model_copy(
+        update={
+            "client_id": client_id,
+            "token_url": settings.evals_keycloak_token_url or settings.auth.token_url,
+        }
+    )
 
     def headers() -> Mapping[str, str]:
         token = asyncio.run(client_token(auth, secret, settings.mcp.timeout_s))

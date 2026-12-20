@@ -230,8 +230,8 @@ def test_the_eval_commands_sign_in_as_their_realm_client(
 ):
     with pytest.raises(EvalsSignedOut):
         eval_token(get_settings())
-    monkeypatch.setenv("EVALS_CLIENT_ID", "zumi-harness")
-    monkeypatch.setenv("EVALS_CLIENT_SECRET", CLIENT_SECRET)
+    monkeypatch.setenv("EVALS_KEYCLOAK_CLIENT_ID", "zumi-harness")
+    monkeypatch.setenv("EVALS_KEYCLOAK_CLIENT_SECRET", CLIENT_SECRET)
     get_settings.cache_clear()
 
     headers = eval_token(get_settings())()
