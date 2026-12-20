@@ -1,0 +1,104 @@
+{
+  "error": null,
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"background: transparent; background-color: transparent;\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" width=\"457px\" height=\"66px\" viewBox=\"0 0 457 66\" id=\"ge-svg-WAjXli1um6TAtkkRT6Bc\" content=\"&lt;mxfile&gt;&lt;diagram id=&quot;diagram&quot; name=&quot;Page-1&quot;&gt;&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=&quot;0&quot;/&gt;&lt;mxCell id=&quot;1&quot; parent=&quot;0&quot;/&gt;&lt;mxCell id=&quot;user&quot; value=&quot;User&quot; style=&quot;rounded=1;whiteSpace=wrap;html=1;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;&lt;mxGeometry as=&quot;geometry&quot; x=&quot;0.0&quot; y=&quot;0.0&quot; width=&quot;67.2&quot; height=&quot;43.8&quot;/&gt;&lt;/mxCell&gt;&lt;mxCell id=&quot;ingress&quot; value=&quot;Ingress&quot; style=&quot;rounded=1;whiteSpace=wrap;html=1;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;&lt;mxGeometry as=&quot;geometry&quot; x=&quot;186.2&quot; y=&quot;0.0&quot; width=&quot;80.7&quot; height=&quot;43.8&quot;/&gt;&lt;/mxCell&gt;&lt;mxCell id=&quot;service&quot; value=&quot;Service&quot; style=&quot;rounded=1;whiteSpace=wrap;html=1;&quot; vertex=&quot;1&quot; parent=&quot;1&quot;&gt;&lt;mxGeometry as=&quot;geometry&quot; x=&quot;353.9&quot; y=&quot;0.0&quot; width=&quot;80.7&quot; height=&quot;43.8&quot;/&gt;&lt;/mxCell&gt;&lt;mxCell id=&quot;sends&quot; value=&quot;HTTPS&quot; style=&quot;html=1;rounded=0;&quot; edge=&quot;1&quot; parent=&quot;1&quot; source=&quot;user&quot; target=&quot;ingress&quot;&gt;&lt;mxGeometry as=&quot;geometry&quot; relative=&quot;1&quot;&gt;&lt;Array as=&quot;points&quot;/&gt;&lt;/mxGeometry&gt;&lt;/mxCell&gt;&lt;mxCell id=&quot;routes&quot; value=&quot;&quot; style=&quot;html=1;rounded=0;&quot; edge=&quot;1&quot; parent=&quot;1&quot; source=&quot;ingress&quot; target=&quot;service&quot;&gt;&lt;mxGeometry as=&quot;geometry&quot; relative=&quot;1&quot;&gt;&lt;Array as=&quot;points&quot;/&gt;&lt;/mxGeometry&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;&lt;/diagram&gt;&lt;/mxfile&gt;\"><style type=\"text/css\">@supports (color: light-dark(#000, #fff)) { #ge-svg-WAjXli1um6TAtkkRT6Bc { --ge-adaptive-bg: light-dark(#ffffff, var(--ge-dark-color, #121212)); --ge-adaptive-fg: light-dark(#000000, var(--ge-light-color, #ffffff)); } }</style><defs/><g><g data-cell-id=\"0\"><g data-cell-id=\"1\"><g data-cell-id=\"user\"><g transform=\"translate(0.5,0.5)\"><rect x=\"10\" y=\"10\" width=\"67.2\" height=\"43.8\" rx=\"6.57\" ry=\"6.57\" fill=\"#ffffff\" stroke=\"#000000\" pointer-events=\"all\" style=\"fill: var(--ge-adaptive-bg, #ffffff); stroke: var(--ge-adaptive-fg, #000000);\"/></g><g><g><switch><foreignObject style=\"overflow: visible; text-align: left;\" pointer-events=\"none\" width=\"100%\" height=\"100%\" requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"><div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: unsafe center; justify-content: unsafe center; width: 65px; height: 1px; padding-top: 32px; margin-left: 11px;\"><div style=\"box-sizing: border-box; font-size: 0; text-align: center; color: #000000; \"><div style=\"display: inline-block; font-size: 12px; font-family: Helvetica; color: var(--ge-adaptive-fg, #000000); line-height: 1.2; pointer-events: all; white-space: normal; word-wrap: normal; \">User</div></div></div></foreignObject><text x=\"44\" y=\"36\" fill=\"#000000\" font-family=\"Helvetica\" font-size=\"12px\" text-anchor=\"middle\" style=\"fill: var(--ge-adaptive-fg, #000000);\">User</text></switch></g></g></g><g data-cell-id=\"ingress\"><g transform=\"translate(0.5,0.5)\"><rect x=\"196.2\" y=\"10\" width=\"80.7\" height=\"43.8\" rx=\"6.57\" ry=\"6.57\" fill=\"#ffffff\" stroke=\"#000000\" pointer-events=\"all\" style=\"fill: var(--ge-adaptive-bg, #ffffff); stroke: var(--ge-adaptive-fg, #000000);\"/></g><g><g><switch><foreignObject style=\"overflow: visible; text-align: left;\" pointer-events=\"none\" width=\"100%\" height=\"100%\" requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"><div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: unsafe center; justify-content: unsafe center; width: 79px; height: 1px; padding-top: 32px; margin-left: 197px;\"><div style=\"box-sizing: border-box; font-size: 0; text-align: center; color: #000000; \"><div style=\"display: inline-block; font-size: 12px; font-family: Helvetica; color: var(--ge-adaptive-fg, #000000); line-height: 1.2; pointer-events: all; white-space: normal; word-wrap: normal; \">Ingress</div></div></div></foreignObject><text x=\"237\" y=\"36\" fill=\"#000000\" font-family=\"Helvetica\" font-size=\"12px\" text-anchor=\"middle\" style=\"fill: var(--ge-adaptive-fg, #000000);\">Ingress</text></switch></g></g></g><g data-cell-id=\"service\"><g transform=\"translate(0.5,0.5)\"><rect x=\"363.9\" y=\"10\" width=\"80.7\" height=\"43.8\" rx=\"6.57\" ry=\"6.57\" fill=\"#ffffff\" stroke=\"#000000\" pointer-events=\"all\" style=\"fill: var(--ge-adaptive-bg, #ffffff); stroke: var(--ge-adaptive-fg, #000000);\"/></g><g><g><switch><foreignObject style=\"overflow: visible; text-align: left;\" pointer-events=\"none\" width=\"100%\" height=\"100%\" requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"><div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: unsafe center; justify-content: unsafe center; width: 79px; height: 1px; padding-top: 32px; margin-left: 365px;\"><div style=\"box-sizing: border-box; font-size: 0; text-align: center; color: #000000; \"><div style=\"display: inline-block; font-size: 12px; font-family: Helvetica; color: var(--ge-adaptive-fg, #000000); line-height: 1.2; pointer-events: all; white-space: normal; word-wrap: normal; \">Service</div></div></div></foreignObject><text x=\"404\" y=\"36\" fill=\"#000000\" font-family=\"Helvetica\" font-size=\"12px\" text-anchor=\"middle\" style=\"fill: var(--ge-adaptive-fg, #000000);\">Service</text></switch></g></g></g><g data-cell-id=\"sends\"><g transform=\"translate(0.5,0.5)\"><path d=\"M 77.2 31.9 L 189.83 31.9\" fill=\"none\" stroke=\"#000000\" stroke-miterlimit=\"10\" pointer-events=\"stroke\" style=\"stroke: var(--ge-adaptive-fg, #000000);\"/><path d=\"M 195.08 31.9 L 188.08 35.4 L 189.83 31.9 L 188.08 28.4 Z\" fill=\"#000000\" stroke=\"#000000\" stroke-miterlimit=\"10\" pointer-events=\"all\" style=\"fill: var(--ge-adaptive-fg, #000000); stroke: var(--ge-adaptive-fg, #000000);\"/></g><g><g><switch><foreignObject style=\"overflow: visible; text-align: left;\" pointer-events=\"none\" width=\"100%\" height=\"100%\" requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"><div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 32px; margin-left: 137px;\"><div style=\"box-sizing: border-box; font-size: 0; text-align: center; color: #000000; background-color: #ffffff; \"><div style=\"display: inline-block; font-size: 11px; font-family: Helvetica; color: var(--ge-adaptive-fg, #000000); line-height: 1.2; pointer-events: all; background-color: var(--ge-adaptive-bg, #ffffff); white-space: nowrap; \">HTTPS</div></div></div></foreignObject><text x=\"137\" y=\"35\" fill=\"#000000\" font-family=\"Helvetica\" font-size=\"11px\" text-anchor=\"middle\" style=\"fill: var(--ge-adaptive-fg, #000000);\">HTTPS</text></switch></g></g></g><g data-cell-id=\"routes\"><g transform=\"translate(0.5,0.5)\"><path d=\"M 276.9 31.9 L 357.53 31.9\" fill=\"none\" stroke=\"#000000\" stroke-miterlimit=\"10\" pointer-events=\"stroke\" style=\"stroke: var(--ge-adaptive-fg, #000000);\"/><path d=\"M 362.78 31.9 L 355.78 35.4 L 357.53 31.9 L 355.78 28.4 Z\" fill=\"#000000\" stroke=\"#000000\" stroke-miterlimit=\"10\" pointer-events=\"all\" style=\"fill: var(--ge-adaptive-fg, #000000); stroke: var(--ge-adaptive-fg, #000000);\"/></g></g></g></g></g><switch><g requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"/><a transform=\"translate(0,-5)\" xlink:href=\"https://www.drawio.com/doc/faq/svg-export-text-problems\" target=\"_blank\"><text text-anchor=\"middle\" font-size=\"10px\" x=\"50%\" y=\"100%\">Text is not SVG - cannot display</text></a></switch></svg>",
+  "boxes": [
+    {
+      "id": "user",
+      "parent": null,
+      "x": 0,
+      "y": 0,
+      "width": 67.2,
+      "height": 43.8
+    },
+    {
+      "id": "ingress",
+      "parent": null,
+      "x": 186.2,
+      "y": 0,
+      "width": 80.7,
+      "height": 43.8
+    },
+    {
+      "id": "service",
+      "parent": null,
+      "x": 353.9,
+      "y": 0,
+      "width": 80.7,
+      "height": 43.8
+    }
+  ],
+  "arrows": [
+    {
+      "id": "sends",
+      "parent": null,
+      "source": "user",
+      "target": "ingress",
+      "points": [
+        [67.2, 21.9],
+        [186.2, 21.900000000000002]
+      ]
+    },
+    {
+      "id": "routes",
+      "parent": null,
+      "source": "ingress",
+      "target": "service",
+      "points": [
+        [266.9, 21.9],
+        [353.9, 21.900000000000002]
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "id": "user",
+      "text": "User",
+      "rects": [
+        {
+          "x": 20.828125,
+          "y": 15.3125,
+          "width": 25.34375,
+          "height": 14
+        }
+      ]
+    },
+    {
+      "id": "ingress",
+      "text": "Ingress",
+      "rects": [
+        {
+          "x": 206.8125,
+          "y": 15.3125,
+          "width": 39.359375,
+          "height": 14
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "text": "Service",
+      "rects": [
+        {
+          "x": 374.484375,
+          "y": 15.3125,
+          "width": 40.015625,
+          "height": 14
+        }
+      ]
+    },
+    {
+      "id": "sends",
+      "text": "HTTPS",
+      "rects": [
+        {
+          "x": 109.46875,
+          "y": 15.90625,
+          "width": 36.0625,
+          "height": 13
+        }
+      ]
+    }
+  ],
+  "unknown_shapes": [],
+  "png": ""
+}
