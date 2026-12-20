@@ -20,7 +20,7 @@ WORKDIR /workspace
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
-COPY packages/mathjax-check ./packages/mathjax-check
+COPY lib/mathjax-check ./lib/mathjax-check
 
 RUN npm install --global pnpm@11.15.1 \
     && pnpm --filter @zumi/mathjax-check deploy --legacy --prod --ignore-scripts /mathjax
@@ -43,7 +43,7 @@ COPY --from=harness-build /app/apps/harness /app/apps/harness
 
 COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
 
-COPY --from=harness-mathjax /mathjax /app/packages/mathjax-check
+COPY --from=harness-mathjax /mathjax /app/lib/mathjax-check
 
 RUN useradd --create-home --uid 10001 zumi
 

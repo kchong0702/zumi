@@ -1108,9 +1108,6 @@ class EvalsSettings(BaseModel):
     draft_max_tokens: int = Field(default=4_000, gt=0)
     """Most tokens the drafting model writes for one case"""
 
-    harness_url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
-    """The harness the eval commands ask, as the eval user"""
-
     trace_wait_s: float = Field(default=60, gt=0)
     """Longest an eval command waits for a run's trace to reach MLflow"""
 
@@ -1339,17 +1336,36 @@ class Settings(BaseSettings):
     )
     """Key for the model gateway"""
 
-    evals_client_id: str | None = Field(
+    evals_keycloak_client_id: str | None = Field(
         default=None,
-        validation_alias=AliasChoices("EVALS_CLIENT_ID", "evals_client_id"),
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_ID", "evals_keycloak_client_id"
+        ),
     )
-    """The realm client the eval commands sign in to the harness as"""
+    """The Keycloak client the eval commands sign in to the harness as"""
 
-    evals_client_secret: SecretStr | None = Field(
+    evals_keycloak_client_secret: SecretStr | None = Field(
         default=None,
-        validation_alias=AliasChoices("EVALS_CLIENT_SECRET", "evals_client_secret"),
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_SECRET", "evals_keycloak_client_secret"
+        ),
     )
     """That client's secret"""
+
+    evals_keycloak_token_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_TOKEN_URL", "evals_keycloak_token_url"
+        ),
+    )
+    """Keycloak's token endpoint the eval commands get tokens from; [auth] token_url
+    when unset"""
+
+    evals_harness_url: HttpUrl = Field(
+        default=HttpUrl("http://127.0.0.1:8300"),
+        validation_alias=AliasChoices("EVALS_HARNESS_URL", "evals_harness_url"),
+    )
+    """The harness the eval commands ask, as the eval user"""
 
     evals_model_base_url: HttpUrl | None = Field(
         default=None,

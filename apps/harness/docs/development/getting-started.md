@@ -9,7 +9,7 @@ The harness needs Postgres for its threads, runs, events, transcript, usage and 
 3. Run `pnpm exec nx run harness:migrate`. It runs the harness's Alembic migrations (`uv run alembic upgrade head`), which create the `harness` schema when missing and the harness's tables, and keep their version in `harness.alembic_version`. Each run holds a Postgres advisory lock while it migrates, so two that start together migrate one after the other. Run it again after you pull a new migration. A dev database migrated before the migrations were replaced by one initial schema won't upgrade; drop its `harness` schema with `DROP SCHEMA harness CASCADE`, then migrate.
 4. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300` and creates LangGraph's tables when it starts. `GET /health` reports that it is up.
 
-Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node` and the `packages/mathjax-check` package's dependencies, which `pnpm install` at the repo root installs, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
+Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node` and the `lib/mathjax-check` package's dependencies, which `pnpm install` at the repo root installs, and its wiki needs `git` and `git-lfs` on the `PATH` (`brew install git-lfs` on macOS). Without `git-lfs`, a run fails to check out a wiki that holds an image and goes on without the wiki.
 
 ### The wiki
 
@@ -117,7 +117,7 @@ The tests draw with a stand-in sandbox that answers with drawings draw.io made, 
 
 ### Maths and plots
 
-The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and the `packages/mathjax-check` package, whose MathJax `pnpm install` at the repo root installs from the root `pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the internet. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and the `lib/mathjax-check` package, whose MathJax `pnpm install` at the repo root installs from the root `pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the internet. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
 
 The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
 
@@ -191,7 +191,7 @@ uv run python -m src.evals seed grid.jsonl
 
 Each line of a cases file is one case, such as `{"case_id": "drb-1", "question": "…", "mode": "deep", "must_say": ["…"], "forbidden_sources": ["https://…"], "origin": "deepresearch-bench"}`. Edit cases afterwards in MLflow's dataset view.
 
-The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_CLIENT_ID` and `EVALS_CLIENT_SECRET` to the client. The eval commands get its tokens at `[auth] token_url`. Set `EVALS_CLIENT_ID` on the harness being asked too: it runs a run marked as an eval only for that client. Then:
+The release gate asks a running harness as a realm client with a service account. Make a confidential Keycloak client with only the service account flow on and an audience mapper for the harness's `[auth] audience`, then set `EVALS_KEYCLOAK_CLIENT_ID` and `EVALS_KEYCLOAK_CLIENT_SECRET` to the client. The eval commands get its tokens at `EVALS_KEYCLOAK_TOKEN_URL`, or `[auth] token_url` without it, and ask the harness at `EVALS_HARNESS_URL`. Set `EVALS_KEYCLOAK_CLIENT_ID` on the harness being asked too: it runs a run marked as an eval only for that client. Then:
 
 ```bash
 uv run python -m src.evals gate --report report.md
@@ -201,16 +201,16 @@ uv run python -m src.evals gate --report report.md
 
 `evals-gate.yml` runs the release gate when started by hand. Add these repository secrets:
 
-| Secret                  | What                                                |
-| ----------------------- | --------------------------------------------------- |
-| `MLFLOW_TRACKING_URI`   | The MLflow server                                   |
-| `MLFLOW_TRACKING_TOKEN` | Its bearer token, when it asks for one              |
-| `EVALS_MODEL_BASE_URL`  | The OpenAI-compatible endpoint the eval judges call |
-| `EVALS_MODEL_API_KEY`   | Its key                                             |
-| `EVALS_CLIENT_ID`       | The realm client the eval commands sign in as       |
-| `EVALS_CLIENT_SECRET`   | Its secret                                          |
+| Secret                         | What                                                |
+| ------------------------------ | --------------------------------------------------- |
+| `MLFLOW_TRACKING_URI`          | The MLflow server                                   |
+| `MLFLOW_TRACKING_TOKEN`        | Its bearer token, when it asks for one              |
+| `EVALS_MODEL_BASE_URL`         | The OpenAI-compatible endpoint the eval judges call |
+| `EVALS_MODEL_API_KEY`          | Its key                                             |
+| `EVALS_KEYCLOAK_CLIENT_ID`     | The Keycloak client the eval commands sign in as    |
+| `EVALS_KEYCLOAK_CLIENT_SECRET` | Its secret                                          |
 
-And these repository variables: `EVALS_MODEL_NAME` (the model the eval judges run on), `EVALS_HARNESS_URL` (the harness to ask), `EVALS_TOKEN_URL` (the realm's token endpoint, for `[auth] token_url`) and optionally `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn the workflow off with GitHub's Disable workflow or `gh workflow disable`.
+And these repository variables: `EVALS_MODEL_NAME` (the model the eval judges run on), `EVALS_HARNESS_URL` (the harness to ask), `EVALS_KEYCLOAK_TOKEN_URL` (Keycloak's token endpoint) and optionally `EVALS_RUNNER` (a self-hosted runner label when the harness and MLflow aren't reachable from GitHub's runners). Turn the workflow off with GitHub's Disable workflow or `gh workflow disable`.
 
 ## Several processes
 

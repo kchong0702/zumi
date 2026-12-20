@@ -252,7 +252,6 @@ shutdown_grace_s = 5
 reconnect_s = 30
 dataset = "research-cases"
 draft_max_tokens = 4000
-harness_url = "http://127.0.0.1:8300"
 trace_wait_s = 60
 run_timeout_s = 1800
 trials = 3
