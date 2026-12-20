@@ -5,7 +5,41 @@ on:
 
 jobs:
   gate:
-    uses: ./.github/workflows/reusable-evals.yml
-    with:
-      command: gate
-    secrets: inherit
+    runs-on: ${{ vars.EVALS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 360
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_TOKEN: ${{ secrets.MLFLOW_TRACKING_TOKEN }}
+      AIGW_BASE_URL: ${{ secrets.AIGW_BASE_URL }}
+      AIGW_API_KEY: ${{ secrets.AIGW_API_KEY }}
+      OPENAI_API_KEY: judges-send-the-gateway-key-instead
+      EVALS_CLIENT_ID: ${{ secrets.EVALS_CLIENT_ID }}
+      EVALS_CLIENT_SECRET: ${{ secrets.EVALS_CLIENT_SECRET }}
+      ZUMI_HARNESS_EVALS__HARNESS_URL: ${{ vars.EVALS_HARNESS_URL }}
+      ZUMI_HARNESS_AUTH__TOKEN_URL: ${{ vars.EVALS_TOKEN_URL }}
+      ZUMI_HARNESS_JUDGES: ${{ vars.EVALS_JUDGES }}
+
+    defaults:
+      run:
+        working-directory: apps/harness
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install dependencies
+        run: uv sync --package harness --locked --group evals
+
+      - name: Run the release gate
+        run: uv run python -m src.evals gate --report "$RUNNER_TEMP/report.md"
+
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/report.md" ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
