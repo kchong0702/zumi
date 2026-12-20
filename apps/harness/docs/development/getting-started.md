@@ -5,6 +5,24 @@
 1. From the repository root, run `pnpm run bootstrap` once. It syncs the uv workspace, which holds the harness, and copies `apps/harness/.env.example` to `apps/harness/.env`.
 2. Run `pnpm exec nx run harness:dev`. The server listens on `127.0.0.1:8300`. `GET /health` reports that it is up.
 
+## Sandboxes
+
+Runs execute code, and browse with `[browser] transport = "e2b"`, in E2B sandboxes (see [sandboxes](../architecture/overview.md#sandboxes)). Development and production both use hosted E2B for now:
+
+1. Put the E2B team's key in `.env` as `E2B_API_KEY`.
+2. Run `pnpm exec nx run harness:sandbox-templates` once, and again after changing `src/clients/sandbox_templates.py`, or `lakefile.toml` or `lean-toolchain` in `src/clients/lean_project/`. `Axioms.lean` there needs no rebuild, since the harness hands it to the Lean sandbox with each proof. It builds the `zumi-code`, `zumi-browser`, `zumi-extract`, `zumi-draw`, `zumi-visuals` and `zumi-lean` templates on E2B. `zumi-extract` downloads Docling's models from Hugging Face while it builds, so a build that hits Hugging Face's rate limit (429) fails; build it again later. `zumi-lean` downloads Lean and about 7 GB of Mathlib's build cache, so it takes several minutes. Sothoth checks Lean proofs only when `E2B_API_KEY` is set.
+3. Sandboxes have no internet unless `[sandbox] internet = true`, and then they reach only public addresses (see [internet](../architecture/overview.md#internet)).
+
+A self-hosted E2B (e2b-dev/runtime) needs no code change: set `[sandbox] domain` to its domain and build the templates there.
+
+The tests run sandboxes against a stand-in for E2B. `tests/clients/test_sandbox_e2b.py` starts real ones, and runs only when `E2B_API_KEY` is set; its browser test needs the `zumi-browser` template built first, and its Lean test the `zumi-lean` one. Its internet test checks that a sandbox with the internet reaches a public site but no private address.
+
+`tests/agents/sothoth/tools/test_lean.py` checks real Lean proofs in a local container in place of the Lean sandbox. Those tests run only when `ZUMI_HARNESS_TEST_LEAN_IMAGE` names a Docker tag: it builds the Dockerfile E2B's SDK writes for the `zumi-lean` template under that tag, which downloads Mathlib the first time, and starts a container from it for each sandbox, named after the tag with a number added. Each proof loads Mathlib three times, so give Docker at least 4 GB of free memory, or each takes minutes:
+
+```bash
+ZUMI_HARNESS_TEST_LEAN_IMAGE=zumi-lean uv run pytest tests/agents/sothoth/tools/test_lean.py
+```
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one starts its own agent runtime, and its workers lease runs from the queue all processes share. A worker renews its lease every `leases.heartbeat` (10s), and the runtime gives the runs of a process that stopped renewing for `leases.dead_after` (30s) to another process, looking for them every `leases.sweep_interval` (15s); set these in `[agent_runtime] overrides` (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down waits up to 25 seconds for its runs, and a run still going resumes on another process. The outbox's messages, wakes included, are held the same way with `[runs] heartbeat_s` and `[runs] dead_after_s`. Processes reach each other through Postgres, so they need no other network between them.
