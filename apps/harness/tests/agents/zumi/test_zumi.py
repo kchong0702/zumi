@@ -36,7 +36,6 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
-from tests.infrastructure.sources.test_refresh import OLD, PAGE, Site
 
 from src.agents import load_agents
 from src.agents.memory import MemoryStore
@@ -64,6 +63,7 @@ from tests.conftest import (
     support_verdict,
     topic_tags,
 )
+from tests.infrastructure.sources.test_refresh import OLD, PAGE, Site
 
 pytestmark = [
     pytest.mark.postgres,
