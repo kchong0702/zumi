@@ -161,7 +161,7 @@ def test_only_the_eval_commands_client_may_mark_a_run_as_an_eval(
     mlflow_experiment: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setenv("EVALS_CLIENT_ID", "zumi-evals")
+    monkeypatch.setenv("EVALS_KEYCLOAK_CLIENT_ID", "zumi-evals")
     get_settings.cache_clear()
     run_id = str(uuid4())
     model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
