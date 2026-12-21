@@ -93,13 +93,14 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 - While the realm's keys can't be fetched, every request that carries a bearer token gets `WWW-Authenticate: Bearer` and an `{"error":...}` body, so a Keycloak outage asks every user to sign in again.
 - A session that has ended gets `WWW-Authenticate: Bearer error="invalid_token"` and the `unauthorized` body below.
 
-| Status | `code`                | When                                                                                                |
-| ------ | --------------------- | --------------------------------------------------------------------------------------------------- |
-| 401    | none                  | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
-| 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
-| 404    | `not_found`           | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
-| 422    | `invalid_request`     | A query or body the service or the harness can't accept                                             |
-| 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| Status | `code`                                        | When                                                                                                |
+| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 401    | none                                          | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
+| 401    | `unauthorized`                                | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
+| 404    | `not_found`                                   | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
+| 422    | `invalid_request`                             | A query or body the service or the harness can't accept                                             |
+| 502    | `harness_unavailable`                         | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
 
 ## Sign-in and run tokens
 

@@ -179,7 +179,12 @@ async fn preferences(
     let harness = &history.harness;
     let request = harness.http.get(format!("{}/preferences", harness.url));
 
-    Ok(Json(history.send(&user, request).await?))
+    Ok(Json(
+        history
+            .send(&user, request)
+            .await
+            .map_err(Error::loading_settings)?,
+    ))
 }
 
 async fn set_preferences(
@@ -195,7 +200,12 @@ async fn set_preferences(
         .put(format!("{}/preferences", harness.url))
         .json(&preferences);
 
-    Ok(Json(history.send(&user, request).await?))
+    Ok(Json(
+        history
+            .send(&user, request)
+            .await
+            .map_err(Error::applying_settings)?,
+    ))
 }
 
 pub(crate) fn router() -> Router<AppState> {
