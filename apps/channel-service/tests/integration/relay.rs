@@ -273,6 +273,88 @@ async fn cancels_only_the_users_own_runs(_: PgPoolOptions, options: PgConnectOpt
 }
 
 #[sqlx::test(migrations = false)]
+async fn edits_deletes_and_sends_now_a_queued_run(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    seed(&env, run_id, user, "running", Uuid::new_v4()).await;
+    let mut client = env.connect(user).await;
+    let run = format!("/runs/{run_id}");
+
+    for (message, method, path) in [
+        (
+            json!({ "type": "edit", "runId": run_id, "text": "Say bye" }),
+            "PUT",
+            format!("{run}/message"),
+        ),
+        (
+            json!({ "type": "send_now", "runId": run_id }),
+            "POST",
+            format!("{run}/send-now"),
+        ),
+        (
+            json!({ "type": "delete", "runId": run_id }),
+            "DELETE",
+            run.clone(),
+        ),
+    ] {
+        client.send(message).await;
+
+        env.wait_for("the harness to get the run action", async || {
+            env.harness.requests(method, &path).len() == 1
+        })
+        .await;
+
+        assert_eq!(
+            env.harness.requests(method, &path)[0].authorization,
+            format!("Bearer {}", harness_token(user))
+        );
+    }
+
+    assert_eq!(
+        env.harness.requests("PUT", &format!("{run}/message"))[0].body,
+        Some(json!({ "id": run_id, "role": "user", "content": "Say bye" }))
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_not_queued_once_a_run_left_the_queue_but_not_to_a_cancel(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let script = Script {
+        action_status: Some(StatusCode::CONFLICT),
+        ..Script::default()
+    };
+
+    let env = Env::start(options, FakeHarness::start(script).await, |_| {}).await;
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    seed(&env, run_id, user, "running", Uuid::new_v4()).await;
+    let mut client = env.connect(user).await;
+
+    client
+        .send(json!({ "type": "delete", "runId": run_id }))
+        .await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("not_queued"), &json!(run_id))
+    );
+
+    client
+        .send(json!({ "type": "cancel", "runId": run_id }))
+        .await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("run_in_progress"), &json!(run_id))
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn records_a_cancelled_outcome(_: PgPoolOptions, options: PgConnectOptions) {
     let harness = FakeHarness::start(Script {
         texts: vec!["Hel"],

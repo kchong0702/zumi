@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::{
     config,
-    harness::EventId,
+    harness::{EventId, RunAction},
     relay::{Begin, Relays},
     runs::{Run, RunId, RunStatus, Runs, Source},
     users::{Membership, Users},
@@ -250,24 +250,33 @@ impl Peer {
         }
     }
 
-    fn cancel(&self, run_id: RunId) {
+    fn act(&self, run_id: RunId, action: RunAction) {
         let peer = self.clone();
 
         tokio::spawn(self.sockets.relays.track(async move {
-            let cancelled = timeout(peer.sockets.cancel_timeout, async {
+            let acted = timeout(peer.sockets.cancel_timeout, async {
                 let run = peer.own_run(run_id).await?;
-                Some(peer.sockets.relays.cancel(&run).await)
+                Some(peer.sockets.relays.act(&run, &action).await)
             })
             .await;
 
-            match cancelled {
+            match acted {
                 Ok(Some(Err(error))) => {
-                    warn!(%error, %run_id, "could not cancel a run");
-                    let (code, message) = error.reply();
+                    warn!(%error, %run_id, "the harness refused a run action");
+
+                    let (code, message) = match error.reply() {
+                        (ErrorCode::RunInProgress, message)
+                            if !matches!(action, RunAction::Cancel) =>
+                        {
+                            (ErrorCode::NotQueued, message)
+                        }
+                        reply => reply,
+                    };
+
                     peer.fail(Some(run_id), code, message).await;
                 }
                 Err(_) => {
-                    warn!(%run_id, "cancelling a run timed out");
+                    warn!(%run_id, "a run action timed out");
                     peer.refuse(run_id, ErrorCode::HarnessError).await;
                 }
                 Ok(None | Some(Ok(()))) => {}
@@ -325,7 +334,14 @@ impl Peer {
                         self.sockets.relays.resume(run, last_event_id);
                     }
                 }
-                Ok(ClientMessage::Cancel { run_id }) => self.cancel(run_id),
+                Ok(ClientMessage::Cancel { run_id }) => self.act(run_id, RunAction::Cancel),
+                Ok(ClientMessage::Edit { run_id, text }) if text.trim().is_empty() => {
+                    let reason = "A message's text must not be empty.".to_owned();
+                    self.fail(Some(run_id), ErrorCode::BadRequest, reason).await;
+                }
+                Ok(ClientMessage::Edit { run_id, text }) => self.act(run_id, RunAction::Edit(text)),
+                Ok(ClientMessage::Delete { run_id }) => self.act(run_id, RunAction::Delete),
+                Ok(ClientMessage::SendNow { run_id }) => self.act(run_id, RunAction::SendNow),
             }
         }
     }

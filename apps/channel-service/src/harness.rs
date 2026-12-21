@@ -14,6 +14,15 @@ use crate::{
 
 pub(crate) use error::{Error, NegativeEventId};
 
+/// What the user asks the harness to do to one of their runs: cancel it, or edit, delete or
+/// send now a run still queued behind another.
+pub(crate) enum RunAction {
+    Cancel,
+    Edit(String),
+    Delete,
+    SendNow,
+}
+
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type,
 )]
@@ -194,13 +203,25 @@ impl Harness {
         Ok(self.events_of(send(request).await?))
     }
 
-    pub(crate) async fn cancel(&self, token: &AccessToken, run: &Run) -> Result<(), Error> {
-        let request = self
-            .http
-            .post(format!("{}/runs/{}/cancel", self.url, run.id))
-            .bearer_auth(token.as_str());
+    pub(crate) async fn act(
+        &self,
+        token: &AccessToken,
+        run: &Run,
+        action: &RunAction,
+    ) -> Result<(), Error> {
+        let url = format!("{}/runs/{}", self.url, run.id);
 
-        send(request).await?;
+        let request = match action {
+            RunAction::Cancel => self.http.post(format!("{url}/cancel")),
+            RunAction::Edit(text) => self
+                .http
+                .put(format!("{url}/message"))
+                .json(&json!({ "id": run.id, "role": "user", "content": text })),
+            RunAction::Delete => self.http.delete(url),
+            RunAction::SendNow => self.http.post(format!("{url}/send-now")),
+        };
+
+        send(request.bearer_auth(token.as_str())).await?;
 
         Ok(())
     }
