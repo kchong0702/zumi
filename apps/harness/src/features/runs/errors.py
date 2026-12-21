@@ -21,3 +21,10 @@ class ThreadBusy(Exception):
         super().__init__(f"run {running_run_id} is already running on this thread")
         self.running_run_id = running_run_id
         self.client_id = client_id
+
+
+class RunNotQueued(Exception):
+    def __init__(self, run_id: str) -> None:
+        """Names the run that no longer waits in its thread's queue"""
+        super().__init__(f"run {run_id} is no longer queued")
+        self.run_id = run_id

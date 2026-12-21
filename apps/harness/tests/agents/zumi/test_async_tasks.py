@@ -1229,6 +1229,61 @@ def test_zumi_cancels_a_running_task(
     ]
 
 
+def test_zumi_cancelling_a_task_cancels_the_messages_queued_on_its_thread(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = _TaskChatModel(
+        replies=[
+            _call(
+                "start_async_task", description=QUESTION, subagent_type="research-agent"
+            ),
+            AIMessage("I've started it."),
+            _call("cancel_async_task", task_id="TASK"),
+            AIMessage("Cancelled."),
+        ]
+    )
+    research = _HeldChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+    queued_id = str(uuid4())
+
+    with _app(zumi, research, browser) as client, ThreadPoolExecutor() as pool:
+        _run(client, realm, QUESTION)
+        [task] = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
+        queued = pool.submit(
+            client.post,
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": str(task["id"]),
+                "runId": queued_id,
+                "messages": [{"id": "m", "role": "user", "content": "And when?"}],
+            },
+        )
+        deadline = time.monotonic() + 5
+        while _rows(
+            database, "SELECT status FROM runs WHERE id = :id", id=queued_id
+        ) != [{"status": "queued"}]:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        _run(client, realm, "Cancel it")
+        _settled(database, 5)
+        RESEARCH_MAY_ANSWER.set()
+        [*_, finished] = [event for _, event in _events(queued.result(10))]
+
+    assert [m.text for m in zumi.requests[3] if m.type == "tool"][-1] == (
+        "Cancelled the task."
+    )
+    assert finished["outcome"] == {"type": "cancelled"}
+    assert _rows(
+        database, "SELECT client_id, status FROM runs ORDER BY created_at"
+    ) == [
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness", "status": "cancelled"},
+        {"client_id": "zumi-channel", "status": "cancelled"},
+        {"client_id": "zumi-channel", "status": "finished"},
+        {"client_id": "harness-wake", "status": "finished"},
+    ]
+
+
 def test_a_task_on_a_full_harness_is_pending_until_it_starts_and_cancels_at_once(
     database: Engine,
     realm: Realm,

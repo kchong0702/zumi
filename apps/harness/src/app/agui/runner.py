@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import structlog
-from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
+from ag_ui.core import CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,6 +18,7 @@ from src.app.agui.events import (
     cancelled,
     end_run,
     record_run,
+    run_queued,
     run_started,
     stale_end,
 )
@@ -28,19 +29,22 @@ from src.core.config import (
     RunSettings,
     SpendSettings,
 )
-from src.features.runs.enums import RunErrorCode, RunSignal, RunStatus
-from src.features.runs.errors import ThreadBusy
+from src.features.runs.enums import Delivery, RunErrorCode, RunSignal, RunStatus
+from src.features.runs.errors import RunExists, ThreadBusy
 from src.features.runs.repository import (
     create_run,
+    delete_queued_message,
     get_run,
     get_thread_by_id,
     lease_pending,
     lease_stale,
     list_expired_runs,
+    list_queued_runs,
     release,
     update_cancel_requested,
     update_heartbeats,
     update_run_registered,
+    update_run_sent_now,
 )
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.infrastructure.message_queues import MessageQueue
@@ -233,6 +237,7 @@ class Runner:
                 self._registry,
                 self._cancels,
                 lambda: self._workers.pop(turn.run_id, None),
+                self._spawn,
                 self._on_end,
                 self._spend,
             ),
@@ -251,9 +256,9 @@ class Runner:
         event: RunFinishedEvent | RunErrorEvent,
     ) -> bool:
         """Ends a run no worker works on with event, while owner holds it or, with no
-        owner, while it is registering or pending, relays what its end added to the
-        outbox, then ends it at the Zumi API when it registered the run; says whether
-        it ended"""
+        owner, while it is registering, pending or queued, relays what its end added to
+        the outbox, then ends it at the registry when it registered the run; says
+        whether it ended"""
         ended = await end_run(
             self._sessions,
             self._event_stream,
@@ -315,9 +320,9 @@ class Runner:
         return started
 
     async def cancel(self, agent: str, thread_id: str, run_id: str) -> bool:
-        """Ends the agent's run on the thread as cancelled while it is registering or
-        waits to start, or asks the process working on it to cancel it; says whether it
-        had not ended"""
+        """Ends the agent's run on the thread as cancelled while it is registering, queued
+        or waits to start, or asks the process working on it to cancel it; says whether
+        it had not ended"""
         if await self._end_run(
             None,
             self._agents[agent],
@@ -343,6 +348,15 @@ class Runner:
             return False
         return True
 
+    async def cancel_task(
+        self, agent: str, thread_id: str, run_id: str, wait_s: float
+    ) -> bool:
+        """Cancels the agent's queued runs on the thread, then its run as cancel_and_wait
+        does"""
+        for queued in await list_queued_runs(self._sessions, UUID(thread_id)):
+            await self.cancel(agent, thread_id, queued)
+        return await self.cancel_and_wait(agent, thread_id, run_id, wait_s)
+
     async def start(
         self,
         served: ServedAgent,
@@ -352,52 +366,94 @@ class Runner:
         turn: RunAgentInput,
         user_text: str | None,
         access_token: str | None,
+        delivery: Delivery = Delivery.queue,
     ) -> None:
         """Records user_id's new run from client_id with its RUN_STARTED, as registering
         when the registry is set and the caller's access_token is given, none for a run
         the harness starts, else as pending; a wake run adds that it started to the
         outbox and relays it, and a user's run first cancels each wake run it finds on
-        the thread within wake_cancel_s. Then registers a registering run at the
-        registry as the caller, ending it as tools_unavailable when that fails, and starts
-        the run here when a worker is free, else tells every process it waits"""
+        the thread within wake_cancel_s. A user's message the thread is busy with
+        another run for is registered at once and queued for delivery behind it. Then
+        registers a registering run at the registry as the caller, ending a run that
+        fails it as tools_unavailable, and starts a pending run here when a worker is
+        free, else tells every process it waits"""
         registering = access_token is not None and self._registry is not None
+        queued: CustomEvent | None = None
+        registered_early = False
+        unregistered = False
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.wake_cancel_s
-        while True:
-            try:
-                await create_run(
-                    self._sessions,
-                    self._event_stream,
-                    thread,
-                    client_id,
-                    turn,
-                    user_text,
-                    RunStatus.registering if registering else RunStatus.pending,
-                    served.name,
-                    run_started(served.name, turn),
-                    RunStartedPayload(run_id=turn.run_id, user_id=user_id)
-                    if client_id == WAKE_CLIENT
-                    else None,
-                )
-                break
-            except ThreadBusy as busy:
-                if (
-                    client_id in (HARNESS_CLIENT, WAKE_CLIENT)
-                    or loop.time() >= deadline
-                ):
-                    raise
-                if busy.running_run_id is None:
-                    continue
-                if busy.client_id != WAKE_CLIENT or not await self.cancel_and_wait(
-                    served.name,
-                    turn.thread_id,
-                    busy.running_run_id,
-                    deadline - loop.time(),
-                ):
-                    raise
+        try:
+            while True:
+                try:
+                    status = await create_run(
+                        self._sessions,
+                        self._event_stream,
+                        thread,
+                        client_id,
+                        turn,
+                        user_text,
+                        RunStatus.registering
+                        if registering and (queued is None or unregistered)
+                        else RunStatus.pending,
+                        served.name,
+                        run_started(served.name, turn),
+                        RunStartedPayload(run_id=turn.run_id, user_id=user_id)
+                        if client_id == WAKE_CLIENT
+                        else None,
+                        queued,
+                        delivery,
+                    )
+                    break
+                except ThreadBusy as busy:
+                    if (
+                        client_id in (HARNESS_CLIENT, WAKE_CLIENT)
+                        or user_text is None
+                        or loop.time() >= deadline
+                    ):
+                        raise
+                    if queued is not None:
+                        continue
+                    if (
+                        busy.running_run_id is not None
+                        and busy.client_id == WAKE_CLIENT
+                        and await self.cancel_and_wait(
+                            served.name,
+                            turn.thread_id,
+                            busy.running_run_id,
+                            deadline - loop.time(),
+                        )
+                    ):
+                        continue
+                    if registering:
+                        registered_early = await self._registry.register_run(
+                            turn.run_id, access_token
+                        )
+                        unregistered = not registered_early
+                    queued = run_queued(served.name, delivery)
+        except BaseException as error:
+            if registered_early and not isinstance(error, RunExists):
+                self._spawn(self._registry.end_run(turn.run_id))
+            raise
         if client_id == WAKE_CLIENT:
             self._relay.notify()
-        if registering:
+        if unregistered:
+            await end_run(
+                self._sessions,
+                self._event_stream,
+                None,
+                served,
+                turn.run_id,
+                datetime.now(UTC),
+                RunErrorEvent(
+                    message=TOOLS_UNAVAILABLE, code=RunErrorCode.tools_unavailable
+                ),
+                self._on_end,
+            )
+            return
+        if status == RunStatus.queued:
+            return
+        if status == RunStatus.registering:
             if not await self._registry.register_run(turn.run_id, access_token):
                 await self._end_run(
                     None,
@@ -415,6 +471,20 @@ class Runner:
         if turn.run_id not in await self.lease():
             async with self._sessions.begin() as session:
                 await self._event_stream.signal(session, RunSignal.pending, turn.run_id)
+
+    async def send_now(self, agent: str, thread_id: str, run_id: str) -> None:
+        """Puts the queued run first in its thread's queue and cancels the thread's
+        active run; raises RunNotQueued once it isn't queued"""
+        active = await update_run_sent_now(self._sessions, self._event_stream, run_id)
+        if active is not None:
+            await self.cancel(agent, thread_id, active)
+
+    async def delete_queued(self, agent: str, run_id: str) -> None:
+        """Deletes the agent's queued run's message and ends the run as cancelled here
+        and at the registry; raises RunNotQueued once it isn't queued"""
+        await delete_queued_message(self._sessions, self._event_stream, run_id, agent)
+        if self._registry is not None:
+            self._spawn(self._registry.end_run(run_id))
 
     async def start_task(
         self,

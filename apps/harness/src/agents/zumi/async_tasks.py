@@ -50,8 +50,8 @@ StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[None
 the user's text for the transcript"""
 
 CancelRun = Callable[[str, str, str], Awaitable[bool]]
-"""Cancels a run of the named agent on a thread and waits up to [runs] cancel_wait_s
-for it to end; whether it ended"""
+"""Cancels the named agent's queued runs on a thread and a run on it, and waits up to
+[runs] cancel_wait_s for it to end; whether it ended"""
 
 
 def task_status(run: RunRead) -> str:

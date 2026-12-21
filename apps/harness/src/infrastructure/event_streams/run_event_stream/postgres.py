@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import DatabaseSettings, RunSettings
 from src.db.engine import psycopg_url
-from src.features.runs.constants import ACTIVE_STATUSES
+from src.features.runs.constants import OPEN_STATUSES
 from src.features.runs.enums import RunSignal
 from src.features.runs.models import Run, RunEvent
 from src.features.runs.schemas import RunEventRead
@@ -83,7 +83,7 @@ class PostgresRunEventStream:
         async with self._sessions() as session:
             running = (
                 await session.scalar(select(Run.status).where(Run.id == run_id))
-                in ACTIVE_STATUSES
+                in OPEN_STATUSES
             )
             rows = (
                 await session.execute(

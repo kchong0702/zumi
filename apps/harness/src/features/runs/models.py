@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
 from src.features.runs.enums import (
+    Delivery,
     MessageRole,
     RunErrorCode,
     RunStatus,
@@ -103,6 +104,9 @@ class Run(AuditMixin, Base):
     started_at: Mapped[datetime | None]
     owner: Mapped[str | None]
     heartbeat_at: Mapped[datetime | None]
+    delivery: Mapped[Delivery] = mapped_column(
+        EnumText(Delivery), server_default="queue"
+    )
 
 
 class RunEvent(AuditMixin, Base):

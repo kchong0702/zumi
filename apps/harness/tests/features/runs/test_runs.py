@@ -10,12 +10,13 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app.agui.events import run_started
+from src.app.agui.events import run_queued, run_started
 from src.core.config import get_settings
 from src.db import create_engine
-from src.features.runs.enums import RunStatus, ThreadKind
+from src.features.runs.enums import Delivery, RunStatus, ThreadKind
 from src.features.runs.repository import (
     create_run,
+    get_latest_run,
     get_or_create_thread,
     lease_pending,
     list_deep_research_progress,
@@ -38,12 +39,15 @@ pytestmark = [
 
 
 async def _pending(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID | None = None
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID | None = None,
+    thread_id: UUID | None = None,
+    queued: Delivery | None = None,
 ) -> str:
     """A new pending run of greeter on a research thread of its own, of user_id or a
-    new user"""
+    new user, or on thread_id, queued for delivery behind its runs when given"""
     thread = await get_or_create_thread(
-        sessions, user_id or uuid4(), ThreadKind.research, None
+        sessions, user_id or uuid4(), ThreadKind.research, None, None, thread_id
     )
     turn = RunAgentInput(
         thread_id=str(thread.id),
@@ -60,6 +64,9 @@ async def _pending(
         RunStatus.pending,
         "greeter",
         run_started("greeter", turn),
+        None,
+        None if queued is None else run_queued("greeter", queued),
+        queued or Delivery.queue,
     )
     return turn.run_id
 
@@ -186,6 +193,50 @@ async def test_deep_research_waiting_to_start_is_listed_as_pending(
     [listed] = await list_deep_research_progress(sessions, user_id)
 
     assert (listed.run_id, listed.status, listed.question) == (run_id, "pending", "Hi")
+
+
+async def test_a_queued_run_that_never_started_is_not_its_threads_latest_nor_wakes(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    user_id = uuid4()
+    parent = await get_or_create_thread(sessions, user_id, ThreadKind.general, None)
+    thread = await get_or_create_thread(
+        sessions, user_id, ThreadKind.research, None, parent.id
+    )
+    running = await _pending(sessions, user_id, thread.id)
+    await lease_pending(sessions, "a", [ThreadKind.research], 600, 1)
+    kept = await _pending(sessions, user_id, thread.id, Delivery.queue)
+    cancelled = await _pending(sessions, user_id, thread.id, Delivery.queue)
+    async with sessions() as session:
+        await update_run_end(
+            session,
+            event_stream_on(sessions),
+            cancelled,
+            None,
+            "greeter",
+            RunResult(
+                status=RunStatus.cancelled,
+                error_code=None,
+                error=None,
+                event=RunFinishedEvent(thread_id=str(thread.id), run_id=cancelled),
+                first_token_at=None,
+                finished_at=datetime.now(UTC),
+                answer="",
+            ),
+            partial(record_cited_sources, 7),
+        )
+
+    latest = await get_latest_run(sessions, thread.id)
+    [listed] = await list_deep_research_progress(sessions, user_id)
+
+    assert (latest.id, latest.status) == (running, RunStatus.running)
+    assert (listed.run_id, listed.status) == (running, "running")
+    with database.connect() as connection:
+        assert connection.execute(
+            text("SELECT id, status FROM runs WHERE id <> :running ORDER BY id"),
+            {"running": running},
+        ).tuples().all() == sorted([(kept, "queued"), (cancelled, "cancelled")])
+        assert connection.execute(text("SELECT count(*) FROM outbox")).scalar() == 0
 
 
 def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: str):

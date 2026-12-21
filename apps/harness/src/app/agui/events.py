@@ -1,6 +1,12 @@
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+)
 from contextlib import aclosing
 from datetime import UTC, datetime
 from functools import partial
@@ -43,12 +49,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.learner.quizzes import WRITE_QUIZ
 from src.agents.sothoth.deep_research import PLAN_DISCARDED
+from src.agents.steer import MESSAGES_STEERED
 from src.app.actor import set_actor, user_actor
 from src.app.agui.run_registry import RunRegistry
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage, save_usage
 from src.core.config import SpendSettings
-from src.features.runs.enums import RunErrorCode, RunStatus
+from src.features.runs.constants import RUN_QUEUED
+from src.features.runs.enums import Delivery, RunErrorCode, RunStatus
 from src.features.runs.errors import RunLost
 from src.features.runs.repository import create_run_event, update_run_end
 from src.features.runs.schemas import LeasedRun, RunResult
@@ -390,10 +398,10 @@ async def _end(
     on_end: Callable[[AsyncSession, str], Awaitable[None]],
 ) -> LeasedRun | None:
     """Ends the run with event, stamped, while owner holds it or, with no owner, while
-    it is registering or pending, first sending the saved shared state again when a
-    process held the run and it failed or was cancelled after sending other state; logs
-    whether it ended or another process has it, and says how the run it ended stood,
-    or None when it ended none"""
+    it is registering, pending or queued, first sending the saved shared state again
+    when a process held the run and it failed or was cancelled after sending other
+    state; logs whether it ended or another process has it, and says how the run it
+    ended stood, or None when it ended none"""
     shared = tally.shared
     try:
         if (
@@ -453,6 +461,17 @@ def run_started(agent: str, turn: RunAgentInput) -> RunStartedEvent:
     )
 
 
+def run_queued(agent: str, delivery: Delivery) -> CustomEvent:
+    """The run_queued event of a run on the agent queued behind its thread's active
+    run for delivery, stamped with its time and agent"""
+    return CustomEvent(
+        name=RUN_QUEUED,
+        value={"delivery": delivery},
+        timestamp=round(time.time() * 1000),
+        metadata={"agent": agent},
+    )
+
+
 def stale_end(
     run: LeasedRun, max_attempts: int
 ) -> RunFinishedEvent | RunErrorEvent | None:
@@ -486,8 +505,8 @@ async def end_run(
     on_end: Callable[[AsyncSession, str], Awaitable[None]],
 ) -> LeasedRun | None:
     """Ends a run no process works on with event, while owner holds it, or while it
-    is registering or pending with no owner; says how the run it ended stood, or None
-    when it ended none"""
+    is registering, pending or queued with no owner; says how the run it ended stood,
+    or None when it ended none"""
     async with sessions() as session:
         return await _end(
             session,
@@ -514,14 +533,17 @@ async def _record(
     registry: RunRegistry | None,
     cancels: Collection[str],
     ended: Callable[[], None],
+    spawn: Callable[[Coroutine[None, None, None]], None],
     on_end: Callable[[AsyncSession, str], Awaitable[None]],
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
     ended and ends it at the registry; a cancel in cancels ends it as cancelled. A run
     the registry didn't register, such as one the harness started, gets no run tokens
-    and isn't ended there"""
+    and isn't ended there. The queued runs whose messages joined it, which the registry
+    registered when they were queued, are ended there in work spawn starts"""
     finished = False
     ended_here = False
+    steered: list[str] = []
     session = sessions()
     try:
         async with aclosing(
@@ -553,6 +575,11 @@ async def _record(
                     finished = True
                     ended()
                 else:
+                    if (
+                        isinstance(event, CustomEvent)
+                        and event.name == MESSAGES_STEERED
+                    ):
+                        steered.extend(event.value["runIds"])
                     agent, stamped = tally.stamped(event)
                     await create_run_event(
                         session, event_stream, turn.run_id, owner, agent, stamped
@@ -606,6 +633,9 @@ async def _record(
             await usage.saved()
             if ended_here and registered and registry is not None:
                 await registry.end_run(turn.run_id)
+            if registry is not None:
+                for run_id in steered:
+                    spawn(registry.end_run(run_id))
 
 
 async def record_run(
@@ -621,6 +651,7 @@ async def record_run(
     registry: RunRegistry | None,
     cancels: Collection[str],
     ended: Callable[[], None],
+    spawn: Callable[[Coroutine[None, None, None]], None],
     on_end: Callable[[AsyncSession, str], Awaitable[None]],
     spend: SpendSettings,
 ) -> None:
@@ -662,6 +693,7 @@ async def record_run(
             registry,
             cancels,
             ended,
+            spawn,
             on_end,
         )
         span.set_outputs(tally.answer)

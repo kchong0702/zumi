@@ -27,10 +27,11 @@ from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
 from src.app.auth import bearer, verified_claims
+from src.app.preferences import get_preferences
 from src.app.schemas import Claims
 from src.core.config import EvalsSettings
 from src.features.runs.enums import RunStatus, ThreadKind
-from src.features.runs.errors import RunExists, ThreadBusy
+from src.features.runs.errors import RunExists, RunNotQueued, ThreadBusy
 from src.features.runs.repository import (
     get_answer_text,
     get_or_create_thread,
@@ -39,6 +40,7 @@ from src.features.runs.repository import (
     list_deep_research_progress,
     list_thread_messages,
     list_threads,
+    update_queued_message,
 )
 from src.features.runs.schemas import (
     DeepResearchProgress,
@@ -269,11 +271,13 @@ async def started_run(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
+    request: Request,
 ) -> str:
     """Queues the last user message, in research mode with the answer to save when
     forwardedProps.save names one, or the resume, as a run on the thread, or finds it;
-    422 for a non-UUID id or a refresh on the wrong thread, 409 for a taken id or busy
-    thread"""
+    a message sent while another run holds the thread waits behind it as the caller's
+    follow_up preference says. 422 for a non-UUID id or a refresh on the wrong thread,
+    409 for a taken id or a resume on a busy thread"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -326,6 +330,9 @@ async def started_run(
             turn,
             None if message is None else user_text(message),
             credentials.credentials,
+            (
+                await get_preferences(request.app.state.learner_store, claims.user_id)
+            ).follow_up,
         )
     except RunExists as error:
         if error.thread_id == thread.id:
@@ -411,10 +418,70 @@ async def cancel_run(
     served: Annotated[ServedAgent, Depends(runs_agent)],
     runs: Annotated[Runner, Depends(runner)],
 ) -> None:
-    """Ends one of the caller's runs that waits to start as cancelled, or asks the
-    process working on it to cancel it; 409 when it already ended"""
+    """Ends one of the caller's runs that is queued or waits to start as cancelled, or
+    asks the process working on it to cancel it; 409 when it already ended"""
     if not await runs.cancel(served.name, str(run.thread_id), run.id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Run {run.id} already ended")
+
+
+@router.put(
+    "/runs/{run_id}/message",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def edit_queued_message(
+    message: UserMessage,
+    run: Annotated[RunRead, Depends(callers_run)],
+    sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
+) -> None:
+    """Replaces the message of one of the caller's queued runs; 409 once it left the
+    queue"""
+    try:
+        await update_queued_message(sessions, run.id, message, user_text(message))
+    except RunNotQueued as error:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Run {run.id} is no longer queued"
+        ) from error
+
+
+@router.delete(
+    "/runs/{run_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def delete_queued_message(
+    run: Annotated[RunRead, Depends(callers_run)],
+    served: Annotated[ServedAgent, Depends(runs_agent)],
+    runs: Annotated[Runner, Depends(runner)],
+) -> None:
+    """Deletes the message of one of the caller's queued runs, which ends as
+    cancelled; 409 once it left the queue"""
+    try:
+        await runs.delete_queued(served.name, run.id)
+    except RunNotQueued as error:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Run {run.id} is no longer queued"
+        ) from error
+
+
+@router.post(
+    "/runs/{run_id}/send-now",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_class=Response,
+)
+async def send_queued_message_now(
+    run: Annotated[RunRead, Depends(callers_run)],
+    served: Annotated[ServedAgent, Depends(runs_agent)],
+    runs: Annotated[Runner, Depends(runner)],
+) -> None:
+    """Cancels the run holding the thread of one of the caller's queued runs, which
+    then runs before the thread's other queued runs; 409 once it left the queue"""
+    try:
+        await runs.send_now(served.name, str(run.thread_id), run.id)
+    except RunNotQueued as error:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Run {run.id} is no longer queued"
+        ) from error
 
 
 @router.post("/threads")
