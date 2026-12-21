@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::{
         Path, Query, State,
-        rejection::{PathRejection, QueryRejection},
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::StatusCode,
     routing::get,
@@ -57,6 +57,19 @@ struct Message {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FollowUp {
+    Queue,
+    Steer,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Preferences {
+    follow_up: FollowUp,
+}
+
+#[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
     kind: Option<ThreadKind>,
     subject: Option<String>,
@@ -99,6 +112,22 @@ impl History {
         }
     }
 
+    async fn send<T: DeserializeOwned>(
+        &self,
+        user: &User,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T, Error> {
+        let token = self.keycloak.exchange(user, &self.harness.audience).await?;
+        let response = request.bearer_auth(token.as_str()).send().await?;
+
+        match response.status() {
+            status if status.is_success() => Ok(response.json().await?),
+            StatusCode::NOT_FOUND => Err(Error::NotFound),
+            StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid),
+            status => Err(Error::Refused(status)),
+        }
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         user: &User,
@@ -107,22 +136,12 @@ impl History {
     ) -> Result<T, Error> {
         let harness = &self.harness;
 
-        let token = self.keycloak.exchange(user, &harness.audience).await?;
-
-        let response = harness
+        let request = harness
             .http
             .get(format!("{}/{path}", harness.url))
-            .bearer_auth(token.as_str())
-            .query(query)
-            .send()
-            .await?;
+            .query(query);
 
-        match response.status() {
-            status if status.is_success() => Ok(response.json().await?),
-            StatusCode::NOT_FOUND => Err(Error::NotFound),
-            StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid),
-            status => Err(Error::Refused(status)),
-        }
+        self.send(user, request).await
     }
 }
 
@@ -153,8 +172,35 @@ async fn messages(
     ))
 }
 
+async fn preferences(
+    State(history): State<History>,
+    user: User,
+) -> Result<Json<Preferences>, Error> {
+    let harness = &history.harness;
+    let request = harness.http.get(format!("{}/preferences", harness.url));
+
+    Ok(Json(history.send(&user, request).await?))
+}
+
+async fn set_preferences(
+    State(history): State<History>,
+    user: User,
+    preferences: Result<Json<Preferences>, JsonRejection>,
+) -> Result<Json<Preferences>, Error> {
+    let Json(preferences) = preferences?;
+    let harness = &history.harness;
+
+    let request = harness
+        .http
+        .put(format!("{}/preferences", harness.url))
+        .json(&preferences);
+
+    Ok(Json(history.send(&user, request).await?))
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/preferences", get(preferences).put(set_preferences))
         .route("/api/threads", get(threads))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }
