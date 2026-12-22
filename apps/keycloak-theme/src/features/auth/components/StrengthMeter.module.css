@@ -1,0 +1,48 @@
+.bars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bar);
+}
+
+.bar.score1 {
+  background: rgba(239, 68, 68, 0.8);
+}
+
+.bar.score2 {
+  background: rgba(245, 158, 11, 0.8);
+}
+
+.bar.score3 {
+  background: #5e6ad2;
+}
+
+.bar.score4 {
+  background: rgba(16, 185, 129, 0.85);
+}
+
+.label {
+  margin: 0;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.requirements {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.met {
+  color: var(--ok);
+}
