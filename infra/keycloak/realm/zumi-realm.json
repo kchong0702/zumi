@@ -2086,7 +2086,7 @@
     ]
   },
   "internationalizationEnabled": true,
-  "supportedLocales": ["en"],
+  "supportedLocales": ["en", "zh-CN"],
   "defaultLocale": "en",
   "authenticationFlows": [
     {
