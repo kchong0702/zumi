@@ -9,9 +9,10 @@ type ResetPasswordPageProps = {
   i18n: I18n;
 };
 
-export default function ResetPasswordPage(props: ResetPasswordPageProps) {
-  const { kcContext, i18n } = props;
-
+export default function ResetPasswordPage({
+  kcContext,
+  i18n,
+}: ResetPasswordPageProps) {
   const { url, realm, auth, messagesPerField } = kcContext;
 
   const { msg, msgStr } = i18n;

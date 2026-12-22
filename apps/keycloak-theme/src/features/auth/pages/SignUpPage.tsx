@@ -20,9 +20,12 @@ type ProfileFieldProps = {
   i18n: I18n;
 };
 
-function ProfileField(props: ProfileFieldProps) {
-  const { formFieldState, dispatchFormAction, placeholder, i18n } = props;
-
+function ProfileField({
+  formFieldState,
+  dispatchFormAction,
+  placeholder,
+  i18n,
+}: ProfileFieldProps) {
   const { attribute, displayableErrors, valueOrValues } = formFieldState;
 
   const { name } = attribute;
@@ -82,9 +85,7 @@ type SignUpPageProps = {
   i18n: I18n;
 };
 
-export default function SignUpPage(props: SignUpPageProps) {
-  const { kcContext, i18n } = props;
-
+export default function SignUpPage({ kcContext, i18n }: SignUpPageProps) {
   const { url, messagesPerField, social } = kcContext;
 
   const { msg, msgStr } = i18n;

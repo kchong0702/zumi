@@ -28,21 +28,19 @@ type PageTemplateProps = TemplateProps<KcContext, I18n> & {
   subheader?: ReactNode;
 };
 
-export default function Template(props: PageTemplateProps) {
-  const {
-    displayInfo = false,
-    displayMessage = true,
-    headerNode,
-    subheader,
-    socialProvidersNode = null,
-    infoNode = null,
-    documentTitle,
-    kcContext,
-    i18n,
-    doUseDefaultCss,
-    children,
-  } = props;
-
+export default function Template({
+  displayInfo = false,
+  displayMessage = true,
+  headerNode,
+  subheader,
+  socialProvidersNode = null,
+  infoNode = null,
+  documentTitle,
+  kcContext,
+  i18n,
+  doUseDefaultCss,
+  children,
+}: PageTemplateProps) {
   const { msg, msgStr } = i18n;
 
   const { auth, url, message, isAppInitiatedAction } = kcContext;

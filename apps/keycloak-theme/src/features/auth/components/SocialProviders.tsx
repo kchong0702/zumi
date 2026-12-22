@@ -8,9 +8,10 @@ type SocialProvidersProps = {
   i18n: I18n;
 };
 
-export default function SocialProviders(props: SocialProvidersProps) {
-  const { social, i18n } = props;
-
+export default function SocialProviders({
+  social,
+  i18n,
+}: SocialProvidersProps) {
   const providers = social?.providers ?? [];
 
   if (providers.length === 0) {

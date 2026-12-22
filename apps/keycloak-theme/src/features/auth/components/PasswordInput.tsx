@@ -6,9 +6,11 @@ type PasswordInputProps = InputHTMLAttributes<HTMLInputElement> & {
   i18n: I18n;
 };
 
-export default function PasswordInput(props: PasswordInputProps) {
-  const { id, i18n, ...inputProps } = props;
-
+export default function PasswordInput({
+  id,
+  i18n,
+  ...inputProps
+}: PasswordInputProps) {
   const [isRevealed, setIsRevealed] = useState(false);
 
   return (

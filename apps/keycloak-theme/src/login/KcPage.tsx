@@ -38,9 +38,7 @@ type KcPageProps = {
   kcContext: KcContext;
 };
 
-export default function KcPage(props: KcPageProps) {
-  const { kcContext } = props;
-
+export default function KcPage({ kcContext }: KcPageProps) {
   const { i18n } = useI18n({ kcContext });
 
   return (

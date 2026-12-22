@@ -13,9 +13,10 @@ type UpdatePasswordPageProps = {
   i18n: I18n;
 };
 
-export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
-  const { kcContext, i18n } = props;
-
+export default function UpdatePasswordPage({
+  kcContext,
+  i18n,
+}: UpdatePasswordPageProps) {
   const { url, messagesPerField, isAppInitiatedAction } = kcContext;
 
   const { msg, msgStr } = i18n;

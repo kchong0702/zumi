@@ -12,9 +12,7 @@ type SignInPageProps = {
   i18n: I18n;
 };
 
-export default function SignInPage(props: SignInPageProps) {
-  const { kcContext, i18n } = props;
-
+export default function SignInPage({ kcContext, i18n }: SignInPageProps) {
   const {
     social,
     realm,

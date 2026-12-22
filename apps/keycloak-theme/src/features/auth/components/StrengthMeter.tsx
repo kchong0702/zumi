@@ -13,19 +13,22 @@ type StrengthMeterProps = {
   i18n: I18n;
 };
 
-export default function StrengthMeter(props: StrengthMeterProps) {
-  const { password, i18n } = props;
-
+export default function StrengthMeter({ password, i18n }: StrengthMeterProps) {
   if (password === "") {
     return null;
   }
 
-  const score = [
-    password.length >= 8,
-    /[A-Z]/.test(password) && /[a-z]/.test(password),
-    /\d/.test(password),
-    /[^A-Za-z0-9]/.test(password),
-  ].filter(Boolean).length;
+  const requirements = [
+    { label: "passwordRuleLength", valid: password.length >= 8 },
+    {
+      label: "passwordRuleCase",
+      valid: /[A-Z]/.test(password) && /[a-z]/.test(password),
+    },
+    { label: "passwordRuleNumber", valid: /\d/.test(password) },
+    { label: "passwordRuleSymbol", valid: /[^A-Za-z0-9]/.test(password) },
+  ] as const;
+
+  const score = requirements.filter((requirement) => requirement.valid).length;
 
   return (
     <>
@@ -41,11 +44,21 @@ export default function StrengthMeter(props: StrengthMeterProps) {
           />
         ))}
       </div>
-      <p className={styles.label} aria-live="polite">
-        {i18n.msgStr(
-          password.length < 8 ? "passwordTooShort" : labels[score - 1],
-        )}
-      </p>
+      {score > 0 && (
+        <p className={styles.label} aria-live="polite">
+          {i18n.msgStr(labels[score - 1])}
+        </p>
+      )}
+      <ul className={styles.requirements}>
+        {requirements.map((requirement) => (
+          <li
+            key={requirement.label}
+            className={requirement.valid ? styles.met : undefined}
+          >
+            {requirement.valid ? "✓" : "○"} {i18n.msgStr(requirement.label)}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
