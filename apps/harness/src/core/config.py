@@ -514,6 +514,13 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    mcp: McpSettings = Field(default_factory=McpSettings)
+    """The Zumi API's MCP server, which holds the tools that need credentials, such as
+    web search, and the user's own tools"""
+
+    zumi_api: ZumiApiSettings = Field(default_factory=ZumiApiSettings)
+    """How the harness registers runs at the Zumi API"""
+
     nats: NatsSettings = Field(default_factory=NatsSettings)
     """NATS JetStream, which carries the messages to other services"""
 
@@ -529,6 +536,15 @@ class Settings(BaseSettings):
 
     model_gateway: ModelGatewaySettings = Field(default_factory=ModelGatewaySettings)
     """The model gateway that models whose provider is gateway go through"""
+
+    client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "KEYCLOAK_HARNESS_CLIENT_SECRET", "client_secret"
+        ),
+    )
+    """The secret of the harness's client in the realm, which exchanging a token and
+    signing in as the harness need"""
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
@@ -560,6 +576,16 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _mcp_has_api_and_client_secret(self) -> Self:
+        """Refuses an MCP server without the Zumi API that issues its run tokens or the
+        client secret the harness signs in with"""
+        if self.mcp.url is not None and self.client_secret is None:
+            raise ValueError("mcp.url is set but KEYCLOAK_HARNESS_CLIENT_SECRET is not")
+        if self.mcp.url is not None and self.mcp.api_url is None:
+            raise ValueError("mcp.url is set but mcp.api_url is not")
+        return self
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
