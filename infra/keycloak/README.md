@@ -11,15 +11,10 @@ mise exec -- pnpm nx run keycloak-theme:build
 ```
 
 ```bash
-pnpm exec nx run keycloak:up
+docker compose up -d --wait keycloak
 ```
 
-```bash
-pnpm exec nx run keycloak:verify
-```
-
-- `up` starts Postgres and Keycloak and waits until Keycloak is ready. Keycloak listens on `http://localhost:8180`, set by `KEYCLOAK_HOST_PORT`, and keeps its tables in Postgres's `keycloak` schema, which `infra/postgres/init/01-schemas.sql` creates when the Postgres volume is first made. It loads the theme from `apps/keycloak-theme/dist_keycloak` when it starts. Without that build it logs `Failed to find LOGIN theme zumi` and shows its built-in pages. After rebuilding the theme, run `docker compose restart keycloak`. A Keycloak that ran before the theme keeps its old `zumi` realm, since `--import-realm` skips a realm that exists: set the login theme to `zumi` under Realm settings → Themes, or drop the `keycloak` schema so the realm, with its password rule and client names, is imported again.
-- `verify` runs `verify.py` against the running Keycloak. It creates a throwaway user, signs in through the real login page with PKCE and redeems the code as `zumi-app` with its secret, as the Zumi API does. It refreshes the offline token narrowed to `app` and to `search`, exchanges the app token as `zumi-channel` and as `zumi-api` for `zumi-harness`, then as `zumi-harness` for `zumi-connectors` and for `zumi-api`, and gets `zumi-channel` and `zumi-harness` service-account tokens. It checks every token's audience, caller, user and scope, that an ungranted scope and a run-token exchange are refused, and that a disabled user's offline token is refused, then deletes the user.
+- This starts Postgres and Keycloak and waits until Keycloak is ready. Keycloak listens on `http://localhost:8180`, set by `KEYCLOAK_HOST_PORT`, and keeps its tables in Postgres's `keycloak` schema, which `infra/postgres/init/01-schemas.sql` creates when the Postgres volume is first made. It loads the theme from `apps/keycloak-theme/dist_keycloak` when it starts. Without that build it logs `Failed to find LOGIN theme zumi` and shows its built-in pages. After rebuilding the theme, run `docker compose restart keycloak`. A Keycloak that ran before the theme keeps its old `zumi` realm, since `--import-realm` skips a realm that exists: set the login theme to `zumi` under Realm settings → Themes, or drop the `keycloak` schema so the realm, with its password rule and client names, is imported again.
 - The admin console is at `http://localhost:8180/admin`, with `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD` from `.env`.
 
 `.env.example` holds local development values for the admin login and the client secrets. Set real ones anywhere else.
@@ -83,13 +78,12 @@ Keycloak imports `realm/zumi-realm.json` only when the realm doesn't exist yet, 
 1. Make the change in the admin console.
 2. Export it: `Realm settings` → `Action` → `Partial export`, with clients, groups and roles.
 3. Replace each confidential client's masked secret with its `${KEYCLOAK_..._CLIENT_SECRET}` placeholder, drop the `org.keycloak.keys.KeyProvider` components so each environment generates its own keys, and save it over `realm/zumi-realm.json`.
-4. Check the file from scratch: drop and recreate the `keycloak` schema, run `up`, then `verify`.
+4. Check the file from scratch: drop and recreate the `keycloak` schema, start Keycloak, and sign in.
 
-An existing local Keycloak keeps the realm it imported first, so a realm change that someone else made, such as one pulled with a branch, doesn't reach it. To import `realm/zumi-realm.json` again, stop Keycloak, drop and recreate its schema, then start and verify it. This deletes every user, session and offline token in the local realm, so sign in again afterwards:
+An existing local Keycloak keeps the realm it imported first, so a realm change that someone else made, such as one pulled with a branch, doesn't reach it. To import `realm/zumi-realm.json` again, stop Keycloak, drop and recreate its schema, then start it. This deletes every user, session and offline token in the local realm, so sign in again afterwards:
 
 ```bash
 docker compose stop keycloak
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA keycloak CASCADE; CREATE SCHEMA keycloak;"'
-pnpm exec nx run keycloak:up
-pnpm exec nx run keycloak:verify
+docker compose up -d --wait keycloak
 ```
