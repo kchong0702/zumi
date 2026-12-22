@@ -101,3 +101,4 @@ venvPath = "../.."
 venv = ".venv"
 typeCheckingMode = "off"
 reportImplicitOverride = "error"
+ignore = ["sandbox"]
