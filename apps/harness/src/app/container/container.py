@@ -1,3 +1,5 @@
+from functools import partial
+
 from agent_runtime import AgentRuntime, RuntimeObservabilitySettings, RuntimeSettings
 from agent_runtime.langgraph import GrpcCheckpointer
 from dependency_injector import containers, providers
@@ -6,12 +8,21 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
+from src.app.agui.handler import graph_handler
 from src.app.container.clients import ClientsContainer
 from src.core.config import Settings, get_settings
+from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
 from src.infrastructure.message_queues import NatsMessageQueue
+from src.infrastructure.sources import (
+    PublicTransport,
+    ResearchSourceChecker,
+    record_cited_sources,
+    youtube_transcript,
+)
 from src.shared.outbox.constants import QUEUE_SUBJECTS
+from src.shared.outbox.enums import Subject
 from src.shared.outbox.worker import OutboxWorker
 
 
@@ -82,6 +93,56 @@ class Container(containers.DeclarativeContainer):
     )
     """Sends the outbox's messages to other services through the message queue"""
 
+    runner = providers.Singleton(
+        Runner,
+        sessions=sessions,
+        runtime=runtime,
+        registry=clients.zumi_api,
+        relay=relay,
+        database=settings.provided.database,
+        settings=settings.provided.runs,
+        on_end=providers.Factory(
+            partial,
+            record_cited_sources,
+            settings.provided.source_refresh.first_check_days,
+        ),
+    )
+    """What keeps the agents' runs, handles their ends and wakes threads"""
+
+    wakes = providers.Singleton(
+        OutboxWorker,
+        sessions,
+        (Subject.threads_wake,),
+        runner.provided.wake,
+        heartbeat_s=settings.provided.runs.heartbeat_s,
+        dead_after_s=settings.provided.runs.dead_after_s,
+        look_s=settings.provided.runs.poll_s,
+        retry_s=settings.provided.runs.wake_retry_s,
+    )
+    """Wakes the threads whose task runs ended"""
+
     executables = providers.List()
     """Agents served over AG-UI; add an agent's container above and its Executable
     provider here"""
+
+    graph_handlers = providers.Callable(
+        lambda executables, *handled: {
+            served.name: graph_handler(served, *handled) for served in executables
+        },
+        executables,
+        runner,
+        sessions,
+        clients.zumi_api,
+        settings.provided.spend,
+    )
+    """The handler of each agent's graph, by its name"""
+
+    research_source_checker = providers.Singleton(
+        ResearchSourceChecker,
+        sessions=sessions,
+        sources=settings.provided.sources,
+        settings=settings.provided.source_refresh,
+        transport=providers.Singleton(PublicTransport),
+        captions=providers.Object(youtube_transcript),
+    )
+    """What checks whether cited sources still have their newest version's text"""
