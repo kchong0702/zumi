@@ -50,6 +50,14 @@ _INSTRUMENTORS: dict[Instrumentation, Callable[[TraceConfig], BaseInstrumentor]]
 }
 
 
+def uninstrument() -> None:
+    """Reverse all active OpenInference instrumentations."""
+    global _configured
+    while _active:
+        _active.pop().uninstrument()
+    _configured = False
+
+
 def instrument(settings: Settings | None = None, *, force: bool = False) -> None:
     """Auto-instrument LLM frameworks via OpenInference.
 
@@ -80,14 +88,6 @@ def instrument(settings: Settings | None = None, *, force: bool = False) -> None
         _active.append(_INSTRUMENTORS[name](config))
 
     _configured = True
-
-
-def uninstrument() -> None:
-    """Reverse all active OpenInference instrumentations."""
-    global _configured
-    while _active:
-        _active.pop().uninstrument()
-    _configured = False
 
 
 __all__ = ["instrument", "uninstrument"]
