@@ -1,11 +1,9 @@
 mod config;
-mod error;
+mod exchange;
 mod keycloak;
-mod token;
-mod user;
+mod verify;
 
 pub use config::Config;
-pub use error::{ConfigError, ExchangeError, VerifyError};
-pub use keycloak::Keycloak;
-pub use token::AccessToken;
-pub use user::User;
+pub use exchange::error::ExchangeError;
+pub use keycloak::{Keycloak, error::ConfigError, token::AccessToken};
+pub use verify::{error::VerifyError, user::User};

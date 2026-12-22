@@ -9,3 +9,4 @@ edition = "2024"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 missing_errors_doc = "allow"
+mod_module_files = "warn"

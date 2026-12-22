@@ -4,18 +4,8 @@ use axum::{
     extract::{FromRef, FromRequestParts},
     http::{header::AUTHORIZATION, request::Parts},
 };
-use time::OffsetDateTime;
-use uuid::Uuid;
 
-use crate::{AccessToken, Keycloak, VerifyError};
-
-#[derive(Debug, Clone)]
-pub struct User {
-    pub id: Uuid,
-    pub token: AccessToken,
-    pub expires_at: OffsetDateTime,
-    pub scopes: Vec<String>,
-}
+use crate::{Keycloak, User, VerifyError};
 
 impl<S> FromRequestParts<S> for User
 where
