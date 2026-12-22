@@ -1712,6 +1712,80 @@ What the gate doesn't cover yet:
 - **DOIs.** Only a `doi.org` address or an HTML page's `citation_doi` tag gives a snapshot a DOI, so a PDF read from a publisher's own address, or a page that names its DOI only in its text, is `not_applicable`. When reads of one snapshot hold different DOIs, the last one is looked up.
 - **Reinstatements.** A retraction Crossref later records as reversed, by a `reinstatement` update, still counts as retracted.
 
+## Experiments
+
+An experiment (#57) tests one claim by running Python in a code sandbox of its own, and its result reaches the user only as its run logged it. The code is in `src/infrastructure/experiments/`, the tools in `src/agents/sothoth/tools/experiments.py`, the `run-experiments` skill in `src/agents/sothoth/skills/`, and the routes in `src/app/experiments/router.py`.
+
+### Declaring and running
+
+`declare_experiment` and `run_experiment` are skill tools of `run-experiments`, offered only with `E2B_API_KEY`. `declare_experiment` takes a name, `[a-z0-9][a-z0-9-]{0,62}`, the hypothesis, the prediction as a `metric_name`, an `operator` (`>`, `>=`, `<`, `<=`) and a threshold, the `script_path` and every file by its path. It refuses a path outside the experiment's folder or with a hidden part, a `metrics.json`, a script that isn't a `.py` file among the files, and code past `[experiments] max_code_bytes`. It records the experiment in `experiments` with the SHA-256 of the script and files, its `author` and the run, and writes the files to `experiments/<name>/` in the run's wiki checkout, which `WikiMiddleware` commits as the research agent with the rest of the run's edits. The builder's filesystem rules refuse the agent writes to `experiments/` in any letter case, so the files there are only ever what was declared. Declaring a name whose folder's last commit someone else wrote is refused, since that code is the user's.
+
+`run_experiment` takes the `experiment_id` of an experiment the same run declared and is the only way the agent runs code. Changed code is a new `experiments` row with the same name; the newest is current. Each call starts a code sandbox of its own and stops it once the run is logged, so a process an earlier experiment left running can't write a later run's `metrics.json`. A process holds at most `[experiments] max_running` experiments at once, whoever runs them, a user at most `max_running_per_user`, from runs and the editor together, and a run at most `max_running_per_run`: a call past any cap starts no sandbox and answers with a fixed reason, so neither parallel calls in one step nor one user's parallel runs can hold more sandboxes than that. The caps count only one process's experiments: each harness process keeps its own counts, so both `[app] workers` above 1 and replicas multiply every cap, the per-user one included, while the E2B account's limit on sandboxes running at once holds for all of them together, and the browser's sandboxes and the sandboxes that read sources aren't counted. `execute_experiment` uploads the declared files to a folder of their own under `[experiments] folder` in the sandbox, runs `python <script>` there for at most `[experiments] timeout_s` through E2B's `commands.run` with `retain_output` off, keeping only the last `max_output_chars` of what it prints as it prints it, so a script that floods its output never fills the harness's memory, then reads `metrics.json`, which the script must write: a JSON object of finite numbers, each named with 1 to 64 letters, digits and `_`, starting with no digit, at most `max_metrics_bytes`, read within `metrics_timeout_s`. A run that names a metric otherwise fails with an error that doesn't repeat the name, so every run's error is the harness's own text. The verdict is computed, never stated: `supported` when the metric named `metric_name` meets the prediction, `refuted` when it misses it, `failed` when the script exits non-zero, runs past `timeout_s`, leaves a `metrics.json` that can't be read within `metrics_timeout_s` or doesn't log the metric, with why. When the sandbox itself fails, to start or at any step, the run is logged `failed` with the error `The sandbox failed: <exception type>`, and `run_experiment` answers with that error instead of a card. It logs the run in `experiment_runs`, by its `experiment_id`, with the last `max_output_chars` of its output, its metrics and verdict, and sends the client an AG-UI `CUSTOM` event named `experiment` with the card: `name`, `claim`, `prediction`, `verdict`, `result`, each metric rendered, `run`, such as `run_12`, `error`, `startedBy`, `startedAt`, `durationMs`, `exitCode`, `codePath` and `codeSha256`. The tool's answer lists each metric with its citation and the output inside `<run_experiment untrusted>`.
+
+### Citing a result
+
+The answer cites a result as `[run_12:accuracy]` where its number goes. `experiment_honesty` (see [Checks](#checks)) fails a cited run that the research agent didn't start in this run or a metric it didn't log, and a number typed in a claim when it equals a value one of those runs logged and the source lines the claim cites don't write the same number with the same sign, so the model can't type a result instead of citing it; numbers in code are exempt, so the check can always pass. Numbers compare as exact decimals, so 0.90 and 9e-1 equal 0.9 and a number with more digits never rounds into a logged one; a number whose exponent is out of a Decimal's range, such as 1e99999999999999999999, equals no logged value, as every metric is a finite float, and is skipped instead of failing the gate, unless its digits are all zero, as in 0e99999999999999999999, which equals zero. Its reason names every metric the number equals and says to cite the result or write the number another way, since a small value, such as a seed of 2, can be an ordinary number in the prose. The gate finds the results that logged each value once per answer, so a check of many typed numbers against many logged metrics takes time in their sum, not their product. The support check gets each cited result as a line, `[run_12:accuracy] accuracy = 0.9`. When the answer passes or its failing claims are marked, the gate writes each cited result's value before its citation, `0.9 [run_12:accuracy]`, exactly as the run's log holds it, in the shortest form that reads back as the same float (Python's `repr` of it as a float, without a whole number's `.0`), such as `0.9`, `200` or `1e+22`, the same on its card and in a note, inside a left-to-right isolate (U+2066 before it and U+2069 after), so no direction control around it, such as U+202E, can show its digits in another order, but only for a citation that stands alone, which takes one of two shapes and nothing else. In a sentence, it comes right after one space whose left neighbour is an upper, lower or title case letter (Unicode `Lu`, `Ll` or `Lt`), and right before a space, a tab, a line break (`\n` or `\r`) or the answer's end, with at most one of `. , ; ! ?` between, as in `Accuracy was [run_12:accuracy].` Other characters Python's `\s` matches, such as U+001F, U+0085 or U+00A0, don't count, since a renderer may show them as nothing or as a space that joins. In a table, it is all of a cell's text: spaces or tabs and a `|` on each side, as in `| [run_12:accuracy] |`. A `|` right after a backslash is no cell's edge, as markdown-it splits a row only at a `|` with no backslash right before it, so in `| -\| [run_12:accuracy] |` the `-` would share the value's cell and the citation fails. `experiment_honesty` fails every other citation, so no punctuation, sign, digit, point or `%` the model types can touch the value: a line's start, a list marker, brackets, emphasis, `:` and `=` all fail, as do `-**[run_12:accuracy]**`, `5*[run_12:accuracy]*`, `-([run_12:accuracy])`, `1|[run_12:accuracy]` and the uncased `ー [run_12:accuracy]`. The left side allows no punctuation at all, since a sign or a digit can come with any punctuation allowed there. A word or unit after the citation, such as `[run_12:accuracy] %`, stays: whitespace and the citation keep it apart from the value, so it can't change the number written, only what the sentence claims about it, which the support check judges like any other word. The rule looks only at the characters next to the citation, not at the numbers around it, so the value's honesty doesn't depend on reading the prose; the value is written once, since a written value leaves a digit and a space before its citation. Whether a citation stands alone is read on the answer as checked, and the values and the `[unverified]` markers go in together afterwards, so a marker written after a failing citation, as in `[run_12:accuracy]! [unverified]1`, can't make it stand alone.
+
+The render contract for the app (#77): it renders an answer as CommonMark with GFM's tables, strikethrough and autolinks, shows raw HTML as text and renders no math. Even a value that stands alone could be struck through, hidden or redrawn by markdown around it, as in `~~Accuracy was [run_12:accuracy] then~~`, `![Accuracy was [run_12:accuracy] here](chart.png)` or a link's title, so the gate also writes a value only where it shows as plain text, and `experiment_honesty` fails every other cited result. markdown-it-py parses the answer as CommonMark, raw HTML included, with GFM's tables, after a private use character, U+E000, and the run's index stand in for each value; an answer that holds U+E000 anywhere, code included, shows no value as plain text, and `experiment_honesty`'s reason names it, since the stand-in can't be told apart from it. A value shows as plain text when it lands in a text token at the top level of a paragraph's or a table cell's inline content: a paragraph in a list item or a quote counts, a heading or an indented code block doesn't, and nor do emphasis, links, images, link reference definitions and code. The paragraph or cell must hold no `~` outside code, since GFM's strikethrough takes one tilde or two and markdown-it-py reads only two; strikethrough can't cross a paragraph or a cell. The gate then fails closed for a renderer that breaks the contract: in an answer with raw HTML, which a block of HTML can wrap around whole paragraphs, or a `$` outside code, an image's alt text included, which math, even display math across paragraphs, could use, no value shows as plain text. Neither is needed, since the model can always write a price in words or code, so the check can always pass. A channel that sends answers as plain text instead of rendering them, such as a chat bridge or an email, should strip U+2066 and U+2069 before it sends, since its reader may show them as boxes; they are the only bidirectional controls a released answer holds, so stripping them changes no value.
+
+### Notes and the editor
+
+An experiment reaches a note only when the user presses Add to note on its card. `POST /experiments/<name>/note` writes the run's result into the note as a block between `<!-- experiment <name> -->` and `<!-- /experiment <name> -->`: an Obsidian `[!experiment]` callout with the verdict, claim, prediction, each metric with its citation, and a link to the script. It replaces an earlier result of the same experiment in that note and leaves other notes alone, and pushes as the research agent. The markers and the `run_<id>` in the block are the only record of which note shows which run, so nothing goes stale when the user renames, moves or edits a note. When another edit changed the note meanwhile, the push's rebase writes or removes the block again on the note as it is now, in code rather than with the merge model, so no model rewrites the logged numbers. A note under `experiments/`, `sources/` or `media/`, or with a hidden part, is refused.
+
+The routes reach the caller's wiki the way a run does: they register a run of their own with the Zumi API with the caller's token, get its wiki token, clone, and end the run. `GET /experiments/<name>` returns `edited` true when the folder's last commit isn't the research agent's and the code's hash differs from the latest run's, which a client shows as "Edited by you, run again to update". `POST /experiments/<name>/runs` runs the code in the user's wiki through the same `execute_experiment`, as a new `experiments` row with `author` `user` and no run when it changed, in a code sandbox of its own, logs the run as started by the user and rewrites the block in every note that holds the experiment. It sends what the code prints as `output` events as it arrives; when the client reads slower than the code prints, the next event holds only the last `max_output_chars` not yet sent. A run the sandbox fails ends the stream with `failed` and leaves the notes as they were. A run whose client leaves is stopped and logged `failed` with the error `The run was cancelled` and the last of its output, and the route waits for its sandbox to stop before it gives back its slot, and still ends its Zumi API run and removes its checkout, both shielded from the cancellation; a `run_experiment` call cancelled with its run is logged the same way. A run holds one of the process's `max_running` slots while its response streams, and a user runs at most `max_running_per_user` at once, counting their runs' experiments: past either cap the route answers 429 with `Retry-After: <retry_after_s>` before it registers a run or clones the wiki.
+
+```mermaid
+flowchart LR
+  model[Research agent] -- declare_experiment --> decl[(experiments)]
+  model -- declare_experiment --> checkout[(the run's wiki checkout: experiments/name)]
+  model -- run_experiment --> run[execute_experiment]
+  run -- "files, python script, metrics.json" --> sandbox[Code sandbox]
+  run -- "output, metrics, verdict" --> runs[(experiment_runs)]
+  run -- "CUSTOM experiment: the card" --> client[Client]
+  gate[Completion gate] -- "results of this run" --> runs
+  editor[Editor] -- "GET, runs, note" --> routes["/experiments"]
+  routes -- "register a run, wiki token" --> api[Zumi API]
+  routes --> run
+  routes -- "note block, as the research agent" --> wiki[(user's wiki)]
+```
+
+```mermaid
+sequenceDiagram
+  participant M as Model
+  participant D as declare_experiment
+  participant R as run_experiment
+  participant S as Code sandbox
+  participant P as Postgres
+  participant G as Completion gate
+  participant C as Client
+  participant H as /experiments
+  participant W as User's wiki
+  M->>D: name, hypothesis, prediction, files
+  D->>P: experiments
+  D-->>M: experiment id
+  M->>R: experiment_id
+  R->>S: upload files, python script
+  S-->>R: output, metrics.json
+  R->>P: experiment_runs: metrics, verdict
+  R-->>C: CUSTOM experiment card
+  R-->>M: metrics and their citations
+  M->>G: answer with [run_12:accuracy]
+  G->>P: results of this run
+  alt a typed result or an unknown run
+    G->>M: the failing claims and why
+  else
+    G-->>C: 0.9 [run_12:accuracy]
+  end
+  C->>C: Add to note
+  C->>H: POST /experiments/name/note
+  H->>W: the block, as the research agent
+```
+
+What experiments don't cover yet:
+
+- **Edits in the note.** The harness can't see the user's edits as they happen, so "Edited by you" is a state the client asks for, not text in the note, and Undo is left to the client (#78).
+- **Cost.** Each call to the routes clones the user's wiki, and each run, the agent's or the editor's, starts a sandbox of its own.
+
 ## Observability
 
 `src/infrastructure/observability` follows renderverse's ezcareer-harness. `configure_logging` sends structlog and standard library logs, uvicorn's included, to stderr, as JSON lines or console text (`[observability] log_format`), each with the service and environment, cutting any field longer than 1000 characters. With `tracing_enabled` and `metrics_enabled`, traces and metrics go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, and `instrumentations = ["langchain"]` traces every LangChain and LangGraph run through OpenInference, hiding what `[observability.trace_redaction]` says. The app flushes traces and metrics when it stops.
