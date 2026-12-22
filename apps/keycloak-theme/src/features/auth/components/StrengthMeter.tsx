@@ -1,4 +1,4 @@
-import type { I18n } from "./i18n";
+import type { I18n } from "@/i18n";
 
 const labels = [
   "passwordWeak",
@@ -7,7 +7,12 @@ const labels = [
   "passwordStrong",
 ] as const;
 
-export default function StrengthMeter(props: { password: string; i18n: I18n }) {
+type StrengthMeterProps = {
+  password: string;
+  i18n: I18n;
+};
+
+export default function StrengthMeter(props: StrengthMeterProps) {
   const { password, i18n } = props;
 
   if (password === "") {

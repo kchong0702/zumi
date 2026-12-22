@@ -1,11 +1,13 @@
-import type { I18n } from "./i18n";
-import type { KcContext } from "./KcContext";
-import { GitHubIcon, GoogleIcon } from "./icons";
+import type { I18n } from "@/i18n";
+import type { KcContext } from "@/login/KcContext";
+import { GitHubIcon, GoogleIcon } from "@/shared/components/icons";
 
-export default function SocialProviders(props: {
+type SocialProvidersProps = {
   social: Extract<KcContext, { pageId: "login.ftl" }>["social"];
   i18n: I18n;
-}) {
+};
+
+export default function SocialProviders(props: SocialProvidersProps) {
   const { social, i18n } = props;
 
   const providers = social?.providers ?? [];

@@ -1,13 +1,15 @@
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
-import type { I18n } from "../i18n";
-import { ArrowIcon } from "../icons";
-import type { KcContext } from "../KcContext";
-import Template from "../Template";
+import type { I18n } from "@/i18n";
+import { ArrowIcon } from "@/shared/components/icons";
+import type { KcContext } from "@/login/KcContext";
+import Template from "@/app/Template";
 
-export default function LoginResetPassword(props: {
+type ResetPasswordPageProps = {
   kcContext: Extract<KcContext, { pageId: "login-reset-password.ftl" }>;
   i18n: I18n;
-}) {
+};
+
+export default function ResetPasswordPage(props: ResetPasswordPageProps) {
   const { kcContext, i18n } = props;
 
   const { url, realm, auth, messagesPerField } = kcContext;

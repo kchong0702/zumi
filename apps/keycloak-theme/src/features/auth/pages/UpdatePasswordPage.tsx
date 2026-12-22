@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
-import { appName } from "../appName";
-import type { I18n } from "../i18n";
-import { ArrowIcon } from "../icons";
-import type { KcContext } from "../KcContext";
-import PasswordInput from "../PasswordInput";
-import StrengthMeter from "../StrengthMeter";
-import Template from "../Template";
+import { appName } from "@/shared/lib/appName";
+import type { I18n } from "@/i18n";
+import { ArrowIcon } from "@/shared/components/icons";
+import type { KcContext } from "@/login/KcContext";
+import PasswordInput from "@/features/auth/components/PasswordInput";
+import StrengthMeter from "@/features/auth/components/StrengthMeter";
+import Template from "@/app/Template";
 
-export default function LoginUpdatePassword(props: {
+type UpdatePasswordPageProps = {
   kcContext: Extract<KcContext, { pageId: "login-update-password.ftl" }>;
   i18n: I18n;
-}) {
+};
+
+export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
   const { kcContext, i18n } = props;
 
   const { url, messagesPerField, isAppInitiatedAction } = kcContext;

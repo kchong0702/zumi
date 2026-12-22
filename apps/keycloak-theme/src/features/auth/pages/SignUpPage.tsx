@@ -4,21 +4,23 @@ import {
   type FormAction,
   type FormFieldState,
 } from "keycloakify/login/lib/useUserProfileForm";
-import { appName } from "../appName";
-import type { I18n } from "../i18n";
-import { ArrowIcon } from "../icons";
-import type { KcContext } from "../KcContext";
-import PasswordInput from "../PasswordInput";
-import SocialProviders from "../SocialProviders";
-import StrengthMeter from "../StrengthMeter";
-import Template from "../Template";
+import { appName } from "@/shared/lib/appName";
+import type { I18n } from "@/i18n";
+import { ArrowIcon } from "@/shared/components/icons";
+import type { KcContext } from "@/login/KcContext";
+import PasswordInput from "@/features/auth/components/PasswordInput";
+import SocialProviders from "@/features/auth/components/SocialProviders";
+import StrengthMeter from "@/features/auth/components/StrengthMeter";
+import Template from "@/app/Template";
 
-function ProfileField(props: {
+type ProfileFieldProps = {
   formFieldState: FormFieldState;
   dispatchFormAction: (action: FormAction) => void;
   placeholder: string | undefined;
   i18n: I18n;
-}) {
+};
+
+function ProfileField(props: ProfileFieldProps) {
   const { formFieldState, dispatchFormAction, placeholder, i18n } = props;
 
   const { attribute, displayableErrors, valueOrValues } = formFieldState;
@@ -75,10 +77,12 @@ function ProfileField(props: {
   );
 }
 
-export default function Register(props: {
+type SignUpPageProps = {
   kcContext: Extract<KcContext, { pageId: "register.ftl" }>;
   i18n: I18n;
-}) {
+};
+
+export default function SignUpPage(props: SignUpPageProps) {
   const { kcContext, i18n } = props;
 
   const { url, messagesPerField, social } = kcContext;

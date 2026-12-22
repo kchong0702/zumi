@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { appName } from "../appName";
-import type { I18n } from "../i18n";
-import { ArrowIcon } from "../icons";
-import type { KcContext } from "../KcContext";
-import PasswordInput from "../PasswordInput";
-import SocialProviders from "../SocialProviders";
-import Template from "../Template";
+import { appName } from "@/shared/lib/appName";
+import type { I18n } from "@/i18n";
+import { ArrowIcon } from "@/shared/components/icons";
+import type { KcContext } from "@/login/KcContext";
+import PasswordInput from "@/features/auth/components/PasswordInput";
+import SocialProviders from "@/features/auth/components/SocialProviders";
+import Template from "@/app/Template";
 
-export default function Login(props: {
+type SignInPageProps = {
   kcContext: Extract<KcContext, { pageId: "login.ftl" }>;
   i18n: I18n;
-}) {
+};
+
+export default function SignInPage(props: SignInPageProps) {
   const { kcContext, i18n } = props;
 
   const {

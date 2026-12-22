@@ -4,15 +4,15 @@ import "@fontsource/dm-sans/600.css";
 import "@fontsource/plus-jakarta-sans/500.css";
 import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
-import "./theme.css";
+import "@/shared/theme/theme.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
 import { useInitialize } from "keycloakify/login/Template.useInitialize";
 import type { TemplateProps } from "keycloakify/login/TemplateProps";
-import { appName } from "./appName";
-import type { I18n } from "./i18n";
-import type { KcContext } from "./KcContext";
-import { CheckIcon, MoonIcon, SunIcon } from "./icons";
+import { appName } from "@/shared/lib/appName";
+import type { I18n } from "@/i18n";
+import type { KcContext } from "@/login/KcContext";
+import { CheckIcon, MoonIcon, SunIcon } from "@/shared/components/icons";
 
 const bannerClasses = {
   error: "ban err",
@@ -21,9 +21,11 @@ const bannerClasses = {
   info: "ban ok",
 };
 
-export default function Template(
-  props: TemplateProps<KcContext, I18n> & { subheader?: ReactNode },
-) {
+type PageTemplateProps = TemplateProps<KcContext, I18n> & {
+  subheader?: ReactNode;
+};
+
+export default function Template(props: PageTemplateProps) {
   const {
     displayInfo = false,
     displayMessage = true,

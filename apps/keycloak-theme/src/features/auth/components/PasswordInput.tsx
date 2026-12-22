@@ -1,9 +1,12 @@
 import { useState, type InputHTMLAttributes } from "react";
-import type { I18n } from "./i18n";
+import type { I18n } from "@/i18n";
 
-export default function PasswordInput(
-  props: InputHTMLAttributes<HTMLInputElement> & { id: string; i18n: I18n },
-) {
+type PasswordInputProps = InputHTMLAttributes<HTMLInputElement> & {
+  id: string;
+  i18n: I18n;
+};
+
+export default function PasswordInput(props: PasswordInputProps) {
   const { id, i18n, ...inputProps } = props;
 
   const [isRevealed, setIsRevealed] = useState(false);

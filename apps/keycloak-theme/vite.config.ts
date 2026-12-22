@@ -3,6 +3,9 @@ import react from "@vitejs/plugin-react";
 import { keycloakify } from "keycloakify/vite-plugin";
 
 export default defineConfig({
+  resolve: {
+    alias: { "@": "/src" },
+  },
   plugins: [
     react(),
     keycloakify({
