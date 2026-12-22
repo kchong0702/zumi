@@ -45,6 +45,40 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
 
+### Jobs
+
+The harness's cleanup jobs are commands that do what is due once and exit, with 1 when some of it failed. Nothing in the server starts them. Run one from `apps/harness`:
+
+```bash
+uv run python -m src.jobs check-sources
+```
+
+| Command                | Schedule            | What it does                                                                   |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------ |
+| `check-sources`        | `0 * * * *`         | Checks the cited sources that are due for new text                             |
+| `retry-refreshes`      | `5 0 * * *`, in UTC | Sends the source refreshes no run finished again; they are due at midnight UTC |
+| `delete-uncited-reads` | `0 */6 * * *`       | Deletes old uncited reads, then the sources and snapshots nothing points to    |
+
+On Kubernetes, give each a `CronJob` with that `schedule`, `timeZone: Etc/UTC`, the harness's image and environment and `command: ["python", "-m", "src.jobs", "<name>"]`. Until then, any cron on the host does, such as this crontab for Docker Compose on a host whose clock is in UTC:
+
+```text
+0 * * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs check-sources
+5 0 * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs retry-refreshes
+0 */6 * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs delete-uncited-reads
+```
+
+Two that run at once share the work, so an overlap is safe. `check-sources` and `retry-refreshes` write `refreshes` messages to the outbox, which a running harness sends (see [job commands](../architecture/overview.md#job-commands)).
+
+### The completion gate
+
+The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_family` and `support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `AIGW_BASE_URL` and `AIGW_API_KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the family and model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_FAMILY=openai` and `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
+
+A deep research report the gate let through is then graded against a rubric (see [grading](../architecture/overview.md#grading)) by the judge `[deep_research] grader` names among the `[[judges]]` tables, `deep_research_grader` on `glm` `glm-5.3`, at most `[deep_research] max_grades` times. It runs through the gateway too; without it it can't run, the harness logs "RubricMiddleware grader failed", and the report is shown as the gate left it, with any item an earlier grade found missing listed under "Couldn't verify:". A judge of the research agent's family is refused when the settings load. Remove `grader` to leave reports ungraded.
+
+The gate also asks Crossref's public REST API whether each cited DOI is retracted (see [retractions](../architecture/overview.md#retractions)). `[crossref]` sets its address (`url`), how long one lookup may take (`timeout_s`), how many run at once (`max_connections`) and which update types count as a retraction (`retraction_types`). It needs no key and sends the `[sources] user_agent`. Without a network to reach it, the harness logs "the retraction lookup failed", and each claim citing a source with a DOI is listed under "Couldn't verify:".
+
+The gate's tests use a stand-in support check. The gate's tests use a stand-in Crossref too, and `tests/clients/test_crossref.py` checks `crossref_retracted` against a local stand-in of its API. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
+
 ## Several processes
 
 Run as many harness processes as you like on one Postgres, such as `[app] workers` above 1 or several replicas. Each one works on the runs it starts, marks them alive every `[runs] heartbeat_s` seconds and takes over the runs of a process that stopped marking its runs alive for `[runs] dead_after_s` seconds, at most `[runs] sweep_s` seconds later (see [runs and recovery](../architecture/overview.md#runs-and-recovery)). A process that shuts down hands its runs over at once. Processes reach each other through Postgres `LISTEN/NOTIFY`, so they need no other network between them.
