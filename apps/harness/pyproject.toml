@@ -1,7 +1,7 @@
 [project]
 name = "harness"
 version = "0.1.0"
-description = "Agent harness for Zumi and its specialist agents"
+description = "Agent harness for personal assistant"
 requires-python = ">=3.13"
 dependencies = [
     "ag-ui-langgraph>=0.0.48",
