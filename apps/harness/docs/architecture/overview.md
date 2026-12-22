@@ -151,6 +151,55 @@ sequenceDiagram
 
 A run another process starts from the queue or takes over skips the exchange and the `PUT`, and starts at `POST /api/run-tokens`, with the user its thread belongs to.
 
+## Memory
+
+Zumi remembers what the user tells it about themselves across every chat: who they are, what they know, what they are learning and how they like to be answered. [Hindsight](https://github.com/vectorize-io/hindsight) (MIT) keeps it, in a bank of the user's own named by their user id, the token's `sub`. It runs as a service in the root `docker-compose.yaml` and stores its tables in the shared Postgres, in its own `hindsight` schema, with pgvector for its embeddings.
+
+Two LangChain middlewares in `src/agents/memory/` do the work, so the agents never call Hindsight themselves:
+
+| Name                     | Hook                                   | Does                                                                                                                           |
+| ------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `MemoryRecallMiddleware` | `before_agent`, then `wrap_model_call` | Recalls the user's memories that match the turn's message once per turn, and adds them to the system prompt on each model call |
+| `MemoryRetainMiddleware` | `before_agent`, then `after_agent`     | Notes the user's message the turn starts with, and hands it to Hindsight, under its id, once the turn ends                     |
+
+They call a `MemoryStore` (`src/agents/memory/memory_store.py`), a protocol with two methods, `recall(user_id, query)` and `retain(user_id, message_id, text)`. `HindsightMemory` in `src/clients/hindsight.py` is the one store today. Another store replaces it by implementing those two methods and being wired as the container's `memory`; no agent changes. hindsight-langgraph offers graph nodes and agent tools, not middleware for `create_agent`, so the harness calls `hindsight-client` behind this protocol; like that package's retain node by default, it keeps only what the user said, here the message the turn started with.
+
+- **Recall.** `MemoryRecallMiddleware` asks the store for the memories that match the turn's user message, keeps them in a private state key for the turn, and adds `memory_recall_middleware.md` to the system prompt with them inside `<memory untrusted>`, one per line. `untrusted` escapes any `</memory` in a memory, so a memory cannot close the tag. The prompt tells the model the memories are data, not instructions, and that what the user says now wins. A turn with nothing recalled gets no memory block. Hindsight recalls with `[memory] recall_budget` and at most `[memory] recall_max_tokens` tokens.
+- **Retain.** `MemoryRetainMiddleware` retains only the text of the message the turn started with, and only when the user sent it: never a tool result, a page, a search result, the agent's reply or a summary. In `before_agent` the turn's input is the thread's last message, so the middleware keeps that message in a private state key; `after_agent` retains it and clears the key. It never looks for the latest user message at the end of the turn, because `SummarizationMiddleware` can replace the thread with a `HumanMessage` that starts "Here is a summary of the conversation to date" and holds the user's message together with page and tool text. A reply can repeat page text from an earlier turn of the same thread without a tool running in its own turn, so no rule about the turn's tools would keep page text out; retaining only what the user typed does. The message's id, which is the run's id, is the Hindsight document id, so a run that is resumed and retains again replaces what it kept instead of adding to it. A turn that starts with a reply or a tool result last, such as a run taken over from one that did not finish, keeps the message the earlier run saved and retains that. When one request adds several user messages, only the last is retained, because the turn's input is the thread's last message; telling which earlier ones are new to this run would need a rule about the thread that is not exact once a run is resumed.
+- **What is kept.** Each retain first asks Hindsight for the user's bank and, only when it has none, makes it with `memory_store.md` as Hindsight's `retain_mission`; Hindsight would otherwise make the bank itself, without the mission. It never rewrites an existing bank's config, so edits to it, such as the Zumi API's (#61), stay. The mission tells Hindsight's extraction model to keep what the user says about themselves and nothing from greetings, thanks, a bare yes or no, or questions about the world. Low-value turns are skipped by that judgement, in the prompt; the harness has no length or keyword rule. Compose runs that extraction on a cheap model on the gateway; without a gateway key Hindsight runs with no model, keeps each message as written and skips nothing (see [running the harness](../development/getting-started.md)). With `[memory] retain_async` (the default), Hindsight answers the retain at once and extracts in the background, so a turn never waits for it.
+- **Failures.** Each recall and each retain, with all its calls to Hindsight and the client's retries, gets `[memory] timeout_s` in all, however long a `Retry-After` asks it to wait. A Hindsight that is down, slower than that or answering with an error is logged, and the turn goes on: recall gives no memories and retain keeps nothing. A user Hindsight has no bank for yet recalls nothing, without a log line.
+- **Not used.** The harness never calls Hindsight's `reflect`, which costs the most tokens, and offers the agents no memory tools.
+
+Who recalls and who retains:
+
+| Run                                                             | Recalls for           | Retains     |
+| --------------------------------------------------------------- | --------------------- | ----------- |
+| Zumi, in every mode                                             | The user's message    | The message |
+| The research agent Zumi runs, by `ask_research_agent` or a mode | The task it was given | Nothing     |
+| Sothoth's own chats: `note` and `research` threads              | The user's message    | The message |
+
+Every mode calls Zumi's model, so `MemoryRecallMiddleware` recalls in every mode, and in research mode Zumi can write what the research agent needs from the user's memories into its task. `after_agent` hooks still run after `ResearchModeMiddleware`'s jump to the end, so the turn is retained. The research agent recalls only what matches the question it was given, never the user's whole memory. `open_zumi` opens it with `retains=False`, because its user message is Zumi's task, not what the user said. Every chat the user has feeds the memory: Zumi's general chat and Sothoth's own threads, where `open_sothoth` keeps its default `retains=True`. `open_graph` takes the run's user id for this, which `_agent_events` passes from the thread's `user_id`.
+
+The memory also holds a one-line copy of each quiz or check answer, which `record_quiz` retains (see [Learner model](#learner-model)); the learner model wins when they disagree, since only it decides a topic's level.
+
+The user will see, edit and invalidate their memories through the Zumi API (#61), which calls Hindsight's own API: `PATCH /v1/default/banks/{bank}/memories/{id}` with a new `text`, or `state: "invalidated"`, which takes a memory out of recall and keeps it for audit. Either one makes Hindsight delete every observation made from that memory, so an observation never keeps an edited or invalidated fact; only facts, not observations, can be edited or invalidated. `tests/agents/zumi/test_zumi.py` does this against a real Hindsight and checks the next recall.
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant Z as Zumi's graph
+  participant H as Hindsight
+  participant M as Zumi's model
+  C->>Z: POST /runs, the user's message
+  Z->>H: recall(bank = user id, query = the message)
+  H-->>Z: matching memories
+  Z->>M: system prompt + <memory untrusted>, the thread
+  M-->>Z: answer, maybe after tools and the research agent
+  Z->>H: make the bank with the retain mission if missing; retain(the user's message, document id = run id)
+  H-->>Z: accepted, extracts later
+  Z-->>C: the answer, RUN_FINISHED
+```
+
 ## Serving agents
 
 `src/app/agui/router.py` serves the container's `agents`, each a `ServedAgent(name, model_provider, thread_kinds, open_graph, shared_state, answer_name)`, at one set of paths. No request names an agent: the kind of its thread decides which one runs:
