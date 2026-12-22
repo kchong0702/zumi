@@ -158,6 +158,18 @@ timeout_s = 10
 max_connections = 4
 retraction_types = ["retraction", "partial_retraction", "withdrawal", "removal"]
 
+[deep_research]
+max_rounds = 3
+max_plan_refusals = 3
+resume_within_s = 14400
+max_report_chars = 20000
+grader = "deep_research_grader"
+max_grades = 3
+max_s = 1800
+max_subagents = 5
+subagent_max_searches = 10
+subagent_max_page_reads = 15
+
 [spend]
 daily_usd = 5.0
 
@@ -214,3 +226,16 @@ name = "drawer"
 path = "src/agents/drawer/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
+
+[[judges]]
+name = "deep_research_grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"
+
+[[judges]]
+name = "answered"
+sample_rate = 1.0
+
+[[judges]]
+name = "checklist"

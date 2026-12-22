@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -128,6 +130,85 @@ def test_a_support_model_the_config_does_not_offer_is_refused(
     monkeypatch.setenv("ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL", "glm-9")
 
     with pytest.raises(ValidationError, match="support checks run glm glm-9"):
+        Settings()
+
+
+def test_a_report_cap_not_below_the_gate_answer_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_REPORT_CHARS", "40000")
+
+    with pytest.raises(
+        ValidationError,
+        match="deep_research.max_report_chars must be less than "
+        "completion_gate.max_answer_chars",
+    ):
+        Settings()
+
+
+def _judges(**changed: str) -> str:
+    return json.dumps(
+        [
+            {
+                "name": "deep_research_grader",
+                "agent": "sothoth",
+                "family": "glm",
+                "model": "glm-5.3",
+                **changed,
+            }
+        ]
+    )
+
+
+def test_the_deep_research_grader_is_the_judge_it_names():
+    grader = Settings().grader
+
+    assert grader is not None
+    assert (grader.name, grader.agent, grader.family, grader.model) == (
+        "deep_research_grader",
+        "sothoth",
+        "glm",
+        "glm-5.3",
+    )
+
+
+@pytest.mark.parametrize(
+    ("changed", "refusal"),
+    [
+        (
+            {"family": "openai", "model": "gpt-6-luna"},
+            "judge deep_research_grader is a openai model, the family of an agent it grades",
+        ),
+        (
+            {"model": "glm-9"},
+            r"judge deep_research_grader runs glm glm-9, which \[models\] does not offer",
+        ),
+        (
+            {"agent": "nyarlathotep"},
+            (
+                r"judge deep_research_grader judges nyarlathotep, which no "
+                r"\[\[agents\]\] table builds"
+            ),
+        ),
+    ],
+)
+def test_a_judge_that_cannot_judge_its_agent_is_refused(
+    monkeypatch: pytest.MonkeyPatch, changed: dict[str, str], refusal: str
+):
+    monkeypatch.setenv("ZUMI_HARNESS_JUDGES", _judges(**changed))
+
+    with pytest.raises(ValidationError, match=refusal):
+        Settings()
+
+
+def test_a_grader_naming_no_judge_of_the_research_agent_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__GRADER", "nobody")
+
+    with pytest.raises(
+        ValidationError, match=r"deep_research.grader names no \[\[judges\]\] table"
+    ):
         Settings()
 
 
