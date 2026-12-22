@@ -751,6 +751,27 @@ sequenceDiagram
   G-->>S: ok
 ```
 
+### Wiki first
+
+`WikiFirstMiddleware` (`src/agents/sothoth/wiki_first_middleware.py`) adds `wiki_first_middleware.md` to the system prompt of a run with a wiki. It tells the research agent to:
+
+- search the wiki with `search_wiki` before anything else and open what it finds with `read_file`,
+- when the wiki covers the question and the research isn't deep, read each source the page cites that the answer rests on with `reuse_source`, from the first line the page cites, and answer without the web, unless a source had other text when its address was read again, the user asks for a web search, or the user says the information is out of date,
+- when the research is deep, search the web too,
+- cite only sources, never a wiki page: a wikilink only points the user to their note,
+- when it saves a note, keep one page per topic, replacing out-of-date wording in a page with no line of the user's, since git keeps the old wording, and link a new topic's page to related pages,
+- on a page with any line the user wrote, only add new blocks, each between blank lines and outside every block of the page, and never change, delete, move or wrap any line there, its own included,
+- put no HTML, `%%`, `$$`, footnote or link definition, front matter, Dataview block, block ID, byte order mark or carriage return without a line feed after it in a block it adds there,
+- add a block at the end of the page instead when the save refuses it right after a line of the user's that a carriage return alone ends, which `read_file` doesn't show,
+- when a source contradicts one of the user's lines, say so in the answer, and when it saves a note on that page, leave the line and flag the contradiction in a new block, between blank lines, after the top-level block that holds the line, as an Obsidian callout citing the source, such as `> [!warning] The sources say otherwise: … [src_7f3a9c2e81b4:12]`,
+- say "your note says …" about a line from the user that cites no source, but never use it as evidence.
+
+Whether the wiki covers a question, whether a page is the same topic and whether a source contradicts a line are the model's judgement, in the prompt. What code enforces is exact: the completion gate accepts only `src_` citations of sources read in the run, so a claim citing a wiki page fails `citation_format` or `source_read`, and the save refuses a run that does anything but add blocks to a page the user wrote in. Where the flag goes is a prompt rule, chosen so that following it passes the save: a blank line, the flag and a blank line after a whole top-level block add a block of their own and change no block of the page. The one exception is a block whose last line a carriage return alone ends, such as on a page saved with classic Mac line ends, where the save refuses the flag and says to add it at the end of the page. Flagging right after the user's line instead could join it, or split the list or quote that holds it, which the save refuses. `check_support.md` counts what the user's note says as `not_a_claim`.
+
+`reuse_source` (`src/agents/sothoth/tools/reuse_source.py`) takes a snapshot id and shows the snapshot's numbered lines like `fetch_source`, inside `<reuse_source untrusted>`, saying when it was read. `SourceReader.reuse` finds the latest read of that snapshot, holding text, by the run's user in any run, through the read's run and thread, records a read of the same version in this run, at the time it reuses it, and writes the snapshot into the run's checkout, where it stays only when a page the run saves cites it (see [Keeping snapshots](#keeping-snapshots)). It needs only the ledger, never the wiki's file, so a snapshot that only an earlier answer cited, which never reached the wiki, can still be reused and cited in a note saved later. So a wiki-covered answer passes the gate's `source_read` check without a web call. Another user's reads are never found. A reuse adds no version, only a read, so a `fetch_source` of the same address later in the run takes it as the run's read of that address and doesn't read the web, unless a newer version of the source has other text, when it reads the web.
+
+`reuse_source` also says whether the read is out of date: when the newest text version of its source, not a snippet's or an image's, is later than the read's and has other text, it names that version's snapshot and when it was fetched. Versions are shared by all users, so a later fetch of the address by any run counts. A refresh run records its read of the source in the ledger like any fetch (see [Refreshing sources](#refreshing-sources)), so after one, `reuse_source` reports the change and the prompt sends the agent to the web; so does a later run's own `fetch_source` of the address.
+
 ### The user's lines
 
 The user edits the wiki in Obsidian and pushes under their own name. The research agent commits as `[wiki] author_name` and `author_email`. `user_lines` (`src/infrastructure/wiki/repo.py`) runs `git blame -w --line-porcelain` on a page and returns each committed line whose author, by name and mail together, isn't the research agent's, without the carriage return it ends with. It numbers the lines as Python splits the page, which ends a line at a carriage return alone too, so the numbers are those `read_file` shows. A page has no such lines when the ref, or `HEAD` for the working tree, has no commit, or when the page isn't a file at the ref or, for the working tree, isn't a file both there and in `HEAD`. When git can't read a folder on the page's path, so it can't tell whether the page is there, or can't blame a page that is there, such as when an object it needs is missing, `user_lines` raises `WikiFailed`. So a page whose lines can't be read never counts as the research agent's, and the save or the run fails instead.
@@ -806,6 +827,43 @@ flowchart LR
   api -- "creates the repo, issues the token" --> gitea
   obsidian[Obsidian] -- "the user's own commits" --> gitea
 ```
+
+### Subjects
+
+A subject is a folder at the wiki's top level, such as `argocd/` or `kamal/`, holding the user's pages on it; folders inside it, such as `k8s/networking/`, belong to it.
+
+- **Filed by what it is about.** Which subject a note is about is the model's judgement, so `wiki_middleware.md` tells the research agent to file each note in that subject's folder, even when it was asked in another subject's chat, and no code guesses the topic. What code does hold exactly is that every page a run writes lives in a subject folder: the `FilesystemPermission` rules refuse `write_file` and `edit_file` on a file at `/wiki/` itself with "permission denied", and `plan_note` refuses such a path by the same rules, so a run never adds or changes a page at the wiki's root: the user's own pages are never rewritten, and `wiki_middleware.md` tells the agent it can read root pages but not change them. This is a write rule rather than a page check in `PAGE_CHECKS` because the agent has no tool that deletes a file, so a page it wrote at the root could never be fixed and the check could never pass.
+- **Comparisons.** A note that compares two subjects is saved once, in one of their folders, and linked from a page in the other's folder with a wikilink. This lives only in `wiki_middleware.md`: code can't tell a comparison from any other note, or the same note saved twice in other words, without guessing, so no check enforces it.
+
+`tests/agents/test_builder.py` checks that writing or editing a page at `/wiki/` itself is refused and writing in a new folder is not.
+
+### Subject chats
+
+Each subject has a chat of its own with the research agent: a `note` thread whose `subject` is the folder's name (see [Threads and runs](#threads-and-runs)), which the client opens from the wiki with `POST /threads {"kind": "note", "subject": "kamal"}`. Each chat keeps only its own history, in its own checkpoint thread, and nothing is copied between chats. Chats share what they learn only through the wiki, and later through the learner model (#55) and Hindsight (#42).
+
+- **The chat's subject.** `POST /runs` adds the thread's `subject` to the run's `forwardedProps`, so `ag-ui-langgraph` puts it in the `subject` key of Sothoth's state, and a resumed run keeps it in `runs.input`. A client can't set it: a `subject` it sends in `forwardedProps` gets 422. `tell_subject` adds `tell_subject.md` to the system prompt when the key is set, which names the subject and says its folder, `/wiki/<subject>/`, exists once a note is saved in it, tells Sothoth to read a question that names no subject as one about it, to answer every question in the chat it was asked in, and, with the wiki, when the user asks for a note, to save it in the folder of the subject the note is about (see [Subjects](#subjects)). A chat whose run has no wiki still names its subject. A thread takes only a subject that is one folder name (see [Threads and runs](#threads-and-runs)), so the prompt never holds a line break or a path, though nothing checks that the folder exists.
+- **Answered where asked.** The answer streams to the run that asked, on the thread that asked, like any run, so a question about Argo CD in the Kamal chat is answered in the Kamal chat, and its note is filed under `argocd/`.
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant H as Harness
+  participant S as Research agent
+  participant G as Gitea
+  C->>H: POST /threads {"kind": "note", "subject": "kamal"}
+  H-->>C: {"id": T, "subject": "kamal"}
+  C->>H: POST /runs {threadId: T}, "Save a note on how Argo CD sync waves work"
+  H->>S: the message, subject kamal in its state
+  S->>S: plan_note argocd/sync-waves.md, then write_section for each section
+  S-->>C: the answer, on thread T
+  S->>G: push argocd/sync-waves.md when the agent ends
+```
+
+`tests/agents/sothoth/test_wiki.py` checks, with a scripted model, a stand-in Zumi API and a bare repo or Gitea, that a question about Argo CD in the Kamal chat that asks for a note is answered in that chat's transcript, that its note lands under `argocd/`, that each chat's prompt names its own subject, and that the Argo CD chat's model sees none of the Kamal chat's messages.
+
+What the wiki doesn't cover yet:
+
+- **A run that stops loses its edits.** The checkout lives on the process's disk. A run that is cancelled or fails saves nothing, and a run another process takes over starts from a new checkout, so the edits the first process made before it stopped are lost even though the resumed run's checkpoint shows them done.
 
 ## Sources
 
