@@ -248,7 +248,7 @@ While clients are reading a run, uvicorn waits for their connections before it s
 
 ## In Docker Compose
 
-`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, but not for Hindsight, which is optional: until Hindsight answers at `hindsight:8888`, each turn logs that recall and retain failed and goes on without memories. It points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API and its MCP server at `zumi-api:8000` and sends traces to `otel-collector:4318` when tracing is on. Build the image with `pnpm exec nx run harness:build`.
+`docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. It waits for Postgres and Keycloak, but not for Hindsight, which is optional: until Hindsight answers at `hindsight:8888`, each turn logs that recall and retain failed and goes on without memories. It points `ZUMI_HARNESS_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, fetches the realm's keys from `keycloak:8080`, calls the Zumi API and its MCP server at `zumi-api:8000` and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. Build the image with `pnpm exec nx run harness:build`.
 
 The one-shot `agent-runtime-migrate` service runs `agent-runtime migrate` and the one-shot `harness-migrate` service runs `alembic upgrade head`, both in the same image, once Postgres is healthy. `harness` starts only after both exit successfully, so `docker compose --profile apps up` applies new migrations before every start.
 
