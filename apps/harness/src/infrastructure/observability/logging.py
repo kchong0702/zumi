@@ -1,58 +1,87 @@
+from __future__ import annotations
+
 import logging
 import sys
-from functools import partial
+from typing import Any
 
 import structlog
-from structlog.typing import EventDict, Processor, WrappedLogger
+from structlog.types import EventDict, Processor
 
-from src.core.config import Settings
+from src.core.config import ObservabilitySettings, Settings, get_settings
 
-_MAX_FIELD_CHARS = 1000
+_configured: bool = False
 
 
-def _add_service(
-    service: str, env: str, _: WrappedLogger, __: str, event_dict: EventDict
-) -> EventDict:
-    """Names the service and environment on every log line"""
-    event_dict.setdefault("service", service)
-    event_dict.setdefault("env", env)
+def _add_service_context(service_name: str, env: str) -> Processor:
+    """Add service name to trace context."""
+
+    def processor(_: Any, __: str, event_dict: EventDict) -> EventDict:
+        event_dict.setdefault("service", service_name)
+        event_dict.setdefault("env", env)
+        return event_dict
+
+    return processor
+
+
+def _truncate_longtext(_: Any, __: str, event_dict: EventDict) -> EventDict:
+    """Truncate long payload text in logs"""
+
+    def _truncate(data: Any) -> Any:
+        if isinstance(data, str):
+            if len(data) > 1000:
+                return f"<TRUNCATED_LARGE_STRING | len: {len(data)}>"
+            return data
+        elif isinstance(data, dict):
+            return {k: _truncate(v) for k, v in data.items()}
+        elif isinstance(data, list):
+            return [_truncate(v) for v in data]
+        return data
+
+    for key, value in event_dict.items():
+        event_dict[key] = _truncate(value)
+
     return event_dict
 
 
-def _truncated(value: object) -> object:
-    """value with every string longer than _MAX_FIELD_CHARS replaced by its length"""
-    if isinstance(value, str) and len(value) > _MAX_FIELD_CHARS:
-        return f"<TRUNCATED_LARGE_STRING | len: {len(value)}>"
-    if isinstance(value, dict):
-        return {key: _truncated(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_truncated(item) for item in value]
-    return value
-
-
-def _truncate_long_fields(
-    _: WrappedLogger, __: str, event_dict: EventDict
-) -> EventDict:
-    """Cuts long fields, so a payload never floods the logs"""
-    return {key: _truncated(value) for key, value in event_dict.items()}
-
-
-def configure_logging(settings: Settings) -> None:
-    """Sends structlog and standard library logs to stderr as JSON or console
-    text, at the configured level"""
-    observability = settings.observability
-    shared: list[Processor] = [
+def _build_shared_processors(obs: ObservabilitySettings, env: str) -> list[Processor]:
+    """Build shared processors for structlog and stdlib"""
+    return [
         structlog.contextvars.merge_contextvars,
-        partial(_add_service, observability.service_name, settings.app.env),
+        _add_service_context(obs.service_name, env),
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         structlog.stdlib.PositionalArgumentsFormatter(),
-        _truncate_long_fields,
+        # Before format_exc_info so long tracebacks are never truncated
+        _truncate_longtext,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
     ]
+
+
+def _build_renderer(log_format: str) -> Processor:
+    """Build log renderer, either in json or console format"""
+    if log_format == "json":
+        return structlog.processors.JSONRenderer()
+    return structlog.dev.ConsoleRenderer(colors=True, force_colors=True)
+
+
+def configure_logging(settings: Settings | None = None, *, force: bool = False) -> None:
+    """Configure structlog and stdlib logging.
+
+    Idempotent: a second call without ``force=True`` is a no-op so library
+    code can call this defensively. Pass ``force=True`` to reconfigure.
+    """
+    global _configured
+    if _configured and not force:
+        return
+
+    settings = settings or get_settings()
+    obs = settings.observability
+    shared = _build_shared_processors(obs, settings.app.env)
+    renderer = _build_renderer(obs.log_format)
+
     structlog.configure(
         processors=[
             structlog.stdlib.filter_by_level,
@@ -63,18 +92,37 @@ def configure_logging(settings: Settings) -> None:
         wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=True,
     )
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(
-        structlog.stdlib.ProcessorFormatter(
-            foreign_pre_chain=shared,
-            processors=[
-                structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-                structlog.processors.JSONRenderer()
-                if observability.log_format == "json"
-                else structlog.dev.ConsoleRenderer(colors=True),
-            ],
-        )
+
+    formatter = structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=shared,
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            renderer,
+        ],
     )
+
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(formatter)
+
     root = logging.getLogger()
-    root.handlers = [handler]
-    root.setLevel(observability.log_level)
+    for existing in list(root.handlers):
+        root.removeHandler(existing)
+    root.addHandler(handler)
+    root.setLevel(obs.log_level)
+
+    _configured = True
+
+
+def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
+    """Centralize location to get structlog logger.
+
+    Accessing logger through this function as best practice.
+    This function ensure loggers are configured providing
+    consistent format to application.
+    """
+    if not _configured:
+        configure_logging()
+    return structlog.stdlib.get_logger(name) if name else structlog.stdlib.get_logger()
+
+
+__all__ = ["configure_logging", "get_logger"]

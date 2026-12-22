@@ -16,7 +16,7 @@ def json_logs(make_settings: Callable[..., Settings]) -> Iterator[io.StringIO]:
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     buffer = io.StringIO()
-    configure_logging(make_settings(log_format="json"))
+    configure_logging(make_settings(log_format="json"), force=True)
     root.handlers[-1].setStream(buffer)
     yield buffer
     root.handlers[:] = handlers

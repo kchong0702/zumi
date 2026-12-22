@@ -64,6 +64,8 @@ def _reset_providers() -> Iterator[None]:
     instrumentation.uninstrument()
     tracing.shutdown_tracing()
     metrics.shutdown_metrics()
+    tracing._configured = False
+    metrics._configured = False
     trace._TRACER_PROVIDER = None
     trace._TRACER_PROVIDER_SET_ONCE = Once()
     metrics_api._METER_PROVIDER = None
