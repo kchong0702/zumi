@@ -18,6 +18,7 @@ from src.core.config import Settings, get_settings
 from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
+from src.features.experiments.service import ExperimentService
 from src.features.sources.service import SourceService, record_cited_sources
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
@@ -198,3 +199,16 @@ class Container(containers.DeclarativeContainer):
         captions=providers.Object(youtube_transcript),
     )
     """What checks whether cited sources still have their newest version's text"""
+
+    experiments = providers.Singleton(
+        ExperimentService,
+        sessions=sessions,
+        zumi_api=clients.zumi_api,
+        wiki=settings.provided.wiki,
+        sandbox=settings.provided.sandbox,
+        e2b_api_key=settings.provided.e2b_api_key,
+        settings=settings.provided.experiments,
+        slots=experiment_slots,
+        maths=settings.provided.maths,
+    )
+    """How the experiment endpoints run and file the users' experiments"""
