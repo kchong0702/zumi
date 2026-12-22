@@ -336,6 +336,152 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+class BrowserCommand(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["stdio"] = "stdio"
+    """Start Playwright MCP for each run and talk to it over stdin and stdout"""
+
+    command: str = "npx"
+    """The program that starts Playwright MCP"""
+
+    args: tuple[str, ...] = (
+        "-y",
+        "@playwright/mcp@0.0.85",
+        "--headless",
+        "--isolated",
+        "--snapshot-mode",
+        "none",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
+    )
+    """Playwright MCP's arguments, which pick the browser it drives, such as
+    --cdp-endpoint for a Chrome that is already running"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
+
+class BrowserServer(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["streamable_http"]
+    """Connect to a Playwright MCP server that is already running, such as one on the
+    machine whose browser it drives"""
+
+    url: str
+    """The server's MCP endpoint, such as http://browser-host:8931/mcp"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
+
+class BrowserSandbox(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    transport: Literal["e2b"]
+    """Start a Chromium sandbox on E2B for each run and drive it over CDP from a
+    Playwright MCP started for the run"""
+
+    command: str = "npx"
+    """The program that starts Playwright MCP"""
+
+    args: tuple[str, ...] = (
+        "-y",
+        "@playwright/mcp@0.0.85",
+        "--snapshot-mode",
+        "none",
+        "--config",
+        str(_ROOT_PATH / "playwright-mcp.json"),
+    )
+    """Playwright MCP's arguments; the sandbox's CDP endpoint and token reach it
+    through its environment"""
+
+    navigation_retry_s: float = Field(default=1, gt=0)
+    """How long to wait before running a navigation again that the previous failed
+    one's error page interrupted"""
+
+
+class SandboxSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    domain: str = "e2b.app"
+    """The E2B domain, whose API is api.<domain>; a self-hosted E2B sets its own"""
+
+    template: str = "zumi-code"
+    """The E2B template a run's code sandbox starts from"""
+
+    browser_template: str = "zumi-browser"
+    """The E2B template a run's browser sandbox starts from"""
+
+    extract_template: str = "zumi-extract"
+    """The E2B template a run reads PDFs and renders pages that need JavaScript in"""
+
+    draw_template: str = "zumi-draw"
+    """The E2B template a run draws its draw.io diagrams in"""
+
+    visuals_template: str = "zumi-visuals"
+    """The E2B template a run draws plots and maths animations in"""
+
+    lean_template: str = "zumi-lean"
+    """The E2B template a run's Lean sandboxes, which build and check proofs, start
+    from"""
+
+    lean_memory_mb: int = Field(default=4096, gt=0)
+    """Memory a Lean sandbox gets, which loading Mathlib needs a few GB of"""
+
+    lean_max_olean_bytes: int = Field(default=64_000_000, gt=0)
+    """The largest built proof the harness takes from the Lean sandbox that built it"""
+
+    lean_max_output_chars: int = Field(default=20_000, gt=0)
+    """How much of Lean's output and reasons a failed check gives the model, the
+    longest theorem list a pass gives it, and Lean's print width"""
+
+    lean_max_print_steps: int = Field(default=50_000, gt=0)
+    """Most steps Lean may take to print one statement, past which it leaves parts
+    out (⋯) and the check fails"""
+
+    lean_max_declarations_bytes: int = Field(default=10_000_000, gt=0)
+    """The most the harness reads of the check sandbox's list of a proof's
+    declarations"""
+
+    timeout_s: int = Field(default=1800, gt=0)
+    """E2B kills a sandbox this long after it starts, in case the harness never
+    does"""
+
+    command_timeout_s: int = Field(default=300, gt=0)
+    """Longest one command in a sandbox may run"""
+
+    internet: bool = False
+    """Whether a sandbox may reach public addresses; private, internal and reserved
+    ones stay blocked, and without it a sandbox reaches nothing"""
+
+
+class E2BBrowser(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    browser: BrowserSandbox
+    """The Playwright MCP that drives the sandbox's Chromium"""
+
+    sandbox: SandboxSettings
+    """The settings the browser sandbox starts with"""
+
+    api_key: SecretStr
+    """The E2B team's key, which starts and stops the sandbox"""
+
+
 class McpSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -527,6 +673,14 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    browser: BrowserCommand | BrowserServer | BrowserSandbox = Field(
+        default_factory=BrowserCommand, discriminator="transport"
+    )
+    """How the agents reach Playwright MCP, which drives their browser"""
+
+    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    """The E2B sandboxes runs execute code and browse in"""
+
     mcp: McpSettings = Field(default_factory=McpSettings)
     """The Zumi API's MCP server, which holds the tools that need credentials, such as
     web search, and the user's own tools"""
@@ -573,6 +727,11 @@ class Settings(BaseSettings):
     )
     """Key for the model gateway"""
 
+    e2b_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
+    )
+    """The E2B team's key, which starts and stops sandboxes"""
+
     client_secret: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -612,6 +771,25 @@ class Settings(BaseSettings):
         if self.mcp.url is not None and self.mcp.api_url is None:
             raise ValueError("mcp.url is set but mcp.api_url is not")
         return self
+
+    @model_validator(mode="after")
+    def _browser_sandbox_has_e2b_key(self) -> Self:
+        """Refuses a browser on E2B without the key that starts it"""
+        if isinstance(self.browser, BrowserSandbox) and self.e2b_api_key is None:
+            raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+        return self
+
+    @property
+    def browser_connection(self) -> BrowserCommand | BrowserServer | E2BBrowser:
+        """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
+        settings and key that start it"""
+        if isinstance(self.browser, BrowserSandbox):
+            if self.e2b_api_key is None:
+                raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
+            return E2BBrowser(
+                browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
+            )
+        return self.browser
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:

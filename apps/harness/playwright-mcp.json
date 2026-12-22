@@ -1,0 +1,12 @@
+{
+  "browser": {
+    "launchOptions": {
+      "args": [
+        "--host-resolver-rules=MAP google.* ~NOTFOUND, MAP *.google.* ~NOTFOUND, MAP bing.com ~NOTFOUND, MAP *.bing.com ~NOTFOUND"
+      ]
+    }
+  },
+  "network": {
+    "blockedOrigins": ["google.*", "*.google.*", "bing.com", "*.bing.com"]
+  }
+}
