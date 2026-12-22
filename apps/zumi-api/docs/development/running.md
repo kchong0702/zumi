@@ -29,7 +29,7 @@ docker compose --profile rerank up -d reranker
 
 It runs Hugging Face's text-embeddings-inference with `BAAI/bge-reranker-v2-m3`, which it downloads once, about 2.3 GB, into the `reranker-data` volume. The image defaults to the Apple Silicon CPU one, `cpu-arm64-1.10`; on an x86_64 machine set `RERANKER_IMAGE=ghcr.io/huggingface/text-embeddings-inference:cpu-1.10` in the root `.env`. Loading the model takes more than the 3.5 GiB a Docker Desktop VM of 8 GiB had free beside other containers, and the kernel kills it; give Docker more memory or stop other containers first. It restarts at most three times when killed. `GET http://localhost:8787/health` answers 200 once it is ready. Without it, each search logs that the reranker failed and keeps the provider's order.
 
-An existing dev Keycloak keeps the realm it imported first, so after a realm change every API request is 401 until the realm is imported again. From the repository root, stop Keycloak, drop and recreate its `keycloak` schema, then start and verify it. This deletes the local realm's users and offline tokens, so sign in again afterwards. See "Changing the realm" in [`infra/keycloak/README.md`](../../../../infra/keycloak/README.md).
+An existing dev Keycloak keeps the realm it imported first, so after a realm change every API request is 401 until the realm is imported again. From the repository root, stop Keycloak, drop and recreate its `keycloak` schema, then start it. This deletes the local realm's users and offline tokens, so sign in again afterwards. See [Changing the realm](../../../../README.md#changing-the-realm).
 
 ```bash
 docker compose stop keycloak
