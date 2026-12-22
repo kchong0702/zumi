@@ -34,11 +34,10 @@ An existing dev Keycloak keeps the realm it imported first, so after a realm cha
 ```bash
 docker compose stop keycloak
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA keycloak CASCADE; CREATE SCHEMA keycloak;"'
-pnpm exec nx run keycloak:up
-pnpm exec nx run keycloak:verify
+docker compose up -d --wait keycloak
 ```
 
-To try it without the app, run the browser half of sign-in the way `infra/keycloak/verify.py` does, with `scope=openid offline_access app search browse`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
+To try it without the app, sign in to `zumi-app` in a browser with PKCE and `scope=openid offline_access app search browse`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8500/api/auth/session \
