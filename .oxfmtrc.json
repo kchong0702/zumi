@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 80,
+  "ignorePatterns": [
+    "dist",
+    "build",
+    ".vite",
+    "coverage",
+    "keycloakify-dev-resources",
+    "*.lock",
+    "*.toml",
+    ".nx",
+    ".venv",
+    ".python",
+    ".agents",
+    ".claude",
+    ".codex",
+    ".cursor",
+    ".gemini",
+    ".opencode",
+    "opencode.json",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ]
+}
