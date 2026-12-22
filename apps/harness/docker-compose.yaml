@@ -1,0 +1,25 @@
+services:
+  harness:
+    image: harness:${TAG:-dev}
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/harness/Dockerfile
+      target: harness
+    restart: always
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
+    healthcheck:
+      test: python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      start_interval: 5s
+      retries: 3
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "127.0.0.1:${HARNESS_HOST_PORT:-8300}:8000"

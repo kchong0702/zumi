@@ -1,0 +1,119 @@
+# Coding guidelines
+
+These rules apply to all code in the harness. For how the harness is put together, read [the architecture overview](../architecture/overview.md).
+
+## Follow the library's convention
+
+Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG-UI or another library the harness uses already has one. If it does, use it the way its documentation shows. Don't invent a parallel version.
+
+Examples in this codebase:
+
+| Need                                               | Convention used                                                                                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`                                                                     |
+| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                                                                       |
+| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                                                                          |
+| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`                                                             |
+| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                                                                                 |
+| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input                                                                |
+| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])`                                                       |
+| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                                                                               |
+| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                                                                      |
+| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                                                                            |
+| Call the MCP hub as the run's user                 | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection                                                               |
+| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does                                                        |
+| Let an agent edit a folder                         | A deepagents `FilesystemBackend` route with `FilesystemPermission` rules, as the wiki                                                      |
+| Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`                                                       |
+| Show the client a message only once it is checked  | `ag-ui-langgraph`'s `emit-messages` metadata and `manually_emit_message` event                                                             |
+| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                                                                         |
+| Cap how often one tool is called in a run          | LangChain's `ToolCallLimitMiddleware`, as `QuickSearchLimitMiddleware` does                                                                |
+| Hand part of an agent's own job to a subagent      | A deepagents `SubAgent` in `build_agent`'s `subagents`, run by `task`, with `response_format` for what it returns, as Sothoth's researcher |
+| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                                                                               |
+| Wire singletons and dependencies                   | `dependency-injector` containers                                                                                                           |
+| Tell another service of a change once it commits   | An `outbox` row written in the change's transaction, relayed to NATS JetStream with its id as `Nats-Msg-Id`                                |
+| Hand a wake to one free process and try it again   | A JetStream work-queue stream with one durable consumer, `in_progress` while it waits, `nak` with a delay and `max_deliver`                |
+| Repeat a job of the harness's own                  | A `scheduled_jobs` row of its kind, which the runner takes when due with `FOR UPDATE SKIP LOCKED`, not a table of its own                  |
+
+If the library's convention doesn't fit, say why in the PR description before you write your own.
+
+## Agents and subagents
+
+Read [the architecture overview](../architecture/overview.md) for how an agent is put together. When you write one:
+
+- An agent owns all its tools and skills. Keep them in its own `tools/` and `skills/` folders.
+- A tool that only one skill uses is a skill tool. List it under `metadata.include_tools` in that skill's `SKILL.md`, and pass it to `build_agent` in `skill_tools`, so the agent is offered it only after it reads the skill.
+- To give an agent a subagent, such as Zumi handing a question to Sothoth, add a tool to the agent that runs the subagent's graph, opened with its container's `open_graph`: the task's description as its only message, none of the caller's state, and only its final message back. This departs on purpose from deepagents' `task`, which passes the caller's state in and merges the subagent's changed keys back. Doing neither means parallel tasks can't clash on a shared key. Turn any error from the subagent's run, except LangGraph's `GraphBubbleUp`, into a `ToolException`, so a failed task fails only its own step. Build the subagent before the agent whose tool runs it.
+- To split one agent's own job, such as deep research giving each sub-question to a researcher that shares its sources and limits, pass a deepagents `SubAgent` to `build_agent` in `subagents` and let the agent run it with `task`. Give it a `response_format` for what it hands back, and keep a state key it changes private (`PrivateStateAttr`) or give the key a reducer, so `task` calls run side by side don't clash.
+- Build each agent once, in its container, and use that build wherever it runs, served on its own or as a subagent. Change what it is offered per run with config and middleware, not with a second instance. Build it per run, in its `open_graph`, only when its tools depend on the run: when they come from something the run holds open, as Sothoth's browser tools do, or when they are loaded with the caller's token, as Zumi's and Sothoth's hub tools are.
+
+## Simplicity
+
+- Keep it simple. Add an abstraction, layer, base class or registry only when the task needs it now.
+- Write something that is used in only one place inline. Don't extract it into a variable, function or type.
+- Prefer a library over custom logic.
+- Make the smallest change that does the task.
+- Don't nest a function inside another function when a module-level function works.
+- Remove folders, files and code that nothing uses anymore.
+
+## Layout
+
+- Name Python packages and modules in snake_case. Hyphens appear only in app folders under `apps/`, skill folders, and the names of Markdown, config and migration files.
+- Group related files into a folder.
+- Put a helper above the function that uses it. Put the file's main item at the bottom.
+- Start a file with its imports: no module docstring and no comment at the top.
+- Let `__init__.py` only re-export.
+- Put plain data types (models that hold only data) that several modules import in `types.py`, enums in `enums.py` and editable text in `values.py`. Keep one that only one place uses in that place.
+- Keep an exception that one package uses inside that package.
+- Put tests under `tests/`, mirroring `src/`.
+- Take settings such as URLs, limits and model names from config. Never hardcode them.
+- Write `.env.example` with no comments and no commented-out variables. Leave each secret empty, and give every other variable the value that bootstraps the app locally.
+
+## Prompts
+
+- Never hardcode a system prompt or a middleware's prompt in Python. Both go in prompt files. A tool's description and error messages, and a failure reason the user sees, stay in the code they belong to.
+- Put an agent's system prompt in `src/agents/<agent>/system.md`. Add `system.<model_provider>.md`, such as `system.anthropic.md`, only when one provider needs different wording.
+- Put each middleware's prompt in its own file, named after the middleware's module, and read it with `read_prompt`. Mark where run data goes with a `$name` placeholder and fill it with `string.Template`, so braces in the prompt stay literal. Read a prompt that a model call fills once per path, such as through a `functools.cache` function, not on every call.
+- Start each prompt file with the front matter `read_prompt` validates: `version`, `description`, `author`, `date` and `status`. Quote `version`, such as `"1.10"`, because YAML reads an unquoted `1.10` as the number 1.1. Raise `version` and set `date` when you change the text.
+
+## Types
+
+- Use the real type. Don't use `Any` or a bare `dict`.
+- Put `model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)` inside each pydantic class. Don't add a base class only to share config.
+- Mark an overriding method with `@override`.
+- Prefer being explicit over silencing a linter or type checker.
+- Parse outside data into a model at the boundary, and trust the type after that.
+
+## Names
+
+- A name says exactly what the thing is or does. Rename a misleading name.
+- A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
+- Start the name of each public function in `src/infrastructure/persistence/` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `listen_*` for LISTEN, or `claim_*` and `release` for run leases.
+
+## Docstrings and comments
+
+- Don't put a docstring on a class itself.
+- Give every function, and every field in a class, a docstring of at most two lines. Say what it does, not what happens around it, and never name its callers or other modules.
+- Give every pydantic model `use_attribute_docstrings=True` in its `model_config`, so each field's docstring is its description. Keep `Field(description=...)` only where there is no class body, such as a tool's `create_model` arguments. `tests/test_model_docstrings.py` checks that every model has the setting and every field a description.
+- A tool's schema carries its description, and the model sees each description once.
+- Don't write code comments. Log with structlog, not `print`.
+
+## Migrations
+
+Migration files and `env.py` follow Alembic's own output, so the layout and comment rules above don't apply to them.
+
+- Generate every migration with `alembic revision --autogenerate`. Keep the file as Alembic and its ruff post-write hooks write it, its comments included.
+- `env.py` and `script.py.mako` start from `alembic init -t async`. Leave `script.py.mako` as Alembic's template. Change `env.py` only where the app needs it, such as its database URL, engine, metadata, the tables it manages and its schema. It also takes a Postgres advisory lock keyed to the app (`pg_advisory_xact_lock(hashtext('harness migrations'))`, as in alembic#633) at the start of the migration transaction, before creating the schema, so migrations started together run one at a time.
+- Don't use `autocommit_block()` in a migration. It commits the migration transaction early and so releases the lock.
+- Write each migration so the previous release still works on the new schema. An older image can't upgrade a newer database, so roll back past a migration by downgrading first.
+- When autogenerate misses something, fix the table in `tables.py` so that it generates it. Don't edit the migration.
+- If a migration needs a line autogenerate can't write, list each such line in the PR and say why.
+
+## Tests
+
+- Assert what a user of the code can observe, not how it works inside.
+
+## Git
+
+- Use Conventional Commits: `type(scope): summary`, with `feat`, `fix`, `refactor` or `chore`, and `harness` or the agent's name as the scope.
+- Rebase onto the base branch. Never merge it in. Force-push only after a rebase, with `--force-with-lease`.
+- Show evidence in the PR that the change works, and keep the PR small enough to review.
