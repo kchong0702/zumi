@@ -22,6 +22,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ZUMI_HARNESS_APP__HOST=0.0.0.0 \
     ZUMI_HARNESS_APP__PORT=8000
 
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends git git-lfs \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=harness-build /app/.venv /app/.venv
 
 COPY --from=harness-build /app/apps/harness /app/apps/harness
