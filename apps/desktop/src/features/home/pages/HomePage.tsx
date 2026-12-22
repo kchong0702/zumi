@@ -1,0 +1,27 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import Backdrop from "@/shared/components/Backdrop";
+import styles from "./HomePage.module.css";
+
+function partOfDay(hour: number) {
+  if (hour < 12) return "morning";
+  return hour < 18 ? "afternoon" : "evening";
+}
+
+export default function HomePage() {
+  const { t } = useTranslation();
+  const [hour] = useState(() => new Date().getHours());
+  return (
+    <main className={styles.page}>
+      <div className={styles.column}>
+        <Backdrop />
+        <section className={styles.hero}>
+          <p className={styles.kicker}>{t("home.kicker")}</p>
+          <h1 className={styles.greeting}>
+            {t(`home.greeting.${partOfDay(hour)}`)}
+          </h1>
+        </section>
+      </div>
+    </main>
+  );
+}
