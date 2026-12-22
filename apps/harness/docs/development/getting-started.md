@@ -45,6 +45,28 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
 
+### Refreshing sources
+
+The job `check-sources` checks each cited source that is due (see [Jobs](#jobs)), and when one has new text, or a run reads new text, a version is added and a `refreshes` message goes to the outbox for each user citing an older version. The job `retry-refreshes` sends a user's again each day until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API will read `refreshes` and start each refresh run as the user (#131); until it does, start one yourself with a user's token, the same one the agents take:
+
+```bash
+THREAD_ID=$(curl -s http://127.0.0.1:8300/threads \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind": "background", "subject": "source_refresh"}' | jq -r .id)
+curl -N http://127.0.0.1:8300/runs \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"threadId": "'"$THREAD_ID"'", "runId": "'"$(uuidgen | tr A-Z a-z)"'", "forwardedProps": {"refresh": "'"$SOURCE_ID"'"}, "messages": [{"id": "1", "role": "user", "content": "Refresh the notes"}]}'
+```
+
+`SOURCE_ID` is the source's id in `harness.research_sources`. To check a source now rather than when it is due, make its check due and run `check-sources`:
+
+```sql
+UPDATE harness.research_source_checks SET next_check_at = now()
+WHERE source_id = '<source id>';
+```
+
+`[source_refresh]` in `config.toml` sets the days from a run citing a source to its first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), how many times a refresh run sends the model back to fix claims still citing an old snapshot before it highlights them (`max_repairs`), and how many times one user's refresh is sent again, once a day, while no refresh run finished it (`max_refresh_retries`). `[research]` sets how many days an uncited read is kept after its run ends (`uncited_keep_days`) before the job `delete-uncited-reads` deletes it. A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing.
+
 ### Jobs
 
 The harness's cleanup jobs are commands that do what is due once and exit, with 1 when some of it failed. Nothing in the server starts them. Run one from `apps/harness`:
