@@ -51,6 +51,19 @@ The research agent draws a note's diagrams with its drawer (see [diagrams](../ar
 
 The tests draw with a stand-in sandbox that answers with drawings draw.io made, kept in `tests/infrastructure/diagrams/fixtures/`. To make one again, or check the render script against draw.io, run `sandbox/drawio_render.py` with Playwright, on draw.io's web app unpacked from its release's `draw.war`: `uv run --with playwright python sandbox/drawio_render.py <draw.io folder> <diagram.xml> <rendered.json>`.
 
+### Maths and plots
+
+The research agent checks every equation it adds to a note with MathJax 4.1.3, the version Obsidian renders with, in a Node process (see [maths and plots](../architecture/overview.md#maths-and-plots)). It needs `node` on the `PATH` and the `lib/mathjax-check` package, whose MathJax `pnpm install` at the repo root installs from the root `pnpm-lock.yaml`. Without them every save that adds maths fails. `[maths]` in `config.toml` sets how long Node may take to render one save's or one scene's maths (`timeout_s`), how long one piece of maths may be (`max_chars`) and how many pieces one page may add at once or one scene hold (`max_per_page`). It draws plots and maths animations in the `zumi-visuals` sandbox (see [maths and plots](../architecture/overview.md#maths-and-plots)), so `draw_plot` and `animate_maths` need `E2B_API_KEY`, that template and the wiki; the sandbox never gets the internet. `[visuals]` in `config.toml` sets how long one drawing may take, how big it may be and how long an animation may last. `sandbox/visuals_style.toml` holds the colours, font, frame and frame rate both share.
+
+The visuals tests use a stand-in sandbox. Some run the sandbox's own scripts in a Docker container instead of E2B, when `ZUMI_HARNESS_TEST_VISUALS_CONTAINER` names a running container with Manim and matplotlib:
+
+```bash
+printf 'FROM manimcommunity/manim:v0.22.1\nUSER root\nRUN /opt/venv/bin/python -m pip install --no-cache-dir matplotlib==3.11.2\nUSER manimuser\n' \
+  | docker build -t zumi-visuals -
+docker run -d --name visuals --entrypoint sleep zumi-visuals infinity
+ZUMI_HARNESS_TEST_VISUALS_CONTAINER=visuals uv run pytest tests/infrastructure/visuals
+```
+
 ### Refreshing sources
 
 The job `check-sources` checks each cited source that is due (see [Jobs](#jobs)), and when one has new text, or a run reads new text, a version is added and a `refreshes` message goes to the outbox for each user citing an older version. The job `retry-refreshes` sends a user's again each day until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API will read `refreshes` and start each refresh run as the user (#131); until it does, start one yourself with a user's token, the same one the agents take:
