@@ -41,7 +41,7 @@ pnpm run infra:up
 pnpm run dev
 ```
 
-- `pnpm install` installs Nx, Prettier and the Git hooks.
+- `pnpm install` installs Nx, oxfmt and the Git hooks.
 - `pnpm run bootstrap` copies `.env.example` to `.env`, installs Python into `.python/` if needed, syncs the uv workspace and runs each project's `bootstrap` target.
 - `pnpm run infra:up` starts the OpenTelemetry Collector and Postgres. Postgres listens on `127.0.0.1:5433`, set by `POSTGRES_HOST_PORT`.
 - `pnpm run dev` starts every service's `dev` target.
@@ -146,4 +146,4 @@ docker compose up -d --wait keycloak
 
 ## Commits
 
-The Git hooks run Prettier and Ruff on staged files and check every commit message: Conventional Commits with the Nx project as the scope, and no AI attribution. `scripts/workflows/check-ai-attribution.mjs` holds that policy, and CI runs it on every push and pull request.
+The Git hooks run oxfmt, Ruff and rustfmt on staged files and check every commit message: Conventional Commits with the Nx project as the scope, and no AI attribution. `scripts/workflows/check-ai-attribution.mjs` holds that policy, and CI runs it on every push and pull request.
