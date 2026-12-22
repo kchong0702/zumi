@@ -29,7 +29,7 @@ mise exec -- pnpm nx run keycloak-theme:build
 docker compose restart keycloak
 ```
 
-Keycloak imports the realm only when it doesn't exist yet. A Keycloak that ran before this theme keeps its old `zumi` realm, so it still shows the built-in pages: set **Realm settings → Themes → Login theme** to `zumi` in the admin console, or drop the `keycloak` schema so the realm is imported again (see [`infra/keycloak/README.md`](../../infra/keycloak/README.md)).
+Keycloak imports the realm only when it doesn't exist yet. A Keycloak that ran before this theme keeps its old `zumi` realm, so it still shows the built-in pages: set **Realm settings → Themes → Login theme** to `zumi` in the admin console, or drop the `keycloak` schema so the realm is imported again (see [Changing the realm](../../README.md#changing-the-realm)).
 
 ## Checks
 
