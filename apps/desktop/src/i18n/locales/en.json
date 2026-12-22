@@ -1,14 +1,51 @@
 {
   "common": {
     "loading": "Loading…",
-    "retry": "Try again"
+    "retry": "Try again",
+    "close": "Close"
   },
   "theme": {
     "light": "Light theme",
     "dark": "Dark theme"
   },
   "shell": {
-    "product": "Zumi"
+    "product": "Zumi",
+    "mainNav": "Main"
+  },
+  "navigation": {
+    "home": "Home",
+    "commands": "Commands",
+    "goTo": "Go to...",
+    "capabilities": "All capabilities",
+    "capabilitiesSubtitle": "Open any part of Zumi or pin favourites to your sidebar",
+    "find": "Find a feature",
+    "findPlaceholder": "Find a feature...",
+    "nothing": "Nothing matches.",
+    "pin": "Pin to sidebar",
+    "unpin": "Unpin from sidebar",
+    "launch": "Launch",
+    "features_one": "{{count}} feature",
+    "features_other": "{{count}} features",
+    "categories": {
+      "all": "All",
+      "core": "Core"
+    }
+  },
+  "capabilities": {
+    "chat": {
+      "name": "Chat",
+      "description": "One ongoing chat with Zumi. Pick Normal, Research or Deep research for each message.",
+      "features": [
+        {
+          "name": "General chat",
+          "what": "Remembers you across chats"
+        },
+        {
+          "name": "Research modes",
+          "what": "Research or Deep research in the same chat"
+        }
+      ]
+    }
   },
   "auth": {
     "title": "Welcome to Zumi",
@@ -34,6 +71,10 @@
       "morning": "Good morning",
       "afternoon": "Good afternoon",
       "evening": "Good evening"
-    }
+    },
+    "generalChat": "General chat"
+  },
+  "chat": {
+    "notReady": "Chat isn't ready yet."
   }
 }
