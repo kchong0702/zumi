@@ -841,6 +841,46 @@ class SummarizationSettings(BaseModel):
     """The latest messages a summary leaves as they are"""
 
 
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered or deep_research_grader; an eval judge's names its
+    prompt file in src/evals/prompts, its registered MLflow judge and its MLflow AI
+    Gateway endpoint"""
+
+    agent: str | None = None
+    """The agent whose answers it grades inside its runs, such as sothoth for the deep
+    research grader; none for an eval judge, which grades every agent's answers in
+    the eval workflows and online on EVALS_MODEL_NAME"""
+
+    model: str | None = None
+    """Exact model a judge of an agent runs on, such as glm-5.3, one [models] offers;
+    none for an eval judge"""
+
+    reasoning_effort: ReasoningEffort = "low"
+    """How hard a judge of an agent reasons before answering; glm ignores it"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with an eval judge once it
+    is live; none for a judge only the eval workflows use"""
+
+    @model_validator(mode="after")
+    def _only_a_judge_of_an_agent_names_a_model(self) -> Self:
+        """Refuses a judge of an agent without a model, and an eval judge with one"""
+        if self.agent is not None and self.model is None:
+            raise ValueError(
+                f"judge {self.name} judges {self.agent} but names no model"
+            )
+        if self.agent is None and self.model is not None:
+            raise ValueError(
+                f"judge {self.name} is an eval judge, which runs on EVALS_MODEL_NAME and takes no model"
+            )
+        return self
+
+
 class ModelSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -971,6 +1011,9 @@ class Settings(BaseSettings):
     citations: CitationSettings = Field(default_factory=CitationSettings)
     """How the research agent's answers are checked before the user sees them"""
 
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
+
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
 
@@ -983,6 +1026,10 @@ class Settings(BaseSettings):
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
+
+    judges: tuple[JudgeSettings, ...] = ()
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
+    tables"""
 
     model_gateway: ModelGatewaySettings = Field(default_factory=ModelGatewaySettings)
     """The model gateway that models whose provider is gateway go through"""
@@ -1063,6 +1110,17 @@ class Settings(BaseSettings):
             raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
         return self
 
+    @model_validator(mode="after")
+    def _report_cut_under_gate_limit(self) -> Self:
+        """Refuses a deep research report cap that isn't below the completion gate's
+        answer limit"""
+        if self.deep_research.max_report_chars >= self.completion_gate.max_answer_chars:
+            raise ValueError(
+                "deep_research.max_report_chars must be less than "
+                "completion_gate.max_answer_chars"
+            )
+        return self
+
     @property
     def browser_connection(self) -> BrowserCommand | BrowserServer | E2BBrowser:
         """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
@@ -1076,6 +1134,39 @@ class Settings(BaseSettings):
         return self.browser
 
     @model_validator(mode="after")
+    def _judges_grade_other_families(self) -> Self:
+        """Refuses two judges of one name, a judge of an agent on a model [models] does
+        not offer, of an agent no [[agents]] table builds or of that agent's family,
+        and a deep research grader that names no judge of sothoth"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
+        families = {
+            agent.name: self.models[agent.model].family for agent in self.agents
+        }
+        for judge in self.judges:
+            if judge.agent is None:
+                continue
+            if judge.model not in self.models:
+                raise ValueError(
+                    f"judge {judge.name} runs {judge.model}, which [models] does not offer"
+                )
+            if judge.agent not in families:
+                raise ValueError(
+                    f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
+                )
+            family = self.models[judge.model].family
+            if family == families[judge.agent]:
+                raise ValueError(
+                    f"judge {judge.name} is a {family} model, the family of an agent it grades"
+                )
+        if self.deep_research.grader is not None and self.grader is None:
+            raise ValueError(
+                "deep_research.grader names no [[judges]] table of a judge of sothoth"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
         paid provider [spend.tool_prices] gives none"""
@@ -1086,6 +1177,19 @@ class Settings(BaseSettings):
             if provider not in self.spend.tool_prices:
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
         return self
+
+    @property
+    def grader(self) -> JudgeSettings | None:
+        """The judge that grades deep research reports, none when [deep_research]
+        grader names no judge of sothoth"""
+        return next(
+            (
+                judge
+                for judge in self.judges
+                if judge.name == self.deep_research.grader and judge.agent == "sothoth"
+            ),
+            None,
+        )
 
 
 @lru_cache(maxsize=1)
