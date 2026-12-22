@@ -292,6 +292,35 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+class ModelPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    input_usd_per_mtok: float = Field(ge=0)
+    """US dollars per million input tokens, cached ones included"""
+
+    output_usd_per_mtok: float = Field(ge=0)
+    """US dollars per million output tokens, reasoning included"""
+
+
+class SpendSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    daily_usd: float = Field(default=5.0, gt=0)
+    """Most US dollars of model tokens one user's runs may spend in a UTC day: at it,
+    the research agent refuses to start research, and research running stops"""
+
+    prices: dict[str, ModelPrice] = {}
+    """Each model's price, by its name in [models]"""
+
+    tool_prices: dict[str, float] = {}
+    """US dollars per tool call each paid provider answers, by the provider the call
+    names, such as brave"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -347,6 +376,9 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    spend: SpendSettings = Field(default_factory=SpendSettings)
+    """What each model costs and how much one user may spend a day"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -394,6 +426,15 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _offered_models_have_prices(self) -> Self:
+        """Refuses a model [models] offers that [spend.prices] gives no price"""
+        for family, names in self.models.items():
+            for name in names:
+                if name not in self.spend.prices:
+                    raise ValueError(f"{family} {name} has no price in [spend.prices]")
+        return self
 
 
 @lru_cache(maxsize=1)
