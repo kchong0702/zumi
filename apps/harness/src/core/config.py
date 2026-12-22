@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, override
+from typing import Literal, Self, override
 
 from dotenv import load_dotenv
 from pydantic import (
@@ -193,6 +193,105 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
 
+class RunSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    heartbeat_s: float = Field(default=10, gt=0)
+    """How often a process marks the runs it works on as alive"""
+
+    sweep_s: float = Field(default=15, gt=0)
+    """How often a process looks for runs whose process stopped marking them alive"""
+
+    dead_after_s: float = Field(default=30, gt=0)
+    """A running run not marked alive for this long is taken over"""
+
+    resume_within_s: float = Field(default=600, gt=0)
+    """A taken-over run started this recently resumes; an older one ends as a
+    timeout"""
+
+    poll_s: float = Field(default=5, gt=0)
+    """Longest a reader waits for a run's next event before looking again, in case
+    a notification was missed"""
+
+    max_workers: int = Field(default=4, ge=1)
+    """Most runs one process works on at once"""
+
+    max_attempts: int = Field(default=3, ge=1)
+    """Most times a run is taken over and resumed before it ends as a timeout"""
+
+    pending_timeout_s: float = Field(default=600, gt=0)
+    """A run that waits this long for a free worker on any process ends as a
+    timeout"""
+
+    wake_cancel_s: float = Field(default=20, gt=0)
+    """Longest a user's new run waits for the wake run on its thread it cancels to
+    end, before it is refused as the thread being busy"""
+
+    cancel_wait_s: float = Field(default=20, gt=0)
+    """Longest cancel_async_task waits for the task's run it cancels to end"""
+
+    max_wake_attempts: int = Field(default=3, ge=1)
+    """Most times a wake that fails is tried; waiting for a busy thread uses none, and
+    after them the thread's next run tells the news"""
+
+    wake_retry_s: float = Field(default=30, gt=0)
+    """How long after a wake failed it is tried again"""
+
+    @model_validator(mode="after")
+    def _lease_outlives_heartbeats(self) -> Self:
+        """Refuses a dead_after_s shorter than two heartbeats"""
+        if self.dead_after_s < 2 * self.heartbeat_s:
+            raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
+        return self
+
+    @model_validator(mode="after")
+    def _cancel_waits_outlast_a_heartbeat_and_a_poll(self) -> Self:
+        """Refuses a wake_cancel_s or cancel_wait_s no longer than a heartbeat, which
+        sees every cancel a notification missed, and a poll, which sees every end one
+        missed"""
+        for field, wait_s in (
+            ("wake_cancel_s", self.wake_cancel_s),
+            ("cancel_wait_s", self.cancel_wait_s),
+        ):
+            if wait_s <= self.heartbeat_s + self.poll_s:
+                raise ValueError(
+                    f"runs.{field} must be longer than heartbeat_s and poll_s together"
+                )
+        return self
+
+
+class AuthSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    issuer: str = "http://localhost:8180/realms/zumi"
+    """The Keycloak realm every token must be issued by, its iss claim"""
+
+    jwks_url: str = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
+    """Where the realm's signing keys are fetched from, which inside Docker is
+    Keycloak's own address rather than the issuer's"""
+
+    audience: str = "zumi-harness"
+    """The audience every token must name in its aud claim"""
+
+    leeway_s: float = Field(default=30, ge=0)
+    """Seconds of clock skew allowed when checking exp and nbf"""
+
+    algorithms: tuple[str, ...] = ("RS256",)
+    """The signing algorithms a token may use"""
+
+    token_url: str = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+    """Where the harness exchanges a caller's token for one another service accepts,
+    which inside Docker is Keycloak's own address rather than the issuer's"""
+
+    client_id: str = "zumi-harness"
+    """The harness's own client in the realm, which exchanges callers' tokens and signs
+    in as the harness"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -241,6 +340,12 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     """The Postgres that keeps threads, runs, transcripts and checkpoints"""
+
+    runs: RunSettings = Field(default_factory=RunSettings)
+    """How processes keep their runs alive and take over those of stopped ones"""
+
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    """How callers' Keycloak tokens are checked"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""

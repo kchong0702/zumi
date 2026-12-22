@@ -31,6 +31,29 @@ url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
 
+[runs]
+heartbeat_s = 10
+sweep_s = 15
+dead_after_s = 30
+resume_within_s = 600
+poll_s = 5
+max_workers = 4
+max_attempts = 3
+pending_timeout_s = 600
+wake_cancel_s = 20
+cancel_wait_s = 20
+max_wake_attempts = 3
+wake_retry_s = 30
+
+[auth]
+issuer = "http://localhost:8180/realms/zumi"
+jwks_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
+audience = "zumi-harness"
+leeway_s = 30
+algorithms = ["RS256"]
+token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+client_id = "zumi-harness"
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]
