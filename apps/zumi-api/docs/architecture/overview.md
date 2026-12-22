@@ -1,11 +1,11 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, serves the user's chat history and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
-  app -- "GET /api/..., PUT /api/preferences, app token" --> history
+  app -- "GET /api/..., POST /api/threads, PUT /api/preferences, app token" --> history
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
   subgraph api[Zumi API]
@@ -18,7 +18,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET /threads..., GET, PUT /preferences" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET, PUT /preferences" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -42,7 +42,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                             |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                   |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                |
-| `history`       | The chat history and preferences routes, their wire types, and the calls to the harness                                      |
+| `history`       | The thread, chat history and preferences routes, their wire types, and the calls to the harness                              |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                         |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                         |
@@ -76,15 +76,17 @@ The harness is the only store of threads, messages and preferences. The Zumi API
 | Route                                   | Query or body                             | Harness route                       |
 | --------------------------------------- | ----------------------------------------- | ----------------------------------- |
 | `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
+| `POST /api/threads`                     | `{"kind","subject"}`                      | `POST /threads`                     |
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
 | `GET /api/preferences`                  | none                                      | `GET /preferences`                  |
 | `PUT /api/preferences`                  | `{"followUp"}`                            | `PUT /preferences`                  |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
-- **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is `general`, `subject` or `deep_research`. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
+- **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
+- **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","createdAt"}]`, where `role` is `user` or `assistant`. To page back, send the oldest message's `createdAt` as `before`.
 - **Preferences.** The user's preferences, one set for every chat: `{"followUp"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `PUT` saves them and answers what it saved.
-- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
+- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
 
@@ -185,6 +187,13 @@ sequenceDiagram
   participant P as Zumi API (zumi-api)
   participant K as Keycloak
   participant Z as Zumi harness
+  A->>P: POST /api/threads {kind: general}, Bearer app token
+  P->>P: check the token (aud zumi-api)
+  P->>K: exchange it (audience=zumi-harness)
+  K-->>P: token aud=zumi-harness, azp=zumi-api, sub=user
+  P->>Z: POST /threads {kind: general}
+  Z-->>P: 200 the user's thread, made on first use
+  P-->>A: 200 thread
   A->>P: GET /api/threads/{id}/messages?before&limit, Bearer app token
   P->>P: check the token (aud zumi-api)
   P->>K: exchange it (audience=zumi-harness)
