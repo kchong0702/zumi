@@ -43,7 +43,6 @@ pub struct Keycloak {
 }
 
 impl Keycloak {
-    /// Starts fetching the realm's keys in the background, so call it inside a Tokio runtime.
     pub fn new(config: Config, http: reqwest::Client) -> Result<Self, ConfigError> {
         let realm_path = format!("realms/{}", config.realm);
         let issuer = format!(
