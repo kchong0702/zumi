@@ -92,6 +92,35 @@ register_attempts = 3
 register_backoff_s = 2
 register_margin_s = 300
 
+[sources]
+fetch_timeout_s = 30
+max_bytes = 50000000
+user_agent = "Mozilla/5.0 (compatible; zumi-research-agent)"
+page_chars = 20000
+split_chars = 10000
+note_family = "glm"
+note_model = "glm-5.3"
+note_max_tokens = 2000
+max_concurrent_notes = 4
+max_noted_pages = 20
+max_listed_pages = 100
+passage_chars = 1000
+search_results = 5
+render_timeout_s = 60
+render_budget_s = 10
+pdf_timeout_s = 900
+pdf_formulas = true
+transcript_languages = ["en"]
+video_url = "https://www.youtube.com/watch?v="
+embed_url = "https://www.youtube-nocookie.com/embed/"
+oembed_url = "https://www.youtube.com/oembed"
+commons_url = "https://commons.wikimedia.org/w/api.php"
+openverse_url = "https://api.openverse.org/v1/images/"
+image_results = 10
+max_video_parts = 5
+upload_max_bytes = 20000000
+upload_max_pages = 300
+
 [spend]
 daily_usd = 5.0
 
