@@ -365,7 +365,7 @@ def _app(
         providers.Object(tagger or ScriptedChatModel(replies=[topic_tags()]))
     )
     if memory is not None:
-        container.memory.override(providers.Object(memory))
+        container.clients.memory.override(providers.Object(memory))
     if writer is not None:
         container.sothoth.writer_model.override(providers.Object(writer))
     return TestClient(create_app(container))
