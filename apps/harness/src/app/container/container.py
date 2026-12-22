@@ -11,12 +11,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.agents import load_agents
 from src.app.agui.handler import graph_handler
 from src.app.container.clients import ClientsContainer
+from src.app.container.sothoth import SothothContainer
+from src.app.container.zumi import ZumiContainer
 from src.clients.llm_providers import llm_provider
 from src.core.config import Settings, get_settings
 from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
 from src.features.sources.service import SourceService, record_cited_sources
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
 from src.infrastructure.sources import (
     PublicTransport,
@@ -95,6 +98,11 @@ class Container(containers.DeclarativeContainer):
     clients = providers.Container(ClientsContainer, settings=settings)
     """Clients of the services outside the harness"""
 
+    experiment_slots = providers.Singleton(
+        ExperimentSlots, settings.provided.experiments
+    )
+    """The experiments this process runs, by who runs them"""
+
     message_queue = providers.Singleton(NatsMessageQueue, settings.provided.nats)
     """Where the outbox's messages to other services go"""
 
@@ -138,7 +146,34 @@ class Container(containers.DeclarativeContainer):
     )
     """Wakes the threads whose task runs ended"""
 
-    executables = providers.List()
+    sothoth = providers.Container(
+        SothothContainer,
+        settings=settings,
+        registry=registry,
+        checkpointer=checkpointer,
+        sessions=sessions,
+        memory=clients.memory,
+        store=store,
+        label_model=label_model.provider,
+        experiment_slots=experiment_slots,
+    )
+    """sothoth, the research agent"""
+
+    zumi = providers.Container(
+        ZumiContainer,
+        settings=settings,
+        registry=registry,
+        checkpointer=checkpointer,
+        memory=clients.memory,
+        store=store,
+        label_model=label_model.provider,
+        open_research_agent=sothoth.agent_executable.provided.open_graph,
+        sessions=sessions,
+        runner=runner.provider,
+    )
+    """zumi, the orchestrator"""
+
+    executables = providers.List(zumi.agent_executable, sothoth.agent_executable)
     """Agents served over AG-UI; add an agent's container above and its Executable
     provider here"""
 
