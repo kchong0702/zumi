@@ -244,3 +244,16 @@ path = "src/agents/drawer/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
 reasoning_effort = "low"
+
+[[judges]]
+name = "deep_research_grader"
+agent = "sothoth"
+family = "glm"
+model = "glm-5.3"
+
+[[judges]]
+name = "answered"
+sample_rate = 1.0
+
+[[judges]]
+name = "checklist"
