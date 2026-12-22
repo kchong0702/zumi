@@ -77,3 +77,10 @@ def test_a_cancel_wait_no_longer_than_a_heartbeat_and_a_poll_is_refused(field: s
 def test_run_settings_below_their_least_are_refused(field: str):
     with pytest.raises(ValidationError, match=field):
         RunSettings.model_validate({field: 0})
+
+
+def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZUMI_HARNESS_MODELS", '{"openai": ["gpt-6-luna", "gpt-9"]}')
+
+    with pytest.raises(ValidationError, match="openai gpt-9 has no price"):
+        Settings()
