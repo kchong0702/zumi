@@ -4,6 +4,7 @@
   "projectType": "application",
   "sourceRoot": "apps/harness/src",
   "tags": ["type:app", "scope:backend"],
+  "implicitDependencies": ["mathjax-check"],
   "targets": {
     "bootstrap": {
       "executor": "nx:run-commands",
