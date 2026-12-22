@@ -13,6 +13,7 @@ impl Keycloak {
         if claims.extra.get("client_id").is_some() {
             return Err(VerifyError::NotAUser);
         }
+
         let id = Uuid::parse_str(&claims.subject).map_err(|_| VerifyError::NotAUser)?;
         let scopes = claims
             .extra

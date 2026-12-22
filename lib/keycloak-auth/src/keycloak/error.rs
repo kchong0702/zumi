@@ -34,6 +34,7 @@ impl ExchangeError {
         else {
             return false;
         };
+
         serde_json::from_str::<Refusal>(body).is_ok_and(|refusal| {
             refusal.error == "invalid_request" && refusal.error_description == Some("Invalid token")
         })

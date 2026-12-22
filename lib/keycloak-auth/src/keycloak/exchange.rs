@@ -36,6 +36,7 @@ impl Keycloak {
                 body: response.text().await?,
             });
         }
+
         let TokenResponse { access_token } = response.json().await?;
         Ok(AccessToken(access_token))
     }
