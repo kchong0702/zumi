@@ -1,5 +1,3 @@
-pub mod error;
-
 use serde::Deserialize;
 
 use crate::{AccessToken, ExchangeError, Keycloak, User};

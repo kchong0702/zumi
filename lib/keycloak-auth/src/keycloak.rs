@@ -1,4 +1,5 @@
 pub mod error;
+mod exchange;
 pub mod token;
 
 use std::sync::Arc;
@@ -35,10 +36,10 @@ fn auth_layer(
 pub struct Keycloak {
     pub(crate) layer: AuthLayer,
     issuer: String,
-    pub(crate) http: reqwest::Client,
-    pub(crate) token_endpoint: String,
-    pub(crate) client_id: String,
-    pub(crate) client_secret: String,
+    http: reqwest::Client,
+    token_endpoint: String,
+    client_id: String,
+    client_secret: String,
 }
 
 impl Keycloak {
