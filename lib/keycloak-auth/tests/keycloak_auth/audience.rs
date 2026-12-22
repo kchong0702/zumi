@@ -1,7 +1,7 @@
 use keycloak_auth::VerifyError;
 use serde_json::json;
 
-use crate::support::{keycloak, sign, start_fake};
+use crate::common::{keycloak, sign, start_fake};
 
 #[tokio::test]
 async fn with_audience_accepts_only_tokens_for_that_audience() {

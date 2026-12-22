@@ -12,7 +12,7 @@ use axum::{
 use keycloak_auth::User;
 use tower::ServiceExt;
 
-use crate::support::{keycloak, sign, start_fake};
+use crate::common::{keycloak, sign, start_fake};
 
 async fn whoami(user: User) -> String {
     user.id.to_string()

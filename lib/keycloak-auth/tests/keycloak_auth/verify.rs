@@ -3,7 +3,7 @@ use keycloak_auth::VerifyError;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::support::{keycloak, now, sign, sign_with, start_fake};
+use crate::common::{keycloak, now, sign, sign_with, start_fake};
 
 #[tokio::test]
 async fn verify_returns_the_user_for_a_valid_token() {
