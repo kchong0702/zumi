@@ -219,6 +219,23 @@ recall_budget = "low"
 recall_max_tokens = 1024
 retain_async = true
 
+[learner]
+tag_family = "glm"
+tag_model = "glm-5.3"
+tag_max_tokens = 2000
+max_topics = 5
+max_listed_topics = 500
+known_retrievability = 0.9
+repeat_gap_days = 14
+max_log = 20
+
+[quiz]
+max_questions = 10
+pass_share = 0.8
+mark_family = "glm"
+mark_model = "glm-5.3"
+mark_max_tokens = 2000
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]

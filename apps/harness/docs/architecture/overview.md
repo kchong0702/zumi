@@ -273,6 +273,81 @@ sequenceDiagram
   Z-->>C: the answer, RUN_FINISHED
 ```
 
+## Learner model
+
+The learner model (#55) records, per user and topic, what the user knows, so the research agent's answers fit it. It lives in `src/agents/learner/` and keeps its records in LangGraph's `AsyncPostgresStore`, on the checkpointer's pool and in the harness schema, whose `store` tables `setup_postgres` creates with LangGraph's own. Each user has the namespace `("learner", <user id>)` and each topic one item, keyed by its name trimmed and casefolded, holding a `TopicRecord`:
+
+| Field        | Holds                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `card`       | The topic's [FSRS](https://github.com/open-spaced-repetition/py-fsrs) card, from quiz answers             |
+| `last_quiz`  | The latest quiz or check answer, and whether it passed                                                    |
+| `claimed_at` | When the user last said they know the topic                                                               |
+| `seen`       | The latest `[learner] max_log` times the user asked about it, in which chat, read a page on it or has one |
+| `explained`  | The level and repeat the research agent was last told to explain it at                                    |
+| `repeats`    | The latest questions that were repeats, each with whether a quiz passed after it                          |
+
+Its module API is `record_quiz`, `record_seen`, `record_claim` and `get_levels`. Code works out each level, by a fixed rule:
+
+| Level     | When                                                                                                        | The research agent is told                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `new`     | No quiz passed last and no claim since the last quiz                                                        | A full explanation, the point first, then steps and an example                   |
+| `claimed` | The user said they know it, after any failed quiz                                                           | A medium answer, ending with one optional check question                         |
+| `known`   | The last quiz answer passed and FSRS's retrievability now is at least `[learner] known_retrievability`, 0.9 | A short answer that says it is short because they passed a quiz, and offers more |
+| `fading`  | The last quiz answer passed but the retrievability fell below it                                            | A quick recap first                                                              |
+
+Only `record_quiz` moves a topic to `known`: it reviews the card with FSRS's `Good` on a pass and `Again` on a fail, with a scheduler whose desired retention is `known_retrievability`, so the card falls due when the topic turns `fading`. A claim makes a topic `claimed`, and asking or reading only logs it as seen. A question is a repeat when the topic was seen before: `recap` when that was `[learner] repeat_gap_days`, 14, or more ago, and `rephrase` when sooner, in another chat, with no quiz passed since, which tells the research agent to explain it another way, name the likely misconception and offer a check question. A question in the same chat as the topic's last sighting, the LangGraph `thread_id`, is a follow-up, not a repeat, unless `repeat_gap_days` have passed. The research agent Zumi runs is checkpointed under Zumi's thread, so it shares Zumi's chat. Zumi's `general` thread is lifelong, so a question in it is a `rephrase` only when the topic was last asked about in another chat, such as a subject chat. Each repeat is logged, and `record_quiz` marks the earlier ones passed after on a pass, so the rule can be checked on real use. `record_quiz` also retains a one-line copy in the memory store, "Quiz result: the user passed a question on FSRS on 2026-12-01.", under the document id `quiz:<topic>:<time>`; `memory_store.md` tells Hindsight to keep it.
+
+`LearnerMiddleware` does the agents' part. Its `before_agent` hook asks a new chat model of `[learner] tag_family` and `tag_model`, `glm` `glm-5.3`, through `tag_topics` and `tag_topics.md`, for the turn's message's topics, at most `[learner] max_topics`, and those the user says they know, as a `TopicTags` with structured output. The model sees the user's topic names, up to `[learner] max_listed_topics`, and reuses a name for the same topic, inside untrusted tags. Then:
+
+- With `claims`, it records each claimed topic with `record_claim`.
+- With `explains`, it works out each topic's level and repeat with `get_levels`, logs each as asked with `record_seen`, which records how it is explained and any repeat, and keeps one plain line per topic in private state, such as `- Kubernetes: claimed, repeat: rephrase, last explained at: new`. Its `wrap_model_call` adds `learner_middleware.md` with the lines inside `<topics untrusted>` to the system prompt; the research agent never sees the record itself. The prompt also says that the user's words win, such as "explain like I'm new".
+
+A tagging call that fails, as the gate's support check can, is logged and the turn goes on without levels.
+
+| Run                          | `claims` | `explains` |
+| ---------------------------- | -------- | ---------- |
+| Zumi, in every mode          | Yes      | No         |
+| The research agent Zumi runs | No       | Yes        |
+| Sothoth's own chats          | Yes      | Yes        |
+
+The research agent Zumi runs gets Zumi's task, not the user's words, so it records no claims, as it retains no memories. Zumi records claims but no levels, since only the research agent explains topics.
+
+`GET /learner/topics` (`src/app/learner/router.py`) returns the caller's topics, each with its level, repeat and last explanation, for the app (#76). It takes the same bearer token as the agents' routes.
+
+`tests/agents/learner/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, that a follow-up in the same chat is no repeat but the same question in another chat is, the memory copy, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
+
+### Quizzes
+
+Quizzes and check questions (#58) test a topic from the sources the research agent read, and their answers are the only thing that moves a topic to `known`. The `quiz` skill (`src/agents/sothoth/skills/quiz/SKILL.md`) lists `write_quiz` and `mark_quiz` in its `metadata.include_tools`, so the research agent is offered them only once it reads the skill, which its description says to do only when the user asks for a quiz, answers one, or a topic's level asks for a check question. The skill says never to offer a quiz the user didn't ask for. `learner_middleware.md` sends a `claimed` topic, and a `rephrase` repeat, to the skill for one optional check question.
+
+A quiz (`src/agents/learner/quizzes.py`) is a topic and its questions: a choice question, with options of which one is correct, or an open question, with a reference answer, each citing the source lines that answer it. A check is a quiz with `check` true, stored with `type` `quick`; any other is `full`. `write_quiz` (`src/agents/sothoth/tools/quiz.py`) takes them as its arguments, so the tool's schema checks their shape, and before keeping the quiz it checks that the quiz is sound, by code:
+
+- each choice question has exactly one correct option and no two options alike, trimmed and casefolded,
+- a check is one choice question,
+- each question cites at least one line, and each citation passes the completion gate's code checks, `citation_format`, `source_read` and `quote_exists` (see [Checks](#checks)), against the snapshots this run read,
+- it holds at most `[quiz] max_questions` questions, 10.
+
+A quiz that fails reaches the model as the tool's error, listing each failure, and the model fixes it and calls again. A sound one is recorded with a new UUID and the run in `quizzes`, its questions in `quiz_questions`, a choice question as `multiple_choice` and an open one as `free_text` with its `reference_answer`, the options in `quiz_options`, both numbered from 1, as a check constraint on each holds, a partial unique index on `correct` holding one correct option per question, and each citation in `quiz_citations`, `[src_3f9c2a1b7e44:12-14]` as the `source_id` and `version` of the run's read of snapshot `src_3f9c2a1b7e44`, `line_start` 12 and `line_end` 14, a foreign key to `research_source_versions`, and the tool answers with the id and each question, numbered, with its options but not which is correct and without any reference answer. The client sees that result as the tool call's result, and never the call's arguments (see [Events](#events)); the skill tells the research agent not to repeat the questions in its answer, so options, which aren't claims, never reach the completion gate. A quiz citation doesn't mark its read `cited`, so a quiz never starts a refresh run: the quiz keeps pointing at the version it was written from, and `delete-uncited-reads` keeps every source a quiz citation points to, with its versions and their snapshots (see [Job commands](#job-commands)). Like an answer's, the snapshots a quiz cites stay out of the wiki unless a page the run saves cites them (see [Keeping snapshots](#keeping-snapshots)).
+
+`mark_quiz` takes the quiz's id and one answer per question: the option's number for a choice question, marked by code, and the user's words for an open one, marked by `mark_answer` (`src/agents/sothoth/mark_answer.py`) with `mark_answer.md` on a new chat model of `[quiz] mark_family` and `mark_model`, `glm` `glm-5.3`, as an `AnswerMark` with structured output, the question, reference and answer inside untrusted tags. `record_marks` first inserts each answer with its mark into `quiz_responses`: the option's number for a `multiple_choice` question, the user's words for a `free_text` one, a `CHECK` keeping exactly one of the two set, whether it was right and why, with `ON CONFLICT DO NOTHING RETURNING`, keyed by the quiz and the question's number, so of two answers to one quiz sent at once, from a run and the endpoint or twice to the endpoint, only one is recorded and the other gets `QuizAlreadyMarked`. In the same transaction it scores the quiz as `count(*) FILTER (WHERE correct)` over its responses. Only then does it record the quiz in the learner model with `record_quiz`, passed when at least `[quiz] pass_share`, 0.8, of the answers were right. It answers with each mark, the right option or the reference for a wrong one, and the result. A check's answer counts as a quiz answer.
+
+Zumi never marks a quiz or touches the learner model or the wiki. `written_quizzes` (`src/agents/zumi/tools/research_agent.py`) gives Zumi each quiz the research agent saved, the result of each `write_quiz` call that succeeded, which holds the quiz's id and its numbered questions and options but no answers, each starting `QUIZ_WRITTEN`, "The research agent wrote this quiz, which the user sees:". `ask_research_agent` returns them after the research agent's answer. A research mode turn adds each as an AI message named `research-agent` to Zumi's thread before the answer, which stays last, so a later `normal` turn sees it; the client gets only the answer as text, as before. Zumi's `system.md` 1.5 says not to repeat the questions and, when the user answers, to call `ask_research_agent` with a task that names the quiz's id and gives each answer by its question's number, so the research agent marks it with `mark_quiz`. A research mode turn sends only the user's message, so the user answers a quiz in `normal` mode, where Zumi adds the id. `tests/agents/zumi/test_research_agent.py` and `test_research_mode_middleware.py` check that Zumi gets the quizzes in both paths, and `test_zumi_prompt.py` that its prompt quotes `QUIZ_WRITTEN`.
+
+`POST /learner/quizzes/{quiz_id}/answers` records a check answered outside a run, such as on the note page, which the Zumi API serves to the app (#76). It takes the same bearer token as the agents' routes and a list of answers, marks a quiz whose questions are all choice questions by code, records the result and returns the marks. It answers 404 for a quiz the caller doesn't have, 409 for one already answered, the second of two sent at once included, and 422 for answers that don't fit or a quiz with open questions, which only a run can mark.
+
+`tests/agents/learner/test_quizzes.py` checks the soundness rules. `tests/agents/sothoth/test_sources.py` checks that a snapshot only a quiz cites stays out of the wiki and its read isn't marked cited. `tests/features/runs/test_runs.py` checks that the run's end doesn't mark cited a read only a quiz cites. `tests/agents/sothoth/test_quiz.py` checks that an unsound quiz is refused with each failure, a sound one is kept and shown without its answers, its answers are marked, choice by code and open by the model, and move the topic to `known` with a memory copy, that a quiz is marked once, and that a wrong check answer gives the right option and leaves the topic `new`. `tests/app/agui/test_router.py` checks that no event a client gets, live or replayed, holds a `write_quiz` call's answers. `tests/app/learner/test_learner_router.py` checks the endpoint on the real database: a check answered there moves the topic to `known`, the 404, 409 and 422 answers, and that of two answers sent at once one gets 200 and the other 409, with one result kept.
+
+What quizzes don't cover yet:
+
+- **Open questions outside a run.** The endpoint marks only choice questions, since an open answer needs a model.
+
+What the learner model doesn't cover yet:
+
+- **Reading and having a page.** `record_seen` takes `read` and `page`, but nothing calls it with them: the app reports reads through #76, and a wiki page isn't matched to a topic.
+- **How it was explained.** `explained` holds the level and repeat the research agent was told, not the words it used, so "explain it another way" relies on the thread's history.
+- **The "Explain more" button.** The research agent offers to explain more in words; a button needs the app (#65).
+- **Topic names.** Two names for one topic, such as "k8s" and "Kubernetes", are two records unless the topic model reuses the listed name.
+
 ## Deep research
 
 Deep research (#44) runs in the background on a `research` thread of Sothoth's that Zumi starts, so it goes on when the user leaves. Zumi starts it with `start_async_task`: in deep research mode its model must call it (see [Modes](#modes)), and in `normal` mode when the model decides to. In deep research mode `ResearchModeMiddleware` runs the call: it starts the task with the links the user gave, which `start_async_task` in `normal` mode doesn't pass, and adds the fixed answer that it started, `deep_research_started.md`, sent with `ag-ui-langgraph`'s `manually_emit_message` event.
