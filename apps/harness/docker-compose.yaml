@@ -15,6 +15,7 @@ x-harness: &harness
     ZUMI_HARNESS_MCP__URL: http://zumi-api:8000/api/mcp
     ZUMI_HARNESS_MCP__API_URL: http://zumi-api:8000
     ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
+    ZUMI_HARNESS_MEMORY__URL: http://hindsight:8888
     ZUMI_HARNESS_NATS__URL: nats://nats:4222
 
 services:
