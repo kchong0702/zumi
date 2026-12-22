@@ -1,6 +1,6 @@
 # Channel service architecture
 
-The channel service is the only service Zumi's apps talk to. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/running.md) to start it.
+The channel service is the only service Zumi's apps talk to. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR

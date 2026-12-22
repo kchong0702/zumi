@@ -1,4 +1,4 @@
-# Running the channel service
+# Getting started
 
 The channel service needs Postgres for `agent_runs`, Keycloak to check and exchange tokens, and the Zumi harness to run agents. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
