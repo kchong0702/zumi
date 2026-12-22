@@ -437,6 +437,18 @@ class SpendSettings(BaseModel):
     names, such as brave"""
 
 
+class SummarizationSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    trigger_tokens: int = Field(default=100_000, gt=0)
+    """Tokens a thread holds before it is summarised"""
+
+    keep_messages: int = Field(default=20, gt=0)
+    """The latest messages a summary leaves as they are"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -501,6 +513,9 @@ class Settings(BaseSettings):
 
     nats: NatsSettings = Field(default_factory=NatsSettings)
     """NATS JetStream, which carries the messages to other services"""
+
+    summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
+    """When a thread is summarised"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
