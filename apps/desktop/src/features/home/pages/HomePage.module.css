@@ -1,0 +1,27 @@
+.page {
+  padding: 32px 32px 64px;
+  overflow-x: clip;
+}
+
+.column {
+  position: relative;
+  max-width: 896px;
+  margin: 0 auto;
+}
+
+.hero {
+  position: relative;
+  padding: 56px 0 48px;
+  text-align: center;
+}
+
+.kicker {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.greeting {
+  font-size: 36px;
+  letter-spacing: -0.025em;
+}

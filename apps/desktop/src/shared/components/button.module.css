@@ -1,0 +1,63 @@
+.icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--t4);
+}
+
+.icon:hover {
+  color: var(--t2);
+  background: var(--fill);
+}
+
+.outline,
+.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.outline {
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--t2);
+}
+
+.outline:hover {
+  background: var(--fill2);
+}
+
+.primary {
+  gap: 6px;
+  padding: 6px 14px;
+  border: 0;
+  background: var(--t1);
+  color: var(--bg);
+}
+
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.quiet:hover {
+  color: var(--t1);
+}

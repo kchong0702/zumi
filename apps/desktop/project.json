@@ -1,0 +1,77 @@
+{
+  "name": "desktop",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/desktop/src",
+  "tags": ["type:app", "scope:frontend"],
+  "targets": {
+    "bootstrap": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "cwd": "apps/desktop"
+      }
+    },
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "options": {
+        "command": "tauri dev",
+        "cwd": "apps/desktop"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tauri build",
+        "cwd": "apps/desktop"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "commands": [
+          "oxlint",
+          "cargo clippy -p desktop --all-targets -- -D warnings"
+        ],
+        "cwd": "apps/desktop",
+        "parallel": false
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --noEmit",
+        "cwd": "apps/desktop"
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": ["oxfmt apps/desktop", "cargo fmt -p desktop"],
+        "parallel": false
+      }
+    },
+    "format:check": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "commands": [
+          "oxfmt --check apps/desktop",
+          "cargo fmt -p desktop --check"
+        ],
+        "parallel": false
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "commands": ["vitest run", "cargo test -p desktop"],
+        "cwd": "apps/desktop",
+        "parallel": false
+      }
+    }
+  }
+}
