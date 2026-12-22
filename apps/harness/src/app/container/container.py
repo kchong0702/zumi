@@ -7,6 +7,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
+from src.app.container.clients import ClientsContainer
 from src.core.config import Settings, get_settings
 from src.db import create_engine
 from src.db.engine import psycopg_url
@@ -71,6 +72,9 @@ class Container(containers.DeclarativeContainer):
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
+
+    clients = providers.Container(ClientsContainer, settings=settings)
+    """Clients of the services outside the harness"""
 
     message_queue = providers.Singleton(NatsMessageQueue, settings.provided.nats)
     """Where the outbox's messages to other services go"""
