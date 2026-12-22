@@ -122,6 +122,15 @@ def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
     assert browser.sandbox.timeout_s == 60
 
 
+def test_a_support_model_the_config_does_not_offer_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL", "glm-9")
+
+    with pytest.raises(ValidationError, match="support checks run glm glm-9"):
+        Settings()
+
+
 def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ZUMI_HARNESS_MODELS", '{"openai": ["gpt-6-luna", "gpt-9"]}')
 
