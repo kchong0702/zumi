@@ -43,6 +43,17 @@ RUN uv sync --frozen --no-dev --package harness --no-install-package agent-runti
 
 COPY apps/harness ./apps/harness
 
+FROM node:24-bookworm-slim AS harness-mathjax
+
+WORKDIR /workspace
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+
+COPY lib/mathjax-check ./lib/mathjax-check
+
+RUN npm install --global pnpm@11.15.1 \
+    && pnpm --filter @zumi/mathjax-check deploy --legacy --prod --ignore-scripts /mathjax
+
 FROM python:3.13-slim-bookworm AS harness
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
