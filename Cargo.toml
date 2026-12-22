@@ -6,5 +6,6 @@ members = ["apps/channel-service", "apps/zumi-api", "lib/keycloak-auth"]
 edition = "2024"
 
 [workspace.lints.clippy]
-all = "warn"
-pedantic = "warn"
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
