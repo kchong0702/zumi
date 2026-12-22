@@ -71,7 +71,7 @@ impl Keycloak {
         })
     }
 
-    pub fn for_audience(&self, audience: &str) -> Result<Self, ConfigError> {
+    pub fn with_audience(&self, audience: &str) -> Result<Self, ConfigError> {
         Ok(Self {
             layer: auth_layer(Arc::clone(&self.layer.instance), &self.issuer, audience)?,
             ..self.clone()

@@ -116,9 +116,9 @@ async fn verify_returns_the_token_scopes() {
 }
 
 #[tokio::test]
-async fn for_audience_accepts_only_tokens_for_that_audience() {
+async fn with_audience_accepts_only_tokens_for_that_audience() {
     let keycloak = keycloak(&start_fake(None).await);
-    let hub = keycloak.for_audience("zumi-hub").unwrap();
+    let hub = keycloak.with_audience("zumi-hub").unwrap();
     let hub_token = sign(|claims| claims["aud"] = json!("zumi-hub"));
 
     assert!(hub.verify(&hub_token).await.is_ok());
