@@ -1110,6 +1110,67 @@ class MemorySettings(BaseModel):
     turn never waits on extraction"""
 
 
+class EvalsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: str = "zumi"
+    """The MLflow experiment that holds every run's trace, real and eval"""
+
+    review_queue: str = "failures"
+    """The MLflow review queue that gets each trace with false feedback, such as a
+    thumbs-down or a failed check"""
+
+    max_comment_chars: int = Field(default=2_000, gt=0)
+    """Most characters a user's comment on an answer may hold"""
+
+    mlflow_timeout_s: int = Field(default=5, gt=0)
+    """Seconds MLflow waits for its server to answer one request"""
+
+    mlflow_retries: int = Field(default=0, ge=0)
+    """Times MLflow tries a failed request to its server again"""
+
+    mlflow_workers: int = Field(default=2, gt=0)
+    """Threads that send ended runs' traces to review, apart from the runs"""
+
+    shutdown_grace_s: float = Field(default=5, ge=0)
+    """Longest the app waits as it stops for those threads and the queued traces"""
+
+    reconnect_s: float = Field(default=30, gt=0)
+    """Seconds between asking MLflow again while it doesn't answer"""
+
+    dataset: str = "research-cases"
+    """The MLflow evaluation dataset that holds the test cases"""
+
+    draft_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens the drafting model writes for one case"""
+
+    trace_wait_s: float = Field(default=60, gt=0)
+    """Longest an eval command waits for a run's trace to reach MLflow"""
+
+    run_timeout_s: float = Field(default=1_800, gt=0)
+    """Longest an eval command waits for one run to finish"""
+
+    trials: int = Field(default=3, gt=0)
+    """Times the gate runs each case"""
+
+    case_pass_percent: float = Field(default=66, ge=0, le=100)
+    """A case passes when at least this percent of its trials pass; 66 passes 2 of
+    3"""
+
+    gate_max_regressed_percent: float = Field(default=0, ge=0, le=100)
+    """The gate fails when more than this percent of the cases that passed at the last
+    gate run now fail; 0 fails it on any"""
+
+    calibration_agreement_percent: float = Field(default=90, ge=0, le=100)
+    """A judge is calibrated when it agrees with at least this percent of the user's
+    labels"""
+
+    calibration_min_labels: int = Field(default=50, gt=0)
+    """Fewest labels a judge is calibrated on"""
+
+
 class JudgeSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1280,6 +1341,9 @@ class Settings(BaseSettings):
     """How often cited sources are checked, and the model budget for fixing the notes
     of those that changed"""
 
+    evals: EvalsSettings = Field(default_factory=EvalsSettings)
+    """Where runs are traced in MLflow"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -1310,6 +1374,61 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
     )
     """Key for the model gateway"""
+
+    evals_keycloak_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_ID", "evals_keycloak_client_id"
+        ),
+    )
+    """The Keycloak client the eval commands sign in to the harness as"""
+
+    evals_keycloak_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_SECRET", "evals_keycloak_client_secret"
+        ),
+    )
+    """That client's secret"""
+
+    evals_keycloak_token_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_TOKEN_URL", "evals_keycloak_token_url"
+        ),
+    )
+    """Keycloak's token endpoint the eval commands get tokens from; [auth] token_url
+    when unset"""
+
+    evals_harness_url: HttpUrl = Field(
+        default=HttpUrl("http://127.0.0.1:8300"),
+        validation_alias=AliasChoices("EVALS_HARNESS_URL", "evals_harness_url"),
+    )
+    """The harness the eval commands ask, as the eval user"""
+
+    evals_model_base_url: HttpUrl | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_BASE_URL", "evals_model_base_url"),
+    )
+    """The OpenAI-compatible endpoint the eval judges and the case drafter call"""
+
+    evals_model_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_API_KEY", "evals_model_api_key"),
+    )
+    """Its key"""
+
+    evals_model_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_NAME", "evals_model_name"),
+    )
+    """The model the eval judges and the case drafter run on there"""
+
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
+    )
+    """The MLflow server every run is traced to; none traces nothing"""
 
     e2b_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")

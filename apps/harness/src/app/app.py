@@ -2,15 +2,22 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from src.app import agui
+from src.app.container import Container
+from src.app.experiments import router as experiments_router
+from src.app.learner import router as learner_router
 from src.core.config import get_settings
 from src.infrastructure import (
     configure_logging,
     configure_metrics,
+    configure_run_traces,
     configure_tracing,
     instrument,
     shutdown_metrics,
+    shutdown_run_traces,
     shutdown_tracing,
 )
+from src.infrastructure.stores import setup_postgres
 
 _settings = get_settings()
 
@@ -20,24 +27,57 @@ def health_check():
     return {"status": "ok", "version": _settings.app.version}
 
 
-def create_app() -> FastAPI:
-    """Create the FastAPI app, configuring observability for the serving process"""
+def create_app(container: Container | None = None) -> FastAPI:
+    """Create the FastAPI app, configuring observability for the serving process;
+    tests pass a container with overridden providers"""
+    container = container or Container()
+    settings = container.settings()
     configure_logging(_settings)
     configure_tracing(_settings)
     configure_metrics(_settings)
+    configure_run_traces(settings)
     instrument(_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        """Flushes metrics and traces on shutdown"""
-        yield
+        """Opens Postgres and keeps runs going; on shutdown hands its runs to
+        another process, closes Postgres and flushes metrics and traces"""
+        await setup_postgres(
+            container.engine(),
+            container.pool(),
+            settings.database.schema_name,
+            container.checkpointer(),
+            container.learner_store(),
+        )
+        app.state.learner_store = container.learner_store()
+        app.state.memory = container.memory()
+        async with container.runner().kept():
+            yield
+        await container.pool().close()
+        await container.engine().dispose()
         shutdown_metrics()
         shutdown_tracing()
+        shutdown_run_traces(settings.evals.shutdown_grace_s)
 
     app = FastAPI(
         title=_settings.app.name.upper(),
         version=_settings.app.version,
         lifespan=lifespan,
     )
+    app.state.sessions = container.sessions()
+    app.state.jwks = container.jwks()
+    app.state.auth = settings.auth
+    app.state.evals = settings.evals
+    app.state.evals_client_id = settings.evals_keycloak_client_id
+    app.state.agents = {
+        kind: served for served in container.agents() for kind in served.thread_kinds
+    }
+    app.state.runner = container.runner()
+    app.state.learner = settings.learner
+    app.state.quiz = settings.quiz
+    app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
+    app.include_router(learner_router)
+    app.include_router(experiments_router)
+    app.include_router(agui.router)
     return app
