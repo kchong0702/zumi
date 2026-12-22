@@ -61,6 +61,27 @@ algorithms = ["RS256"]
 token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
 client_id = "zumi-harness"
 
+[browser]
+transport = "stdio"
+command = "npx"
+
+[sandbox]
+domain = "e2b.app"
+template = "zumi-code"
+browser_template = "zumi-browser"
+extract_template = "zumi-extract"
+draw_template = "zumi-draw"
+visuals_template = "zumi-visuals"
+lean_template = "zumi-lean"
+lean_memory_mb = 4096
+lean_max_olean_bytes = 64000000
+lean_max_output_chars = 20000
+lean_max_print_steps = 50000
+lean_max_declarations_bytes = 10000000
+timeout_s = 1800
+command_timeout_s = 300
+internet = false
+
 [mcp]
 audience = "zumi-api"
 timeout_s = 30

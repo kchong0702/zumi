@@ -41,7 +41,6 @@ from opentelemetry.util._once import Once
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.clients.local_e2b import LocalE2B
 
 from src.app.agui.usage import RunUsage
 from src.core.config import NatsSettings, Settings, SpendSettings, get_settings
@@ -52,6 +51,7 @@ from src.features.runs.schemas import ModelUsage, ToolUsage
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
 from src.infrastructure.observability import instrumentation, metrics, tracing
+from tests.clients.local_e2b import LocalE2B
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
