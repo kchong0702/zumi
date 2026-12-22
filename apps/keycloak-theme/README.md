@@ -7,7 +7,8 @@ The source follows ops-web's layout:
 - `src/login/KcPage.tsx` picks the page for Keycloak's `pageId`, and `src/login/KcContext.ts` types what Keycloak sends. Keycloakify's generated `src/kc.gen.tsx` loads both from `src/login/`, so they stay there.
 - `src/app/Template.tsx` draws the frame: the header with the app name and the light and dark switch, the heading, and the card with Keycloak's message.
 - `src/features/auth/pages/` holds the four pages the theme draws itself, and `src/features/auth/components/` the password field, strength meter and sign-in provider buttons they share.
-- `src/shared/` holds the icons, the app name lookup and the theme's CSS.
+- `src/shared/` holds the icons and the app name lookup.
+- Styles are plain CSS. `src/shared/theme/tokens.css` holds the dark and light colours, `base.css` the page and element defaults, and `forms.css` the fields, inputs, buttons and links. `forms.css` stays global because `src/login/KcPage.tsx` hands its class names to Keycloak's default pages. Styles used by one component sit beside it as a CSS module, such as `src/app/Template.module.css`.
 - `src/i18n/locales/en.json` holds the theme's text, which `src/i18n/index.ts` hands to Keycloakify.
 
 ## Building

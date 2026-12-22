@@ -26,7 +26,7 @@ export default function ResetPasswordPage(props: ResetPasswordPageProps) {
       subheader={msg("resetSubheading")}
       displayInfo
       infoNode={
-        <a className="back" href={url.loginUrl}>
+        <a className="link-muted" href={url.loginUrl}>
           {msg("backToLogin")}
         </a>
       }
@@ -37,8 +37,8 @@ export default function ResetPasswordPage(props: ResetPasswordPageProps) {
         action={url.loginAction}
         method="post"
       >
-        <div className="f">
-          <label className="lb" htmlFor="username">
+        <div className="field">
+          <label className="label" htmlFor="username">
             {!realm.loginWithEmailAllowed
               ? msg("username")
               : !realm.registrationEmailAsUsername
@@ -46,7 +46,7 @@ export default function ResetPasswordPage(props: ResetPasswordPageProps) {
                 : msg("email")}
           </label>
           <input
-            className="ip"
+            className="input"
             id="username"
             name="username"
             type={realm.registrationEmailAsUsername ? "email" : "text"}
@@ -60,7 +60,7 @@ export default function ResetPasswordPage(props: ResetPasswordPageProps) {
           {messagesPerField.existsError("username") && (
             <p
               id="input-error-username"
-              className="fe"
+              className="field-error"
               aria-live="polite"
               dangerouslySetInnerHTML={{
                 __html: kcSanitize(messagesPerField.get("username")),
@@ -68,7 +68,7 @@ export default function ResetPasswordPage(props: ResetPasswordPageProps) {
             />
           )}
         </div>
-        <button type="submit" className="pb">
+        <button type="submit" className="button-primary">
           <span>{msg("doSendResetLink")}</span>
           <ArrowIcon />
         </button>

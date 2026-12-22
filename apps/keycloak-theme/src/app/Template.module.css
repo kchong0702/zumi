@@ -1,0 +1,212 @@
+.page {
+  position: relative;
+  min-height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--t1);
+  display: flex;
+  flex-direction: column;
+}
+
+.grid {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(
+    ellipse 68% 56% at 50% 40%,
+    #000 25%,
+    transparent 100%
+  );
+}
+
+.display {
+  font-family: "Plus Jakarta Sans", "DM Sans", sans-serif;
+}
+
+.top {
+  position: relative;
+  z-index: 1;
+  height: 60px;
+  box-sizing: border-box;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--logo);
+  color: var(--logot);
+  box-shadow: 0 0 0 1px var(--logor);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.appName {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.themeToggle {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--t3);
+}
+
+.themeToggle:hover {
+  color: var(--t1);
+  background: var(--hov);
+}
+
+.main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+}
+
+.column {
+  width: 100%;
+  max-width: 420px;
+}
+
+.head {
+  text-align: center;
+  margin: 0 0 28px;
+}
+
+.head h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.head p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--t3);
+}
+
+.card {
+  border-radius: 16px;
+  border: 1px solid var(--cardb);
+  background: var(--card);
+  backdrop-filter: blur(24px);
+  padding: 32px;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  color: var(--t2);
+}
+
+.card a {
+  color: var(--acc);
+}
+
+.card p {
+  margin: 0 0 12px;
+}
+
+.account {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.banner {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.banner.error {
+  border: 1px solid var(--errb);
+  background: var(--errbg);
+  color: var(--err);
+}
+
+.banner.success {
+  border: 1px solid var(--okb);
+  background: var(--okbg);
+  color: var(--ok);
+}
+
+.banner.warning {
+  border: 1px solid var(--warnb);
+  background: var(--warnbg);
+  color: var(--warn);
+}
+
+.footer {
+  margin: 24px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .card {
+    padding: 24px;
+  }
+}

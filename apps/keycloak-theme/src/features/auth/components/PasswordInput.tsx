@@ -12,21 +12,24 @@ export default function PasswordInput(props: PasswordInputProps) {
   const [isRevealed, setIsRevealed] = useState(false);
 
   return (
-    <div className="pwrap">
+    <div className="password-field">
       <input
         {...inputProps}
         id={id}
-        className="ip"
+        className="input"
         type={isRevealed ? "text" : "password"}
       />
       <button
         type="button"
-        className="eye"
+        className="password-toggle"
         aria-label={i18n.msgStr(isRevealed ? "hidePassword" : "showPassword")}
         aria-controls={id}
         onClick={() => setIsRevealed(!isRevealed)}
       >
-        <i className={isRevealed ? "i-eye-off" : "i-eye"} aria-hidden="true" />
+        <i
+          className={isRevealed ? "icon-eye-off" : "icon-eye"}
+          aria-hidden="true"
+        />
       </button>
     </div>
   );

@@ -1,4 +1,5 @@
 import type { I18n } from "@/i18n";
+import styles from "./StrengthMeter.module.css";
 
 const labels = [
   "passwordWeak",
@@ -28,15 +29,19 @@ export default function StrengthMeter(props: StrengthMeterProps) {
 
   return (
     <>
-      <div className="bars" aria-hidden="true">
+      <div className={styles.bars} aria-hidden="true">
         {[1, 2, 3, 4].map((step) => (
           <span
             key={step}
-            className={step <= score ? `bar s${score}` : "bar"}
+            className={
+              step <= score
+                ? `${styles.bar} ${styles[`score${score}`]}`
+                : styles.bar
+            }
           />
         ))}
       </div>
-      <p className="meter-label" aria-live="polite">
+      <p className={styles.label} aria-live="polite">
         {i18n.msgStr(
           password.length < 8 ? "passwordTooShort" : labels[score - 1],
         )}

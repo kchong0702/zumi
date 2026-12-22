@@ -42,8 +42,8 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
         action={url.loginAction}
         method="post"
       >
-        <div className="f">
-          <label className="lb" htmlFor="password-new">
+        <div className="field">
+          <label className="label" htmlFor="password-new">
             {msg("passwordNew")}
           </label>
           <PasswordInput
@@ -62,7 +62,7 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
           {messagesPerField.existsError("password") && (
             <p
               id="input-error-password"
-              className="fe"
+              className="field-error"
               aria-live="polite"
               dangerouslySetInnerHTML={{
                 __html: kcSanitize(messagesPerField.get("password")),
@@ -70,8 +70,8 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
             />
           )}
         </div>
-        <div className="f">
-          <label className="lb" htmlFor="password-confirm">
+        <div className="field">
+          <label className="label" htmlFor="password-confirm">
             {msg("passwordConfirm")}
           </label>
           <PasswordInput
@@ -90,7 +90,7 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
           {isMismatch ? (
             <p
               id="input-error-password-confirm"
-              className="fe"
+              className="field-error"
               aria-live="polite"
             >
               {msg("invalidPasswordConfirmMessage")}
@@ -99,7 +99,7 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
             messagesPerField.existsError("password-confirm") && (
               <p
                 id="input-error-password-confirm"
-                className="fe"
+                className="field-error"
                 aria-live="polite"
                 dangerouslySetInnerHTML={{
                   __html: kcSanitize(messagesPerField.get("password-confirm")),
@@ -108,7 +108,7 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
             )
           )}
         </div>
-        <label className="check">
+        <label className="checkbox">
           <input
             id="logout-sessions"
             name="logout-sessions"
@@ -118,12 +118,17 @@ export default function UpdatePasswordPage(props: UpdatePasswordPageProps) {
           />
           {msg("logoutOtherSessions")}
         </label>
-        <button type="submit" className="pb">
+        <button type="submit" className="button-primary">
           <span>{msg("doUpdatePassword")}</span>
           <ArrowIcon />
         </button>
         {isAppInitiatedAction && (
-          <button type="submit" className="sb" name="cancel-aia" value="true">
+          <button
+            type="submit"
+            className="button-secondary"
+            name="cancel-aia"
+            value="true"
+          >
             {msg("doCancel")}
           </button>
         )}

@@ -45,7 +45,7 @@ export default function SignInPage(props: SignInPageProps) {
       infoNode={
         <>
           {msg("noAccount")}{" "}
-          <a className="sw" href={url.registrationUrl}>
+          <a className="link-strong" href={url.registrationUrl}>
             {msg("doRegister")}
           </a>
         </>
@@ -62,8 +62,8 @@ export default function SignInPage(props: SignInPageProps) {
             onSubmit={() => setIsSubmitting(true)}
           >
             {!usernameHidden && (
-              <div className="f">
-                <label className="lb" htmlFor="username">
+              <div className="field">
+                <label className="label" htmlFor="username">
                   {!realm.loginWithEmailAllowed
                     ? msg("username")
                     : !realm.registrationEmailAsUsername
@@ -71,7 +71,7 @@ export default function SignInPage(props: SignInPageProps) {
                       : msg("email")}
                 </label>
                 <input
-                  className="ip"
+                  className="input"
                   id="username"
                   name="username"
                   type={realm.registrationEmailAsUsername ? "email" : "text"}
@@ -83,13 +83,13 @@ export default function SignInPage(props: SignInPageProps) {
                 />
               </div>
             )}
-            <div className="f">
-              <div className="row">
-                <label className="lb" htmlFor="password">
+            <div className="field">
+              <div className="form-row">
+                <label className="label" htmlFor="password">
                   {msg("password")}
                 </label>
                 {realm.resetPasswordAllowed && (
-                  <a className="lk" href={url.loginResetCredentialsUrl}>
+                  <a className="link" href={url.loginResetCredentialsUrl}>
                     {msg("doForgotPassword")}
                   </a>
                 )}
@@ -104,7 +104,7 @@ export default function SignInPage(props: SignInPageProps) {
               />
             </div>
             {realm.rememberMe && !usernameHidden && (
-              <label className="check">
+              <label className="checkbox">
                 <input
                   id="rememberMe"
                   name="rememberMe"
@@ -121,7 +121,7 @@ export default function SignInPage(props: SignInPageProps) {
             />
             <button
               type="submit"
-              className="pb"
+              className="button-primary"
               name="login"
               disabled={isSubmitting}
             >

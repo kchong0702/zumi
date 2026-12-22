@@ -48,8 +48,8 @@ function ProfileField(props: ProfileFieldProps) {
   };
 
   return (
-    <div className="f">
-      <label className="lb" htmlFor={name}>
+    <div className="field">
+      <label className="label" htmlFor={name}>
         {i18n.advancedMsg(attribute.displayName ?? name)}
       </label>
       {name === "password" || name === "password-confirm" ? (
@@ -57,7 +57,7 @@ function ProfileField(props: ProfileFieldProps) {
       ) : (
         <input
           {...inputProps}
-          className="ip"
+          className="input"
           type={name === "email" ? "email" : "text"}
         />
       )}
@@ -67,7 +67,7 @@ function ProfileField(props: ProfileFieldProps) {
       {displayableErrors.length !== 0 && (
         <div id={`input-error-${name}`} aria-live="polite">
           {displayableErrors.map((error, index) => (
-            <p key={index} className="fe">
+            <p key={index} className="field-error">
               {error.errorMessage}
             </p>
           ))}
@@ -143,7 +143,7 @@ export default function SignUpPage(props: SignUpPageProps) {
       infoNode={
         <>
           {msg("haveAccount")}{" "}
-          <a className="sw" href={url.loginUrl}>
+          <a className="link-strong" href={url.loginUrl}>
             {msg("doLogIn")}
           </a>
         </>
@@ -156,7 +156,9 @@ export default function SignUpPage(props: SignUpPageProps) {
         action={url.registrationAction}
         method="post"
       >
-        {names.length !== 0 && <div className="two">{names.map(field)}</div>}
+        {names.length !== 0 && (
+          <div className="field-columns">{names.map(field)}</div>
+        )}
         {formFieldStates
           .filter(
             (state) =>
@@ -179,7 +181,7 @@ export default function SignUpPage(props: SignUpPageProps) {
               value={state.valueOrValues}
             />
           ))}
-        <button type="submit" className="pb">
+        <button type="submit" className="button-primary">
           <span>{msg("doCreateAccount")}</span>
           <ArrowIcon />
         </button>

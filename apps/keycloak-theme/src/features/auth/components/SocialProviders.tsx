@@ -1,6 +1,7 @@
 import type { I18n } from "@/i18n";
 import type { KcContext } from "@/login/KcContext";
 import { GitHubIcon, GoogleIcon } from "@/shared/components/icons";
+import styles from "./SocialProviders.module.css";
 
 type SocialProvidersProps = {
   social: Extract<KcContext, { pageId: "login.ftl" }>["social"];
@@ -18,12 +19,12 @@ export default function SocialProviders(props: SocialProvidersProps) {
 
   return (
     <>
-      <div className="sso-list">
+      <div className={styles.list}>
         {providers.map((provider) => (
           <a
             key={provider.alias}
             id={`social-${provider.alias}`}
-            className="sso"
+            className="button-provider"
             href={provider.loginUrl}
           >
             {provider.providerId === "google" && <GoogleIcon />}
@@ -32,7 +33,7 @@ export default function SocialProviders(props: SocialProvidersProps) {
           </a>
         ))}
       </div>
-      <div className="or">
+      <div className={styles.divider}>
         <span>{i18n.msg("or")}</span>
       </div>
     </>

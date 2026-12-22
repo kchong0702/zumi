@@ -4,7 +4,9 @@ import "@fontsource/dm-sans/600.css";
 import "@fontsource/plus-jakarta-sans/500.css";
 import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
-import "@/shared/theme/theme.css";
+import "@/shared/theme/tokens.css";
+import "@/shared/theme/base.css";
+import "@/shared/theme/forms.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
 import { useInitialize } from "keycloakify/login/Template.useInitialize";
@@ -13,12 +15,13 @@ import { appName } from "@/shared/lib/appName";
 import type { I18n } from "@/i18n";
 import type { KcContext } from "@/login/KcContext";
 import { CheckIcon, MoonIcon, SunIcon } from "@/shared/components/icons";
+import styles from "./Template.module.css";
 
 const bannerClasses = {
-  error: "ban err",
-  warning: "ban warn",
-  success: "ban ok",
-  info: "ban ok",
+  error: `${styles.banner} ${styles.error}`,
+  warning: `${styles.banner} ${styles.warning}`,
+  success: `${styles.banner} ${styles.success}`,
+  info: `${styles.banner} ${styles.success}`,
 };
 
 type PageTemplateProps = TemplateProps<KcContext, I18n> & {
@@ -68,18 +71,21 @@ export default function Template(props: PageTemplateProps) {
 
   return (
     <div className={isLight ? "kc light" : "kc"}>
-      <div className="page">
-        <div className="grid" aria-hidden="true" />
-        <header className="top">
-          <div className="brand">
-            <span className="tile display" aria-hidden="true">
+      <div className={styles.page}>
+        <div className={styles.grid} aria-hidden="true" />
+        <header className={styles.top}>
+          <div className={styles.brand}>
+            <span
+              className={`${styles.tile} ${styles.display}`}
+              aria-hidden="true"
+            >
               {app.charAt(0).toUpperCase()}
             </span>
-            <span className="app-name display">{app}</span>
+            <span className={`${styles.appName} ${styles.display}`}>{app}</span>
           </div>
           <button
             type="button"
-            className="tgl"
+            className={styles.themeToggle}
             aria-label={msgStr(isLight ? "switchToDark" : "switchToLight")}
             onClick={() => {
               localStorage.setItem("kc-theme", isLight ? "dark" : "light");
@@ -89,17 +95,17 @@ export default function Template(props: PageTemplateProps) {
             {isLight ? <MoonIcon /> : <SunIcon />}
           </button>
         </header>
-        <main className="main">
-          <div className="col rise">
-            <div className="head">
-              <h1 className="display">{headerNode}</h1>
+        <main className={styles.main}>
+          <div className={`${styles.column} ${styles.rise}`}>
+            <div className={styles.head}>
+              <h1 className={styles.display}>{headerNode}</h1>
               {subheader !== undefined && <p>{subheader}</p>}
             </div>
-            <div className="card">
+            <div className={styles.card}>
               {auth?.showUsername && !auth.showResetCredentials && (
-                <p className="who">
+                <p className={styles.account}>
                   <span>{auth.attemptedUsername}</span>
-                  <a className="lk" href={url.loginRestartFlowUrl}>
+                  <a className="link" href={url.loginRestartFlowUrl}>
                     {msg("restartLoginTooltip")}
                   </a>
                 </p>
@@ -122,15 +128,19 @@ export default function Template(props: PageTemplateProps) {
                 )}
               {children}
               {auth?.showTryAnotherWayLink && (
-                <form action={url.loginAction} method="post" className="foot">
+                <form
+                  action={url.loginAction}
+                  method="post"
+                  className={styles.footer}
+                >
                   <input type="hidden" name="tryAnotherWay" value="on" />
-                  <button type="submit" className="lk">
+                  <button type="submit" className="link">
                     {msg("doTryAnotherWay")}
                   </button>
                 </form>
               )}
               {socialProvidersNode}
-              {displayInfo && <div className="foot">{infoNode}</div>}
+              {displayInfo && <div className={styles.footer}>{infoNode}</div>}
             </div>
           </div>
         </main>

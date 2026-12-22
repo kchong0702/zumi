@@ -19,19 +19,19 @@ const UpdatePasswordPage = lazy(
 
 const classes = {
   kcFormClass: "form",
-  kcFormGroupClass: "f",
-  kcLabelClass: "lb",
-  kcInputClass: "ip",
-  kcTextareaClass: "ip",
-  kcInputErrorMessageClass: "fe",
-  kcInputGroup: "pwrap",
-  kcFormPasswordVisibilityButtonClass: "eye",
-  kcFormPasswordVisibilityIconShow: "i-eye",
-  kcFormPasswordVisibilityIconHide: "i-eye-off",
-  kcButtonPrimaryClass: "pb",
-  kcButtonDefaultClass: "sb",
-  kcButtonSecondaryClass: "sb",
-  kcFormSocialAccountListButtonClass: "sso",
+  kcFormGroupClass: "field",
+  kcLabelClass: "label",
+  kcInputClass: "input",
+  kcTextareaClass: "input",
+  kcInputErrorMessageClass: "field-error",
+  kcInputGroup: "password-field",
+  kcFormPasswordVisibilityButtonClass: "password-toggle",
+  kcFormPasswordVisibilityIconShow: "icon-eye",
+  kcFormPasswordVisibilityIconHide: "icon-eye-off",
+  kcButtonPrimaryClass: "button-primary",
+  kcButtonDefaultClass: "button-secondary",
+  kcButtonSecondaryClass: "button-secondary",
+  kcFormSocialAccountListButtonClass: "button-provider",
 } satisfies { [key in ClassKey]?: string };
 
 type KcPageProps = {
