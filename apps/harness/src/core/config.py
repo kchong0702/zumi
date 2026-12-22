@@ -779,6 +779,52 @@ class CrossrefSettings(BaseModel):
     """The types of update, in a work's updated-by, that make it retracted"""
 
 
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_rounds: int = Field(default=3, ge=1)
+    """Most rounds deep research takes on its plan before its report is checked"""
+
+    resume_within_s: float = Field(default=14400, gt=0)
+    """A taken-over run on a deep research thread started this recently resumes, in
+    place of [runs] resume_within_s; an older one ends as a timeout"""
+
+    max_plan_refusals: int = Field(default=3, ge=0)
+    """Most times a research call sends a proposed plan back to the model; the next
+    plan that fails its checks ends the research with no plan"""
+
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there; less than [completion_gate]
+    max_answer_chars"""
+
+    grader: str | None = None
+    """The name of the [[judges]] table that grades each deep research report against
+    its rubric once the completion gate let it through; none leaves reports
+    ungraded"""
+
+    max_grades: int = Field(default=3, ge=1)
+    """Most times the grader grades one report; the report is sent back after each
+    grade but the last that finds a rubric item missing"""
+
+    max_s: float = Field(default=1800, gt=0)
+    """Most seconds one deep research job researches, counted from when the user
+    starts its plan; past it, the job stops researching and writes its report"""
+
+    max_subagents: int = Field(default=5, ge=1)
+    """Most researcher subagents one deep research job starts, one per sub-question;
+    a plan has at most this many sub-questions"""
+
+    subagent_max_searches: int = Field(default=10, ge=0)
+    """Most web_search calls one researcher subagent makes"""
+
+    subagent_max_page_reads: int = Field(default=15, ge=0)
+    """Most fetch_source and browser_navigate calls one researcher subagent makes,
+    each later part of a long source counted"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -866,6 +912,48 @@ class MemorySettings(BaseModel):
     retain_async: bool = True
     """Whether Hindsight extracts a turn's memories after it answers the retain, so a
     turn never waits on extraction"""
+
+
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered or deep_research_grader; an eval judge's names its
+    prompt file in src/evals/prompts, its registered MLflow judge and its MLflow AI
+    Gateway endpoint"""
+
+    agent: str | None = None
+    """The agent whose answers it grades inside its runs, such as sothoth for the deep
+    research grader; none for an eval judge, which grades every agent's answers in
+    the eval workflows and online on EVALS_MODEL_NAME"""
+
+    family: Family | None = None
+    """Model family a judge of an agent runs on, never that agent's family; none for
+    an eval judge"""
+
+    model: str | None = None
+    """Exact model a judge of an agent runs on, such as glm-5.3, one [models] offers;
+    none for an eval judge"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with an eval judge once it
+    is live; none for a judge only the eval workflows use"""
+
+    @model_validator(mode="after")
+    def _only_a_judge_of_an_agent_names_a_model(self) -> Self:
+        """Refuses a judge of an agent without a family and model, and an eval judge
+        with either"""
+        if self.agent is not None and (self.family is None or self.model is None):
+            raise ValueError(
+                f"judge {self.name} judges {self.agent} but names no family and model"
+            )
+        if self.agent is None and (self.family is not None or self.model is not None):
+            raise ValueError(
+                f"judge {self.name} is an eval judge, which runs on EVALS_MODEL_NAME and takes no family or model"
+            )
+        return self
 
 
 class AgentSettings(BaseModel):
@@ -958,6 +1046,9 @@ class Settings(BaseSettings):
     memory: MemorySettings = Field(default_factory=MemorySettings)
     """Hindsight, which keeps what the user says about themselves across chats"""
 
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
+
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
 
@@ -969,6 +1060,10 @@ class Settings(BaseSettings):
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
+
+    judges: tuple[JudgeSettings, ...] = ()
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
+    tables"""
 
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
@@ -1043,6 +1138,17 @@ class Settings(BaseSettings):
             raise ValueError("browser.transport is e2b but E2B_API_KEY is not set")
         return self
 
+    @model_validator(mode="after")
+    def _report_cut_under_gate_limit(self) -> Self:
+        """Refuses a deep research report cap that isn't below the completion gate's
+        answer limit"""
+        if self.deep_research.max_report_chars >= self.completion_gate.max_answer_chars:
+            raise ValueError(
+                "deep_research.max_report_chars must be less than "
+                "completion_gate.max_answer_chars"
+            )
+        return self
+
     @property
     def browser_connection(self) -> BrowserCommand | BrowserServer | E2BBrowser:
         """How the agents reach Playwright MCP; a browser on E2B comes with the sandbox
@@ -1084,6 +1190,36 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _judges_grade_other_families(self) -> Self:
+        """Refuses two judges of one name, a judge of an agent on a model [models] does
+        not offer, of an agent no [[agents]] table builds or of that agent's family,
+        and a deep research grader that names no judge of sothoth"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
+        families = {agent.name: agent.family for agent in self.agents}
+        for judge in self.judges:
+            if judge.agent is None:
+                continue
+            if judge.model not in self.models.get(judge.family, ()):
+                raise ValueError(
+                    f"judge {judge.name} runs {judge.family} {judge.model}, which [models] does not offer"
+                )
+            if judge.agent not in families:
+                raise ValueError(
+                    f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
+                )
+            if judge.family == families[judge.agent]:
+                raise ValueError(
+                    f"judge {judge.name} is a {judge.family} model, the family of an agent it grades"
+                )
+        if self.deep_research.grader is not None and self.grader is None:
+            raise ValueError(
+                "deep_research.grader names no [[judges]] table of a judge of sothoth"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
         paid provider [spend.tool_prices] gives none"""
@@ -1095,6 +1231,19 @@ class Settings(BaseSettings):
             if provider not in self.spend.tool_prices:
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
         return self
+
+    @property
+    def grader(self) -> JudgeSettings | None:
+        """The judge that grades deep research reports, none when [deep_research]
+        grader names no judge of sothoth"""
+        return next(
+            (
+                judge
+                for judge in self.judges
+                if judge.name == self.deep_research.grader and judge.agent == "sothoth"
+            ),
+            None,
+        )
 
 
 @lru_cache(maxsize=1)
