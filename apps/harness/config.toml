@@ -237,6 +237,25 @@ daily_repair_tokens = 200000
 max_repairs = 2
 max_refresh_retries = 3
 
+[evals]
+experiment = "zumi"
+review_queue = "failures"
+max_comment_chars = 2000
+mlflow_timeout_s = 5
+mlflow_retries = 0
+mlflow_workers = 2
+shutdown_grace_s = 5
+reconnect_s = 30
+dataset = "research-cases"
+draft_max_tokens = 4000
+trace_wait_s = 60
+run_timeout_s = 1800
+trials = 3
+case_pass_percent = 66
+gate_max_regressed_percent = 0
+calibration_agreement_percent = 90
+calibration_min_labels = 50
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
