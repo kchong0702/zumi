@@ -95,6 +95,10 @@ output_usd_per_mtok = 15.0
 input_usd_per_mtok = 1.25
 output_usd_per_mtok = 10.0
 
+[summarization]
+trigger_tokens = 100000
+keep_messages = 20
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]
