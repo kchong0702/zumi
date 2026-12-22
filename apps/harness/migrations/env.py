@@ -13,23 +13,26 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+target_metadata = metadata
+
 settings = get_settings().database
 
 
-def _include_name(name: str | None, type_: str, parent_names: object) -> bool:
-    """Manages only the harness's own tables; LangGraph creates its own"""
-    return type_ != "table" or name in metadata.tables
+def _include_name(name, type_, parent_names) -> bool:
+    """Only manage the harness's own tables; LangGraph creates its own"""
+    return type_ != "table" or name in target_metadata.tables
 
 
 def run_migrations_offline() -> None:
-    """Emits the SQL to stdout instead of running it"""
+    """Run migrations in 'offline' mode, emitting SQL to the script output"""
+    url = settings.url.get_secret_value()
     context.configure(
-        url=settings.url.get_secret_value(),
-        target_metadata=metadata,
-        include_name=_include_name,
-        version_table_schema=settings.schema_name,
+        url=url,
+        target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_name=_include_name,
+        version_table_schema=settings.schema_name,
     )
 
     with context.begin_transaction():
@@ -37,19 +40,17 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    """Under a lock, creates the harness's schema, then runs the migrations in it,
-    keeping their version there"""
+    """Under a lock, create the harness's schema, then run the migrations, keeping their
+    version there"""
     context.configure(
         connection=connection,
-        target_metadata=metadata,
+        target_metadata=target_metadata,
         include_name=_include_name,
         version_table_schema=settings.schema_name,
     )
 
     with context.begin_transaction():
-        connection.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext('harness migrations'))")
-        )
+        connection.execute(text("SELECT pg_advisory_xact_lock(10000);"))
         connection.execute(
             text(f'CREATE SCHEMA IF NOT EXISTS "{settings.schema_name}"')
         )
@@ -57,14 +58,22 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    """Runs the migrations on the harness's engine, whose search path is its schema"""
-    engine = create_engine(settings, settings.pool_size)
-    async with engine.connect() as connection:
+    """Create the harness's engine, whose search path is its schema, and associate
+    a connection with the context"""
+    connectable = create_engine(settings, settings.pool_size)
+
+    async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
-    await engine.dispose()
+
+    await connectable.dispose()
+
+
+def run_migrations_online() -> None:
+    """Run migrations in 'online' mode."""
+    asyncio.run(run_async_migrations())
 
 
 if context.is_offline_mode():
     run_migrations_offline()
 else:
-    asyncio.run(run_async_migrations())
+    run_migrations_online()
