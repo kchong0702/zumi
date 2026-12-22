@@ -45,6 +45,12 @@ ZUMI_HARNESS_TEST_DATABASE_URL=<as above> ZUMI_HARNESS_TEST_DOCLING_CONTAINER=do
 
 The Docling Serve image has no formula model, so its test reads with `pdf_formulas = false`.
 
+### Diagrams
+
+The research agent draws a note's diagrams with its drawer (see [diagrams](../architecture/overview.md#diagrams)), which runs on the `drawer` agent's model in `config.toml`, `openai` `gpt-6-luna` by default, and draws in the `zumi-draw` sandbox, so it needs `E2B_API_KEY` and that template. Without the key the research agent isn't offered `draw_diagram`, and draws Mermaid diagrams instead. `[diagrams]` in `config.toml` sets how long one drawing or Graphviz layout may take in the sandbox (`render_timeout_s`), the largest drawing it may hand back (`max_bytes`), how many drawings the drawer may render for one diagram before the fallbacks take over (`max_renders`), and how many questions it may ask about one diagram's spec in a run (`max_questions`).
+
+The tests draw with a stand-in sandbox that answers with drawings draw.io made, kept in `tests/infrastructure/diagrams/fixtures/`. To make one again, or check the render script against draw.io, run `sandbox/drawio_render.py` with Playwright, on draw.io's web app unpacked from its release's `draw.war`: `uv run --with playwright python sandbox/drawio_render.py <draw.io folder> <diagram.xml> <rendered.json>`.
+
 ### Refreshing sources
 
 The job `check-sources` checks each cited source that is due (see [Jobs](#jobs)), and when one has new text, or a run reads new text, a version is added and a `refreshes` message goes to the outbox for each user citing an older version. The job `retry-refreshes` sends a user's again each day until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API will read `refreshes` and start each refresh run as the user (#131); until it does, start one yourself with a user's token, the same one the agents take:
