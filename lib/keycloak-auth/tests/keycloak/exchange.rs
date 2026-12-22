@@ -35,29 +35,32 @@ async fn exchange_posts_the_token_exchange_form_and_returns_the_issued_token() {
 }
 
 #[tokio::test]
-async fn exchange_tells_a_signed_out_user_from_a_refused_audience() {
-    let revoked = json!({ "error": "invalid_request", "error_description": "Invalid token" });
-    let misconfigured = json!({
+async fn exchange_returns_invalid_token_when_keycloak_no_longer_accepts_it() {
+    let refusal = json!({ "error": "invalid_request", "error_description": "Invalid token" });
+    let keycloak = keycloak(&start_fake(Some(refusal)).await);
+    let user = keycloak.verify(&sign(|_| {})).await.unwrap();
+
+    let error = keycloak.exchange(&user, "zumi-harness").await.unwrap_err();
+
+    assert!(matches!(error, ExchangeError::InvalidToken));
+}
+
+#[tokio::test]
+async fn exchange_returns_any_other_refusal_as_refused() {
+    let refusal = json!({
         "error": "invalid_request",
         "error_description": "Requested audience not available: zumi-connectors",
     });
+    let keycloak = keycloak(&start_fake(Some(refusal)).await);
+    let user = keycloak.verify(&sign(|_| {})).await.unwrap();
 
-    for (refusal, token_invalid) in [(revoked, true), (misconfigured, false)] {
-        let keycloak = keycloak(&start_fake(Some(refusal.clone())).await);
-        let user = keycloak.verify(&sign(|_| {})).await.unwrap();
+    let error = keycloak.exchange(&user, "zumi-harness").await.unwrap_err();
 
-        let error = keycloak.exchange(&user, "zumi-harness").await.unwrap_err();
-
-        assert!(
-            matches!(
-                error,
-                ExchangeError::Refused {
-                    status: StatusCode::BAD_REQUEST,
-                    ..
-                }
-            ),
-            "{refusal}"
-        );
-        assert_eq!(error.token_invalid(), token_invalid, "{refusal}");
-    }
+    assert!(matches!(
+        error,
+        ExchangeError::Refused {
+            status: StatusCode::BAD_REQUEST,
+            ..
+        }
+    ));
 }

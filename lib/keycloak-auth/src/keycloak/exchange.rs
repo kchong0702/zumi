@@ -1,3 +1,4 @@
+use reqwest::StatusCode;
 use serde::Deserialize;
 
 use crate::{AccessToken, ExchangeError, Keycloak, User};
@@ -8,6 +9,12 @@ const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
+}
+
+#[derive(Deserialize)]
+struct Refusal<'a> {
+    error: &'a str,
+    error_description: Option<&'a str>,
 }
 
 impl Keycloak {
@@ -31,9 +38,16 @@ impl Keycloak {
             .await?;
         let status = response.status();
         if !status.is_success() {
-            return Err(ExchangeError::Refused {
-                status,
-                body: response.text().await?,
+            let body = response.text().await?;
+            let invalid_token = status == StatusCode::BAD_REQUEST
+                && serde_json::from_str::<Refusal>(&body).is_ok_and(|refusal| {
+                    refusal.error == "invalid_request"
+                        && refusal.error_description == Some("Invalid token")
+                });
+            return Err(if invalid_token {
+                ExchangeError::InvalidToken
+            } else {
+                ExchangeError::Refused { status, body }
             });
         }
 
