@@ -17,7 +17,7 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "eslint .",
+        "command": "oxlint",
         "cwd": "apps/keycloak-theme"
       }
     },
@@ -31,13 +31,13 @@
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "prettier --write apps/keycloak-theme"
+        "command": "oxfmt apps/keycloak-theme"
       }
     },
     "format:check": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "prettier --check apps/keycloak-theme"
+        "command": "oxfmt --check apps/keycloak-theme"
       }
     }
   }
