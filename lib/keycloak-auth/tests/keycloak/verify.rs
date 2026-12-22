@@ -62,7 +62,7 @@ async fn verify_rejects_an_expired_token() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -72,7 +72,7 @@ async fn verify_rejects_the_wrong_audience() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -82,7 +82,7 @@ async fn verify_rejects_the_wrong_issuer() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -124,11 +124,11 @@ async fn for_audience_accepts_only_tokens_for_that_audience() {
     assert!(hub.verify(&hub_token).await.is_ok());
     assert!(matches!(
         hub.verify(&sign(|_| {})).await,
-        Err(VerifyError::Invalid(_))
+        Err(VerifyError::InvalidToken(_))
     ));
     assert!(matches!(
         keycloak.verify(&hub_token).await,
-        Err(VerifyError::Invalid(_))
+        Err(VerifyError::InvalidToken(_))
     ));
 }
 
@@ -155,7 +155,7 @@ async fn verify_client_returns_the_service_account_client() {
                 claims["aud"] = json!("zumi-hub");
             }))
             .await,
-        Err(VerifyError::Invalid(_))
+        Err(VerifyError::InvalidToken(_))
     ));
 }
 
@@ -168,7 +168,7 @@ async fn verify_rejects_a_token_without_an_audience() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -178,7 +178,7 @@ async fn verify_rejects_an_id_token() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -188,7 +188,7 @@ async fn verify_rejects_a_token_not_valid_yet() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 #[tokio::test]
@@ -198,7 +198,7 @@ async fn verify_rejects_an_algorithm_other_than_rs256() {
 
     let result = keycloak.verify(&token).await;
 
-    assert!(matches!(result, Err(VerifyError::Invalid(_))));
+    assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
 }
 
 async fn whoami(user: User) -> String {

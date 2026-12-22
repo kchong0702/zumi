@@ -9,7 +9,7 @@ pub enum VerifyError {
     #[error("the Authorization header is missing or is not a bearer token")]
     MissingBearer,
     #[error("the token is not valid")]
-    Invalid(#[from] AuthError),
+    InvalidToken(#[from] AuthError),
     #[error("the token was not issued to a user")]
     NotAUser,
     #[error("the token was not issued to a service account")]
@@ -19,7 +19,7 @@ pub enum VerifyError {
 impl IntoResponse for VerifyError {
     fn into_response(self) -> Response {
         match self {
-            Self::Invalid(error) => error.into_response(),
+            Self::InvalidToken(error) => error.into_response(),
             Self::MissingBearer | Self::NotAUser | Self::NotAClient => {
                 (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, "Bearer")]).into_response()
             }
