@@ -13,7 +13,7 @@ x-channel-service: &channel-service
     ZUMI_CHANNEL_AUTH__URL: http://keycloak:8080
     ZUMI_CHANNEL_AUTH__CLIENT_SECRET: ${KEYCLOAK_CHANNEL_CLIENT_SECRET:-dev-zumi-channel-secret}
     ZUMI_CHANNEL_HARNESS__URL: ${CHANNEL_HARNESS_URL:-http://harness:8000}
-    ZUMI_CHANNEL_OBSERVABILITY__OTLP_ENDPOINT: http://otel-collector:4318
+    ZUMI_CHANNEL_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 
 services:
   channel-service-migrate:
