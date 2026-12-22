@@ -158,6 +158,11 @@ max_subagents = 5
 subagent_max_searches = 10
 subagent_max_page_reads = 15
 
+[quick_research]
+max_searches = 3
+max_page_reads = 5
+max_s = 120
+
 [spend]
 currency = "USD"
 daily_limit = 5.0
