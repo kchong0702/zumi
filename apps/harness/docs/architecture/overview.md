@@ -1406,6 +1406,84 @@ What sources don't cover yet:
 - **Character sets.** A text file is read as UTF-8 whatever charset its server names.
 - **Failed reads.** A source that couldn't be read leaves no row.
 
+### Refreshing sources
+
+A snapshot never changes, but its source can. A source's versions record each text it gave (see [The ledger](#the-ledger)), and only cited sources are checked: a source with text that a `cited` read points to. The code lives in `src/infrastructure/sources/refresh.py` and `src/agents/sothoth/source_refresh_middleware.py`.
+
+When a run ends, the transaction that marks its reads cited adds a `research_source_checks` row for each source with text, not a search result or an image, that a read of it cited and that has none: its gap `check_every` is `[source_refresh] first_check_days`, 7 by default, and `next_check_at` that long after the run's end. A source whose address pins a version (`pinned`), an uploaded file's `asset:<sha256>`, an arXiv paper's version such as `2401.01234v2` or a GitHub file at a full commit hash, never changes, so it gets no check. There is one row per source, not per user, so a page is checked once for everyone who cites it, and the row is deleted with the source. `python -m src.jobs check-sources` takes each row that is due (see [Job commands](#job-commands)), and `ResearchSourceChecker.check` checks its source without a model, a sandbox, the wiki or a user's token, as a plain request to the source's `address`, the cheapest way first:
+
+1. **No text.** When the source has no text version, the row is deleted.
+2. **Not modified.** Any address but a YouTube video or an arXiv paper is asked for with the `ETag` the source last sent as `If-None-Match` and its `Last-Modified` as `If-Modified-Since`, both kept on the row with `snapshot_id`, the snapshot the source had when it sent them. A `304 Not Modified` means the source still has what the last check found, so nothing is read. When a run added a newer text version since, `snapshot_id` isn't the newest text version's, so the check asks without them and reads the file.
+3. **Text.** Otherwise the file is read into lines as `fetch_source` reads it and compared with the newest text version, not a search result's or an image's. The same text is unchanged. Other text is stored as a snapshot and added as the source's next version, as `fetch_source` adds one, so text that changed back to an older text gets a new version pointing to the old snapshot. YouTube captions and arXiv papers are read this way each time; a video whose captions can't be fetched any more is unreadable.
+
+The row then holds `status`, `unchanged`, `changed` or `unreadable`, the `etag` and `last_modified` the source sent and the `snapshot_id` of the text it had. An unchanged check doubles `check_every`, up to `[source_refresh] max_check_days`, 180 by default, so the second check waits 14 days. A changed or unreadable one keeps `check_every`, and an unreadable one keeps the `etag`, `last_modified` and `snapshot_id` as they were. The check has no sandbox, so a PDF or a page that needs JavaScript whose file changed can't be read and counts as unreadable, as does text whose id another text holds.
+
+A change starts a refresh run as the user, through the Zumi API. The transaction that adds a new text version, whether a check or a run's read adds it (`_create_refreshes` in `_version`), also adds a `refreshes` outbox row, `{userId, sourceId}`, for each user whose cited reads point to a text version of the source older than the newest, with other text (see [Outbox and NATS](#outbox-and-nats)). A quiz citation starts no refresh, since a refresh only edits the wiki, and neither does a cited search result alone, since a refresh needs a read of the source's text. The transaction also adds an `outdated_citations` row per user and source, with `attempts` 0 and `next_attempt_at` the next midnight UTC, or resets a user's existing one the same way. A check or a run that reads the newest version's text again adds no version and sends none, so each change is announced once, by whichever reads it first. A run that reads a change itself also sends its own user a `refreshes` when that user cites older text. When that run is a refresh run, which moves the user's pages to the new text itself, the extra refresh finds no page left citing older text and ends without a model. A refresh edits the user's wiki, so it needs the user's token, which only the Zumi API holds: it reads the `refreshes` work queue, gets a short token for the user from Keycloak with the offline token, calls `POST /runs` on the user's source refresh thread (`POST /threads {"kind": "background", "subject": "source_refresh"}`) with `{"forwardedProps": {"refresh": "<source id>"}}` and a user message such as "Refresh the notes", and acknowledges once `RUN_STARTED` arrives. `forwardedProps.refresh` must be a UUID, and is required on a `source_refresh` thread and refused on any other. The run registers like any user run. That side is the Zumi API's ticket (#131).
+
+`ag-ui-langgraph` puts `forwardedProps.refresh` into the graph's `refresh` key. `SourceRefreshMiddleware` does the refresh in code in its `before_model` hook, once a research call, before the first model call. It works in `before_model` rather than `before_agent`, the convention for answering in code, because it comes before `SourcesMiddleware`, so that its own `after_agent` runs after the save:
+
+1. It reads the user's latest read of the source's text, and reads its address again with `SourceReader.read`, so the run has a read of the newest version in the ledger and its snapshot in the wiki like any `fetch_source`. A text the check didn't see yet adds a version and its `refreshes` as usual.
+2. The old snapshots are those of the source's versions before that one with other text (`list_older_texts`). With none, it ends the run.
+3. Otherwise it takes each markdown page outside `sources/` and hidden folders that cites an old snapshot and moves each citation of one whose lines the new snapshot holds word for word, together and in the same order, to the first place it holds them (`moved_citations`), such as `[src_old:4-5]` to `[src_new:6-7]`. It moves nothing on a page with lines the user wrote, which the save would refuse (see [The user's lines](#the-users-lines)); a citation there that the new snapshot still holds stays on the old snapshot, which is still what the source said. Whatever the run does, its answer ends with each claim on such a page that still cites an old snapshot.
+4. Every claim, as the completion gate splits them, that still cites an old snapshot after the move is a leftover: the source reworded or removed the lines it cites. With none, the run ends.
+5. With leftovers, it adds up the model tokens the user's refresh runs read and wrote since midnight UTC, from `run_model_usage`. At `[source_refresh] daily_repair_tokens`, 200,000 by default, or over, the run ends and the leftovers wait for tomorrow's refresh: each leftover on a page the run may change is highlighted on its page as `==[outdated] …==`, as in step 6, and the run's answer lists them. The `after_model` hook adds each model call's tokens, from its `usage_metadata`, to the run's, and before each later model call the `before_model` hook checks the budget again with them; once it is used up, the run ends the same way, without that call, its answer listing the claims still citing an old snapshot. Otherwise the model runs with `source_refresh_middleware.md` in its system prompt, which names the old and new snapshots and lists each leftover's page and claim inside `<leftovers untrusted>`, and tells it to rewrite and re-cite the claim from the new snapshot, opening the new snapshot's page near the claim's old lines or searching it with `search_source` when it is long, cite another source, or drop the citation and put ` [unsupported]` after it, adding a callout instead on a page with lines the user wrote, and to take the highlight away from a claim an earlier refresh marked.
+6. When the model ends with claims that still cite an old snapshot on pages the run may change, its `after_model` hook sends it back with `source_refresh_middleware_resend.md`, which lists each of them, at most `[source_refresh] max_repairs` times, 2 by default. After that it highlights each such claim on its page as `==[outdated] …==` (`outdated_claims`), after any heading, quote, list or task marks that open its line, and leaves one already highlighted as it is.
+
+Before it moves anything, it puts the pages it will touch into `notes` as they were (see [The note document](#the-note-document)), so each sentence the move or the model changes reaches the client as a `replace`, which the client highlights. A run that ends in code jumps to the end with an answer code wrote, such as "The source has no older version with other text, so no note changed.", and sets `answered_in_code`, so the completion gate leaves that answer as it is; the wiki is still saved with its page checks, and `release_answer` still sends the answer. A run the model works on ends like any research call, through the completion gate, the page checks and the save. A run whose save fails keeps its answer (see [Wiki](#wiki)) with `wiki_unsaved` set.
+
+`SourceRefreshMiddleware` comes just after `CitedReadsMiddleware`, so its `after_agent` runs after the save. Once the save succeeds, it splits the wiki's pages into claims again. The run finished the refresh when no older version had other text, or when the save succeeded, the run stayed within the budget and no claim on a page it may change still cites an old snapshot; then it deletes its user's `outdated_citations` row of the source (`delete_run_outdated_citation`). Over the budget, with such a claim left or when the save failed (`wiki_unsaved`), it leaves the row. A run that raises, can't read the source, has no wiki or finds no read of the source never reaches the delete, so it leaves the row too. After a successful save it also marks uncited each read of the source whose snapshot no page of the saved wiki cites, by the user's runs that ended before the refresh run started (`uncite_reads`), since the run's checkout may lack pages a later run pushed, so `delete-uncited-reads` deletes them once their run ended more than `uncited_keep_days` ago, and a user whose wiki no longer cites the source gets no `refreshes` when it changes again. A read of a snapshot a page still cites, such as an old one a leftover or a page with the user's lines cites, stays cited. When the save failed it changes no read, so the retry still finds the user. It never changes the source's shared `research_source_checks` row. When only pages with lines the user wrote still cite an old snapshot, it lists those claims after the answer. The refresh run's end marks its read of the newest version cited like any run's, when its pages cite it.
+
+`python -m src.jobs retry-refreshes` takes each `outdated_citations` row that is due. It deletes the row and sends nothing when the user's cited reads no longer point to an older text version of the source with other text than its newest, or when `attempts` reached `[source_refresh] max_refresh_retries`, 3 by default. Otherwise it adds one `refreshes` outbox row for that user only, adds 1 to `attempts` and makes the row due the next midnight UTC. So a user whose refresh run didn't finish gets one more each day, at most `max_refresh_retries` more, and the other users citing the source get none.
+
+```mermaid
+sequenceDiagram
+  participant K as Job commands
+  participant R as Runner
+  participant P as Postgres
+  participant W as The source's server
+  participant J as NATS JetStream
+  participant A as Zumi API (#131)
+  participant S as Refresh run
+  K->>P: check-sources: SELECT the longest-due research_source_checks row FOR UPDATE SKIP LOCKED
+  P-->>K: source_id, check_every, snapshot_id, etag, last_modified
+  K->>P: the source's address and its newest text version's snapshot
+  K->>W: GET address, with If-None-Match etag and If-Modified-Since last_modified when snapshot_id is the newest's
+  alt 304 Not Modified, or the newest version's text
+    W-->>K: 304, or the same text
+    K->>P: status unchanged, check_every doubled up to max_check_days, COMMIT
+  else other text
+    W-->>K: 200 with other text
+    K->>P: INSERT the snapshot and version n+1, INSERT outbox (refreshes, userId, sourceId) and upsert outdated_citations (attempts 0, due the next midnight UTC) per user citing an older text version with other text, status changed, COMMIT
+    R->>J: relay: publish refreshes, Nats-Msg-Id = outbox.id, delete the row on ack
+    J->>A: refreshes
+    A->>S: POST /runs, source refresh thread, forwardedProps.refresh = source id, as the user
+    A->>J: ack once RUN_STARTED arrives
+    S->>P: the user's latest read of the source, then read its address again
+    S->>P: the snapshots of the older versions with other text
+    S->>S: move their citations to the newest snapshot, repair the rest within the day's budget, save
+    alt no older version had other text, or saved with no claim left on pages it may change
+      S->>P: DELETE the user's outdated_citations row
+    else over budget, claims left on pages it may change, the save failed, or the run raised
+      S->>S: leave the row
+    end
+  end
+  K->>P: retry-refreshes, after midnight UTC: SELECT the longest-due outdated_citations row FOR UPDATE SKIP LOCKED
+  alt the user still cites an older version with other text and attempts < max_refresh_retries
+    K->>P: INSERT outbox (refreshes) for that user only, attempts + 1, due the next midnight UTC, COMMIT
+  else
+    K->>P: DELETE the row, COMMIT
+  end
+```
+
+What refreshing doesn't cover yet:
+
+- **Extractor upgrades.** When the text differs, the check can't tell whether the extractor or the source changed it, since re-reading the old raw file needs the Zumi API to serve it back (#60). The refresh run then moves every citation whose lines are still there word for word, so only the claims whose lines the new extractor splits differently cost a repair.
+- **Crossref.** A DOI's metadata isn't checked; a DOI's page is checked like any page.
+- **The Zumi API side.** Nothing reads `refreshes` until #131 is built, so changes wait in the stream and no refresh run starts.
+- **A retry before the first run.** A retry is due at the next midnight UTC whether or not the first refresh run started, such as while the Zumi API (#131) is down, so that user may get one extra run, which ends in code when the first one finished.
+- **The budget's edge.** The budget is checked before each model call of a refresh run, from the runs that finished and the run's own model calls so far, so a run goes past it by at most one model call. Runs started together can each go past it, and a subagent's tokens count only once its run ends.
+- **Citations in code.** `moved_citations` rewrites a citation wherever it is written on a page, inside code blocks too.
+
 ## The completion gate
 
 Nothing the research agent says reaches the user as fact until it passes the completion gate (#49): code checks first, then a model check. The gate covers the answer; the agent's reasoning and tool calls stream as its work (see [What the client sees](#what-the-client-sees)). `CompletionGateMiddleware` (`src/agents/sothoth/completion_gate.py`) runs it in its `after_agent` hook each time the agent ends, on the agent's last message, in every mode. Quick and deep answers get the same checks; a deep research report the gate let through is then graded against a rubric (see [Grading](#grading)).

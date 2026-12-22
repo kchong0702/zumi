@@ -199,6 +199,16 @@ output_usd_per_mtok = 15.0
 input_usd_per_mtok = 1.25
 output_usd_per_mtok = 10.0
 
+[research]
+uncited_keep_days = 7
+
+[source_refresh]
+first_check_days = 7
+max_check_days = 180
+daily_repair_tokens = 200000
+max_repairs = 2
+max_refresh_retries = 3
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
