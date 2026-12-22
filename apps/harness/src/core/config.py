@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self, override
@@ -292,6 +293,60 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+PAID_PROVIDERS = ("tavily", "exa", "brave")
+"""The providers a tool's call can cost money at"""
+
+
+class TokenPrices(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    input_usd_per_mtok: Decimal = Field(ge=0)
+    """US dollars per million input tokens neither read from the cache nor written to
+    it"""
+
+    output_usd_per_mtok: Decimal = Field(ge=0)
+    """US dollars per million output tokens, reasoning included"""
+
+    cached_read_usd_per_mtok: Decimal = Field(ge=0)
+    """US dollars per million input tokens read from the cache"""
+
+    cache_write_usd_per_mtok: Decimal = Field(ge=0)
+    """US dollars per million input tokens written to the cache, for 5 minutes where
+    the provider prices how long it keeps them"""
+
+    cache_write_1h_usd_per_mtok: Decimal = Field(ge=0)
+    """US dollars per million input tokens written to the cache for an hour"""
+
+
+class LongRequestPrices(TokenPrices):
+    over_input_tokens: int = Field(gt=0)
+    """The input tokens a request must be over to cost these prices, all of it"""
+
+
+class ModelPrice(TokenPrices):
+    long_request: LongRequestPrices | None = None
+    """What a long request costs instead, none when every request costs the same"""
+
+
+class SpendSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    daily_usd: float = Field(default=5.0, gt=0)
+    """Most US dollars one user's runs may spend in a UTC day: at it, the research
+    agent refuses to start research, and research running stops"""
+
+    prices: dict[str, ModelPrice] = {}
+    """Each model's price, by its name in [models]"""
+
+    tool_prices: dict[str, Decimal] = {}
+    """US dollars per tool call each paid provider answers, by the provider the call
+    names, such as brave"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -347,6 +402,9 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    spend: SpendSettings = Field(default_factory=SpendSettings)
+    """What each model costs and how much one user may spend a day"""
+
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
 
@@ -394,6 +452,19 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _whatever_costs_has_a_price(self) -> Self:
+        """Refuses a model [models] offers that [spend.prices] gives no price, and a
+        paid provider [spend.tool_prices] gives none"""
+        for family, names in self.models.items():
+            for name in names:
+                if name not in self.spend.prices:
+                    raise ValueError(f"{family} {name} has no price in [spend.prices]")
+        for provider in PAID_PROVIDERS:
+            if provider not in self.spend.tool_prices:
+                raise ValueError(f"{provider} has no price in [spend.tool_prices]")
+        return self
 
 
 @lru_cache(maxsize=1)

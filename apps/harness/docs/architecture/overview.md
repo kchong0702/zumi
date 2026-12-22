@@ -270,6 +270,30 @@ A run starts with `RUN_STARTED`, streams `TEXT_MESSAGE_*` as the model writes an
 
 `RunUsage` in `src/app/agui/usage.py` counts them. It is a LangChain callback handler added to the run's config, so it sees every model and tool call, a subagent's included, and names the agent from LangChain's `lc_agent_name`. As each call ends it prices it (see [Prices](#prices)) and `save_usage` adds its row to `run_model_usage` or `run_tool_usage` in a transaction of its own, before the run goes on. So the calls a run finished stay counted, once each, however it ends: cancelled, failed, or with its process, and a run taken over adds only the calls it makes itself. A tool call the stop cut short counts as failed, and the run that takes over calls the tool again. A cancel doesn't stop a save, and the worker waits for the last one before it lets the run go. A save that fails is logged as "a call's usage was not saved" with the call's tokens and cost, and the run goes on; no limit sees that call. A model call's `provider` is the served agent's `model_provider`, so a `glm` model reports `gateway`, not the `openai` LangChain's `ls_provider` gives every OpenAI-compatible client, and its `model` is LangChain's `ls_model_name`. A tool call fails when it raises or returns an error to the model. An MCP tool that reports which service answered names it as `provider` in its structured content, which the adapter puts in the `ToolMessage` artifact's `structured_content`, as the MCP server's `web_search` does with `exa`, `brave`, `searxng` or `public_sites`, and it becomes the call's `provider`.
 
+### Prices
+
+`model_usd` in `src/features/runs/pricing.py` prices a model call from its LangChain `usage_metadata` at the model's `[spend.prices]`, in US dollars per million tokens: input neither read from the cache nor written to it, input read from the cache, input written to it for 5 minutes or for an hour, and output. A model with a `long_request` price costs that instead, for the whole request, when the request's input is over `over_input_tokens`. A tool call costs its provider's `[spend.tool_prices]`, or nothing when it names no provider or a free one. The harness doesn't start with a model in `[models]`, or a paid provider (`PAID_PROVIDERS`: `tavily`, `exa` and `brave`), that has no price, nor with an agent or side model on a model `[models]` doesn't offer.
+
+The prices are the providers' own, read on 2026-12-26:
+
+| Price               | Input | Output | Cached read | Cache write, 5 min | Cache write, 1 h | Source                                             |
+| ------------------- | ----- | ------ | ----------- | ------------------ | ---------------- | -------------------------------------------------- |
+| `glm-5.3`           | 1.40  | 4.40   | 0.26        | 1.40               | 1.40             | `docs.z.ai/guides/overview/pricing`                |
+| `claude-opus-5-5`   | 4.00  | 20.00  | 0.20        | 5.00               | 8.00             | `platform.claude.com/docs/en/about-claude/pricing` |
+| `claude-sonnet-5-5` | 2.00  | 10.00  | 0.10        | 2.50               | 4.00             | `platform.claude.com/docs/en/about-claude/pricing` |
+| `gpt-6-luna`        | 0.10  | 0.50   | 0.01        | 0.125              | 0.125            | `developers.openai.com/api/docs/pricing`           |
+| over 272,000 input  | 0.20  | 0.75   | 0.02        | 0.25               | 0.25             | the same page                                      |
+
+GLM charges nothing extra to write its cache, so a write costs the input price, and OpenAI has one write price, so both columns hold it.
+
+| Provider | A call | Source                                                    |
+| -------- | ------ | --------------------------------------------------------- |
+| `tavily` | $0.008 | `docs.tavily.com/documentation/api-credits`, basic search |
+| `exa`    | $0.007 | `exa.ai/pricing`, up to 10 results                        |
+| `brave`  | $0.005 | `api-dashboard.search.brave.com/documentation/pricing`    |
+
+A call that was stopped or failed reports no usage, so its tokens aren't counted.
+
 ### Errors
 
 `RUN_ERROR` has a fixed `code`, a `RunErrorCode`:
