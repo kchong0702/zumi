@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self, override
@@ -262,6 +263,48 @@ class RunSettings(BaseModel):
         return self
 
 
+class NatsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The NATS server with JetStream, such as nats://127.0.0.1:4222 or Synadia Cloud's
+    tls://connect.ngs.global; without it messages to other services wait in the
+    outbox"""
+
+    credentials: Path | None = None
+    """The credentials file the harness signs in to NATS with, such as a Synadia Cloud
+    user's .creds file; none for a server that asks for none"""
+
+    runs_started_stream: str = Field(
+        default="runs_started", pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    """The limits stream of the runs.started subject"""
+
+    refreshes_stream: str = Field(default="refreshes", pattern=r"^[A-Za-z0-9_-]+$")
+    """The work-queue stream of the refreshes subject, which the Zumi API reads"""
+
+    runs_started_max_age: timedelta = Field(default=timedelta(hours=24), gt=timedelta())
+    """How long the runs.started stream keeps a message"""
+
+    duplicate_window_s: float = Field(default=120, gt=0)
+    """How long each stream remembers a message's Nats-Msg-Id, dropping a republish
+    with the same id"""
+
+    relay_s: float = Field(default=5, gt=0)
+    """How often a process publishes the outbox rows left unpublished"""
+
+    @model_validator(mode="after")
+    def _duplicates_dropped_within_max_age(self) -> Self:
+        """Refuses a duplicate window longer than runs.started keeps a message"""
+        if self.duplicate_window_s > self.runs_started_max_age.total_seconds():
+            raise ValueError(
+                "nats.duplicate_window_s must not be longer than runs_started_max_age"
+            )
+        return self
+
+
 class AuthSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -375,6 +418,9 @@ class Settings(BaseSettings):
 
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
+
+    nats: NatsSettings = Field(default_factory=NatsSettings)
+    """NATS JetStream, which carries the messages to other services"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""

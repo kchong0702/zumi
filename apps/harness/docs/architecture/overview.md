@@ -289,6 +289,88 @@ A run starts with `RUN_STARTED`, streams `TEXT_MESSAGE_*` as the model writes an
 
 When recording an event fails, the run stops, and the harness records a `RUN_ERROR` with code `storage_error` and the database's message, in a new session, so the run ends as `error`. The event that failed is never sent, because clients get only recorded events. A run that is no longer the process's own (see fencing in [Runs and recovery](#runs-and-recovery)) is not an error: its worker stops and records nothing.
 
+### Outbox and NATS
+
+The harness tells other services what happened through NATS JetStream, Synadia Cloud's free Personal plan for now, made safe by an outbox in Postgres: a change and the message that announces it commit together or not at all, and a message is deleted only once JetStream has it. NATS carries messages to other services only. The harness's own follow-up work, a wake, is an outbox message too, but the harness handles it itself, so it runs without NATS.
+
+The runner sends through `MessageQueue` (`src/infrastructure/message_queues/`), a protocol that connects, sends one outbox message and says whether the queue has it. `NatsMessageQueue`, on the official `nats-py` client, is its one version, so no setting chooses it. Only it knows about NATS: the connection, the streams and setting them up again.
+
+```mermaid
+flowchart LR
+  runner[Runner] -- "a wake's start, with its outbox row, in one transaction" --> pg[(Postgres: runs, outbox)]
+  jobs["python -m src.jobs, a run's read"] -- "a changed source's outbox rows" --> pg
+  runner -- "OutboxWorker: take a due row, delete once sent" --> queue[MessageQueue: NatsMessageQueue]
+  queue -- "publish with Nats-Msg-Id = outbox id" --> js[[NATS JetStream]]
+  js -- "runs.started: limits, kept runs_started_max_age" --> channel[channel service, #130]
+  channel -- "GET /runs/runId/events" --> runner
+  js -- "refreshes: work queue" --> api[Zumi API, #131]
+  api -- "POST /runs, forwardedProps.refresh, as the user" --> runner
+```
+
+| Subject        | Stream                       | Retention                                            | Message              | Written                                                                                                                                                                                                                            |
+| -------------- | ---------------------------- | ---------------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runs.started` | `[nats] runs_started_stream` | Limits: kept `[nats] runs_started_max_age`, 24 hours | `{runId, userId}`    | When a run the harness starts itself, a wake, is recorded, so its reply streams live                                                                                                                                               |
+| `refreshes`    | `[nats] refreshes_stream`    | Work queue: a message goes once it is acknowledged   | `{userId, sourceId}` | When `check-sources` or a run adds a text version of a cited source, once per user citing an older text version with other text, and when `retry-refreshes` sends one user's again (see [Refreshing sources](#refreshing-sources)) |
+
+The subjects and a JSON Schema for each message live in `lib/nats/` at the repository root, one `<subject>.schema.json` each, so every service tests against the same files. `Subject` in `src/shared/outbox/enums.py` names them and the harness's own `wakes`, `RunStartedPayload`, `SourceRefreshPayload` and `WakePayload`, the subclasses of `OutboxPayload` in `src/shared/outbox/schemas.py`, are what the messages hold, and `tests/shared/test_outbox.py` checks `QUEUE_SUBJECTS` against the files and the messages the harness writes against the schemas. Messages carry ids only, never a report.
+
+- **The outbox.** `create_outbox_messages` writes every message, in the transaction of the change it announces. `create_run` adds the `runs.started` row in the transaction that records a wake run, a run's read or `check-sources` the `refreshes` rows in the transaction that adds a text version, `retry-refreshes` its user's `refreshes` row in the transaction that records the attempt, and a task run's end its `wakes` row in the transaction that ends it (see [Deep research](#deep-research)). A change that rolls back announces nothing, and one that commits always does.
+- **The worker.** `OutboxWorker` (`src/shared/outbox/worker.py`) hands the due messages on its subjects to a function until it says each is done. `lease_outbox_message` takes the message due longest with `FOR UPDATE SKIP LOCKED`, so one process gets it, adds 1 to `attempts` and sets `next_attempt_at` `[runs] dead_after_s` seconds ahead, which the worker moves ahead again every `[runs] heartbeat_s` until the message is settled. A message that is done is deleted, and one that failed is due again later. A message whose process died is due once `dead_after_s` passed, and another process takes it. The runner has two workers, so neither holds the other up: one for `wakes`, several at once and dropped after `[runs] max_wake_attempts`, and the relay for the subjects other services read.
+- **The relay.** Right after a run ends or a wake run is recorded, and every `[nats] relay_s` seconds, 5 by default, for anything left, such as what a job command wrote, the relay sends each due message through `MessageQueue`, one at a time, with its `id` as the `Nats-Msg-Id` header, and deletes it once JetStream acknowledged it. A message that fails to send, such as while NATS is unreachable, is logged and tried again after `relay_s`, as often as it takes, and the relay goes on to the next. When JetStream has no stream for the row's subject, such as after someone deleted the stream, `NatsMessageQueue` sets the streams up again, and the next attempt sends it. A process that crashes after JetStream acknowledged a message but before the delete committed sends it again, and JetStream drops the copy, since each stream remembers ids for `[nats] duplicate_window_s` seconds, 120 by default.
+- **Streams.** Each process connects at start, trying again until NATS answers and after every disconnect, then creates the two streams, or updates them to the settings. Until then the outbox's rows wait. A `runs.started` row older than `runs_started_max_age` is deleted without being sent, so turning NATS on later doesn't bring old replies back.
+- **Refreshes.** The Zumi API reads `refreshes` and starts each refresh run as the user, its own ticket (#131); the harness only publishes them.
+- **Started runs.** The channel service reads `runs.started` with two kinds of consumer, its own ticket (#130): one per process, which follows the run when the process holds that user's sockets, and one durable queue consumer, which sends the final answer to WhatsApp once. Each follows the run through `GET /runs/<runId>/events` from its first event.
+
+From a task's end to Zumi's reply:
+
+```mermaid
+sequenceDiagram
+  participant S as Task run (research thread)
+  participant P as Postgres
+  participant R as Runner
+  participant J as NATS JetStream
+  participant C as Channel service
+  S->>P: end the run, INSERT outbox (wakes, {threadId, runId}) and NOTIFY run_wakes, one transaction
+  P-->>R: run_wakes, or the next look after poll_s
+  R->>P: take the due wake FOR UPDATE SKIP LOCKED: attempts + 1, next_attempt_at = now + dead_after_s
+  Note over R,P: next_attempt_at moved ahead every heartbeat_s until the wake is settled
+  loop while Zumi's thread is busy
+    R->>R: give back the slot, follow the busy run's events until it ends, take a slot
+  end
+  R->>P: INSERT runs (harness-wake) and outbox (runs.started, {runId, userId}), one transaction
+  R->>P: take the due message the same way
+  R->>J: publish runs.started, Nats-Msg-Id = outbox.id
+  J-->>R: ack
+  R->>P: DELETE the outbox row
+  J->>C: runs.started
+  C->>R: GET /runs/{runId}/events
+  R->>R: the wake run: AsyncTasksMiddleware reads the task's latest run from Postgres
+  R-->>C: the wake run's events until it ends
+  alt the wake run finished or is interrupted
+    R->>P: DELETE the wake
+  else it failed or was cancelled, before the last attempt
+    R->>P: next_attempt_at = now + wake_retry_s
+  else it failed on the last attempt
+    R->>P: DELETE the wake, logged as a warning
+  end
+```
+
+The settings are in `[nats]`: `url` and `credentials` from the environment (`ZUMI_HARNESS_NATS__URL`, and `ZUMI_HARNESS_NATS__CREDENTIALS`, the path to a Synadia Cloud user's `.creds` file), and in `config.toml` the stream names `runs_started_stream` and `refreshes_stream`, `runs_started_max_age`, `duplicate_window_s` and `relay_s`. Without a `url` the harness connects to nothing: wakes run as always, the messages to other services stay in the outbox, no refresh reaches the Zumi API, and nothing tells the channel service of a wake.
+
+### Job commands
+
+The harness's own cleanup runs as commands, not in a loop of the server's. `python -m src.jobs <name>` (`src/jobs/`) does all the work that is due once and exits, with 0 when all of it worked and 1 when some of it failed. A clock outside the harness starts them: a Kubernetes `CronJob` once the harness runs there, and any cron on the host until then (see [running the harness](../development/getting-started.md#jobs)). The Zumi API's apalis (#27) is only for schedules users create, which start runs as the user. The runner's sweep isn't one of these: it keeps runs alive, so it stays in the server (see [Runs and recovery](#runs-and-recovery)).
+
+| Command                | Schedule                                   | Does                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check-sources`        | Hourly, `0 * * * *`                        | Checks each source in `research_source_checks` that is due for new text (see [Refreshing sources](#refreshing-sources))                                                                                                                                                                                                                   |
+| `retry-refreshes`      | Daily just after midnight UTC, `5 0 * * *` | Sends a refresh for each due `outdated_citations` row to the Zumi API again, at most `[source_refresh] max_refresh_retries` times (see [Refreshing sources](#refreshing-sources))                                                                                                                                                         |
+| `delete-uncited-reads` | Every 6 hours, `0 */6 * * *`               | Deletes each `research_reads` row with `cited = false` whose run is gone or ended more than `[research] uncited_keep_days` (7) days ago, then each `research_sources` row no read and no `quiz_citations` row points to, with its versions, its check and its outdated citations, then each `research_snapshots` row no version points to |
+
+What is due is in the tables, so a schedule only decides how soon due work is done, and a run that was missed is caught up by the next. `check-sources` and `retry-refreshes` take the longest-due row no other process holds with `SELECT ... FOR UPDATE SKIP LOCKED`, do its work in a savepoint of that row's transaction and commit, until no row is due, so two that run at once never do one row twice. A row whose work raises is logged, its writes roll back to the savepoint, and it is due again after its gap with what it held, while the others go on. `delete-uncited-reads` deletes the reads in one statement, then each source and each snapshot in a transaction of its own, checking again that nothing points to it. A command only writes to Postgres: the `refreshes` it adds to the outbox are sent by a running harness (see [Outbox and NATS](#outbox-and-nats)).
+
+A source a cited read or a quiz citation points to is never deleted, nor are its versions and their snapshots, so a note's or a quiz's evidence stays. A read a run is still making, or one of a run that ended within `uncited_keep_days`, stays too.
+
 ### What Postgres keeps
 
 The harness's tables live in the `harness` schema (`[database] schema_name`) of the Postgres the root `docker-compose.yaml` runs, created by the Alembic migrations in `migrations/` (see [running the harness](../development/getting-started.md)). Each feature's `models.py` in `src/features/` defines its own as SQLAlchemy ORM models, which its `repository.py` reads and writes through an `AsyncSession`:
