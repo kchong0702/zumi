@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     config,
-    harness::{self, EventId, Events, Harness, RunAction},
+    harness::{self, EventId, Events, Harness, RunAction, UserMessage},
     runs::{Run, RunId, RunStatus, Runs, Source},
     socket::{ErrorCode, ServerMessage, StreamState},
     users::Users,
@@ -32,7 +32,7 @@ const MALFORMED: &str =
     "The assistant sent a reply that could not be read. Send your message again.";
 
 pub(crate) enum Begin {
-    Post(String),
+    Post(UserMessage),
     After(EventId),
 }
 
@@ -43,7 +43,7 @@ struct RelayHandle {
 
 struct Relay {
     run: Run,
-    text: Option<String>,
+    message: Option<UserMessage>,
     last: EventId,
     saved: EventId,
     saved_at: Option<Instant>,
@@ -133,8 +133,8 @@ impl Relays {
     async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
         let token = self.token(relay.run.user_id).await?;
 
-        Ok(match &relay.text {
-            Some(text) => self.harness.post_run(&token, &relay.run, text).await?,
+        Ok(match &relay.message {
+            Some(message) => self.harness.post_run(&token, &relay.run, message).await?,
             None => self.harness.events(&token, &relay.run, relay.last).await?,
         })
     }
@@ -171,7 +171,7 @@ impl Relays {
             Some(Ok(events)) => events,
         };
 
-        if relay.text.take().is_some()
+        if relay.message.take().is_some()
             && let Err(error) = self.runs.insert(&relay.run, self.owner).await
         {
             error!(%error, "could not record a run");
@@ -276,7 +276,7 @@ impl Relays {
     }
 
     async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
-        if relay.text.is_none()
+        if relay.message.is_none()
             && let Err(error) = self.runs.lease(relay.run.id, self.owner).await
         {
             error!(%error, "could not lease a run");
@@ -402,14 +402,14 @@ impl Relays {
 
         let span = info_span!("relay run", run_id = %run.id);
 
-        let (text, last) = match begin {
-            Begin::Post(text) => (Some(text), EventId::default()),
+        let (message, last) = match begin {
+            Begin::Post(message) => (Some(message), EventId::default()),
             Begin::After(last) => (None, last),
         };
 
         let relay = Relay {
             run,
-            text,
+            message,
             last,
             saved: last,
             saved_at: None,

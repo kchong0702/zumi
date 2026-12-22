@@ -7,8 +7,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::common::{
-    Env, WAIT,
+    Env, THREAD, WAIT,
     fakes::{CLIENT_SECRET, Chunk, FakeHarness, Script, event, harness_token},
+    user_message,
 };
 
 fn events_path(run_id: Uuid) -> String {
@@ -87,10 +88,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
 
     client.expect("ready").await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi Zumi" }))
-        .await;
-
+    client.send(user_message(run_id, "Hi Zumi")).await;
     client.expect_events(run_id, 101..=104).await;
 
     let run = env.run(run_id).await;
@@ -112,13 +110,13 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
     assert_eq!(
         posts[0].body,
         Some(json!({
-            "threadId": user,
+            "threadId": THREAD,
             "runId": run_id,
             "messages": [{ "id": run_id, "role": "user", "content": "Hi Zumi" }],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": {},
+            "forwardedProps": { "mode": "normal" },
         }))
     );
     assert_eq!(
@@ -148,6 +146,70 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
 }
 
 #[sqlx::test(migrations = false)]
+async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    for mode in ["normal", "research", "deep_research"] {
+        let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
+
+        client
+            .send(json!({
+                "type": "message",
+                "id": run_id,
+                "threadId": thread_id,
+                "mode": mode,
+                "text": "Hi",
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+        let body = posts.last().unwrap().body.as_ref().unwrap();
+
+        assert_eq!(
+            (&body["runId"], &body["threadId"], &body["forwardedProps"]),
+            (&json!(run_id), &json!(thread_id), &json!({ "mode": mode })),
+            "{mode} mode"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_message_to_another_users_thread(_: PgPoolOptions, options: PgConnectOptions) {
+    let others_thread = Uuid::new_v4();
+
+    let harness = FakeHarness::start(Script {
+        others_thread: Some(others_thread),
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    let run_id = Uuid::new_v4();
+    let mut message = user_message(run_id, "Hi");
+    message["threadId"] = json!(others_thread);
+    client.send(message).await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("not_found"), &json!(run_id))
+    );
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn fans_events_out_to_every_socket_of_the_user(_: PgPoolOptions, options: PgConnectOptions) {
     let harness = FakeHarness::start(Script {
         texts: vec!["Hello"],
@@ -161,10 +223,7 @@ async fn fans_events_out_to_every_socket_of_the_user(_: PgPoolOptions, options: 
     let mut phone = env.connect(user).await;
     let mut stranger = env.connect(Uuid::new_v4()).await;
 
-    laptop
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
-
+    laptop.send(user_message(run_id, "Hi")).await;
     laptop.expect_events(run_id, 101..=103).await;
     phone.expect_events(run_id, 101..=103).await;
 
@@ -189,11 +248,7 @@ async fn stops_when_the_app_leaves_and_resumes_after_its_last_event(
     let env = Env::start(options, harness, |_| {}).await;
     let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
     let mut first = env.connect(user).await;
-
-    first
-        .send(json!({ "type": "message", "id": run_id, "text": "Count to three" }))
-        .await;
-
+    first.send(user_message(run_id, "Count to three")).await;
     first.expect_events(run_id, 101..=102).await;
 
     drop(first);
@@ -367,10 +422,7 @@ async fn records_a_cancelled_outcome(_: PgPoolOptions, options: PgConnectOptions
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
-
+    client.send(user_message(run_id, "Hi")).await;
     client.expect_events(run_id, 101..=103).await;
 
     let run = env.run(run_id).await;
@@ -395,10 +447,7 @@ async fn reconnects_with_backoff_and_carries_on_after_the_last_event(
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Count to two" }))
-        .await;
-
+    client.send(user_message(run_id, "Count to two")).await;
     client.expect_events(run_id, 101..=102).await;
 
     for attempt in 1..=3 {
@@ -441,10 +490,7 @@ async fn gives_up_when_the_harness_stays_away(_: PgPoolOptions, options: PgConne
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
-
+    client.send(user_message(run_id, "Hi")).await;
     client.expect_events(run_id, 101..=101).await;
     let mut message = client.expect("status").await;
     while message["type"] == "status" {
@@ -489,10 +535,7 @@ async fn gives_up_when_reconnects_bring_nothing_new(_: PgPoolOptions, options: P
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Count to two" }))
-        .await;
-
+    client.send(user_message(run_id, "Count to two")).await;
     client.expect_events(run_id, 101..=102).await;
     let mut attempts = 0;
     let mut message = client.expect("status").await;
@@ -534,9 +577,7 @@ async fn passes_on_the_harness_refusal(_: PgPoolOptions, options: PgConnectOptio
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
+    client.send(user_message(run_id, "Hi")).await;
 
     let error = client.expect("error").await;
 
@@ -585,9 +626,7 @@ async fn relays_a_run_it_could_not_record(_: PgPoolOptions, options: PgConnectOp
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
+    client.send(user_message(run_id, "Hi")).await;
 
     client.expect_events(run_id, 101..=103).await;
 
@@ -637,9 +676,7 @@ async fn handles_a_reused_message_id(_: PgPoolOptions, options: PgConnectOptions
         let (run_id, seeded_owner) = (Uuid::new_v4(), Uuid::new_v4());
         seed(&env, run_id, owner, status, seeded_owner).await;
 
-        client
-            .send(json!({ "type": "message", "id": run_id, "text": "Hi again" }))
-            .await;
+        client.send(user_message(run_id, "Hi again")).await;
 
         if let Some(code) = want {
             let error = client.expect("error").await;
@@ -682,16 +719,10 @@ async fn relays_a_message_id_once_while_its_run_is_relayed(
     let env = Env::start(options, harness, |_| {}).await;
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
-
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
-
+    client.send(user_message(run_id, "Hi")).await;
     client.expect_events(run_id, 101..=101).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
+    client.send(user_message(run_id, "Hi")).await;
 
     assert!(
         client
@@ -746,9 +777,7 @@ async fn ends_the_run_on_a_malformed_event(_: PgPoolOptions, options: PgConnectO
         let run_id = Uuid::new_v4();
         let mut client = env.connect(Uuid::new_v4()).await;
 
-        client
-            .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-            .await;
+        client.send(user_message(run_id, "Hi")).await;
 
         if relayed > 0 {
             client.expect_events(run_id, 101..=relayed).await;
@@ -797,9 +826,7 @@ async fn closes_a_socket_too_slow_to_keep_up(_: PgPoolOptions, options: PgConnec
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Talk a lot" }))
-        .await;
+    client.send(user_message(run_id, "Talk a lot")).await;
 
     env.wait_for("the run's end to be recorded", async || {
         sqlx::query_scalar::<_, String>("SELECT status FROM agent_runs WHERE id = $1")
@@ -838,11 +865,7 @@ async fn stops_relaying_a_run_another_process_took_over(
 
     let (run_id, other_owner) = (Uuid::new_v4(), Uuid::new_v4());
     let mut client = env.connect(Uuid::new_v4()).await;
-
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Say one thing" }))
-        .await;
-
+    client.send(user_message(run_id, "Say one thing")).await;
     client.expect_events(run_id, 101..=102).await;
 
     let mut takeover = env.db.begin().await.unwrap();
@@ -885,11 +908,7 @@ async fn shutdown_stops_every_relay_and_waits_for_it(_: PgPoolOptions, options: 
     let env = Env::start(options, harness, |_| {}).await;
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
-
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Count" }))
-        .await;
-
+    client.send(user_message(run_id, "Count")).await;
     client.expect_events(run_id, 101..=102).await;
 
     env.relays.shutdown(WAIT).await;
@@ -919,11 +938,7 @@ async fn shutdown_cancels_a_relay_that_outlasts_the_timeout(
     let env = Env::start(options, harness, |_| {}).await;
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
-
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Say one thing" }))
-        .await;
-
+    client.send(user_message(run_id, "Say one thing")).await;
     client.expect_events(run_id, 101..=102).await;
     let mut locked = env.db.begin().await.unwrap();
 
@@ -970,9 +985,7 @@ async fn reads_the_harness_stream_as_server_sent_events(
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Take your time" }))
-        .await;
+    client.send(user_message(run_id, "Take your time")).await;
 
     client.expect_events(run_id, 101..=102).await;
 
@@ -997,10 +1010,7 @@ async fn reconnects_when_the_stream_stays_silent(_: PgPoolOptions, options: PgCo
     let run_id = Uuid::new_v4();
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    client
-        .send(json!({ "type": "message", "id": run_id, "text": "Hi" }))
-        .await;
-
+    client.send(user_message(run_id, "Hi")).await;
     client.expect_events(run_id, 101..=101).await;
 
     assert_eq!(client.expect("status").await["state"], "reconnecting");

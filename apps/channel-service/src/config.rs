@@ -64,6 +64,7 @@ mod tests {
     use super::{Config, Environment};
 
     const CONFIG: &str = include_str!("../config.toml");
+    const ENV_EXAMPLE: &str = include_str!("../.env.example");
 
     fn load() -> Result<Config, String> {
         Config::load().map_err(|error| format!("{error:#}"))
@@ -85,6 +86,27 @@ mod tests {
             ));
             assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
             assert_eq!(config.websocket.send_buffer.get(), 256);
+
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn the_example_dotenv_also_allows_the_tauri_dev_server() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file("config.toml", CONFIG)?;
+            jail.set_env("CHANNEL_SERVICE_AUTH__CLIENT_SECRET", "secret");
+            let mut origins = load()?.websocket.allowed_origins;
+
+            for (key, value) in dotenvy::from_read_iter(ENV_EXAMPLE.as_bytes()).map(Result::unwrap)
+            {
+                jail.set_env(key, value);
+            }
+
+            origins.push("http://localhost:1420".into());
+
+            assert_eq!(load()?.websocket.allowed_origins, origins);
 
             Ok(())
         });

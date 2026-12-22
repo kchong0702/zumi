@@ -71,15 +71,15 @@ Before each call to the harness, the relay exchanges the user's app token with `
 
 From the app:
 
-| Message                                     | Does                                                                                   |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text":...}` | Starts a run with `runId` = `id`. See [reusing a message id](#reusing-a-message-id)    |
-| `{"type":"resume","runId","lastEventId"}`   | Relays the run's events after `lastEventId` again, replacing any relay of that run     |
-| `{"type":"cancel","runId"}`                 | Asks the harness to cancel the run; its terminal event then arrives as usual           |
-| `{"type":"edit","runId","text"}`            | Asks the harness to replace the text of the user's run queued behind another           |
-| `{"type":"delete","runId"}`                 | Asks the harness to delete the user's queued run, which then ends as cancelled         |
-| `{"type":"send_now","runId"}`               | Asks the harness to run the user's queued run next, cancelling the run it waits behind |
-| `{"type":"auth","token"}`                   | Replaces the socket's token                                                            |
+| Message                                                          | Does                                                                                                                                                                        |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"resume","runId","lastEventId"}`                        | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
+| `{"type":"cancel","runId"}`                                      | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
+| `{"type":"edit","runId","text"}`                                 | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
+| `{"type":"delete","runId"}`                                      | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
+| `{"type":"send_now","runId"}`                                    | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
+| `{"type":"auth","token"}`                                        | Replaces the socket's token                                                                                                                                                 |
 
 To the app:
 
@@ -91,7 +91,7 @@ To the app:
 | `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
 | `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
 
-Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
+Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
 
 A message the harness gets while the user's run is going waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it.
 
@@ -99,7 +99,16 @@ The service handles a `cancel`, `edit`, `delete` or `send_now` in its own task, 
 
 Every socket of a user gets every event of that user's runs, within one process. The app keeps the highest `eventId` it has per run, drops events at or below it, and sends that id in `resume`. An event the channel service makes itself, such as the give-up `RUN_ERROR`, has no `eventId`.
 
+### A message's thread and mode
+
+- **`threadId`**, required, is one of the user's threads. The app opens and lists threads through the Zumi API's `/api/threads`. The harness checks the thread, so another user's thread is `not_found`.
+- **`mode`** is `normal` (the default), `research` or `deep_research`. The harness gets it in `forwardedProps`. It counts only in the general chat.
+
+The thread and the mode aren't recorded: only posting the run needs them.
+
 ### Reusing a message id
+
+A reused id follows its recorded run, whatever `threadId` and `mode` the message names.
 
 | The `id` is                                | The service                                                                    |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
@@ -113,7 +122,7 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 `Relays` keeps one relay task per run in the process, in a map from `RunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the user id, `messages` holds the one user message, and `state`, `tools`, `context` and `forwardedProps` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode"}`, and `state`, `tools` and `context` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
@@ -125,9 +134,10 @@ sequenceDiagram
   participant C as channel service
   participant K as Keycloak
   participant H as harness
-  A->>C: message {id, text}
+  A->>C: message {id, text, threadId, mode}
   C->>K: exchange the app token (audience zumi-harness)
-  C->>H: POST /runs (runId = id)
+  C->>H: POST /runs (runId = id, threadId, forwardedProps.mode)
+  Note over C,H: another user's thread is 404, which the app gets as error not_found
   H-->>C: SSE events 101, 102
   C-->>A: event 101, 102, to every socket of the user
   Note over C,H: the stream drops
@@ -172,4 +182,4 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Settings
 
-`config.toml` holds every URL, limit and timeout. Environment variables with the `CHANNEL_SERVICE_` prefix override it, and `__` separates the section from the key, such as `CHANNEL_SERVICE_APP__PORT` or `CHANNEL_SERVICE_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.
+`config.toml` holds every URL, limit and timeout. Environment variables with the `CHANNEL_SERVICE_` prefix override it, and `__` separates the section from the key, such as `CHANNEL_SERVICE_APP__PORT` or `CHANNEL_SERVICE_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. It also sets `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS` to the shipped origins plus `http://localhost:1420`, the Tauri dev server, which `config.toml` leaves out. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.
