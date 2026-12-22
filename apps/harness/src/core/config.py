@@ -969,6 +969,26 @@ class ExperimentSettings(BaseModel):
     gets"""
 
 
+class DiagramSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    render_timeout_s: int = Field(default=120, gt=0)
+    """Longest one drawing or Graphviz layout may take in the sandbox"""
+
+    max_bytes: int = Field(default=5_000_000, gt=0)
+    """Largest drawing, its picture included, the sandbox may hand back"""
+
+    max_renders: int = Field(default=4, gt=0)
+    """Most drawings the drawer may render for one diagram before the fallbacks
+    take over"""
+
+    max_questions: int = Field(default=2, ge=0)
+    """Most questions the drawer may ask about one diagram's spec in a run, after
+    which it draws its best reading"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1211,6 +1231,9 @@ class Settings(BaseSettings):
     experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
     """How long the research agent's experiments may run and how much of them is
     logged"""
+
+    diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
+    """How the research agent's drawer draws diagrams"""
 
     research: ResearchSettings = Field(default_factory=ResearchSettings)
     """How long uncited reads are kept"""
