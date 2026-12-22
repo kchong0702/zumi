@@ -52,8 +52,9 @@ pnpm exec nx run keycloak-auth:lint
 | Path                               | What it holds                                                                                                                                                                                                    |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/config.rs`                    | `Config`, the crate's settings                                                                                                                                                                                   |
+| `src/user.rs`                      | `User`, the verified user both `verify` and the exchange use                                                                                                                                                     |
 | `src/keycloak.rs`, `src/keycloak/` | Talking to Keycloak: the `Keycloak` client, the token exchange, `AccessToken`, `ConfigError` and `ExchangeError`                                                                                                 |
-| `src/verify.rs`, `src/verify/`     | Checking incoming tokens: `verify`, `verify_client`, `User`, its extractor and `VerifyError`                                                                                                                     |
+| `src/verify.rs`, `src/verify/`     | Checking incoming tokens: `verify`, `verify_client`, the `User` extractor and `VerifyError`                                                                                                                      |
 | `tests/keycloak/`                  | One test program: `common.rs` starts a fake Keycloak and signs tokens with the key in `tests/fixtures/`, which the apps' tests share, and `verify.rs` and `exchange.rs` test each feature through the public API |
 
 Modules are files named after the module, never `mod.rs`; the workspace lints enforce it.

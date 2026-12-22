@@ -1,6 +1,5 @@
 pub mod error;
 mod extractor;
-pub mod user;
 
 use serde_json::Value;
 use uuid::Uuid;

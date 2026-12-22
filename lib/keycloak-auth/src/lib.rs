@@ -1,5 +1,6 @@
 mod config;
 mod keycloak;
+mod user;
 mod verify;
 
 pub use config::Config;
@@ -8,4 +9,5 @@ pub use keycloak::{
     error::{ConfigError, ExchangeError},
     token::AccessToken,
 };
-pub use verify::{error::VerifyError, user::User};
+pub use user::User;
+pub use verify::error::VerifyError;
