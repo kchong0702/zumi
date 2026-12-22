@@ -1,17 +1,11 @@
-use std::fmt;
+use secrecy::{ExposeSecret, SecretString};
 
-#[derive(Clone)]
-pub struct AccessToken(pub(crate) String);
+#[derive(Debug, Clone)]
+pub struct AccessToken(pub(crate) SecretString);
 
 impl AccessToken {
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for AccessToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("AccessToken(..)")
+        self.0.expose_secret()
     }
 }

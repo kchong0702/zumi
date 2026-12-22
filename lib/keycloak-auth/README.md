@@ -33,7 +33,7 @@ let app = Router::new().route("/me", get(me)).with_state(keycloak);
 - **Another audience.** `keycloak.for_audience("zumi-hub")` returns a `Keycloak` that accepts tokens for that audience instead of `client_id`, and shares the realm's cached keys.
 - **Service accounts.** `keycloak.verify_client(token).await` checks a token the same way but accepts only a service account's, and returns its `client_id` claim. A user's token fails with `VerifyError::NotAClient`.
 - **Socket messages.** Call `keycloak.verify(token).await` on a token that arrived in a message instead of a header.
-- **Exchange.** `keycloak.exchange(&user, "zumi-harness").await` posts a token-exchange request as the service's client, with its credentials in the form body, and returns an `AccessToken` for that audience. Send it with `as_str()`. `AccessToken` prints as `AccessToken(..)`, so logs never hold a token. `ExchangeError::token_invalid()` is true when Keycloak refused because the user's token is no longer valid, for example after they signed out.
+- **Exchange.** `keycloak.exchange(&user, "zumi-harness").await` posts a token-exchange request as the service's client, with its credentials in the form body, and returns an `AccessToken` for that audience. Send it with `as_str()`. `AccessToken` holds the token as a `secrecy::SecretString`, so it prints as `[REDACTED]` and logs never hold a token. `ExchangeError::token_invalid()` is true when Keycloak refused because the user's token is no longer valid, for example after they signed out.
 
 `Config` deserializes from the service's settings: `url` (Keycloak as the service reaches it), `public_url`, `realm`, `client_id` and `client_secret`. Realm, clients and audiences are in [The realm](../../README.md#the-realm).
 

@@ -38,6 +38,6 @@ impl Keycloak {
         }
 
         let TokenResponse { access_token } = response.json().await?;
-        Ok(AccessToken(access_token))
+        Ok(AccessToken(access_token.into()))
     }
 }

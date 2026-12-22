@@ -25,7 +25,7 @@ impl Keycloak {
             .collect();
         Ok(User {
             id,
-            token: AccessToken(token.to_owned()),
+            token: AccessToken(token.into()),
             expires_at: claims.expires_at,
             scopes,
         })

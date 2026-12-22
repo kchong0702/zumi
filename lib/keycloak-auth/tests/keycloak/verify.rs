@@ -32,6 +32,16 @@ async fn verify_returns_the_user_for_a_valid_token() {
 }
 
 #[tokio::test]
+async fn a_printed_user_does_not_show_the_token() {
+    let keycloak = keycloak(&start_fake(None).await);
+    let token = sign(|_| {});
+
+    let user = keycloak.verify(&token).await.unwrap();
+
+    assert!(!format!("{user:?}").contains(&token));
+}
+
+#[tokio::test]
 async fn verify_returns_when_the_token_expires() {
     let keycloak = keycloak(&start_fake(None).await);
     let expires = now() + 120;
