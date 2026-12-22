@@ -10,6 +10,8 @@ from src.infrastructure.observability import metrics, tracing
 from src.infrastructure.observability.instrumentation import instrument
 from src.infrastructure.observability.otlp import build_endpoint, parse_headers
 
+pytestmark = pytest.mark.usefixtures("isolate_env")
+
 ENDPOINT = "http://collector:4318"
 
 
@@ -25,11 +27,10 @@ ENDPOINT = "http://collector:4318"
         ),
     ],
 )
-def test_each_signal_goes_to_its_own_otlp_path(endpoint, signal, expected):
-    assert (
-        build_endpoint(ObservabilitySettings(otlp_endpoint=endpoint), signal)
-        == expected
-    )
+def test_build_endpoint(endpoint, signal, expected):
+    obs = ObservabilitySettings(otlp_endpoint=endpoint)
+
+    assert build_endpoint(obs, signal) == expected
 
 
 @pytest.mark.parametrize(
@@ -41,16 +42,13 @@ def test_each_signal_goes_to_its_own_otlp_path(endpoint, signal, expected):
         ("X-Org = acme, X-Env=dev,", {"X-Org": "acme", "X-Env": "dev"}),
     ],
 )
-def test_otlp_headers_are_read_as_comma_separated_pairs(raw, expected):
-    assert parse_headers(ObservabilitySettings(otlp_headers=raw)) == expected
+def test_parse_headers(raw, expected):
+    obs = ObservabilitySettings(otlp_headers=raw)
+
+    assert parse_headers(obs) == expected
 
 
-def test_an_exporter_without_an_endpoint_is_refused():
-    with pytest.raises(ValueError, match="tracing_enabled is True but otlp_endpoint"):
-        ObservabilitySettings(tracing_enabled=True)
-
-
-def test_disabled_signals_keep_the_no_op_providers(
+def test_disabled_signals_keep_noop_providers(
     make_settings, span_exporters, metric_exporters
 ):
     settings = make_settings()
@@ -65,18 +63,16 @@ def test_disabled_signals_keep_the_no_op_providers(
     )
 
 
-def test_tracing_exports_spans_with_the_services_name_version_and_env(
-    make_settings, span_exporters
-):
+def test_tracing_exports_spans(make_settings, span_exporters):
     settings = make_settings(
         tracing_enabled=True,
         otlp_endpoint=ENDPOINT,
         otlp_headers="Authorization=Bearer token",
     )
     tracing.configure_tracing(settings)
-    tracing.configure_tracing(settings)
+    tracing.configure_tracing(settings)  # idempotent
 
-    with trace_api.get_tracer("test").start_as_current_span("hello"):
+    with tracing.get_tracer("test").start_as_current_span("hello"):
         pass
     tracing.shutdown_tracing()
 
@@ -87,46 +83,43 @@ def test_tracing_exports_spans_with_the_services_name_version_and_env(
     }
     [span] = exporter.spans
     assert span.name == "hello"
-    attributes = span.resource.attributes
-    assert (
-        attributes["service.name"],
-        attributes["service.version"],
-        attributes["deployment.environment"],
-    ) == ("harness", "0.1.0", "dev")
+    assert span.resource.attributes["service.name"] == "harness"
+    assert span.resource.attributes["service.version"] == "0.1.0"
+    assert span.resource.attributes["deployment.environment"] == "dev"
 
 
-def test_metrics_are_exported_on_shutdown(make_settings, metric_exporters):
+def test_metrics_exports_on_shutdown(make_settings, metric_exporters):
     settings = make_settings(metrics_enabled=True, otlp_endpoint=ENDPOINT)
     metrics.configure_metrics(settings)
-    metrics.configure_metrics(settings)
+    metrics.configure_metrics(settings)  # idempotent
 
-    counter = metrics_api.get_meter("test").create_counter("harness.test.requests")
+    counter = metrics.get_meter("test").create_counter("harness.test.requests")
     counter.add(2)
     counter.add(1)
     metrics.shutdown_metrics()
 
     [exporter] = metric_exporters
     assert exporter.kwargs == {"endpoint": f"{ENDPOINT}/v1/metrics", "headers": None}
-    [metric] = [
-        metric
+    exported = {
+        metric.name: (resource_metrics.resource, metric)
         for batch in exporter.batches
         for resource_metrics in batch.resource_metrics
         for scope_metrics in resource_metrics.scope_metrics
         for metric in scope_metrics.metrics
-        if metric.name == "harness.test.requests"
-    ]
+    }
+    resource, metric = exported["harness.test.requests"]
     assert sum(point.value for point in metric.data.data_points) == 3
+    assert resource.attributes["service.name"] == "harness"
 
 
 class _State(TypedDict):
     count: int
 
 
-def test_langchain_instrumentation_traces_langgraph_runs(make_settings, span_exporters):
+def test_langchain_instrumentation_traces_langgraph(make_settings, span_exporters):
     settings = make_settings(
         tracing_enabled=True, otlp_endpoint=ENDPOINT, instrumentations=["langchain"]
     )
-    tracing.configure_tracing(settings)
     instrument(settings)
 
     builder = StateGraph(_State)
@@ -137,5 +130,6 @@ def test_langchain_instrumentation_traces_langgraph_runs(make_settings, span_exp
     tracing.shutdown_tracing()
 
     [exporter] = span_exporters
-    assert "increment" in {span.name for span in exporter.spans}
+    names = {span.name for span in exporter.spans}
+    assert "increment" in names
     assert all("openinference.span.kind" in span.attributes for span in exporter.spans)

@@ -48,6 +48,19 @@ dependencies = [
     "nats-py>=2.17.0",
 ]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "postgres: needs a Postgres database (ZUMI_HARNESS_TEST_DATABASE_URL)",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
 [dependency-groups]
 dev = [
     "jsonschema>=4.26.0",
@@ -64,32 +77,8 @@ evals = [
     "pandas>=3.1.2",
 ]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
-addopts = "-ra --strict-markers --strict-config"
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
-markers = [
-    "postgres: needs a Postgres database (ZUMI_HARNESS_TEST_DATABASE_URL)",
-    "nats: needs a NATS server with JetStream (ZUMI_HARNESS_TEST_NATS_URL)",
-]
-
-[tool.ruff.lint.per-file-ignores]
-"src/agents/zumi/research_mode_middleware.py" = ["BLE001"]
-"src/clients/mcp_hub.py" = ["BLE001"]
-"src/app/agui/events.py" = ["BLE001"]
-"src/app/agui/runner.py" = ["BLE001"]
-"src/infrastructure/experiments/run.py" = ["BLE001"]
-"src/agents/sothoth/tools/draw_diagram.py" = ["BLE001"]
-"sandbox/matplotlib_plot.py" = ["BLE001", "S102"]
-
-[tool.ruff.lint.isort]
-known-first-party = ["src"]
-
 [tool.pyright]
 venvPath = "../.."
 venv = ".venv"
 typeCheckingMode = "off"
 reportImplicitOverride = "error"
-ignore = ["sandbox"]

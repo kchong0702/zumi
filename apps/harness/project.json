@@ -8,10 +8,7 @@
     "bootstrap": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": [
-          "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\""
-        ],
-        "parallel": false,
+        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
         "cwd": "apps/harness"
       }
     },
