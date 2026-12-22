@@ -335,6 +335,53 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+class McpSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The Zumi API's MCP endpoint, such as http://127.0.0.1:8500/api/mcp; no MCP tools
+    are loaded when it is not set"""
+
+    api_url: str | None = None
+    """The Zumi API's base URL, such as http://127.0.0.1:8500, which registers runs and
+    issues their run tokens"""
+
+    audience: str = "zumi-api"
+    """The Zumi API's client, which the caller's token is exchanged for to register a
+    run"""
+
+    timeout_s: float = Field(default=30, gt=0)
+    """Longest wait on the MCP server's or the Zumi API's answer to one request"""
+
+    renew_before_s: float = Field(default=30, ge=0)
+    """How long before a run token or the harness's own token expires that it is
+    fetched again"""
+
+
+class ZumiApiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    register_attempts: int = Field(default=3, ge=1)
+    """Most times the harness tries to register a user's run, trying again only after
+    a network error or a 5xx answer, before it ends as tools_unavailable"""
+
+    register_backoff_s: float = Field(default=2, ge=0)
+    """How long the harness waits between two tries at registering a run"""
+
+    register_margin_s: float = Field(default=300, gt=0)
+    """How long past register_attempts times register_backoff_s a run may stay
+    registering before the sweep ends it as tools_unavailable"""
+
+    @property
+    def registering_timeout_s(self) -> float:
+        """How long a run may stay registering before the sweep ends it"""
+        return self.register_attempts * self.register_backoff_s + self.register_margin_s
+
+
 class ModelPrice(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -419,6 +466,13 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    mcp: McpSettings = Field(default_factory=McpSettings)
+    """The Zumi API's MCP server, which holds the tools that need credentials, such as
+    web search, and the user's own tools"""
+
+    zumi_api: ZumiApiSettings = Field(default_factory=ZumiApiSettings)
+    """How the harness registers runs at the Zumi API"""
+
     nats: NatsSettings = Field(default_factory=NatsSettings)
     """NATS JetStream, which carries the messages to other services"""
 
@@ -452,6 +506,15 @@ class Settings(BaseSettings):
     )
     """Key for the model gateway"""
 
+    client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "KEYCLOAK_HARNESS_CLIENT_SECRET", "client_secret"
+        ),
+    )
+    """The secret of the harness's client in the realm, which exchanging a token and
+    signing in as the harness need"""
+
     @classmethod
     @override
     def settings_customise_sources(
@@ -472,6 +535,16 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _mcp_has_api_and_client_secret(self) -> Self:
+        """Refuses an MCP server without the Zumi API that issues its run tokens or the
+        client secret the harness signs in with"""
+        if self.mcp.url is not None and self.client_secret is None:
+            raise ValueError("mcp.url is set but KEYCLOAK_HARNESS_CLIENT_SECRET is not")
+        if self.mcp.url is not None and self.mcp.api_url is None:
+            raise ValueError("mcp.url is set but mcp.api_url is not")
+        return self
 
     @model_validator(mode="after")
     def _offered_models_have_prices(self) -> Self:

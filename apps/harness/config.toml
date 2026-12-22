@@ -61,6 +61,16 @@ algorithms = ["RS256"]
 token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
 client_id = "zumi-harness"
 
+[mcp]
+audience = "zumi-api"
+timeout_s = 30
+renew_before_s = 30
+
+[zumi_api]
+register_attempts = 3
+register_backoff_s = 2
+register_margin_s = 300
+
 [spend]
 daily_usd = 5.0
 

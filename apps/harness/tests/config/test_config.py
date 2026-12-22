@@ -79,6 +79,24 @@ def test_run_settings_below_their_least_are_refused(field: str):
         RunSettings.model_validate({field: 0})
 
 
+def test_an_mcp_server_without_the_harness_client_secret_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("KEYCLOAK_HARNESS_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("ZUMI_HARNESS_MCP__URL", "http://127.0.0.1:8080/api/mcp")
+
+    with pytest.raises(ValidationError, match="KEYCLOAK_HARNESS_CLIENT_SECRET"):
+        Settings()
+
+
+def test_an_mcp_server_without_the_zumi_api_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KEYCLOAK_HARNESS_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("ZUMI_HARNESS_MCP__URL", "http://127.0.0.1:8080/api/mcp")
+
+    with pytest.raises(ValidationError, match="mcp.api_url"):
+        Settings()
+
+
 def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ZUMI_HARNESS_MODELS", '{"openai": ["gpt-6-luna", "gpt-9"]}')
 
