@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.core.config import (
+    E2BBrowser,
     ObservabilitySettings,
     RunSettings,
     Settings,
@@ -95,6 +96,30 @@ def test_an_mcp_server_without_the_zumi_api_is_refused(monkeypatch: pytest.Monke
 
     with pytest.raises(ValidationError, match="mcp.api_url"):
         Settings()
+
+
+def test_a_browser_on_e2b_without_the_e2b_key_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("E2B_API_KEY", raising=False)
+    monkeypatch.setenv("ZUMI_HARNESS_BROWSER__TRANSPORT", "e2b")
+
+    with pytest.raises(ValidationError, match="E2B_API_KEY"):
+        Settings()
+
+
+def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("E2B_API_KEY", "e2b-team-key")
+    monkeypatch.setenv("ZUMI_HARNESS_BROWSER__TRANSPORT", "e2b")
+    monkeypatch.setenv("ZUMI_HARNESS_SANDBOX__TIMEOUT_S", "60")
+
+    browser = Settings().browser_connection
+
+    assert isinstance(browser, E2BBrowser)
+    assert browser.api_key.get_secret_value() == "e2b-team-key"
+    assert browser.sandbox.timeout_s == 60
 
 
 def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):

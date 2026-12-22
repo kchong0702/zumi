@@ -592,6 +592,87 @@ Zumi's lifelong general thread uses LangChain's `SummarizationMiddleware` instea
 
 `src/infrastructure/observability` follows renderverse's ezcareer-harness. `configure_logging` sends structlog and standard library logs, uvicorn's included, to stderr, as JSON lines or console text (`[observability] log_format`), each with the service and environment, cutting any field longer than 1000 characters. With `tracing_enabled` and `metrics_enabled`, traces and metrics go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, and `instrumentations = ["langchain"]` traces every LangChain and LangGraph run through OpenInference, hiding what `[observability.trace_redaction]` says. The app flushes traces and metrics when it stops.
 
+## Browser
+
+Agents browse with Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp) server, pinned to `@playwright/mcp@0.0.85`, through [`langchain-mcp-adapters`](https://github.com/langchain-ai/langchain-mcp-adapters). Playwright MCP drives the browser; the model never writes browser code. `browser_snapshot` returns the page as an outline of its text, links and controls, each with a ref such as `e12`, and actions such as `browser_click` and `browser_type` take that ref.
+
+`open_browser` (in `src/agents/sothoth/tools/browser.py`) opens one MCP session and yields its tools. The adapter would otherwise open a new session for every tool call, which forgets the page between calls, so the session stays open for the whole run. It also:
+
+- offers only the tools in `BROWSER_TOOLS`: navigate, go back, snapshot, find, click, type, press a key, select an option, hover, wait, tabs and dialogs. The rest run JavaScript or Playwright code (`browser_run_code_unsafe` is remote code execution on the server), upload files, read the network or take screenshots.
+- drops any `filename` argument, so `browser_snapshot` and `browser_find` return their output instead of writing files on the server's machine.
+- wraps each result's text in `<page untrusted>`, so the model treats the page as data. `untrusted` escapes any `</page` in the text, in any case, so a page cannot end the tag early. The MCP server's answers to Sothoth are wrapped the same way, each text block by `untrusted_results`, in a tag named after the tool, such as `<web_search untrusted>`.
+- runs a `browser_navigate` once more, after the browser setting `navigation_retry_s` (one second by default), when Playwright MCP answers that it "is interrupted by another navigation to \"chrome-error://chromewebdata/\"". That happens to the first navigation after a failed one: Chromium is still committing the error page, Playwright MCP 0.0.85 and 0.0.87 report the new navigation as interrupted, and the navigation carries on and loads the page. A retry straight away would collide with it, so it waits first. Only that exact message is retried, and only once.
+
+Playwright MCP starts with `--config` pointing at `playwright-mcp.json` in the harness folder, as the default `args` of `BrowserCommand` in `src/core/config.py` say, so the browser never searches Google or Bing (#21). The file blocks the hosts `google.*`, `*.google.*`, `bing.com` and `*.bing.com` in two ways:
+
+- `network.blockedOrigins` stops the browser requesting them, so opening one answers `net::ERR_BLOCKED_BY_CLIENT`. Playwright MCP doesn't apply it to redirects.
+- Chromium's `--host-resolver-rules`, in `browser.launchOptions.args`, maps them to `~NOTFOUND`, so a redirect to one answers `net::ERR_NAME_NOT_RESOLVED` and no request leaves the machine. Chromium takes the flag only when Playwright MCP launches it, so a browser reached through `--cdp-endpoint` or `--extension` gets only the first block.
+
+Each `*` matches any text, so the patterns cover every country domain, such as `google.co.uk` or `google.com.au`, every subdomain, such as `news.google.com` or `cn.bing.com`, and both `http` and `https`. They don't cover other Google or Microsoft domains, such as `youtube.com`, `googleapis.com` or `bing.net`, sites on the `.google` domain, such as `blog.google`, or an IP address. The block keeps the model from searching there and isn't a security boundary.
+
+Playwright MCP runs with `--snapshot-mode none`: actions return only the page's URL and title, and the model calls `browser_snapshot` when it needs to see the page. With the default mode, actions save their snapshot to a file the model can't read. Playwright MCP writes console logs to `.playwright-mcp/` in its working folder, which git ignores.
+
+`[browser]` in `config.toml` says where Playwright MCP runs, so the browser can be on any machine:
+
+- **Started by the harness** (the default): `transport = "stdio"` with the `npx` command and arguments. It needs Node 22 or newer. Each run starts its own Playwright MCP and headless Chromium, with an in-memory profile (`--isolated`).
+- **A browser that is already running**, such as Chrome inside a desktop app: add `--cdp-endpoint http://host:9222` to `args`. Start that browser with `--remote-debugging-port=9222`.
+- **Your own signed-in Chrome**: add `--extension` to `args` and install the Playwright extension in Chrome.
+- **A browser sandbox on E2B** (a spike, off by default): `transport = "e2b"`. Each run starts its own sandbox from the `[sandbox] browser_template` template and drives its Chromium over CDP (see [Sandboxes](#sandboxes)). It needs `E2B_API_KEY`.
+- **Another machine**: run `npx @playwright/mcp@0.0.85 --isolated --snapshot-mode none --config playwright-mcp.json --port 8931 --host <address>` on the machine with the browser, next to a copy of `playwright-mcp.json`, and set `transport = "streamable_http"` and `url = "http://<address>:8931/mcp"`. Each run opens its own session, which gets its own browser context, so two runs never share a page. Bind it to a private address, such as a Tailscale one; anyone who can reach the port can drive the browser.
+
+An `args` in `[browser]` replaces the whole default list. To add a flag, copy the default `args` of `BrowserCommand` in `src/core/config.py`, including `--config` and the path to `playwright-mcp.json`, which keeps the block, then add the flag.
+
+A browser launched by Playwright still looks automated to sites, so search engines and sites with bot protection may block it. Your own Chrome through `--extension` gets past more of them, but nothing here gets past CAPTCHAs.
+
+The image `docker-compose.yaml` builds has Node only for the maths check, without `npx`, so the harness can't start Playwright MCP inside Docker (see [running the harness](../development/getting-started.md#in-docker-compose)).
+
+The main agent and the general-purpose subagent it starts with `task` share the run's one browser, and Playwright MCP acts on one current tab. Subagents browsing at the same time would act on the same tab.
+
+## Sandboxes
+
+Code a run executes, and a browser on E2B, run in [E2B](https://e2b.dev) sandboxes, never in the harness's process. The harness talks to E2B with its own SDK and drives a sandbox through deepagents' sandbox backend, E2B's [`langchain-e2b`](https://github.com/e2b-dev/langchain-e2b) `AsyncE2BSandbox`, which runs commands and moves files the deepagents way. `langchain-e2b` leaves starting and stopping a sandbox to its caller, so `src/clients/sandbox.py` does that:
+
+- **One per run, started on first use.** `open_sandbox` yields a `RunSandbox` for one run. It starts no sandbox until a tool asks for it with `start()`, or `backend()` for the deepagents backend, and starts one even when several tools ask at once. A run that never asks starts none. A start that fails is forgotten, even when the run that asked was cancelled meanwhile and nobody waited for it, so the next ask starts again.
+- **Tagged with its run.** Each sandbox carries the run's id in its E2B metadata as `run_id`, so one left running can be traced to its run. An agent's `open_graph` gets the run's id for this, next to its run tokens.
+- **Stopped when the run ends.** `open_sandbox` stops the sandbox when it exits, which an agent's `open_graph` does when the run finishes, fails or is cancelled, or its process hands it over. It logs `sandbox stopped` with the sandbox's id, template and the seconds it ran, which is where sandbox usage (#15) can be recorded. When E2B can't be reached to stop it, it logs the error and the run ends as it would have. The start runs as a task that a cancelled run can't interrupt, so a run cancelled while E2B is still starting its sandbox waits for the start and stops what E2B made. The stop runs shielded too, so a second cancel can't skip the kill or its log line. Once stopped, a `RunSandbox` refuses to start again and raises `SandboxClosed`.
+- **A short timeout as backup.** Each sandbox is started with `[sandbox] timeout_s` (30 minutes), after which E2B kills it, with `lifecycle.on_timeout = "kill"` set rather than left to the E2B project's default, so a sandbox whose process dies is never left running. A run longer than that loses its sandbox, and later commands in it fail.
+- **No secrets inside.** A sandbox gets no environment. The E2B key goes to E2B's API only, never into the sandbox. Each command may run `[sandbox] command_timeout_s` seconds.
+- **Private URLs.** Every sandbox is started with `allow_public_traffic` off, so its URLs answer only requests carrying its `e2b-traffic-access-token`. The code sandbox also has `expose_localhost_ports` off, so nothing listening on its loopback is served at its URLs. Both are set on each sandbox rather than left to the E2B project's defaults.
+
+Sothoth uses the extraction sandbox (see [Sources](#sources)), the draw sandbox (see [Diagrams](#diagrams)), the visuals sandbox (see [Maths and plots](#maths-and-plots)), a code sandbox of its own for each `run_experiment` call (see [Experiments](#experiments)) and, for `check_lean_proof`, two sandboxes from the Lean template that `open_lean_proofs` opens for the run (see [Lean proofs](#lean-proofs)).
+
+### Templates
+
+`src/clients/sandbox_templates.py` defines the templates in code, with E2B's template SDK, and `pnpm exec nx run harness:sandbox-templates` builds them on E2B under `[sandbox] template`, `browser_template`, `extract_template`, `draw_template`, `visuals_template` and `lean_template`, the Lean one with `[sandbox] lean_memory_mb` of memory (4 GB), since loading Mathlib takes over 2 GB:
+
+| Template       | Holds                                                                                                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zumi-code`    | Python 3.13 with numpy, scipy, pandas, matplotlib, sympy and scikit-learn, pinned                                                                                                                                      |
+| `zumi-browser` | Debian's `chromium-headless-shell`, started when the template is built, taking CDP on port 9222 of the sandbox's localhost                                                                                             |
+| `zumi-lean`    | Ubuntu 24.04 with elan 4.5.0, Lean 4.36.0 and Mathlib v4.36.0 in the Lake project `/opt/proof`, with Mathlib's build cache fetched and `import Mathlib` built when the template is built, so a check downloads nothing |
+| `zumi-extract` | Python 3.13 with Docling 2.158.0 on CPU torch and its layout, table, formula, picture and OCR models, and Debian's `chromium-headless-shell`, for [Sources](#sources)                                                  |
+| `zumi-visuals` | The official [Manim](https://www.manim.community) image, `manimcommunity/manim:v0.22.1`, with its TeX Live, and matplotlib 3.11.2, for [Maths and plots](#maths-and-plots)                                             |
+| `zumi-draw`    | Python 3.13 with Playwright 1.66.0 and its headless Chromium, draw.io 32.8.8's web app from its release's `draw.war`, and Debian's Graphviz, for [Diagrams](#diagrams)                                                 |
+
+### Internet
+
+A sandbox has no internet unless `[sandbox] internet` is on, and then it reaches only public addresses. E2B enforces both with its sandbox firewall, `network.deny_out`, on E2B Cloud and on a self-hosted E2B alike:
+
+| `internet`        | E2B gets                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `false` (default) | `deny_out: ["0.0.0.0/0"]`                                                                                                                                          |
+| `true`            | `deny_out` with every private, loopback, link-local, carrier-grade NAT, reserved and multicast range, IPv4 and IPv6 (`PRIVATE_RANGES` in `src/clients/sandbox.py`) |
+
+So with the internet on, sandbox code can't reach the harness's network or a cloud's metadata service. `ALL_TRAFFIC` is `0.0.0.0/0`, which covers no IPv6 address. `tests/clients/test_sandbox_e2b.py` checks against real E2B that a sandbox with the internet reaches a public site but not `169.254.169.254` or `10.0.0.1`.
+
+### The browser sandbox
+
+With `[browser] transport = "e2b"`, `open_browser` starts a sandbox from `browser_template` for the run, with the same `[sandbox] internet`, and starts Playwright MCP in the harness, as `BrowserCommand` does, pointed at that sandbox's Chromium. Chromium refuses CDP requests whose `Host` is not an IP address or `localhost`, so the sandbox is started with `mask_request_host = "localhost:${PORT}"`, and E2B sends its requests with that `Host`. Chromium takes CDP on loopback, so the browser sandbox has `expose_localhost_ports` on. Chromium then names `ws://localhost:9222/...` as its endpoint, which the harness can't reach, so `open_browser` reads the browser's path from Chromium's `DevToolsActivePort` file in the sandbox and gives Playwright MCP `wss://9222-<sandbox id>.<domain><path>` and the sandbox's traffic token as a CDP header. Both go in Playwright MCP's environment, as `PLAYWRIGHT_MCP_CDP_ENDPOINT` and `PLAYWRIGHT_MCP_CDP_HEADERS`, not its arguments. The sandbox stops when the run closes its browser.
+
+The sandbox starts when the run opens its browser, not on its first browser call, because Playwright MCP's tools must be listed before the agent is built. `playwright-mcp.json`'s `network.blockedOrigins` still keeps the browser off Google and Bing; its Chromium flags don't apply over CDP.
+
+This is a spike. The local browser stays the default until a run on E2B proves it.
+
 ## Settings
 
 `config.toml` holds every setting. Environment variables with the `ZUMI_HARNESS_` prefix override it, and `__` separates nested names, such as `ZUMI_HARNESS_APP__PORT`. Secrets live only in `.env`, which git ignores.
