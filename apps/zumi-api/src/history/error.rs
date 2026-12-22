@@ -61,7 +61,7 @@ impl From<PathRejection> for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
-            Self::Exchange(error) if error.token_invalid() => {
+            Self::Exchange(ExchangeError::InvalidToken) => {
                 tracing::info!("the user's session has ended");
 
                 return (
