@@ -38,7 +38,8 @@ async fn discovery(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
 }
 
 async fn certs() -> Json<Value> {
-    let jwk: Value = serde_json::from_str(include_str!("../fixtures/test-jwk.json")).unwrap();
+    let jwk: Value =
+        serde_json::from_str(include_str!("../fixtures/keys/signing-key.jwk.json")).unwrap();
     Json(json!({ "keys": [jwk] }))
 }
 
@@ -111,7 +112,8 @@ pub fn sign_with(algorithm: Algorithm, edit: impl FnOnce(&mut Value)) -> String 
     edit(&mut claims);
     let mut header = Header::new(algorithm);
     header.kid = Some("test-key".into());
-    let key = EncodingKey::from_rsa_pem(include_bytes!("../fixtures/test-key.pem")).unwrap();
+    let key =
+        EncodingKey::from_rsa_pem(include_bytes!("../fixtures/keys/signing-key.pem")).unwrap();
     encode(&header, &claims, &key).unwrap()
 }
 

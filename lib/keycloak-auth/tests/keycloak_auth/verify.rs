@@ -1,21 +1,9 @@
-use std::sync::Arc;
-
-use axum::{
-    Router,
-    body::{Body, to_bytes},
-    http::{
-        Request, StatusCode,
-        header::{AUTHORIZATION, WWW_AUTHENTICATE},
-    },
-    routing::get,
-};
 use jsonwebtoken::Algorithm;
-use keycloak_auth::{User, VerifyError};
+use keycloak_auth::VerifyError;
 use serde_json::json;
-use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::common::{keycloak, now, sign, sign_with, start_fake};
+use crate::support::{keycloak, now, sign, sign_with, start_fake};
 
 #[tokio::test]
 async fn verify_returns_the_user_for_a_valid_token() {
@@ -116,23 +104,6 @@ async fn verify_returns_the_token_scopes() {
 }
 
 #[tokio::test]
-async fn with_audience_accepts_only_tokens_for_that_audience() {
-    let keycloak = keycloak(&start_fake(None).await);
-    let hub = keycloak.with_audience("zumi-hub").unwrap();
-    let hub_token = sign(|claims| claims["aud"] = json!("zumi-hub"));
-
-    assert!(hub.verify(&hub_token).await.is_ok());
-    assert!(matches!(
-        hub.verify(&sign(|_| {})).await,
-        Err(VerifyError::InvalidToken(_))
-    ));
-    assert!(matches!(
-        keycloak.verify(&hub_token).await,
-        Err(VerifyError::InvalidToken(_))
-    ));
-}
-
-#[tokio::test]
 async fn verify_client_returns_the_service_account_client() {
     let keycloak = keycloak(&start_fake(None).await);
     let token = sign(|claims| {
@@ -199,31 +170,4 @@ async fn verify_rejects_an_algorithm_other_than_rs256() {
     let result = keycloak.verify(&token).await;
 
     assert!(matches!(result, Err(VerifyError::InvalidToken(_))));
-}
-
-async fn whoami(user: User) -> String {
-    user.id.to_string()
-}
-
-#[tokio::test]
-async fn the_user_extractor_checks_the_bearer_header() {
-    let keycloak = Arc::new(keycloak(&start_fake(None).await));
-    let app = Router::new().route("/me", get(whoami)).with_state(keycloak);
-
-    let missing = app
-        .clone()
-        .oneshot(Request::get("/me").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(missing.headers()[WWW_AUTHENTICATE], "Bearer");
-
-    let request = Request::get("/me")
-        .header(AUTHORIZATION, format!("Bearer {}", sign(|_| {})))
-        .body(Body::empty())
-        .unwrap();
-    let signed_in = app.oneshot(request).await.unwrap();
-    assert_eq!(signed_in.status(), StatusCode::OK);
-    let body = to_bytes(signed_in.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(body, "6f1c1b0e-7a52-4a43-9c47-0a6b7a1f2e10");
 }

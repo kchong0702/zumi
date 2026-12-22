@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use keycloak_auth::ExchangeError;
 use serde_json::json;
 
-use crate::common::{keycloak, sign, start_fake};
+use crate::support::{keycloak, sign, start_fake};
 
 #[tokio::test]
 async fn exchange_posts_the_token_exchange_form_and_returns_the_issued_token() {
