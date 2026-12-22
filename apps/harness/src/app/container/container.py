@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.agents import load_agents
 from src.app.agui.handler import graph_handler
 from src.app.container.clients import ClientsContainer
+from src.clients.llm_providers import llm_provider
 from src.core.config import Settings, get_settings
 from src.core.runners.runner import Runner
 from src.db import create_engine
@@ -76,6 +77,16 @@ class Container(containers.DeclarativeContainer):
     store = providers.Singleton(AsyncPostgresStore, pool)
     """LangGraph's Postgres store: what each user knows, one item per topic; made
     inside the running event loop"""
+
+    label_model = providers.Factory(
+        llm_provider,
+        settings.provided.labels.family,
+        settings.provided.labels.model,
+        reasoning_effort=settings.provided.labels.reasoning_effort,
+        max_tokens=settings.provided.labels.max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that writes short labels, such as a message's topics"""
 
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
