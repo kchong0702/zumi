@@ -47,6 +47,7 @@ from src.core.config import (
     SummarizationSettings,
 )
 from src.features.runs.enums import ThreadKind
+from src.infrastructure import PRIVATE
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 
 
@@ -78,11 +79,11 @@ async def _untrusted_accounts(
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
 ) -> CallToolResult | ToolMessage | Command:
-    """The MCP tool's answer, marked untrusted unless the tool is about the user's own
-    jobs"""
+    """The MCP tool's answer, marked untrusted and private unless the tool is about the
+    user's own jobs"""
     if request.name in SCHEDULE_TOOLS:
         return await handler(request)
-    return await untrusted_results(request, handler)
+    return await untrusted_results(request, handler, PRIVATE)
 
 
 @asynccontextmanager
