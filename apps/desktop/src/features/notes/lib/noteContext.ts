@@ -1,4 +1,11 @@
 import { createContext } from "react";
-import type { Note } from "../api/notes";
+import type { Citation, Source, Visual } from "../api/notes";
 
-export const NoteContext = createContext<Note | null>(null);
+export interface CitedText {
+  content: string;
+  citations: (Omit<Citation, "quote"> & { quote?: string | null })[];
+  sources: Pick<Source, "id" | "title" | "address" | "fileId">[];
+  visuals: Visual[];
+}
+
+export const NoteContext = createContext<CitedText | null>(null);

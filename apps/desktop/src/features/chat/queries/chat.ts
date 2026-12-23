@@ -3,15 +3,16 @@ import {
   mutationOptions,
   queryOptions,
 } from "@tanstack/react-query";
-import { PAGE_SIZE, fetchMessages, openGeneralThread } from "../api/chat";
+import { PAGE_SIZE, fetchMessages, openThread } from "../api/chat";
 import type { Mode } from "../api/socket";
 import { sendMessage } from "../state/connection";
 
-export const generalThreadQueryOptions = queryOptions({
-  queryKey: ["chat", "general"],
-  queryFn: openGeneralThread,
-  staleTime: Infinity,
-});
+export const threadQueryOptions = (subject?: string) =>
+  queryOptions({
+    queryKey: ["chat", "thread", subject ?? null],
+    queryFn: () => openThread(subject),
+    staleTime: Infinity,
+  });
 
 export const messagesQueryOptions = (threadId: string) =>
   infiniteQueryOptions({
@@ -28,10 +29,10 @@ export const messagesQueryOptions = (threadId: string) =>
 
 export const sendMessageMutationOptions = mutationOptions({
   mutationFn: async (
-    { text, mode }: { text: string; mode: Mode },
+    { text, mode, subject }: { text: string; mode: Mode; subject?: string },
     { client },
   ) => {
-    const thread = await client.ensureQueryData(generalThreadQueryOptions);
+    const thread = await client.ensureQueryData(threadQueryOptions(subject));
     sendMessage(thread.id, text, mode);
   },
 });

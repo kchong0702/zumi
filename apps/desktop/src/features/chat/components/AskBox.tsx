@@ -1,5 +1,10 @@
 import { Send, Sparkles } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
@@ -11,10 +16,14 @@ import ModeSelect from "./ModeSelect";
 
 export default function AskBox({
   variant,
+  subject,
   onSent,
+  children,
 }: {
-  variant: "home" | "chat";
+  variant: "home" | "chat" | "note";
+  subject?: string;
   onSent?: () => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -27,7 +36,11 @@ export default function AskBox({
     event.preventDefault();
     if (unsendable) return;
     send.mutate(
-      { text: text.trim(), mode },
+      {
+        text: text.trim(),
+        mode: subject === undefined ? mode : "normal",
+        subject,
+      },
       {
         onSuccess: () => {
           setText("");
@@ -38,16 +51,26 @@ export default function AskBox({
   };
 
   return (
-    <form className={home ? styles.home : styles.chat} onSubmit={submit}>
+    <form
+      className={cn(styles[variant], subject !== undefined && styles.subject)}
+      onSubmit={submit}
+    >
       <div className={styles.box}>
         <textarea
           rows={1}
+          autoFocus={variant === "chat" && subject !== undefined}
           className={styles.input}
           value={text}
-          aria-label={t(home ? "home.askLabel" : "chat.messageLabel")}
-          placeholder={t(
-            home ? "home.askPlaceholder" : "chat.messagePlaceholder",
-          )}
+          aria-label={
+            subject === undefined
+              ? t(home ? "home.askLabel" : "chat.messageLabel")
+              : t("chat.askAbout", { subject })
+          }
+          placeholder={
+            subject === undefined
+              ? t(home ? "home.askPlaceholder" : "chat.messagePlaceholder")
+              : t("chat.askAbout", { subject })
+          }
           maxLength={MAX_TEXT_LENGTH}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -60,7 +83,11 @@ export default function AskBox({
           }}
         />
         <div className={styles.controls}>
-          <ModeSelect side={home ? "bottom" : "top"} />
+          {subject === undefined ? (
+            <ModeSelect side={home ? "bottom" : "top"} />
+          ) : (
+            children
+          )}
           {home ? (
             <button
               type="submit"

@@ -2,9 +2,9 @@ import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../api/chat";
 import {
-  generalThreadQueryOptions,
   messagesQueryOptions,
   sendMessageMutationOptions,
+  threadQueryOptions,
 } from "../queries/chat";
 import { useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
@@ -36,8 +36,8 @@ export function useSendMessage() {
   return useMutation(sendMessageMutationOptions);
 }
 
-export function useConversation() {
-  const thread = useQuery(generalThreadQueryOptions);
+export function useConversation(subject?: string) {
+  const thread = useQuery(threadQueryOptions(subject));
   const threadId = thread.data?.id;
   const history = useInfiniteQuery({
     ...messagesQueryOptions(threadId ?? ""),
