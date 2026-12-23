@@ -6,7 +6,7 @@
 use channel_service::config::{Config, Environment, LogFormat};
 use figment::Jail;
 
-const CONFIG: &str = include_str!("../../config.toml");
+const CONFIG: &str = include_str!("../config.toml");
 
 fn load() -> Result<Config, String> {
     Config::load().map_err(|error| format!("{error:#}"))

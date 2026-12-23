@@ -44,7 +44,7 @@ Before you build a mechanism, check whether the standard library or a crate the 
 
 ## Tests
 
-- The tests are one crate, `tests/channel_service/`, laid out like `lib/keycloak-auth/tests`: `main.rs` lists the modules, each file tests one module, `common.rs` holds what they share, and data files go in `tests/fixtures/`.
+- The tests are in `tests/channel_service/`, laid out like `lib/keycloak-auth/tests`: `main.rs` lists the modules, each file tests one module, `common.rs` holds what they share, and data files go in `tests/fixtures/`. `tests/config.rs` is a test crate of its own, because `figment::Jail` changes the environment and working folder of the whole process.
 - Assert what a user of the code can observe: messages on the socket, requests the harness got and what Postgres recorded. Don't assert how it works inside.
 - Write table-driven tests where cases differ only in their input.
 - Never call the real Keycloak or harness. Use the fakes in `tests/channel_service/common/`.
