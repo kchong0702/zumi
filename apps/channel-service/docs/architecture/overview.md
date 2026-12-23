@@ -1,6 +1,6 @@
 # Channel service architecture
 
-The channel service is the only service Zumi's apps talk to. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
+Zumi's apps send messages and follow runs through the channel service. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -91,9 +91,9 @@ To the app:
 | `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
 | `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
 
-Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
+Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when it refused the request with one, the name of its HTTP status when it refused without one (such as `Not Found`), a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
 
-A message the harness gets while the user's run is going waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it.
+A message the harness gets while another run holds its thread waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it.
 
 The service handles a `cancel`, `edit`, `delete` or `send_now` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
 
