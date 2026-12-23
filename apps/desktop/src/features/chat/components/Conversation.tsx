@@ -1,14 +1,15 @@
 import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
-import Markdown from "@/shared/components/Markdown";
 import StateMessage from "@/shared/components/StateMessage";
 import AskBox from "./AskBox";
 import Bubble from "./Bubble";
+import ExperimentCard from "./ExperimentCard";
 import QuizCard from "./QuizCard";
 import RunReply from "./RunReply";
 import RunStatus from "./RunStatus";
 import UserMessage from "./UserMessage";
+import ZumiAnswer from "./ZumiAnswer";
 import {
   useConversation,
   useOlderMessages,
@@ -19,7 +20,7 @@ import styles from "./Conversation.module.css";
 export default function Conversation({
   subject,
   openNote,
-  Answer = Markdown,
+  Answer = ZumiAnswer,
   children,
 }: {
   subject?: string;
@@ -28,8 +29,16 @@ export default function Conversation({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { entries, running, sending, history, quizzes, error, retry } =
-    useConversation(subject);
+  const {
+    entries,
+    running,
+    sending,
+    history,
+    experiments,
+    quizzes,
+    error,
+    retry,
+  } = useConversation(subject);
   const setSentinel = useOlderMessages(history);
   const scroller = useSteadyScroll({ entries, history });
 
@@ -88,6 +97,12 @@ export default function Conversation({
                 <UserMessage run={entry.run} />
                 <RunReply run={entry.run} Answer={Answer} />
               </Fragment>
+            ) : entry.kind === "experiment" ? (
+              <ExperimentCard
+                key={entry.experiment.run ?? entry.experiment.name}
+                experiment={entry.experiment}
+                openNote={openNote}
+              />
             ) : entry.kind === "quiz" ? (
               <QuizCard key={entry.quiz.id} quiz={entry.quiz} />
             ) : (
@@ -103,6 +118,18 @@ export default function Conversation({
                 )}
               </Bubble>
             ),
+          )}
+          {experiments.isError && (
+            <p role="alert" className={styles.empty}>
+              {t("chat.experiment.loadFailed")}{" "}
+              <button
+                type="button"
+                className={button.quiet}
+                onClick={() => void experiments.refetch()}
+              >
+                {t("common.retry")}
+              </button>
+            </p>
           )}
           {quizzes.isError && (
             <p role="alert" className={styles.empty}>

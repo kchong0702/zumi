@@ -35,6 +35,7 @@ const note: Note = {
   title: "Pods",
   updatedAt: "2026-12-23T09:00:00Z",
   sourceCount: 2,
+  experiments: [],
   content: "",
   citations: [
     {

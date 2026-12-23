@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import type { Message } from "@/features/chat/api/chat";
+import type { Experiment } from "@/features/chat/api/experiments";
 import type { Quiz } from "@/features/chat/api/quizzes";
 import { conversationOf } from "@/features/chat/hooks/useChat";
 import { useChatStore } from "@/features/chat/state/chatStore";
@@ -10,6 +11,18 @@ const message = (runId: string, role: Message["role"]): Message => ({
   role,
   content: "",
   createdAt: "2026-12-23T09:00:00Z",
+});
+
+const experiment = (runId: string): Experiment => ({
+  runId,
+  name: `${runId}-experiment`,
+  claim: "",
+  prediction: { metric: "accuracy", operator: ">=", threshold: "0.8" },
+  run: null,
+  verdict: null,
+  result: {},
+  durationMs: null,
+  codePath: null,
 });
 
 const quiz = (runId: string): Quiz => ({
@@ -23,7 +36,7 @@ const quiz = (runId: string): Quiz => ({
 
 afterEach(() => useChatStore.getState().reset());
 
-test("a reply and its quiz follow their own message, and a live run replaces its history", () => {
+test("a reply, its experiment and its quiz follow their own message, and a live run replaces its history", () => {
   useChatStore.getState().add([
     {
       id: "second",
@@ -43,19 +56,23 @@ test("a reply and its quiz follow their own message, and a live run replaces its
       message("first", "assistant"),
     ],
     useChatStore.getState().runs,
+    [experiment("second"), experiment("first"), experiment("not-loaded")],
     [quiz("second"), quiz("first"), quiz("not-loaded")],
   );
 
   expect(
     entries.map((entry) => {
+      if (entry.kind === "experiment") return entry.experiment.name;
       if (entry.kind === "quiz") return entry.quiz.id;
       return entry.kind === "run" ? entry.run.id : entry.message.id;
     }),
   ).toEqual([
     "first-user",
     "first-assistant",
+    "first-experiment",
     "first-quiz",
     "second",
+    "second-experiment",
     "second-quiz",
   ]);
 });
@@ -73,11 +90,11 @@ test("a chat shows only the live runs of its own thread", () => {
   ]);
   const { runs } = useChatStore.getState();
 
-  expect(conversationOf("argocd", [], runs, [])).toMatchObject({
+  expect(conversationOf("argocd", [], runs, [], [])).toMatchObject({
     entries: [{ run: { id: "waves" } }],
     running: { id: "waves" },
   });
-  expect(conversationOf("general", [], runs, [])).toEqual({
+  expect(conversationOf("general", [], runs, [], [])).toEqual({
     entries: [],
     running: undefined,
     sending: false,

@@ -79,10 +79,14 @@ There is one general chat and one chat per subject of the user's notes. `Convers
 ```mermaid
 flowchart LR
   page["Conversation and AskBox"] --> hooks["hooks/useChat.ts"]
-  hooks --> queries["queries/chat.ts: the thread and its history"]
+  hooks --> queries["queries/chat.ts: the thread"]
+  hooks --> messages["queries/messages.ts: its history, a page at a time"]
   hooks --> store["state/chatStore.ts: live runs"]
   hooks --> quizzes["queries/quizzes.ts: its quizzes"]
+  hooks --> experiments["queries/experiments.ts: its experiments"]
   quizzes --> http
+  experiments --> http
+  messages --> http
   queries --> http["shared/api/http.ts, Tauri's HTTP plugin"]
   http --> api["Zumi API"]
   page --> connection["state/connection.ts: what to send"]
@@ -134,6 +138,15 @@ History holds only the text of messages, so an answer from an earlier session sh
 - A typed answer is marked by a model, which can take some seconds. The card says so meanwhile and takes no second answer.
 - The topic's level moves with the last answer, and the card says what it did to the level.
 - Questions and options come from the agent and show as plain text.
+
+**Experiments** come from `GET /api/experiments?threadId=<id>`, a page for each page of messages the chat has loaded (`fetchLoadedPages` in `queries/messages.ts`), so a card is the same after a restart. The app asks for the list again when a run's `declare_experiment` or `run_experiment` step ends, and once more when that run ends, because only then is the code in the user's notes.
+
+- `ExperimentCard` shows under the reply of the run that did the experiment: whether the result supports the claim, the claim, the numbers it gave, what the claim needed, how long it took and where the code is. The API records no sentence for the result, so the card makes one from the numbers.
+- **Add to note** sends `POST /api/experiments/{name}/note`. In a subject's chat the result goes in the open note. The general chat has no open note and an experiment doesn't say which note it is about, so `NotePicker` lets the user choose. A failed experiment has no result to add, so it has no button.
+- **Added to** comes from the list of notes, where each note names the results it shows, so it is right after the user renames a note in Obsidian. The card names the notes that show its result, each with its own Undo.
+- **Undo** sends `DELETE /api/experiments/{name}/note?run=<run>&note=<path>`, which takes the result out of that note, puts back the earlier one it replaced and keeps what the user wrote since. When the user changed the result itself, the API answers 409, the note stays as it is and the card says so.
+- Both change the user's notes, so the open note and the list of notes load again after them.
+- Claims come from the agent and show as plain text. An answer's `[run_12:accuracy]` marks, which say where a number is from, are hidden.
 
 A check question at the end of a deep research report isn't listed for the general chat, so the app doesn't show it.
 

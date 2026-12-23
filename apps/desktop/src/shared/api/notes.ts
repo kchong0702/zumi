@@ -7,6 +7,7 @@ export interface ListedNote {
   title: string;
   updatedAt: string;
   sourceCount: number;
+  experiments: { name: string; run: string }[];
 }
 
 export const notesQueryOptions = queryOptions({
