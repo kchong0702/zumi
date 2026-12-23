@@ -3,7 +3,7 @@ use std::{net::IpAddr, num::NonZeroU16, time::Duration};
 use serde::Deserialize;
 use validator::Validate;
 
-use super::validation::positive;
+use super::validation::validate_positive;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,9 +31,9 @@ pub struct App {
     pub host: IpAddr,
     pub port: NonZeroU16,
     #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "positive"))]
+    #[validate(custom(function = "validate_positive"))]
     pub header_timeout: Duration,
     #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "positive"))]
+    #[validate(custom(function = "validate_positive"))]
     pub shutdown_timeout: Duration,
 }

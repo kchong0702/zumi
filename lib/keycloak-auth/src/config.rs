@@ -3,7 +3,9 @@ use serde::{Deserialize, Deserializer, de};
 use url::Url;
 use validator::Validate;
 
-fn non_empty_secret<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SecretString, D::Error> {
+fn deserialize_non_empty_secret<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SecretString, D::Error> {
     let secret = SecretString::deserialize(deserializer)?;
     if secret.expose_secret().trim().is_empty() {
         return Err(de::Error::custom("must not be empty"));
@@ -20,6 +22,6 @@ pub struct Config {
     pub realm: String,
     #[validate(length(min = 1, message = "must not be empty"))]
     pub client_id: String,
-    #[serde(deserialize_with = "non_empty_secret")]
+    #[serde(deserialize_with = "deserialize_non_empty_secret")]
     pub client_secret: SecretString,
 }

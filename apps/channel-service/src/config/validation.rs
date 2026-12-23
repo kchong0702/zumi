@@ -4,7 +4,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, de};
 use validator::ValidationError;
 
-pub(super) fn positive(duration: &Duration) -> Result<(), ValidationError> {
+pub(super) fn validate_positive(duration: &Duration) -> Result<(), ValidationError> {
     if duration.is_zero() {
         return Err(
             ValidationError::new("positive").with_message("must be longer than zero".into())
@@ -13,7 +13,7 @@ pub(super) fn positive(duration: &Duration) -> Result<(), ValidationError> {
     Ok(())
 }
 
-pub(super) fn non_empty_secret<'de, D: Deserializer<'de>>(
+pub(super) fn deserialize_non_empty_secret<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<SecretString, D::Error> {
     let secret = SecretString::deserialize(deserializer)?;
