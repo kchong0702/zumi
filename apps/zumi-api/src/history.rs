@@ -65,6 +65,44 @@ struct Message {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StepStatus {
+    Open,
+    Answered,
+    NotFound,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ResearchStep {
+    question: String,
+    status: StepStatus,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ResearchStatus {
+    AwaitingApproval,
+    Registering,
+    Pending,
+    Running,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeepResearch {
+    thread_id: Uuid,
+    run_id: Uuid,
+    status: ResearchStatus,
+    question: String,
+    elapsed_s: f64,
+    steps: Option<Vec<ResearchStep>>,
+    round: Option<u32>,
+    max_rounds: Option<u32>,
+    note: Option<String>,
+    interrupt_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FollowUp {
     Queue,
@@ -196,6 +234,18 @@ async fn messages(
     ))
 }
 
+async fn deep_research(
+    State(history): State<History>,
+    user: User,
+) -> Result<Json<Vec<DeepResearch>>, Error> {
+    Ok(Json(
+        history
+            .get(&user, "deep-research", &())
+            .await
+            .map_err(Error::loading_research)?,
+    ))
+}
+
 async fn preferences(
     State(history): State<History>,
     user: User,
@@ -237,4 +287,5 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/preferences", get(preferences).put(set_preferences))
         .route("/api/threads", get(threads).post(open_thread))
         .route("/api/threads/{thread_id}/messages", get(messages))
+        .route("/api/deep-research", get(deep_research))
 }

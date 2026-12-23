@@ -15,6 +15,7 @@ pub(crate) enum ErrorCode {
     NotFound,
     InvalidRequest,
     HarnessUnavailable,
+    ResearchNotLoaded,
     SettingsNotLoaded,
     SettingsNotApplied,
 }
@@ -26,6 +27,7 @@ impl ErrorCode {
             Self::NotFound => "There is no such thread.",
             Self::InvalidRequest => "The request is not valid.",
             Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
+            Self::ResearchNotLoaded => "Unable to load your research right now. Try again.",
             Self::SettingsNotLoaded => "Unable to load your settings right now. Try again.",
             Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
         }
@@ -49,19 +51,26 @@ pub(crate) enum Error {
     #[error("the harness answered {0}")]
     Refused(StatusCode),
     #[error("{error}")]
-    Settings { error: Box<Error>, code: ErrorCode },
+    Unavailable { error: Box<Error>, code: ErrorCode },
 }
 
 impl Error {
+    pub(crate) fn loading_research(self) -> Self {
+        Self::Unavailable {
+            error: Box::new(self),
+            code: ErrorCode::ResearchNotLoaded,
+        }
+    }
+
     pub(crate) fn loading_settings(self) -> Self {
-        Self::Settings {
+        Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::SettingsNotLoaded,
         }
     }
 
     pub(crate) fn applying_settings(self) -> Self {
-        Self::Settings {
+        Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::SettingsNotApplied,
         }
@@ -89,7 +98,7 @@ impl From<PathRejection> for Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (error, unavailable) = match self {
-            Self::Settings { error, code } => (*error, code),
+            Self::Unavailable { error, code } => (*error, code),
             error => (error, ErrorCode::HarnessUnavailable),
         };
 
@@ -106,7 +115,7 @@ impl IntoResponse for Error {
             }
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
-            Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) | Self::Settings { .. } => {
+            Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) | Self::Unavailable { .. } => {
                 tracing::warn!(%error, "the harness is unavailable");
                 (StatusCode::BAD_GATEWAY, unavailable)
             }
