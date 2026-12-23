@@ -2,6 +2,7 @@ mod app;
 mod database;
 mod gitea;
 mod harness;
+mod marketplace;
 mod mcp;
 mod rerank;
 mod runs;
@@ -23,6 +24,7 @@ pub use app::{App, Environment};
 pub use database::Database;
 pub use gitea::GiteaServer;
 pub use harness::HarnessServer;
+pub use marketplace::Marketplace;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
@@ -56,6 +58,8 @@ pub struct Config {
     pub runs: Runs,
     #[validate(nested)]
     pub schedules: Schedules,
+    #[validate(nested)]
+    pub marketplace: Marketplace,
     #[validate(nested)]
     pub gitea: GiteaServer,
     #[validate(nested)]

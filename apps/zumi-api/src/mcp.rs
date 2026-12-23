@@ -15,7 +15,12 @@ use keycloak_auth::{Keycloak, User};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
-    model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+        GetSkillRequestParams, GetSkillResult, Implementation, ListResourcesResult,
+        ListSkillsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+    },
     service::RequestContext,
     tool, tool_handler, tool_router,
     transport::streamable_http_server::{
@@ -28,7 +33,9 @@ use sqlx::{PgPool, types::Json};
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
+use crate::{
+    auth, config, marketplace::Marketplace, schedules::Schedules, search::Search, state::AppState,
+};
 
 use error::{Error, Refusal};
 
@@ -56,6 +63,7 @@ struct WebSearchArgs {
 struct Mcp {
     search: Arc<Search>,
     schedules: Schedules,
+    marketplace: Marketplace,
     pool: PgPool,
     tool_router: ToolRouter<Self>,
     tasks: TaskTracker,
@@ -107,12 +115,88 @@ impl Mcp {
     }
 }
 
+fn user_of(context: &RequestContext<RoleServer>) -> Result<Uuid, Error> {
+    context
+        .extensions
+        .get::<Parts>()
+        .and_then(|parts| parts.extensions.get::<User>())
+        .map(|user| user.id)
+        .ok_or(Error::NoUser)
+}
+
 #[tool_handler(router = self.tool_router)]
 #[expect(
     clippy::unused_async_trait_impl,
     reason = "tool_handler generates list_tools as an async fn"
 )]
 impl ServerHandler for Mcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills()
+                .build(),
+        )
+        .with_server_info(Implementation::from_build_env())
+    }
+
+    async fn list_skills(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        Ok(ListSkillsResult::with_all_items(
+            self.marketplace.skills(user_of(&context)?).await?,
+        ))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        self.marketplace
+            .skills(user_of(&context)?)
+            .await?
+            .into_iter()
+            .find(|skill| skill.uri == request.uri)
+            .map(GetSkillResult::new)
+            .ok_or_else(|| Error::NoSkill.into())
+    }
+
+    async fn list_resources(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(
+            self.marketplace
+                .skills(user_of(&context)?)
+                .await?
+                .into_iter()
+                .map(|skill| {
+                    let name = skill.name().to_owned();
+                    Resource::new(skill.uri, name).with_mime_type("text/markdown")
+                })
+                .collect(),
+        ))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let text = self
+            .marketplace
+            .skill_text(user_of(&context)?, &request.uri)
+            .await?
+            .ok_or_else(|| ErrorData::resource_not_found("There is no such file.", None))?;
+
+        Ok(ReadResourceResult::new(vec![ResourceContents::text(text, request.uri)]).into())
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -257,6 +341,7 @@ pub(crate) fn router(
     let mcp = Mcp {
         search: Arc::clone(&state.search),
         schedules: state.schedules.clone(),
+        marketplace: state.marketplace.clone(),
         pool: state.pool.clone(),
         tool_router,
         tasks,

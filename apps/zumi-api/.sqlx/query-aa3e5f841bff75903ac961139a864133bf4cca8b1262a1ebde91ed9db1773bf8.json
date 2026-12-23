@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT item_id, digest AS \"digest!\", files AS \"files!: types::Json<SkillFiles>\"\n                FROM marketplace_installs\n                WHERE user_id = $1 AND files IS NOT NULL ORDER BY item_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marketplace_installs",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "digest!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marketplace_installs",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "files!: types::Json<SkillFiles>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "marketplace_installs",
+            "name": "files"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "aa3e5f841bff75903ac961139a864133bf4cca8b1262a1ebde91ed9db1773bf8"
+}

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO marketplace_installs (user_id, kind, item_id, version, digest, files) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, item_id) DO UPDATE SET version = $4, digest = $5, files = $6, approved_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a775304caefb560c96bec2b28231cd9ec201568e094cc7fa63dd59bcb1a4d0a0"
+}

@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, and keeps the user's scheduled jobs and starts each one when it is due. Settings, usage, memory edits, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, and lists the skills the user can install and gives their runs the ones they did. Settings, usage, memory edits and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -14,6 +14,7 @@ flowchart LR
   app -- "GET /api/wiki/notes, /api/wiki/files, GET, PUT /api/experiments/{name}/files, app token" --> wiki
   app -- "GET /api/experiments, /api/experiments/{name}, POST /api/experiments/{name}/runs, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
   app -- "GET /api/schedules, PATCH, DELETE /api/schedules/{id}, app token" --> schedules
+  app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
@@ -24,6 +25,7 @@ flowchart LR
     wiki -- "a note's sources" --> history
     learner[learner] --> history
     mcp -- "schedule tools" --> schedules[schedules]
+    mcp -- "the user's skills" --> marketplace[marketplace]
     schedules -- "start a due run, how it ended" --> history
     schedules -- "the user's app token" --> auth
     experiments[experiments] --> history
@@ -40,9 +42,10 @@ flowchart LR
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
   sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
-  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, schedules, schedule_runs)]
+  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, schedules, schedule_runs, marketplace_installs)]
   mcp --> schema
   schedules --> schema
+  marketplace --> schema
 ```
 
 ## Modules
@@ -70,6 +73,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
 | `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
+| `marketplace`   | The catalog of skills users can install, what each user installed, and the skills their runs get                                         |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                             |
 
 ## Libraries
@@ -93,6 +97,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust         |
 | Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later  |
 | Citations                | `regex`, for the citation markers and embeds in a note                                                                                | `pulldown-cmark`, which knows neither form and would only find the text around them                        |
+| Catalog file             | `yaml_serde` 0.10, the YAML organisation's fork of `serde_yaml`, which `rmcp` also uses                                               | `serde_yaml`, no longer maintained; `serde-saphyr`, a second YAML parser beside `rmcp`'s                   |
 | Next runs                | `jiff` with its own copy of the timezone database, `jiff-sqlx` for the columns                                                        | `chrono-tz`, which leaves a time a clock change skips or repeats to us                                     |
 | Due jobs                 | A loop that leases rows with `FOR UPDATE SKIP LOCKED`                                                                                 | `apalis` with `apalis-postgres`, which keeps a second copy of each job's next time in its own queue tables |
 | Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                     |
@@ -440,6 +445,10 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 - **Errors.** A call the MCP server can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The MCP server could not run the tool. Try again." when the call carries no verified user or the result can't be encoded. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
 - **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
 
+### Skills
+
+The MCP server also serves the skills the run's user installed (see [Skills & MCP](#skills--mcp)), with MCP's Skills extension (SEP-2640), which `rmcp` supports. `skills/list` answers each one with its front matter and, for each of its files, the URI, such as `skill://daily-plan/SKILL.md`, the SHA-256 and the size. `skills/get` answers one of them. `resources/read` answers a file's text and `resources/list` each skill's `SKILL.md`. Another user's skill is unknown. The files come from the user's install, not from the catalog, and the MCP server leaves out an install whose files no longer have the digest stored with it, and logs it. No scope is needed, since a skill is only text the user chose for their own runs.
+
 ### Rerun dedupe
 
 The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. A run the harness takes over gets run tokens the same way, so its repeated calls reach the MCP server. The MCP server stores each call's result in `tool_results`, keyed by the user and that id:
@@ -562,6 +571,41 @@ A start that fails is tried again every `retry_every` with the same run id, `sta
 
 Pausing clears the next run and stops a start that waits for another try. A new time stops such a start too. Resuming, or a new time, counts the next run from now, so what was missed while paused doesn't run. A job that is deleted or paused in the moment its run starts may still run that once.
 
+## Skills & MCP
+
+The app's Skills & MCP page lists what Zumi can use, and installs or removes a skill for the user. `catalog.yaml` lists the items in the order the page shows them, and `catalog/skills/<id>/` holds each skill's files. The Docker image has both, at the path in `[marketplace] catalog`. An item is one of:
+
+- **A built-in.** What Zumi can already do, such as quizzes, marked `built_in: true`. It is always on, is never stored for a user and has no files here.
+- **A skill.** Instructions only, in a `SKILL.md` with the front matter of the [Agent Skills](https://agentskills.io) format. Its `digest` pins its files.
+
+The service reads the catalog when it starts, and doesn't start when it is malformed: an unknown key or kind, an id used twice, an empty field, a skill whose folder is missing or whose front matter has another name, or a digest that doesn't match the files. The digest is the SHA-256 of one line per file, sorted by path, each `sha256:<the file's SHA-256>`, two spaces and the path. After changing a skill, raise its `version`, start the service or run the tests, and copy the digest the error gives into the catalog.
+
+| Route                          | Does                                                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `GET /api/marketplace`         | The catalog's items, each with the user's `status`: `built_in`, `available`, `active` or `update_available` |
+| `PUT /api/marketplace/{id}`    | Installs or updates the item at the `version` the user approved, and answers it                             |
+| `DELETE /api/marketplace/{id}` | Removes the item and answers it, also when it wasn't installed                                              |
+
+A `version` that is no longer the catalog's answers 409 `{"code":"item_changed"}`, so nobody approves permissions they didn't see. Installing or removing a built-in answers 409 `{"code":"built_in"}`, an unknown item 404 `{"code":"not_found"}`, any other bad body 422 `{"code":"invalid_request"}`, and a Postgres that can't be reached 503 `{"code":"marketplace_unavailable"}`.
+
+An install keeps the skill's files and digest beside its version in `marketplace_installs`, so a user stays on the version they approved after the catalog moves on, until they update. A skill the catalog no longer has is not listed or served, and its row stays.
+
+```mermaid
+sequenceDiagram
+  participant A as Tauri app
+  participant P as Zumi API
+  participant D as marketplace_installs
+  participant H as Harness
+  A->>P: PUT /api/marketplace/daily-plan {"version": "1.0"}, app token
+  P->>D: the version, digest and files
+  P-->>A: the item, active
+  Note over H: the user's next run starts
+  H->>P: skills/list, resources/read at /api/mcp, run token, Run-Id
+  P->>D: the user's installs
+  P-->>H: each skill's front matter, digests and text
+  H->>H: refuse a file that doesn't match its digest
+```
+
 ## Observability
 
 The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request has a span, and one with a W3C `traceparent` header joins the caller's trace.
@@ -572,14 +616,15 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`.
 
-| Table            | Columns                                                                                                                                               | Holds                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `offline_tokens` | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                                                                                  | Each user's offline token, encrypted                |
-| `app_sessions`   | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at`                                                     | One row per app sign-in                             |
-| `runs`           | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                                                                        | Each run that may get run tokens, and when it ended |
-| `schedules`      | `id` (key), `user_id`, `task`, `timing` (JSON), `timezone`, `enabled`, `next_run_at`, `version`, `created_at`                                         | Each scheduled job and when it runs next            |
-| `schedule_runs`  | `id` (key, the harness's run id), `schedule_id` (deleted with its job), `status`, `attempts`, `run_after` (when a start is tried again), `created_at` | Each time a job ran, one row per time               |
+| Table                  | Columns                                                                                                                                               | Holds                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `offline_tokens`       | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                                                                                  | Each user's offline token, encrypted                      |
+| `app_sessions`         | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at`                                                     | One row per app sign-in                                   |
+| `runs`                 | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                                                                        | Each run that may get run tokens, and when it ended       |
+| `schedules`            | `id` (key), `user_id`, `task`, `timing` (JSON), `timezone`, `enabled`, `next_run_at`, `version`, `created_at`                                         | Each scheduled job and when it runs next                  |
+| `schedule_runs`        | `id` (key, the harness's run id), `schedule_id` (deleted with its job), `status`, `attempts`, `run_after` (when a start is tried again), `created_at` | Each time a job ran, one row per time                     |
+| `marketplace_installs` | `id` (key), `user_id`, `kind`, `item_id` (unique per user), `version`, `digest`, `files` (JSON), `approved_at`                                        | Each skill a user installed, with the files they approved |
 
 Nothing deletes expired sessions or old runs yet.
