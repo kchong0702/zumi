@@ -4,7 +4,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use validator::{Validate, ValidationError};
 
-use super::validation::positive;
+use super::validation::validate_positive;
 
 const MOST_PROVIDER_RESULTS: u8 = 20;
 
@@ -76,7 +76,7 @@ pub enum RerankApi {
     Cohere,
 }
 
-fn cohere_has_a_model(rerank: &Rerank) -> Result<(), ValidationError> {
+fn validate_rerank(rerank: &Rerank) -> Result<(), ValidationError> {
     if matches!(rerank.api, RerankApi::Cohere) && rerank.model.is_empty() {
         return Err(ValidationError::new("model")
             .with_message("model must be set for the cohere API".into()));
@@ -86,7 +86,7 @@ fn cohere_has_a_model(rerank: &Rerank) -> Result<(), ValidationError> {
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-#[validate(schema(function = "cohere_has_a_model"))]
+#[validate(schema(function = "validate_rerank"))]
 pub struct Rerank {
     #[serde(default)]
     pub url: String,
@@ -100,11 +100,11 @@ pub struct Rerank {
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_chars: usize,
     #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "positive"))]
+    #[validate(custom(function = "validate_positive"))]
     pub timeout: Duration,
 }
 
-fn result_counts_agree(search: &Search) -> Result<(), ValidationError> {
+fn validate_search(search: &Search) -> Result<(), ValidationError> {
     if !(1..=search.max_results).contains(&search.default_results) {
         return Err(ValidationError::new("default_results")
             .with_message("default_results must be from 1 to max_results".into()));
@@ -118,7 +118,7 @@ fn result_counts_agree(search: &Search) -> Result<(), ValidationError> {
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-#[validate(schema(function = "result_counts_agree"))]
+#[validate(schema(function = "validate_search"))]
 pub struct Search {
     #[validate(length(
         min = 1,
@@ -141,6 +141,6 @@ pub struct Search {
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_text_chars: usize,
     #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "positive"))]
+    #[validate(custom(function = "validate_positive"))]
     pub timeout: Duration,
 }

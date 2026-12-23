@@ -25,7 +25,7 @@ pub use runs::Runs;
 pub use search::{Brave, Exa, Provider, Rerank, RerankApi, Search, Searxng, SiteApis, Tavily};
 pub use sign_in::{SignIn, TokenKey};
 
-fn every_agent_has_scopes(config: &Config) -> Result<(), ValidationError> {
+fn validate_run_scopes(config: &Config) -> Result<(), ValidationError> {
     if config
         .harness
         .agents
@@ -40,7 +40,7 @@ fn every_agent_has_scopes(config: &Config) -> Result<(), ValidationError> {
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-#[validate(schema(function = "every_agent_has_scopes"))]
+#[validate(schema(function = "validate_run_scopes"))]
 pub struct Config {
     #[validate(nested)]
     pub app: App,

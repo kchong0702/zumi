@@ -5,7 +5,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Deserializer, de};
 use validator::Validate;
 
-use super::validation::{non_empty_secret, positive};
+use super::validation::{deserialize_non_empty_secret, validate_positive};
 
 pub struct TokenKey(pub [u8; 32]);
 
@@ -26,12 +26,12 @@ impl<'de> Deserialize<'de> for TokenKey {
 pub struct SignIn {
     #[validate(length(min = 1, message = "must not be empty"))]
     pub client_id: String,
-    #[serde(deserialize_with = "non_empty_secret")]
+    #[serde(deserialize_with = "deserialize_non_empty_secret")]
     pub client_secret: SecretString,
     pub token_key: TokenKey,
     #[validate(length(min = 1, message = "must not be empty"))]
     pub app_scope: String,
     #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "positive"))]
+    #[validate(custom(function = "validate_positive"))]
     pub session_idle: Duration,
 }
