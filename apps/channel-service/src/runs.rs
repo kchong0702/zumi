@@ -12,7 +12,6 @@ use crate::harness::EventId;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
-/// A run's id: the app's message id, which is also the harness's `runId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
@@ -24,7 +23,6 @@ impl fmt::Display for RunId {
     }
 }
 
-/// Where a run came from: the app, a chat channel, or a schedule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Source {
@@ -33,7 +31,6 @@ pub enum Source {
     Schedule,
 }
 
-/// Where a run is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum RunStatus {
@@ -43,7 +40,6 @@ pub enum RunStatus {
     Error,
 }
 
-/// A run the service relays, as `agent_runs` records it.
 #[derive(Debug, Clone, FromRow)]
 pub struct Run {
     pub id: RunId,
@@ -52,7 +48,6 @@ pub struct Run {
     pub status: RunStatus,
 }
 
-/// The service's tables in one Postgres schema.
 #[derive(Clone)]
 pub struct Runs {
     pool: PgPool,
@@ -60,7 +55,6 @@ pub struct Runs {
 }
 
 impl Runs {
-    /// Connects on first use, with `schema` as every connection's search path.
     #[must_use]
     pub fn connect(options: PgConnectOptions, schema: &str) -> Self {
         let pool =
@@ -72,11 +66,6 @@ impl Runs {
         }
     }
 
-    /// Creates the schema when missing and applies the migrations it hasn't had yet.
-    ///
-    /// # Errors
-    ///
-    /// Fails when Postgres can't be reached or a migration fails.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
         let schema = format!("\"{}\"", self.schema.replace('"', "\"\""));
 
@@ -89,11 +78,6 @@ impl Runs {
         MIGRATOR.run(&self.pool).await
     }
 
-    /// Reverts every migration, dropping the service's tables.
-    ///
-    /// # Errors
-    ///
-    /// Fails when Postgres can't be reached or a migration fails.
     pub async fn undo(&self) -> Result<(), MigrateError> {
         MIGRATOR.undo(&self.pool, 0).await
     }
