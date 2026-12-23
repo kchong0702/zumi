@@ -128,19 +128,19 @@ test("updating a connected server keeps its account", async () => {
 test("only while the browser is open is the item marked as waiting for it", async () => {
   const inBrowser = () => useConnectionStore.getState().inBrowser;
   browser.mockImplementation(async () => {
-    expect(inBrowser()).toBe("acme-mail");
+    expect(inBrowser()).toEqual(["acme-mail"]);
     expect(card(server)).not.toContain("Connect MCP");
     return authorization;
   });
   vi.mocked(fetch).mockImplementation(async () => {
-    expect(inBrowser()).toBeNull();
+    expect(inBrowser()).toEqual([]);
     return new Response(JSON.stringify(consent));
   });
 
   await approve(server);
 
   expect(sent()).toHaveLength(2);
-  expect(inBrowser()).toBeNull();
+  expect(inBrowser()).toEqual([]);
 });
 
 test.each([
@@ -173,12 +173,31 @@ test("cancelling connects nothing and shows no error", async () => {
   expect(card(server)).toContain("Connect MCP");
 });
 
-test("without a consent page the app stops listening for the browser", async () => {
+test("a connection that another replaced leaves the other waiting for the browser", async () => {
+  const { enterBrowser, leaveBrowser } = useConnectionStore.getState();
+  enterBrowser("other");
+  browser.mockRejectedValue("cancelled");
+  answer(200, consent);
+
+  await approve(server);
+
+  expect(useConnectionStore.getState().inBrowser).toEqual(["other"]);
+  leaveBrowser("other");
+});
+
+test("without a consent page the app stops only that connection", async () => {
+  const cancelled = vi.fn<(connection: unknown) => void>();
+  mockIPC((command, connection) => {
+    if (command === "access_token")
+      return { accessToken: "app-token", expiresIn: 300 };
+    if (command === "start_connection") return request;
+    if (command === "cancel_connection") cancelled(connection);
+  });
   answer(502, { code: "provider_unavailable" });
 
   await approve(server);
 
-  expect(commands).toEqual(["start_connection", "cancel_connection"]);
+  expect(cancelled).toHaveBeenCalledExactlyOnceWith({ state: "state-1" });
   expect(card(server)).toContain("Acme can't be reached right now.");
 });
 
