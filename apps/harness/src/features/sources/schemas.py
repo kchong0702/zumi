@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from pydantic.alias_generators import to_camel
 
 from src.features.sources.enums import SourceKind
 from src.shared.author.enums import Author
@@ -129,7 +130,50 @@ class SourceRead(BaseModel):
     picture"""
 
     file_id: str | None = None
-    """The original file in R2, none until the Zumi API keeps it there"""
+    """The raw file the Zumi API keeps for the run's user, by its SHA-256, none when it
+    keeps none"""
+
+
+class UserSource(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    id: str
+    """The snapshot's id, which notes cite, or an image's"""
+
+    kind: SourceKind
+    """What the source is"""
+
+    title: str | None
+    """The source's title, when it has one"""
+
+    address: str
+    """The address it was read from, or asset: and an upload's SHA-256"""
+
+    author: str | None
+    """Who made an image, when its library names them"""
+
+    licence: str | None
+    """An image's licence, when its library names one"""
+
+    found_by: Author
+    """Who found the source: the user, by giving its link or file, or the agent"""
+
+    fetched_at: datetime
+    """When the source gave this text or image"""
+
+    checked_at: datetime | None
+    """When the source was last read again to see whether it changed, none before the
+    first check or when the last one couldn't read it"""
+
+    file_id: str | None
+    """The raw file the Zumi API keeps for the user, by its SHA-256, none when it keeps
+    none"""
 
 
 class SourceVersion(BaseModel):

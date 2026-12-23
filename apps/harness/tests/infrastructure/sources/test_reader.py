@@ -213,6 +213,7 @@ async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences
     assert kept.files == [
         (hashlib.sha256(ARTICLE).hexdigest(), "text/html", ARTICLE, False)
     ]
+    assert read.file_id == hashlib.sha256(ARTICLE).hexdigest()
     assert _ledger(database) == [
         {
             "kind": "page",
