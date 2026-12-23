@@ -7,10 +7,6 @@ use super::{
     skill::SkillFiles,
 };
 
-/// What is wrong with one entry of the marketplace's catalog.
-
-/// Why the marketplace's catalog could not be loaded.
-
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Access {
