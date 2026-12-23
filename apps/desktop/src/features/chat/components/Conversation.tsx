@@ -17,10 +17,12 @@ import styles from "./Conversation.module.css";
 
 export default function Conversation({
   subject,
+  openNote,
   Answer = Markdown,
   children,
 }: {
   subject?: string;
+  openNote?: string;
   Answer?: ComponentType<{ children: string }>;
   children?: ReactNode;
 }) {
@@ -101,6 +103,7 @@ export default function Conversation({
       <AskBox
         variant="chat"
         subject={subject}
+        openNote={openNote}
         onSent={() => scroller.current?.scrollTo({ top: 0 })}
       />
     </>

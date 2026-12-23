@@ -128,11 +128,14 @@ test("a message written while offline is sent once the socket is ready", async (
   expect(socket.received.map(({ type }) => type)).toEqual(["auth", "message"]);
 });
 
-test("a message in a subject's chat is sent again to the research agent", async () => {
-  sendMessage("thread-2", "What is a pod?", "normal");
+test("a message in a subject's chat is sent again with the open note", async () => {
+  sendMessage("thread-2", "What is a pod?", "normal", "Kubernetes/Pods.md");
   const first = await ready(1);
   const sent = first.received.at(-1);
-  expect(sent).toMatchObject({ threadId: "thread-2" });
+  expect(sent).toMatchObject({
+    threadId: "thread-2",
+    openNote: "Kubernetes/Pods.md",
+  });
 
   first.drop();
   const second = await ready(2);

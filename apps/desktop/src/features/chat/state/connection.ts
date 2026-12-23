@@ -16,7 +16,7 @@ const send = (message: AppMessage) => {
 const resume = ({ id, lastEventId }: Pick<Run, "id" | "lastEventId">) =>
   send({ type: "resume", runId: id, lastEventId });
 
-const post = ({ id, text, threadId, mode, answer }: Run) =>
+const post = ({ id, text, threadId, mode, openNote, answer }: Run) =>
   send(
     answer
       ? { type: "decide_plan", id, threadId, ...answer }
@@ -26,6 +26,7 @@ const post = ({ id, text, threadId, mode, answer }: Run) =>
           text,
           threadId,
           mode: mode ?? "normal",
+          openNote,
         },
   );
 
@@ -56,7 +57,9 @@ export function connect() {
   };
 }
 
-function start(run: Pick<Run, "threadId" | "text" | "mode" | "answer">) {
+function start(
+  run: Pick<Run, "threadId" | "text" | "mode" | "openNote" | "answer">,
+) {
   const id = crypto.randomUUID();
   useChatStore.getState().add([
     {
@@ -70,8 +73,12 @@ function start(run: Pick<Run, "threadId" | "text" | "mode" | "answer">) {
   if (added) post(added);
 }
 
-export const sendMessage = (threadId: string, text: string, mode: Mode) =>
-  start({ threadId, text, mode });
+export const sendMessage = (
+  threadId: string,
+  text: string,
+  mode: Mode,
+  openNote?: string,
+) => start({ threadId, text, mode, openNote });
 
 export const decidePlan = (
   threadId: string,

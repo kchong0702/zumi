@@ -25,6 +25,7 @@ export interface Run {
   threadId: string;
   text: string;
   mode: Mode | null;
+  openNote?: string;
   answer?: { interruptId: string; decision: PlanDecision };
   sentAt: string;
   state: RunState;

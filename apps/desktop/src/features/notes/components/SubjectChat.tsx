@@ -7,9 +7,11 @@ import styles from "./SubjectChat.module.css";
 
 export default function SubjectChat({
   subject,
+  openNote,
   onClose,
 }: {
   subject: string;
+  openNote: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -31,7 +33,11 @@ export default function SubjectChat({
         </button>
       </div>
       <div className={styles.body}>
-        <Conversation subject={subject} Answer={NoteAnswer} />
+        <Conversation
+          subject={subject}
+          openNote={openNote}
+          Answer={NoteAnswer}
+        />
       </div>
     </aside>
   );

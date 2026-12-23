@@ -11,11 +11,12 @@ import { queryClient } from "@/shared/api/queryClient";
 
 vi.mock("@tauri-apps/plugin-http");
 
-const ask = (text: string, subject?: string) =>
+const ask = (text: string, subject?: string, openNote?: string) =>
   new MutationObserver(queryClient, sendMessageMutationOptions).mutate({
     text,
     mode: "deep_research",
     subject,
+    openNote,
   });
 
 beforeEach(() => {
@@ -40,7 +41,7 @@ afterEach(() => {
 
 test("each subject has its own chat, apart from the general one and its mode", async () => {
   await ask("Plan my day");
-  await ask("What is a pod?", "Kubernetes");
+  await ask("What is a pod?", "Kubernetes", "Kubernetes/Pods.md");
   await ask("What is a sync wave?", "ArgoCD");
   await ask("And a node?", "Kubernetes");
 
@@ -52,6 +53,7 @@ test("each subject has its own chat, apart from the general one and its mode", a
     },
     {
       text: "What is a pod?",
+      openNote: "Kubernetes/Pods.md",
       threadId: "note Kubernetes",
       mode: "normal",
     },
