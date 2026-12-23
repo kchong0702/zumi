@@ -166,6 +166,23 @@ async fn records_an_answer_to_a_quick_check_as_the_user() {
 }
 
 #[tokio::test]
+async fn passes_on_an_answer_in_the_users_own_words() {
+    let env = Env::start().await;
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "question": 2, "right": false, "reason": "It names no container." }]"#,
+    );
+
+    let answers = json!([{ "question": 2, "text": "To group things" }]);
+
+    let (status, answered) = env.answer(&QUIZ.to_string(), answers.clone()).await;
+
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    assert_eq!(env.harness.requests()[0].body, Some(answers));
+}
+
+#[tokio::test]
 async fn refuses_an_answer_it_cannot_record() {
     let env = Env::start().await;
     let quiz = QUIZ.to_string();

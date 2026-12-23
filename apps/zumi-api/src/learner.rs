@@ -32,9 +32,17 @@ struct Topic {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Given {
+    Choice(u32),
+    Text(String),
+}
+
+#[derive(Serialize, Deserialize)]
 struct Answer {
     question: u32,
-    choice: u32,
+    #[serde(flatten)]
+    given: Given,
 }
 
 #[derive(Serialize, Deserialize)]
