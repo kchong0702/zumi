@@ -8,6 +8,7 @@ import ExperimentCard from "./ExperimentCard";
 import QuizCard from "./QuizCard";
 import RunReply from "./RunReply";
 import RunStatus from "./RunStatus";
+import ScheduledMessage from "./ScheduledMessage";
 import UserMessage from "./UserMessage";
 import ZumiAnswer from "./ZumiAnswer";
 import {
@@ -105,6 +106,13 @@ export default function Conversation({
               />
             ) : entry.kind === "quiz" ? (
               <QuizCard key={entry.quiz.id} quiz={entry.quiz} />
+            ) : entry.message.scheduled ? (
+              <ScheduledMessage
+                key={entry.message.id}
+                at={entry.message.createdAt}
+              >
+                {entry.message.content}
+              </ScheduledMessage>
             ) : (
               <Bubble
                 key={entry.message.id}

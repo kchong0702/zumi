@@ -1,0 +1,20 @@
+.message {
+  align-self: stretch;
+  padding: 10px 14px;
+  border: 1px dashed var(--line2);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--t3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--t4);
+}

@@ -22,6 +22,7 @@ src/
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
+    schedule/     the jobs Zumi runs at set times: pausing, editing and deleting them
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client, the session and requests to the Zumi API
@@ -106,7 +107,7 @@ sequenceDiagram
   participant C as Channel service
   A->>C: auth with the app token
   C-->>A: ready
-  A->>C: message {id, text, threadId, mode}
+  A->>C: message {id, text, threadId, mode, timezone}
   C-->>A: events 1 to 7
   Note over A,C: the socket drops
   A->>A: show that it is reconnecting, wait, open it again
@@ -128,7 +129,7 @@ sequenceDiagram
 - `run_queued` puts a run in the queue, and its next event takes it out. While it is queued the user can edit it, delete it or send it now. The service doesn't confirm an edit, so the new text shows at once and is taken back when the answer is `not_queued`. `harness_error` on a run that is already going means only that the button's action failed: the run goes on, and its message says so.
 - `run_resumed` drops text that never got its end.
 
-**History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. The app resumes, from its start, the run of every message on the newest page that has no reply, such as after a restart in the middle of one. While Chat is open the history reloads every 30 seconds, because what Zumi writes once background research ends isn't sent over the socket.
+**History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. The app resumes, from its start, the run of every message on the newest page that has no reply, such as after a restart in the middle of one. While Chat is open the history reloads every 30 seconds, because what Zumi writes once background research ends isn't sent over the socket. A message the history marks `scheduled` came from a [scheduled job](#schedule), so it is shown as "From your schedule" instead of as the user's own. The Zumi API starts its run, not the channel service, so the app can't follow it: the message and the answer each show with the next reload.
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
@@ -266,6 +267,15 @@ sequenceDiagram
 **Edited code** is marked until it runs again: on the page, and in the note that has its result. `NoteBody` finds a result by the comment the API puts before it and loads that experiment to know.
 
 The editor is CodeMirror through `@uiw/react-codemirror`. Its colours are the theme's, so it follows light and dark without a second theme.
+
+## Schedule
+
+The user asks Zumi in chat for a job, so the page has no form that adds one. Every message carries the device's timezone, which is how Zumi knows what "tomorrow at 8" means. `GET /api/schedules` lists the jobs. The list reloads every 5 seconds while the page is open, so a job Zumi adds, changes or runs shows by itself.
+
+- **When** is a date, days of the week or a day of the month, each with one time. `lib/when.ts` puts it in words. Its time is in the job's own timezone, which is named only when it isn't the device's. The next and last run are shown in the device's.
+- **Changing a job** sends the `version` the app read. When the job changed since, the API answers 409, nothing is saved and the page says so. The edit form keeps the version it opened with, so it never saves over a change made meanwhile.
+- **A 422** means the time has passed, since the form lets nothing else wrong through.
+- **A one-off** that has run stays listed as done until the user deletes it, and one that couldn't start says so. A new time turns either on again.
 
 ## Navigation
 

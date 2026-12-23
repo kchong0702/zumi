@@ -135,6 +135,7 @@ test("a message in a subject's chat is sent again with the open note", async () 
   expect(sent).toMatchObject({
     threadId: "thread-2",
     openNote: "Kubernetes/Pods.md",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
 
   first.drop();
@@ -145,7 +146,11 @@ test("a message in a subject's chat is sent again with the open note", async () 
 
 test("every message left without a reply is followed from its start", async () => {
   const socket = await ready(1);
-  const message = { content: "", createdAt: "2026-12-23T09:00:00Z" };
+  const message = {
+    content: "",
+    scheduled: false,
+    createdAt: "2026-12-23T09:00:00Z",
+  };
 
   followUnanswered("thread-1", [
     { ...message, id: "1", runId: "old", role: "user" },
@@ -154,6 +159,7 @@ test("every message left without a reply is followed from its start", async () =
     { ...message, id: "4", runId: "sent now", role: "user" },
     { ...message, id: "5", runId: "sent now", role: "assistant" },
     { ...message, id: "6", runId: "new", role: "user" },
+    { ...message, id: "7", runId: "job", role: "user", scheduled: true },
   ]);
 
   expect(socket.received.slice(1)).toEqual([

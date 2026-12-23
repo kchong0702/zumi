@@ -8,7 +8,14 @@ use url::Url;
 use super::AuthError;
 
 const CLIENT_ID: &str = "zumi-app";
-const SCOPES: [&str; 5] = ["openid", "offline_access", "app", "search", "browse"];
+const SCOPES: [&str; 6] = [
+    "openid",
+    "offline_access",
+    "app",
+    "search",
+    "browse",
+    "schedule",
+];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
