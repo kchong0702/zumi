@@ -1,4 +1,5 @@
 mod error;
+mod schedules;
 
 use std::{sync::Arc, time::Duration};
 
@@ -27,7 +28,7 @@ use sqlx::{PgPool, types::Json};
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::{auth, config, search::Search, state::AppState};
+use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
 
 use error::{Error, Refusal};
 
@@ -35,7 +36,13 @@ pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
 
-const TOOL_SCOPES: [(&str, &str); 1] = [("web_search", "search")];
+const TOOL_SCOPES: [(&str, &str); 5] = [
+    ("web_search", "search"),
+    ("create_schedule", "schedule"),
+    ("list_schedules", "schedule"),
+    ("update_schedule", "schedule"),
+    ("delete_schedule", "schedule"),
+];
 
 #[derive(Deserialize, JsonSchema)]
 struct WebSearchArgs {
@@ -48,6 +55,7 @@ struct WebSearchArgs {
 #[derive(Clone)]
 struct Mcp {
     search: Arc<Search>,
+    schedules: Schedules,
     pool: PgPool,
     tool_router: ToolRouter<Self>,
     tasks: TaskTracker,
@@ -223,7 +231,7 @@ pub(crate) fn router(
     run_max_age: Duration,
     tasks: TaskTracker,
 ) -> anyhow::Result<Router<AppState>> {
-    let mut tool_router = Mcp::tool_router();
+    let mut tool_router = Mcp::tool_router() + Mcp::schedule_tools();
 
     if let Some(count) = tool_router
         .map
@@ -248,6 +256,7 @@ pub(crate) fn router(
 
     let mcp = Mcp {
         search: Arc::clone(&state.search),
+        schedules: state.schedules.clone(),
         pool: state.pool.clone(),
         tool_router,
         tasks,

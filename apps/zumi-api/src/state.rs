@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     auth::Auth, background::Background, config::Config, history::History, rerank::Reranker,
-    search::Search, sources::Sources, wiki::Wiki,
+    schedules::Schedules, search::Search, sources::Sources, wiki::Wiki,
 };
 
 #[derive(Clone, FromRef)]
@@ -18,6 +18,7 @@ pub(crate) struct AppState {
     pub(crate) auth: Auth,
     pub(crate) history: History,
     pub(crate) search: Arc<Search>,
+    pub(crate) schedules: Schedules,
     pub(crate) wiki: Wiki,
     pub(crate) sources: Sources,
     pub(crate) stopping: CancellationToken,
@@ -37,6 +38,7 @@ impl AppState {
             rerank,
             sign_in,
             runs,
+            schedules,
             gitea,
             sources,
             ..
@@ -74,6 +76,14 @@ impl AppState {
 
         let history = History::new(Arc::clone(&keycloak), http.clone(), harness);
 
+        let schedules = Schedules::new(
+            auth.clone(),
+            history.clone(),
+            pool.clone(),
+            schedules,
+            background.tasks.clone(),
+        );
+
         let search = Arc::new(Search::new(
             client()
                 .timeout(search.timeout)
@@ -94,6 +104,7 @@ impl AppState {
             auth,
             history,
             search,
+            schedules,
             wiki,
             sources,
             stopping: background.stopping.clone(),

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedule_runs SET status = $2 WHERE id = $1 AND status = 'started'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "52a6257ca0fbc0385dfe65e61432e8461fb7115f650d8ed708c86ce0c2bac40a"
+}

@@ -79,7 +79,14 @@ session_idle = "30d"
 [runs]
 client_id = "zumi-harness"
 max_age = "24h"
-scopes = ["search", "browse"]
+scopes = ["search", "browse", "schedule"]
+
+[schedules]
+max_per_user = 50
+max_task_chars = 2000
+check_every = "5s"
+start_attempts = 5
+retry_every = "1m"
 
 [gitea]
 url = "http://localhost:3300"

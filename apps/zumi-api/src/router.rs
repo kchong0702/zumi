@@ -2,7 +2,7 @@ use axum::{Json, Router, routing::get};
 use serde_json::{Value, json};
 use telemetry::{OtelAxumLayer, http_metrics};
 
-use crate::{auth, experiments, history, learner, sources, state::AppState, wiki};
+use crate::{auth, experiments, history, learner, schedules, sources, state::AppState, wiki};
 
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
@@ -13,6 +13,7 @@ pub(crate) fn router(state: AppState, mcp: Router<AppState>, max_source_bytes: u
         .route("/health", get(health))
         .merge(auth::router())
         .merge(history::router())
+        .merge(schedules::router())
         .merge(wiki::router())
         .merge(sources::router(max_source_bytes))
         .merge(experiments::router())

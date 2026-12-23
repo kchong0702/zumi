@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules SET task = coalesce($2, task), timing = $3, timezone = $4, enabled = $5, next_run_at = CASE WHEN $5 THEN $6::timestamptz END, version = version + 1 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "052a4c38c58dc8dd318e77f45af85f691a4d307e8de18e2c7046b8d4087cef0b"
+}
