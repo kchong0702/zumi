@@ -267,7 +267,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
     )
     second = await graph.ainvoke({"messages": [HumanMessage("Containers")]}, config)
     assert _tool_results(second)[-1].splitlines() == [
-        "1. wrong: The right option is 2: VMs",
+        "1. wrong: The right answer is “VMs”.",
         "Recorded: not passed, on Pods.",
     ]
     [level] = await get_levels(
@@ -279,3 +279,69 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         thread_id=None,
     )
     assert level.level == Level.new
+
+
+@pytest.mark.usefixtures("snapshot")
+async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_answer(
+    sessions: async_sessionmaker[AsyncSession], run_id: str
+):
+    store = InMemoryStore()
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_quiz",
+                topic="Pods",
+                questions=[_choice([True, False, False], f"[{SOURCE}:1]"), OPEN],
+            ),
+            AIMessage("Your quiz on pods is ready."),
+        ]
+    )
+    marker = ScriptedChatModel(
+        replies=[_call("AnswerMark", reason="It names no IP.", right=False)] * 2
+    )
+    graph = _graph(sessions, run_id, model, marker, store, RememberingStore())
+    config = {"configurable": {"thread_id": "t"}}
+    first = await graph.ainvoke({"messages": [HumanMessage("Quiz me")]}, config)
+    quiz_id = json.loads(_tool_results(first)[0])["quiz_id"]
+    choice = {"question": 1, "choice": 1}
+    words = {"question": 2, "text": "A name"}
+
+    results = []
+    for answers in ([choice], [choice, words], [words]):
+        model.replies.extend(
+            [_call("mark_quiz", quiz_id=quiz_id, answers=answers), AIMessage("Done.")]
+        )
+        marked = await graph.ainvoke({"messages": [HumanMessage("Mark it")]}, config)
+        levels = await get_levels(
+            store,
+            UUID(USER),
+            None,
+            datetime.now(UTC),
+            LearnerSettings(),
+            thread_id=None,
+        )
+        results.append((_tool_results(marked)[-1], len(levels)))
+
+    assert results == [
+        (
+            (
+                "1. right: Right.\n"
+                "Recorded on Pods: the quiz still has unanswered questions."
+            ),
+            0,
+        ),
+        (
+            (
+                f"Some of these questions of quiz {quiz_id} were already answered. "
+                "Only these have no answer yet: 2."
+            ),
+            0,
+        ),
+        (
+            (
+                "2. wrong: It names no IP. The right answer is “Its own IP address.”\n"
+                "Recorded: not passed, on Pods."
+            ),
+            1,
+        ),
+    ]
