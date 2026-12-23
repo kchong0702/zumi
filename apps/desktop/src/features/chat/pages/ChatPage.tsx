@@ -1,10 +1,10 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
+import Markdown from "@/shared/components/Markdown";
 import StateMessage from "@/shared/components/StateMessage";
 import AskBox from "../components/AskBox";
 import Bubble from "../components/Bubble";
-import Markdown from "../components/Markdown";
 import RunReply from "../components/RunReply";
 import RunStatus from "../components/RunStatus";
 import UserMessage from "../components/UserMessage";

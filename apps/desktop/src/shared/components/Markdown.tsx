@@ -1,28 +1,14 @@
 import { memo, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import ExternalLink from "./ExternalLink";
 import styles from "./Markdown.module.css";
 
-function ExternalLink({
-  href,
-  children,
-}: {
-  href?: string;
-  children: ReactNode;
-}) {
-  if (!href || !URL.canParse(href)) return children;
-  return (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  );
-}
-
-const components = {
-  a: ({ href, children }: { href?: string; children?: ReactNode }) => (
+const shared: Options["components"] = {
+  a: ({ href, children }) => (
     <ExternalLink href={href}>{children}</ExternalLink>
   ),
-  img: ({ src, alt }: { src?: string | Blob; alt?: string }) =>
+  img: ({ src, alt }) =>
     typeof src === "string" ? (
       <ExternalLink href={src}>{alt || src}</ExternalLink>
     ) : null,
@@ -33,10 +19,19 @@ const components = {
   ),
 };
 
-function Markdown({ children }: { children: string }) {
+function Markdown({
+  children,
+  remarkPlugins,
+  components,
+  ...options
+}: Options) {
   return (
     <div className={styles.markdown}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        {...options}
+        remarkPlugins={[remarkGfm, ...(remarkPlugins ?? [])]}
+        components={{ ...shared, ...components }}
+      >
         {children}
       </ReactMarkdown>
     </div>
