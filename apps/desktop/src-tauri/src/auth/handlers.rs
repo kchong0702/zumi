@@ -6,13 +6,14 @@ use super::{AccessToken, Auth, AuthError};
 use crate::authorization::{Authorization, Loopback, focus_window, open_page};
 
 const CLIENT_ID: &str = "zumi-app";
-const SCOPES: [&str; 6] = [
+const SCOPES: [&str; 7] = [
     "openid",
     "offline_access",
     "app",
     "search",
     "browse",
     "schedule",
+    "connections",
 ];
 
 pub fn sign_in_page(authorization: &Authorization) -> Result<Url, AuthError> {
