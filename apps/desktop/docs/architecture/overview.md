@@ -7,7 +7,7 @@ The app has two sides in one process group:
 | Rust, in `src-tauri/`            | Opens the window, signs the user in, keeps their session in the OS keychain and hands out app tokens |
 | React, in `src/`, in the webview | Everything the user sees                                                                             |
 
-The webview reaches the Rust side only through Tauri commands. `src-tauri/capabilities/default.json` lists what else it may use.
+The webview reaches the Rust side only through Tauri commands. `src-tauri/capabilities/default.json` lists what else it may use, and `src-tauri/src/lib.rs` adds the HTTP plugin for the Zumi API's address alone.
 
 ## Layout
 
@@ -16,12 +16,12 @@ src/
   app/            the router, the providers and the shell around every page
   features/
     auth/         sign-in, sign-out and the guard on signed-in pages
-    chat/         the chat page
+    chat/         the chat page, the ask box, the socket and the run store
     home/         the first page
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
   i18n/           every text the user reads, in locales/en.json
   shared/
-    api/          the query client and the session
+    api/          the query client, the session and requests to the Zumi API
     components/   pieces more than one feature draws
     lib/          small helpers
     theme/        colours, fonts and the light or dark choice
@@ -68,6 +68,61 @@ sequenceDiagram
 
 `tauri-plugin-oauth` listens for the callback, `oauth2` makes the PKCE pair and the state, and `keyring` uses Keychain, Credential Manager or Secret Service.
 
+## Chat
+
+The app talks to two services. The Zumi API opens the user's general chat and holds its history. The channel service's `/ws` carries live runs: each message the user sends starts one run, whose id is the message's id.
+
+```mermaid
+flowchart LR
+  page["ChatPage and AskBox"] --> hooks["hooks/useChat.ts"]
+  hooks --> queries["queries/chat.ts: the thread and its history"]
+  hooks --> store["state/chatStore.ts: live runs"]
+  queries --> http["shared/api/http.ts, Tauri's HTTP plugin"]
+  http --> api["Zumi API"]
+  page --> connection["state/connection.ts: what to send"]
+  connection --> store
+  connection --> socket["api/socket.ts: sign-in and reconnecting"]
+  socket --> channel["Channel service /ws"]
+```
+
+**Requests** to the Zumi API go through Tauri's HTTP plugin, because the API sends no CORS headers. A 401 makes the app ask for its session again, which signs the user out when the session has ended.
+
+**The socket** opens once the user is signed in, on any page, and closes when they sign out.
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant C as Channel service
+  A->>C: auth with the app token
+  C-->>A: ready
+  A->>C: message {id, text, threadId, mode}
+  C-->>A: events 1 to 7
+  Note over A,C: the socket drops
+  A->>A: show that it is reconnecting, wait, open it again
+  A->>C: auth
+  C-->>A: ready
+  A->>C: resume {runId: id, lastEventId: 7}
+  C-->>A: events 8 onwards
+  Note over A,C: a minute before the token expires
+  A->>C: auth with the next token
+```
+
+`partysocket` reopens a dropped socket, waiting 1 s and up to 10 s between tries. A close with 4401 means the token was refused, so the app gets a new one first. `tauri.conf.json` turns background throttling off, because macOS otherwise holds back the timers of a covered window and the token runs out.
+
+**The run store** keeps every run of this session with the text and steps received so far.
+
+- `applyEvent` turns one AG-UI event into the run's next state. Events it doesn't know change nothing but show that the run is going.
+- Each run remembers its highest event id, and an event at or below it is dropped.
+- A run is `sending` until its first event. When the socket is ready, each `sending` run is sent again under the same id and every other open run is resumed, so nothing is lost or run twice.
+- `run_queued` puts a run in the queue, and its next event takes it out. While it is queued the user can edit it, delete it or send it now. The service doesn't confirm an edit, so the new text shows at once and is taken back when the answer is `not_queued`.
+- `run_resumed` drops text that never got its end.
+
+**History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. When the newest messages have no reply, such as after a restart in the middle of one, the app resumes their runs from the start.
+
+History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
+
+A reply is markdown. Links open in the browser, and a picture shows as a link, because the content security policy loads none from the internet. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
+
 ## Navigation
 
 `src/features/navigation/lib/capabilities.ts` lists the parts of Zumi that have a page, each with its category, path and icon. The rail, the All capabilities dialog, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `capabilities` texts. Add one only when its page works.
@@ -78,10 +133,11 @@ The rail shows the pinned capabilities. Pins are kept on the device, in `localSt
 
 `.env` holds the addresses. They are built into the app: Vite reads the `VITE_` ones, and `src-tauri/build.rs` passes on the ones the Rust side needs. Variables set in the environment win over `.env`, and without a `.env` the build uses `.env.example`.
 
-| Variable            | Is                             |
-| ------------------- | ------------------------------ |
-| `VITE_ZUMI_API_URL` | The Zumi API's address         |
-| `KEYCLOAK_URL`      | The realm the user signs in to |
+| Variable                   | Is                             |
+| -------------------------- | ------------------------------ |
+| `VITE_ZUMI_API_URL`        | The Zumi API's address         |
+| `VITE_CHANNEL_SERVICE_URL` | The channel service's `/ws`    |
+| `KEYCLOAK_URL`             | The realm the user signs in to |
 
 ## Theme
 

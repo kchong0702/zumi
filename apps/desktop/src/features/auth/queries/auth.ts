@@ -13,6 +13,7 @@ export const signInMutationOptions = mutationOptions<
 >({
   mutationFn: signIn,
   onSuccess: (token, _variables, _result, { client }) => {
+    client.removeQueries({ type: "inactive" });
     client.setQueryData(sessionQueryOptions.queryKey, toSession(token));
   },
 });

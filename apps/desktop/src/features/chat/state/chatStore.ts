@@ -1,0 +1,224 @@
+import { create } from "zustand";
+import type { AgentEvent, Mode, RunMessage } from "../api/socket";
+
+export type Part =
+  | {
+      kind: "text";
+      id: string;
+      agent: string;
+      text: string;
+      startedAt: number;
+      done: boolean;
+    }
+  | { kind: "step"; id: string; name: string; done: boolean };
+
+export type Failure = "not_sent" | "lost" | "too_long" | "timeout" | "failed";
+
+export type RunState =
+  | { status: "sending" | "queued" | "running" }
+  | { status: "answered" | "stopped" | "deleted" | "joined" | "waiting" }
+  | { status: "unknown" }
+  | { status: "failed"; reason: Failure };
+
+export interface Run {
+  id: string;
+  threadId: string;
+  text: string;
+  mode: Mode | null;
+  sentAt: string;
+  state: RunState;
+  parts: Part[];
+  lastEventId: number;
+  reconnecting: boolean;
+  textBeforeEdit: string | null;
+  tooLate: boolean;
+}
+
+export type Connection = "connecting" | "connected" | "reconnecting";
+
+export const isOpen = ({ state }: Run) =>
+  state.status === "sending" ||
+  state.status === "queued" ||
+  state.status === "running";
+
+const updatePart = (run: Run, id: string, update: (part: Part) => Part) => ({
+  ...run,
+  parts: run.parts.map((part) => (part.id === id ? update(part) : part)),
+});
+
+function finished(
+  run: Run,
+  event: Extract<AgentEvent, { type: "RUN_FINISHED" }>,
+): RunState {
+  if (event.result?.steeredInto) return { status: "joined" };
+  if (event.outcome?.type === "interrupt") return { status: "waiting" };
+  if (event.outcome?.type !== "cancelled") return { status: "answered" };
+  return { status: run.state.status === "queued" ? "deleted" : "stopped" };
+}
+
+function failure(code?: string): Failure {
+  if (code === "recursion_limit") return "too_long";
+  return code === "timeout" ? "timeout" : "failed";
+}
+
+function applyEvent(run: Run, event: AgentEvent): Run {
+  const running: Run = { ...run, state: { status: "running" } };
+  switch (event.type) {
+    case "TEXT_MESSAGE_START":
+      return {
+        ...running,
+        parts: [
+          ...run.parts,
+          {
+            kind: "text",
+            id: event.messageId,
+            agent: event.metadata.agent,
+            text: "",
+            startedAt: event.timestamp,
+            done: false,
+          },
+        ],
+      };
+    case "TEXT_MESSAGE_CONTENT":
+      return updatePart(running, event.messageId, (part) =>
+        part.kind === "text"
+          ? { ...part, text: part.text + event.delta }
+          : part,
+      );
+    case "TEXT_MESSAGE_END":
+      return updatePart(running, event.messageId, (part) => ({
+        ...part,
+        done: true,
+      }));
+    case "TOOL_CALL_START":
+      return {
+        ...running,
+        parts: [
+          ...run.parts,
+          {
+            kind: "step",
+            id: event.toolCallId,
+            name: event.toolCallName,
+            done: false,
+          },
+        ],
+      };
+    case "TOOL_CALL_RESULT":
+      return updatePart(running, event.toolCallId, (part) => ({
+        ...part,
+        done: true,
+      }));
+    case "CUSTOM":
+      if (event.name === "run_queued")
+        return { ...run, state: { status: "queued" } };
+      return event.name === "run_resumed"
+        ? { ...running, parts: run.parts.filter(({ done }) => done) }
+        : running;
+    case "RUN_FINISHED":
+      return { ...run, state: finished(run, event) };
+    case "RUN_ERROR":
+      return {
+        ...run,
+        state: { status: "failed", reason: failure(event.code) },
+      };
+    default:
+      return running;
+  }
+}
+
+function applyMessage(run: Run, message: RunMessage): Run {
+  switch (message.type) {
+    case "event":
+      if (message.eventId !== undefined && message.eventId <= run.lastEventId)
+        return run;
+      return {
+        ...applyEvent(run, message.event),
+        lastEventId: message.eventId ?? run.lastEventId,
+        reconnecting: false,
+      };
+    case "status":
+      return { ...run, reconnecting: message.state === "reconnecting" };
+    case "error":
+      if (message.code === "not_queued")
+        return {
+          ...run,
+          text: run.textBeforeEdit ?? run.text,
+          textBeforeEdit: null,
+          tooLate: true,
+        };
+      if (message.code === "run_in_progress" && run.lastEventId > 0) return run;
+      if (
+        message.code === "not_found" &&
+        run.state.status !== "sending" &&
+        run.lastEventId === 0
+      )
+        return { ...run, state: { status: "unknown" } };
+      return {
+        ...run,
+        state: {
+          status: "failed",
+          reason: run.state.status === "sending" ? "not_sent" : "lost",
+        },
+      };
+  }
+}
+
+interface ChatState {
+  connection: Connection;
+  mode: Mode;
+  runs: Run[];
+  setMode: (mode: Mode) => void;
+  setConnection: (connection: Connection) => void;
+  add: (
+    runs: Pick<Run, "id" | "threadId" | "text" | "mode" | "sentAt" | "state">[],
+  ) => void;
+  edit: (runId: string, text: string) => void;
+  receive: (message: RunMessage) => void;
+  reset: () => void;
+}
+
+const initialState = {
+  connection: "connecting" as Connection,
+  mode: "normal" as Mode,
+  runs: [] as Run[],
+};
+
+const withRun = (
+  runs: Run[],
+  runId: string | undefined,
+  update: (run: Run) => Run,
+) => runs.map((run) => (run.id === runId ? update(run) : run));
+
+export const useChatStore = create<ChatState>()((set) => ({
+  ...initialState,
+  setMode: (mode) => set({ mode }),
+  setConnection: (connection) => set({ connection }),
+  add: (added) =>
+    set(({ runs }) => ({
+      runs: [
+        ...runs,
+        ...added.map((run) => ({
+          ...run,
+          parts: [],
+          lastEventId: 0,
+          reconnecting: false,
+          textBeforeEdit: null,
+          tooLate: false,
+        })),
+      ],
+    })),
+  edit: (runId, text) =>
+    set(({ runs }) => ({
+      runs: withRun(runs, runId, (run) => ({
+        ...run,
+        text,
+        textBeforeEdit: run.text,
+        tooLate: false,
+      })),
+    })),
+  receive: (message) =>
+    set(({ runs }) => ({
+      runs: withRun(runs, message.runId, (run) => applyMessage(run, message)),
+    })),
+  reset: () => set(initialState),
+}));

@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
+import { queryClient } from "./queryClient";
 
 export interface AccessToken {
   accessToken: string;
@@ -38,3 +39,9 @@ export const sessionQueryOptions = queryOptions<Session | null, AuthErrorCode>({
       : Infinity,
   gcTime: Infinity,
 });
+
+export async function currentSession() {
+  const session = await queryClient.fetchQuery(sessionQueryOptions);
+  if (!session) throw new Error("The user is signed out");
+  return session;
+}

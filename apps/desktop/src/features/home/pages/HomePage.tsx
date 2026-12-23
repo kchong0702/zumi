@@ -1,7 +1,8 @@
 import { MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { AskBox } from "@/features/chat";
 import { CommandsButton } from "@/features/navigation";
 import Backdrop from "@/shared/components/Backdrop";
 import button from "@/shared/components/button.module.css";
@@ -14,6 +15,7 @@ function partOfDay(hour: number) {
 
 export default function HomePage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [hour] = useState(() => new Date().getHours());
   return (
     <main className={styles.page}>
@@ -24,6 +26,7 @@ export default function HomePage() {
           <h1 className={styles.greeting}>
             {t(`home.greeting.${partOfDay(hour)}`)}
           </h1>
+          <AskBox variant="home" onSent={() => void navigate("/chat")} />
           <div className={styles.links}>
             <Link to="/chat" className={button.quiet}>
               <MessageSquare size={14} />
