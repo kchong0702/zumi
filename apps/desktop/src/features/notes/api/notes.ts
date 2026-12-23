@@ -43,11 +43,6 @@ export interface Note extends ListedNote {
   visuals: Visual[];
 }
 
-export interface Topic {
-  topic: string;
-  level: "new" | "claimed" | "known" | "fading";
-}
-
 export const fetchNotes = (signal: AbortSignal) =>
   http.get<ListedNote[]>("/api/wiki/notes", signal);
 
@@ -56,9 +51,6 @@ export const fetchNote = (path: string, signal: AbortSignal) =>
 
 export const fetchFile = (path: string, signal: AbortSignal) =>
   http.file(`/api/wiki/files/${wikiPath(path)}`, signal);
-
-export const fetchTopics = (signal: AbortSignal) =>
-  http.get<Topic[]>("/api/topics", signal);
 
 export async function openSavedCopy(fileId: string) {
   const url = await http.redirect(`/api/sources/${fileId}`);

@@ -81,6 +81,8 @@ flowchart LR
   page["Conversation and AskBox"] --> hooks["hooks/useChat.ts"]
   hooks --> queries["queries/chat.ts: the thread and its history"]
   hooks --> store["state/chatStore.ts: live runs"]
+  hooks --> quizzes["queries/quizzes.ts: its quizzes"]
+  quizzes --> http
   queries --> http["shared/api/http.ts, Tauri's HTTP plugin"]
   http --> api["Zumi API"]
   page --> connection["state/connection.ts: what to send"]
@@ -125,6 +127,16 @@ sequenceDiagram
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
+**Quizzes** come from `GET /api/quizzes?threadId=<id>`, with what the user has answered, so a card is the same after a restart. The app doesn't read them from the live run: when a run's `write_quiz` or `mark_quiz` step ends, it asks for the list again, and for the topics' levels.
+
+- `QuizCard` shows under the reply of the run that wrote the quiz, one question at a time. A check question after an answer is a quiz of one optional question.
+- Picking an option sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered.
+- An open question has a text field, whose answer goes to the chat as an ordinary message. The research agent marks it, and the card then shows the mark.
+- The topic's level moves with the last answer, and the card says what it is now.
+- Questions and options come from the agent and show as plain text.
+
+A check question at the end of a deep research report isn't listed for the general chat, so the app doesn't show it.
+
 A reply is markdown. Web links open in the browser, any other link is plain text, and a picture shows as a link, because the content security policy loads none from the internet. Notes share this in `src/shared/components/Markdown.tsx`. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
 
 ## Research
@@ -166,7 +178,7 @@ The research agent writes notes into the user's wiki, a folder per subject. The 
 | `GET /api/wiki/notes/{path}` | A note's markdown, with the quote, source and file behind each of its marks |
 | `GET /api/wiki/files/{path}` | A picture, diagram or video in a note                                       |
 | `GET /api/sources/{sha256}`  | A redirect to the saved copy of a source                                    |
-| `GET /api/topics`            | How well the user knows each topic                                          |
+| `GET /api/topics`            | How well the user knows each topic, also read by Chat after an answer       |
 
 ```mermaid
 flowchart LR
@@ -183,7 +195,7 @@ flowchart LR
 
 **The subject's chat** opens on the right of a note, from the bar under it, and stays open from note to note. The subject is the first folder of the note's path, so a note outside any folder has no chat. When the page is narrow, the chat covers the note. Its answers go through `NoteBody`, with the same rules as notes. An answer ends with a list of the sources it cites, which `lib/citedAnswer.ts` takes off and puts behind the numbers. The list has no quotes, so a citation shows its quote only when the open note cites the same lines.
 
-Each message says which note is open, so "explain this part" is about that note. The research agent's quizzes and check questions arrive as tool results, which the app doesn't show yet, so an answer can mention a question the user can't see (#101).
+Each message says which note is open, so "explain this part" is about that note. **Quiz me** sends "Quiz me on this note." as an ordinary message, and the quiz shows in the chat (see [Chat](#chat)).
 
 **An open note** reloads every 30 seconds, as the list does, so it changes on screen when research rewrites it.
 
