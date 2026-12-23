@@ -7,6 +7,7 @@ use std::{
 use desktop_lib::{
     auth::sign_in_page,
     authorization::{Authorization, AuthorizationError, Loopback, Redemption},
+    marketplace::consent_page,
 };
 use url::Url;
 
@@ -119,4 +120,20 @@ async fn a_browser_that_never_comes_back_times_out() {
         loopback.finish(authorization).await,
         Err(AuthorizationError::TimedOut)
     ));
+}
+
+#[test]
+fn only_an_https_consent_page_opens() {
+    assert!(consent_page("https://accounts.example.com/consent?state=a").is_ok());
+
+    for url in [
+        "http://accounts.example.com",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+    ] {
+        assert!(
+            matches!(consent_page(url), Err(AuthorizationError::NotHttps)),
+            "{url}"
+        );
+    }
 }
