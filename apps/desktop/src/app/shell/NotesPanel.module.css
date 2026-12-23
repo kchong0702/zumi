@@ -1,0 +1,55 @@
+.panel {
+  width: 228px;
+  flex-shrink: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: var(--card);
+}
+
+.head {
+  height: 52px;
+  flex-shrink: 0;
+  padding: 0 12px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.hide {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.search {
+  padding: 12px 12px 8px;
+}
+
+.commands {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--bg);
+  color: var(--t3);
+}
+
+.commands kbd {
+  margin-left: auto;
+}
+
+@media (max-width: 960px) {
+  .panel {
+    position: absolute;
+    left: 60px;
+    z-index: 6;
+    box-shadow: 16px 0 40px -12px rgba(0, 0, 0, 0.5);
+  }
+}

@@ -1,9 +1,12 @@
-import { fetch } from "@tauri-apps/plugin-http";
+import { fetch, type ClientOptions } from "@tauri-apps/plugin-http";
 import { ZUMI_API_URL } from "@/shared/config";
 import { queryClient } from "./queryClient";
 import { currentSession, sessionQueryOptions } from "./session";
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request(
+  path: string,
+  init: RequestInit & ClientOptions = {},
+): Promise<Response> {
   const { accessToken } = await currentSession();
   const response = await fetch(`${ZUMI_API_URL}${path}`, {
     ...init,
@@ -17,12 +20,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     void queryClient.invalidateQueries({
       queryKey: sessionQueryOptions.queryKey,
     });
-  if (!response.ok) throw new Error(`The Zumi API answered ${response.status}`);
-  return response.json() as Promise<T>;
+  if (response.status >= 400)
+    throw new Error(`The Zumi API answered ${response.status}`);
+  return response;
 }
 
 export const http = {
-  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-  post: <T>(path: string, body: unknown) =>
-    request<T>(path, { method: "POST", body: JSON.stringify(body) }),
+  get: async <T>(path: string, signal?: AbortSignal) =>
+    (await request(path, { signal })).json() as Promise<T>,
+  post: async <T>(path: string, body: unknown) =>
+    (
+      await request(path, { method: "POST", body: JSON.stringify(body) })
+    ).json() as Promise<T>,
+  file: async (path: string, signal: AbortSignal) => {
+    const response = await request(path, { signal });
+    return new Blob([await response.arrayBuffer()], {
+      type: response.headers.get("Content-Type") ?? "",
+    });
+  },
+  redirect: async (path: string) =>
+    (await request(path, { maxRedirections: 0 })).headers.get("Location"),
 };
