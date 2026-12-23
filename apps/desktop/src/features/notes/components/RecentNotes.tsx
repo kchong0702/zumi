@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import button from "@/shared/components/button.module.css";
 import { shortTime } from "@/shared/lib/dates";
+import { noteLink } from "@/shared/lib/wikiPath";
 import { useNotes } from "../hooks/useNotes";
-import { noteLink } from "../lib/notes";
 import { useNotesPanelStore } from "../state/notesPanelStore";
 import styles from "./RecentNotes.module.css";
 

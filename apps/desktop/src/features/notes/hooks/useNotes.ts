@@ -1,14 +1,13 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { notesQueryOptions, type ListedNote } from "@/shared/api/notes";
 import { topicsQueryOptions } from "@/shared/api/topics";
 import { useThemeStore } from "@/shared/theme/themeStore";
-import type { ListedNote } from "../api/notes";
 import { levelOf } from "../lib/notes";
 import {
   diagramQueryOptions,
   fileQueryOptions,
   noteQueryOptions,
-  notesQueryOptions,
   openSavedCopyMutationOptions,
 } from "../queries/notes";
 

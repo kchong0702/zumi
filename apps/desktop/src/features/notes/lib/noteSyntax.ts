@@ -1,8 +1,8 @@
 import type { Link, PhrasingContent, Root } from "mdast";
 import { findAndReplace } from "mdast-util-find-and-replace";
 import { visit } from "unist-util-visit";
-import type { ListedNote } from "../api/notes";
-import { noteLink } from "./notes";
+import type { ListedNote } from "@/shared/api/notes";
+import { noteLink } from "@/shared/lib/wikiPath";
 
 export const CITATION = /\[src_[0-9a-f]{12}:\d+(?:-\d+)?\]/g;
 const EMBED = /!\[\[([^[\]|#]+)[^[\]]*\]\]/g;
