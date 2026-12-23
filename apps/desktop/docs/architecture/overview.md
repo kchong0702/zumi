@@ -19,6 +19,7 @@ src/
     chat/         the chat page, the ask box, the socket and the run store
     home/         the first page
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
+    research/     the research page: asking, plans that wait and research that runs
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client, the session and requests to the Zumi API
@@ -121,9 +122,36 @@ sequenceDiagram
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
-The mode menu leaves out deep research, because its plan waits for the user's OK and the app can't ask for it yet.
-
 A reply is markdown. Links open in the browser, and a picture shows as a link, because the content security policy loads none from the internet. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
+
+## Research
+
+The Research page asks a question in one of two depths. Both send it to the user's general chat, as the mode menu in Chat does:
+
+- **Quick** sends it in `research` mode and opens Chat, where the answer arrives.
+- **Deep** sends it in `deep_research` mode and stays on the page. Zumi hands it to the research agent, which writes a plan and waits. The report arrives in Chat.
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant Z as Zumi API
+  participant C as Channel service
+  A->>C: message {mode: deep_research} on the general chat
+  loop every 5 s while the page is open, and when a run changes
+    A->>Z: GET /api/deep-research
+    Z-->>A: what waits or runs, with its steps
+  end
+  A->>C: decide_plan {id, threadId, interruptId, decision: edit}
+  C-->>A: events, until the changed plan waits
+  A->>C: decide_plan {decision: start}
+  C-->>A: events, until the report
+```
+
+**In progress** lists what `GET /api/deep-research` answers, so it is right after a restart, and the app keeps no copy. The agent plans in a run the app didn't start, whose events the socket doesn't carry, so the page asks for the list again every 5 seconds.
+
+**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so.
+
+**Cancel** shows only once the research has started, because the channel service can stop only a run that came through it.
 
 ## Navigation
 

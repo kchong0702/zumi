@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AgentEvent, Mode, RunMessage } from "../api/socket";
+import type { AgentEvent, Mode, PlanDecision, RunMessage } from "../api/socket";
 
 export type Part =
   | {
@@ -25,6 +25,7 @@ export interface Run {
   threadId: string;
   text: string;
   mode: Mode | null;
+  answer?: { interruptId: string; decision: PlanDecision };
   sentAt: string;
   state: RunState;
   parts: Part[];
@@ -173,7 +174,10 @@ interface ChatState {
   setMode: (mode: Mode) => void;
   setConnection: (connection: Connection) => void;
   add: (
-    runs: Pick<Run, "id" | "threadId" | "text" | "mode" | "sentAt" | "state">[],
+    runs: Pick<
+      Run,
+      "id" | "threadId" | "text" | "mode" | "answer" | "sentAt" | "state"
+    >[],
   ) => void;
   edit: (runId: string, text: string) => void;
   act: (runId: string) => void;

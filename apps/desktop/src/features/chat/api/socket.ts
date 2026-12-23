@@ -9,6 +9,11 @@ import { CHANNEL_SERVICE_URL } from "@/shared/config";
 
 export type Mode = "normal" | "research" | "deep_research";
 
+export type PlanDecision =
+  | { type: "start" }
+  | { type: "edit"; change: string }
+  | { type: "discard" };
+
 export type AppMessage =
   | {
       type: "message";
@@ -16,6 +21,13 @@ export type AppMessage =
       text: string;
       threadId: string;
       mode: Mode;
+    }
+  | {
+      type: "decide_plan";
+      id: string;
+      threadId: string;
+      interruptId: string;
+      decision: PlanDecision;
     }
   | { type: "resume"; runId: string; lastEventId: number }
   | { type: "edit"; runId: string; text: string }

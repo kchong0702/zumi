@@ -1,0 +1,78 @@
+.page {
+  padding: 32px 32px 64px;
+  overflow-x: clip;
+}
+
+.column {
+  position: relative;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.ask {
+  position: relative;
+  padding: 40px 0 8px;
+}
+
+.title {
+  text-align: center;
+  font-size: 28px;
+  letter-spacing: -0.02em;
+}
+
+.progress {
+  position: relative;
+  margin-top: 40px;
+}
+
+.head {
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.subtitle {
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.note {
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.starting {
+  padding: 12px 0 12px 40px;
+  border-top: 1px solid rgba(var(--inv), 0.06);
+  font-size: 14px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.starting span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--acc);
+}
+
+.error {
+  position: relative;
+  margin-top: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--t3);
+}
