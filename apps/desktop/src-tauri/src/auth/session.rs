@@ -1,8 +1,12 @@
+use std::time::Duration;
+
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{AuthError, authorization::Redemption, keychain};
 use crate::API_URL;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A token for the Zumi API and the socket, and the seconds it lasts.
 #[derive(Serialize, Deserialize)]
@@ -24,6 +28,7 @@ pub(super) async fn open(http: &Client, redemption: &Redemption) -> Result<Acces
     let session: OpenedSession = http
         .post(format!("{API_URL}/api/auth/session"))
         .json(redemption)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await?
         .error_for_status()?
@@ -43,6 +48,7 @@ pub(super) async fn renew(http: &Client) -> Result<Option<AccessToken>, AuthErro
     let response = http
         .post(format!("{API_URL}/api/auth/token"))
         .bearer_auth(session_token)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await?;
 
@@ -62,6 +68,7 @@ pub(super) async fn close(http: &Client) -> Result<(), AuthError> {
     let response = http
         .post(format!("{API_URL}/api/auth/logout"))
         .bearer_auth(session_token)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await?;
 
