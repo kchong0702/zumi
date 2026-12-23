@@ -31,11 +31,8 @@ use crate::{auth, config, search::Search, state::AppState};
 
 use error::{Error, Refusal};
 
-/// The header that carries the caller's id for a tool call, so a repeated call returns the
-/// stored result.
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
-/// The header that names the run a MCP call belongs to.
 pub const RUN_ID: &str = "run-id";
 
 const TOOL_SCOPES: [(&str, &str); 1] = [("web_search", "search")];
