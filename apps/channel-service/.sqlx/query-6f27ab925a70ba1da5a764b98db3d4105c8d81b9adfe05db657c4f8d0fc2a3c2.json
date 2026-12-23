@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                WITH updated AS (\n                    UPDATE agent_runs\n                    SET status = $2, last_event_id = GREATEST(last_event_id, $3), active_at = now(),\n                        finished_at = now(), heartbeat_at = now()\n                    WHERE id = $1 AND owner = $4\n                    RETURNING 1\n                )\n                SELECT EXISTS (SELECT 1 FROM updated)\n                    OR NOT EXISTS (SELECT 1 FROM agent_runs WHERE id = $1) AS \"owned!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owned!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6f27ab925a70ba1da5a764b98db3d4105c8d81b9adfe05db657c4f8d0fc2a3c2"
+}

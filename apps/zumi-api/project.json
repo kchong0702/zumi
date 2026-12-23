@@ -20,6 +20,17 @@
         "cwd": "apps/zumi-api"
       }
     },
+    "prepare": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo sqlx migrate run --database-url \"$ZUMI_API_DATABASE__URL?options=-csearch_path%3Dzumi_api\"",
+          "cargo sqlx prepare --database-url \"$ZUMI_API_DATABASE__URL?options=-csearch_path%3Dzumi_api\""
+        ],
+        "parallel": false,
+        "cwd": "apps/zumi-api"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo"],
@@ -44,7 +55,7 @@
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
       "options": {
-        "command": "cargo test -p zumi-api",
+        "command": "DATABASE_URL=${DATABASE_URL:-$ZUMI_API_DATABASE__URL} cargo test -p zumi-api",
         "cwd": "apps/zumi-api"
       }
     },

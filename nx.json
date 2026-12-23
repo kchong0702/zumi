@@ -6,6 +6,7 @@
     "production": ["default"],
     "sharedGlobals": [],
     "cargo": [
+      "{workspaceRoot}/.cargo/config.toml",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/Cargo.lock",
       "{workspaceRoot}/rust-toolchain.toml"
