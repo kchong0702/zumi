@@ -1,5 +1,10 @@
 import type { Message } from "../api/chat";
-import { openSocket, type AppMessage, type Mode } from "../api/socket";
+import {
+  openSocket,
+  type AppMessage,
+  type Mode,
+  type PlanDecision,
+} from "../api/socket";
 import { isOpen, useChatStore, type Run } from "./chatStore";
 
 let socket: ReturnType<typeof openSocket> | null = null;
@@ -11,14 +16,18 @@ const send = (message: AppMessage) => {
 const resume = ({ id, lastEventId }: Pick<Run, "id" | "lastEventId">) =>
   send({ type: "resume", runId: id, lastEventId });
 
-const post = ({ id, text, threadId, mode }: Run) =>
-  send({
-    type: "message",
-    id,
-    text,
-    threadId,
-    mode: mode ?? "normal",
-  });
+const post = ({ id, text, threadId, mode, answer }: Run) =>
+  send(
+    answer
+      ? { type: "decide_plan", id, threadId, ...answer }
+      : {
+          type: "message",
+          id,
+          text,
+          threadId,
+          mode: mode ?? "normal",
+        },
+  );
 
 const findRun = (runId?: string) =>
   useChatStore.getState().runs.find(({ id }) => id === runId);
@@ -47,21 +56,34 @@ export function connect() {
   };
 }
 
-export function sendMessage(threadId: string, text: string, mode: Mode) {
+function start(run: Pick<Run, "threadId" | "text" | "mode" | "answer">) {
   const id = crypto.randomUUID();
   useChatStore.getState().add([
     {
+      ...run,
       id,
-      threadId,
-      text,
-      mode,
       sentAt: new Date().toISOString(),
       state: { status: "sending" },
     },
   ]);
-  const run = findRun(id);
-  if (run) post(run);
+  const added = findRun(id);
+  if (added) post(added);
 }
+
+export const sendMessage = (threadId: string, text: string, mode: Mode) =>
+  start({ threadId, text, mode });
+
+export const decidePlan = (
+  threadId: string,
+  interruptId: string,
+  decision: PlanDecision,
+) =>
+  start({
+    threadId,
+    text: "",
+    mode: null,
+    answer: { interruptId, decision },
+  });
 
 export function followUnanswered(threadId: string, messages: Message[]) {
   const answered = new Set(
@@ -90,6 +112,21 @@ function act(type: "cancel" | "delete" | "send_now", runId: string) {
 }
 
 export const cancelRun = (runId: string) => act("cancel", runId);
+
+export function cancelResearch(threadId: string, runId: string) {
+  if (!findRun(runId))
+    useChatStore.getState().add([
+      {
+        id: runId,
+        threadId,
+        text: "",
+        mode: null,
+        sentAt: new Date().toISOString(),
+        state: { status: "running" },
+      },
+    ]);
+  cancelRun(runId);
+}
 
 export const deleteQueued = (runId: string) => act("delete", runId);
 

@@ -1,0 +1,88 @@
+.form {
+  margin-top: 24px;
+  padding: 12px;
+  border: 1px solid rgba(var(--inv), 0.09);
+  border-radius: 16px;
+  background: rgba(var(--cardr), 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(var(--inv), 0.06),
+    0 12px 40px -14px rgba(79, 70, 229, 0.28);
+}
+
+.form:focus-within {
+  border-color: var(--acc);
+}
+
+.question {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  padding: 4px 6px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+  color: var(--t1);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.question::placeholder {
+  color: var(--t3);
+}
+
+.controls {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.depths {
+  display: inline-flex;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--fill);
+}
+
+.depth {
+  padding: 6px 14px;
+  border-radius: 8px;
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.depth:has(:checked) {
+  background: var(--card);
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--line2);
+}
+
+.depth:has(:focus-visible) {
+  outline: 2px solid var(--acc);
+}
+
+.hint {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.submit {
+  min-height: 34px;
+  padding: 8px 16px;
+  border-radius: 10px;
+}
+
+.error {
+  margin: 10px 6px 0;
+  font-size: 12px;
+  color: var(--err);
+}
