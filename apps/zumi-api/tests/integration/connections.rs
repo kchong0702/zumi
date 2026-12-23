@@ -1,4 +1,9 @@
-use std::{collections::HashMap, fs, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    fs, io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use reqwest::{Method, StatusCode, Url};
 use serde_json::{Value, json};
@@ -7,6 +12,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use tempfile::TempDir;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
 use zumi_api::{RUN_ID, TOOL_CALL_ID, background::Background, schema::Schema};
 
@@ -51,6 +57,7 @@ struct Api {
     schema: Schema,
     db: PgPool,
     google_client: &'static str,
+    tools_max_age: Duration,
 }
 
 impl Api {
@@ -66,6 +73,7 @@ impl Api {
         );
 
         config.marketplace.catalog = self.folder.path().join("catalog.yaml");
+        config.connections.tools_max_age = self.tools_max_age;
         let google = &mut config.connections.google;
         google.client_id = self.google_client.into();
         google.client_secret = "google-secret".into();
@@ -112,6 +120,7 @@ impl Api {
             schema,
             db,
             google_client: "google-client",
+            tools_max_age: Duration::from_hours(1),
         };
 
         let url = &api.accounts.url;
@@ -125,13 +134,8 @@ impl Api {
                 "google",
                 "days",
             ),
-            server(
-                "board",
-                "1.0",
-                &format!("{url}/mcp/board"),
-                "acme",
-                "boards",
-            ),
+            server("board", "1.0", &format!("{url}/mcp/board"), "acme", "")
+                .replace("    scopes: []\n", ""),
             server("slow", "1.0", &format!("{url}/mcp/slow"), "google", "slow"),
         ]);
 
@@ -266,6 +270,17 @@ impl Api {
             .unwrap()
     }
 
+    fn listings(&self, server: &str) -> usize {
+        self.accounts
+            .state
+            .lock()
+            .unwrap()
+            .asked
+            .iter()
+            .filter(|(asked, method, _)| asked == server && method == "tools/list")
+            .count()
+    }
+
     fn revoked(&self) -> Vec<String> {
         self.accounts.state.lock().unwrap().revoked.clone()
     }
@@ -278,7 +293,7 @@ fn said(answer: &Value) -> (&str, bool) {
     )
 }
 
-async fn an_account_is_connected_used_refreshed_and_disconnected(
+async fn an_account_is_connected_and_used(
     api: &Api,
     id: &str,
     provider: &str,
@@ -317,17 +332,14 @@ async fn an_account_is_connected_used_refreshed_and_disconnected(
         found["result"]["structuredContent"],
         json!({ "provider": provider })
     );
+}
 
-    api.accounts.state.lock().unwrap().end_access();
-
-    assert!(said(&api.search(tool).await).0.ends_with("found lunch"));
-    assert_eq!(api.accounts.state.lock().unwrap().refreshes, 1);
-
+async fn the_account_is_disconnected(api: &Api, id: &str, token: &str) {
     let (_, removed) = api.send(ME, Method::DELETE, &format!("/{id}"), None).await;
 
     assert_eq!(removed["status"], "available");
     assert_eq!(api.stored().await, 0);
-    assert_eq!(api.revoked().len(), 1);
+    assert_eq!(api.revoked(), [token]);
     assert_eq!(api.names(ME, "openid connections").await, [] as [&str; 0]);
 }
 
@@ -335,31 +347,73 @@ async fn an_account_is_connected_used_refreshed_and_disconnected(
 async fn a_google_account_goes_through_the_whole_flow(_: PgPoolOptions, options: PgConnectOptions) {
     let api = Api::start(options).await;
 
-    an_account_is_connected_used_refreshed_and_disconnected(
-        &api,
-        "mail",
-        "google",
-        "mail",
-        "mail_search",
-    )
-    .await;
+    an_account_is_connected_and_used(&api, "mail", "google", "mail", "mail_search").await;
+
+    api.accounts.state.lock().unwrap().end_access();
+
+    assert_eq!(said(&api.search("mail_search").await).0, "mail found lunch");
+    assert_eq!(api.accounts.state.lock().unwrap().refreshes, 1);
+
+    the_account_is_disconnected(&api, "mail", "refresh-1").await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_providers_account_goes_through_the_same_flow(
+async fn a_provider_without_scopes_or_refresh_tokens_goes_through_the_same_flow(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let api = Api::start(options).await;
 
-    an_account_is_connected_used_refreshed_and_disconnected(
-        &api,
-        "board",
-        "acme",
-        "boards",
-        "board_search",
-    )
-    .await;
+    an_account_is_connected_and_used(&api, "board", "acme", "", "board_search").await;
+    the_account_is_disconnected(&api, "board", "access-1").await;
+
+    api.connect(ME, "board", "me@example.com", "").await;
+    api.accounts.state.lock().unwrap().end_access();
+
+    assert_eq!(
+        said(&api.search("board_search").await),
+        (
+            "Zumi can no longer use Board. The user must reconnect it on the Skills & MCP page.",
+            true
+        )
+    );
+    assert_eq!(api.item("board").await["status"], "reconnect_needed");
+
+    let (_, again) = api.connect(ME, "board", "me@example.com", "").await;
+
+    assert_eq!(again["status"], "active");
+    assert_eq!(
+        said(&api.search("board_search").await).0,
+        "board found lunch"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_is_revoked_alone_when_that_does_not_end_the_whole_account(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    api.connect(ME, "board", "ours@example.com", "").await;
+
+    api.connect(SOMEONE_ELSE, "board", "ours@example.com", "")
+        .await;
+
+    api.connect(ME, "board", "ours@example.com", "").await;
+
+    assert_eq!(api.revoked(), ["access-1"]);
+
+    api.send(ME, Method::DELETE, "/board", None).await;
+
+    assert_eq!(api.revoked(), ["access-1", "access-3"]);
+
+    let call = json!({ "name": "board_search", "arguments": { "query": "lunch" } });
+
+    let theirs = api
+        .mcp(SOMEONE_ELSE, "openid connections", "tools/call", call)
+        .await;
+
+    assert_eq!(said(&theirs).0, "board found lunch");
 }
 
 #[sqlx::test(migrations = false)]
@@ -645,17 +699,13 @@ async fn tools_are_listed_from_the_servers_once_and_a_slow_server_takes_away_onl
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
 
-    let state = api.accounts.state.lock().unwrap();
-
-    let listings = state
-        .asked
-        .iter()
-        .filter(|(server, method, _)| server == "mail" && method == "tools/list")
-        .count();
-
-    assert_eq!(listings, 1);
+    assert_eq!(api.listings("mail"), 1);
+    assert_eq!(api.listings("slow"), 1);
     assert!(
-        state
+        api.accounts
+            .state
+            .lock()
+            .unwrap()
             .asked
             .iter()
             .all(|(_, _, token)| token.starts_with("access-"))
@@ -800,4 +850,184 @@ async fn a_provider_that_is_down_is_said_so(_: PgPoolOptions, options: PgConnect
         ("Mail didn't answer. Try again later.", true)
     );
     assert_eq!(api.item("mail").await["status"], "active");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_listing_is_not_repeated_at_once_and_keeps_the_tools_known_before(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    api.tools_max_age = Duration::ZERO;
+    api.restart().await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+
+    api.accounts.state.lock().unwrap().refusal =
+        Some(("tools/list", StatusCode::INTERNAL_SERVER_ERROR));
+
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+    assert_eq!(said(&api.search("mail_search").await).0, "mail found lunch");
+
+    assert_eq!(api.listings("mail"), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn calls_that_wait_for_a_refresh_leave_the_database_free(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Arc::new(Api::start(options).await);
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+    api.names(ME, "openid connections").await;
+
+    {
+        let mut state = api.accounts.state.lock().unwrap();
+        state.end_access();
+        state.refresh_delay = Duration::from_millis(600);
+    }
+
+    let calls: Vec<_> = (0..20)
+        .map(|_| {
+            let api = Arc::clone(&api);
+            tokio::spawn(async move { said(&api.search("mail_search").await).0.to_owned() })
+        })
+        .collect();
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let listed = tokio::time::timeout(Duration::from_millis(250), api.item("mail")).await;
+
+    assert_eq!(listed.unwrap()["status"], "active");
+
+    for call in calls {
+        assert_eq!(call.await.unwrap(), "mail found lunch");
+    }
+
+    assert_eq!(api.accounts.state.lock().unwrap().refreshes, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_refresh_the_call_did_not_wait_for_is_still_stored(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+    api.names(ME, "openid connections").await;
+
+    {
+        let mut state = api.accounts.state.lock().unwrap();
+        state.end_access();
+        state.rotates = true;
+        state.call_delay = Duration::from_millis(600);
+        state.refresh_delay = Duration::from_millis(600);
+    }
+
+    assert_eq!(
+        said(&api.search("mail_search").await),
+        ("Mail didn't answer. Try again later.", true)
+    );
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    api.accounts.state.lock().unwrap().call_delay = Duration::ZERO;
+
+    assert_eq!(said(&api.search("mail_search").await).0, "mail found lunch");
+    assert_eq!(api.accounts.state.lock().unwrap().refreshes, 1);
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Logs {
+    fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(line)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_refused_request_is_said_so_and_its_body_is_not_logged(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options).await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+    api.names(ME, "openid connections").await;
+    let logs = Logs::default();
+    let written = logs.clone();
+
+    let _guard = tracing_subscriber::registry()
+        .with(telemetry::filter("info", zumi_api::DISABLED_LOG_TARGETS).unwrap())
+        .with(tracing_subscriber::fmt::layer().with_writer(move || written.clone()))
+        .set_default();
+
+    for (method, status) in [
+        ("tools/call", StatusCode::FORBIDDEN),
+        ("tools/call", StatusCode::TOO_MANY_REQUESTS),
+        ("initialize", StatusCode::BAD_REQUEST),
+    ] {
+        api.accounts.state.lock().unwrap().refusal = Some((method, status));
+
+        assert_eq!(
+            said(&api.search("mail_search").await),
+            ("Mail refused the request.", true),
+            "{method} {status}"
+        );
+    }
+
+    let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+
+    assert!(logs.contains("an MCP server's tool failed"), "{logs}");
+    assert!(!logs.contains("the secret of the mail"), "{logs}");
+    assert_eq!(api.accounts.state.lock().unwrap().refreshes, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_grant_that_cannot_be_stored_is_revoked(_: PgPoolOptions, options: PgConnectOptions) {
+    let api = Api::start(options).await;
+
+    sqlx::query(
+        "ALTER TABLE zumi_api.marketplace_installs ADD CONSTRAINT refused CHECK (false) NOT VALID",
+    )
+    .execute(&api.db)
+    .await
+    .unwrap();
+
+    let (status, _) = api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(api.stored().await, 0);
+    assert_eq!(api.revoked(), ["refresh-1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_approved_tool_its_server_says_writes_is_neither_offered_nor_called(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    let url = format!("{}/mcp/mail", api.accounts.url);
+
+    api.catalog(&[server("mail", "1.0", &url, "google", "mail")
+        .replace("tools: [search]", "tools: [search, purge]")]);
+
+    api.restart().await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    let called = api.search("mail_purge").await;
+
+    assert_eq!(
+        said(&called),
+        (
+            "Zumi may not use this tool, since it can change things.",
+            true
+        )
+    );
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+    assert_eq!(api.accounts.state.lock().unwrap().calls("tools/call"), 0);
 }

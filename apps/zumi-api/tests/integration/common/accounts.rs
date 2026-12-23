@@ -27,6 +27,10 @@ pub struct Accounts {
     issued: usize,
     pub expires_in: u64,
     pub down: bool,
+    pub rotates: bool,
+    pub refresh_delay: Duration,
+    pub call_delay: Duration,
+    pub refusal: Option<(&'static str, StatusCode)>,
     pub refreshes: usize,
     pub revoked: Vec<String>,
     pub asked: Vec<(String, String, String)>,
@@ -68,10 +72,7 @@ pub struct FakeAccounts {
     pub state: Mutex<Accounts>,
 }
 
-async fn token(
-    State(fake): State<Arc<FakeAccounts>>,
-    Form(form): Form<HashMap<String, String>>,
-) -> Response {
+fn issued(fake: &FakeAccounts, form: &HashMap<String, String>) -> Response {
     let mut state = fake.state.lock().unwrap();
 
     if state.down {
@@ -103,8 +104,18 @@ async fn token(
             return refused();
         };
 
-        let (access, unused) = state.issue(&account);
-        state.refresh_tokens.remove(&unused);
+        let (access, new) = state.issue(&account);
+
+        if state.rotates {
+            state.refresh_tokens.remove(&form["refresh_token"]);
+
+            return Json(
+                json!({ "access_token": access, "refresh_token": new, "expires_in": expires_in }),
+            )
+            .into_response();
+        }
+
+        state.refresh_tokens.remove(&new);
         return Json(json!({ "access_token": access, "expires_in": expires_in })).into_response();
     }
 
@@ -129,6 +140,20 @@ async fn token(
         "id_token": format!("header.{claims}.signature"),
     }))
     .into_response()
+}
+
+async fn token(
+    State(fake): State<Arc<FakeAccounts>>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let answer = issued(&fake, &form);
+
+    if form["grant_type"] == "refresh_token" {
+        let delay = fake.state.lock().unwrap().refresh_delay;
+        tokio::time::sleep(delay).await;
+    }
+
+    answer
 }
 
 async fn revoke(
@@ -161,15 +186,22 @@ async fn mcp(
 
     let method = asked["method"].as_str().unwrap_or_default().to_owned();
 
+    fake.state
+        .lock()
+        .unwrap()
+        .asked
+        .push((server.clone(), method.clone(), token.clone()));
+
     if server == "slow" && method == "tools/list" {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 
-    let mut state = fake.state.lock().unwrap();
+    if method == "tools/call" {
+        let delay = fake.state.lock().unwrap().call_delay;
+        tokio::time::sleep(delay).await;
+    }
 
-    state
-        .asked
-        .push((server.clone(), method.clone(), token.clone()));
+    let state = fake.state.lock().unwrap();
 
     if method == "initialize" && asked["params"]["protocolVersion"] != "2025-11-25" {
         return Json(json!({
@@ -178,6 +210,12 @@ async fn mcp(
             "error": { "code": -32601, "message": "Method not supported" },
         }))
         .into_response();
+    }
+
+    if let Some((refused, status)) = state.refusal
+        && refused == method
+    {
+        return (status, "the secret of the mail").into_response();
     }
 
     if method.starts_with("tools/") && !state.access_tokens.contains(&token) {
@@ -207,8 +245,14 @@ async fn mcp(
                 "inputSchema": { "type": "object" },
                 "annotations": { "readOnlyHint": true },
             },
+            {
+                "name": "purge",
+                "description": "Deletes everything",
+                "inputSchema": { "type": "object" },
+                "annotations": { "readOnlyHint": false },
+            },
         ] }),
-        "tools/call" if asked["params"]["name"] == "search" => json!({
+        "tools/call" if asked["params"]["name"] != "send" => json!({
             "content": [{ "type": "text", "text": format!("{server} found {}", asked["params"]["arguments"]["query"].as_str().unwrap()) }],
             "structuredContent": { "ids": [1] },
         }),
@@ -290,50 +334,37 @@ impl Provider for Acme {
         let mut state = self.0.state.lock().unwrap();
         state.redirects.push(authorization.redirect_uri.clone());
 
-        let (account, scopes) = state
+        let (account, _) = state
             .codes
             .remove(&authorization.code)
             .ok_or(ProviderError::Refused)?;
 
-        let (access_token, refresh_token) = state.issue(&account);
+        let (access_token, _) = state.issue(&account);
 
         Ok(Linked {
             account,
-            scopes: scopes.split_whitespace().map(str::to_owned).collect(),
+            scopes: Vec::new(),
             grant: Grant {
                 access_token,
-                refresh_token: Some(refresh_token),
-                expires_in: Duration::from_secs(state.expires_in),
+                refresh_token: None,
+                expires_in: None,
             },
         })
     }
 
-    async fn refresh(&self, refresh_token: &str) -> Result<Grant, ProviderError> {
-        let mut state = self.0.state.lock().unwrap();
-        state.refreshes += 1;
-
-        let account = state
-            .refresh_tokens
-            .remove(refresh_token)
-            .ok_or(ProviderError::Refused)?;
-
-        let (access_token, refresh_token) = state.issue(&account);
-
-        Ok(Grant {
-            access_token,
-            refresh_token: Some(refresh_token),
-            expires_in: Duration::from_secs(state.expires_in),
-        })
+    async fn refresh(&self, _: &str) -> Result<Grant, ProviderError> {
+        unreachable!("Acme issues no refresh tokens")
     }
 
-    async fn revoke(&self, refresh_token: &str) -> Result<(), ProviderError> {
-        self.0
-            .state
-            .lock()
-            .unwrap()
-            .revoked
-            .push(refresh_token.to_owned());
+    async fn revoke(&self, token: &str) -> Result<(), ProviderError> {
+        let mut state = self.0.state.lock().unwrap();
+        state.access_tokens.remove(token);
+        state.revoked.push(token.to_owned());
 
         Ok(())
+    }
+
+    fn revokes_the_account(&self) -> bool {
+        false
     }
 }

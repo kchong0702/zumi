@@ -94,6 +94,7 @@ catalog = "catalog.yaml"
 [connections]
 timeout = "10s"
 tools_max_age = "1h"
+tools_retry_after = "1m"
 max_result_chars = 50000
 
 [connections.google]

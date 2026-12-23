@@ -457,6 +457,10 @@ async fn a_malformed_catalog_stops_the_service_from_starting(
             "item mail is invalid: another item has a tool named mail_search",
         ),
         (
+            mail.replace("id: mail", "id: web"),
+            "item web is invalid: Zumi has a tool named web_search",
+        ),
+        (
             mail.replace("kind: mcp", "kind: skill"),
             "item mail is invalid: a skill has no server",
         ),

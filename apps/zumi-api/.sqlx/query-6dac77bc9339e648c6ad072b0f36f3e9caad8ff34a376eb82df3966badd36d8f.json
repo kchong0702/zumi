@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE connected_accounts SET tokens = $3, nonce = $4, expires_at = now() + $5 WHERE user_id = $1 AND provider = $2 AND nonce = $6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Interval",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6dac77bc9339e648c6ad072b0f36f3e9caad8ff34a376eb82df3966badd36d8f"
+}

@@ -28,6 +28,9 @@ pub struct Connections {
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]
     pub tools_max_age: Duration,
+    #[serde(with = "humantime_serde")]
+    #[validate(custom(function = "validate_positive"))]
+    pub tools_retry_after: Duration,
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_result_chars: usize,
     pub google: OAuthClient,

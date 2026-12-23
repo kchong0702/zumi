@@ -21,5 +21,5 @@ mod wiki;
 
 pub use connections::{Authorization, Consent, Grant, Linked, Provider, ProviderError, providers};
 pub use marketplace::{CatalogError, Problem, SkillError};
-pub use mcp::{RUN_ID, TOOL_CALL_ID};
+pub use mcp::{DISABLED_LOG_TARGETS, RUN_ID, TOOL_CALL_ID};
 pub use wiki::delete_old_wiki_tokens;

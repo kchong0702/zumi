@@ -3,7 +3,7 @@ mod google;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::{config, vault::Vault};
@@ -41,9 +42,11 @@ pub struct Authorization {
 /// The tokens a provider issued.
 pub struct Grant {
     pub access_token: String,
-    /// The new refresh token, when the provider issued one.
+    /// The new refresh token, when the provider issued one. An account without any uses its
+    /// access token until the provider refuses it.
     pub refresh_token: Option<String>,
-    pub expires_in: Duration,
+    /// How long the access token lasts, when the provider says.
+    pub expires_in: Option<Duration>,
 }
 
 /// What a user's consent gave.
@@ -71,7 +74,11 @@ pub trait Provider: Send + Sync {
 
     async fn refresh(&self, refresh_token: &str) -> Result<Grant, ProviderError>;
 
-    async fn revoke(&self, refresh_token: &str) -> Result<(), ProviderError>;
+    /// Ends the refresh token, or the access token of an account without one.
+    async fn revoke(&self, token: &str) -> Result<(), ProviderError>;
+
+    /// Whether revoking one token ends every token this Zumi has for the account.
+    fn revokes_the_account(&self) -> bool;
 }
 
 /// The providers users can connect.
@@ -88,10 +95,17 @@ pub fn providers(config: &config::Connections) -> Result<Vec<Arc<dyn Provider>>,
 #[derive(Serialize, Deserialize)]
 struct Tokens {
     access_token: String,
-    refresh_token: String,
+    refresh_token: Option<String>,
+}
+
+impl Tokens {
+    fn usable(&self, fresh: bool, refused: Option<&str>) -> bool {
+        (fresh || self.refresh_token.is_none()) && refused != Some(self.access_token.as_str())
+    }
 }
 
 struct Stored {
+    account: String,
     tokens: Vec<u8>,
     nonce: Vec<u8>,
     fresh: bool,
@@ -105,10 +119,30 @@ pub(crate) struct Account {
     pub(crate) reconnect_needed: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Unlinked {
     pub(crate) account: String,
-    refresh_token: Option<String>,
+    token: Option<String>,
 }
+
+impl From<&Linked> for Unlinked {
+    fn from(linked: &Linked) -> Self {
+        let grant = &linked.grant;
+
+        Self {
+            account: linked.account.clone(),
+            token: Some(
+                grant
+                    .refresh_token
+                    .as_ref()
+                    .unwrap_or(&grant.access_token)
+                    .clone(),
+            ),
+        }
+    }
+}
+
+type Refreshing = HashMap<(Uuid, String), Arc<tokio::sync::Mutex<()>>>;
 
 fn owner(user: Uuid, provider: &str) -> Vec<u8> {
     [user.as_bytes(), provider.as_bytes()].concat()
@@ -119,10 +153,17 @@ pub(crate) struct Connections {
     pool: PgPool,
     vault: Vault,
     providers: Arc<BTreeMap<&'static str, Arc<dyn Provider>>>,
+    refreshing: Arc<Mutex<Refreshing>>,
+    tasks: TaskTracker,
 }
 
 impl Connections {
-    pub(crate) fn new(pool: PgPool, vault: Vault, providers: Vec<Arc<dyn Provider>>) -> Self {
+    pub(crate) fn new(
+        pool: PgPool,
+        vault: Vault,
+        providers: Vec<Arc<dyn Provider>>,
+        tasks: TaskTracker,
+    ) -> Self {
         Self {
             pool,
             vault,
@@ -132,6 +173,8 @@ impl Connections {
                     .map(|provider| (provider.id(), provider))
                     .collect(),
             ),
+            refreshing: Arc::default(),
+            tasks,
         }
     }
 
@@ -175,28 +218,30 @@ impl Connections {
     }
 
     pub(crate) async fn revoke(&self, provider: &str, unlinked: Unlinked) {
-        let (Some(adapter), Some(refresh_token)) =
-            (self.provider(provider), unlinked.refresh_token)
-        else {
+        let (Some(adapter), Some(token)) = (self.provider(provider), unlinked.token) else {
             return;
         };
 
-        let used = sqlx::query_scalar!(
-            r#"
-                SELECT EXISTS (
-                    SELECT 1 FROM connected_accounts WHERE provider = $1 AND account = $2
-                ) AS "used!"
-            "#,
-            provider,
-            unlinked.account
-        )
-        .fetch_one(&self.pool)
-        .await;
+        let used = if adapter.revokes_the_account() {
+            sqlx::query_scalar!(
+                r#"
+                    SELECT EXISTS (
+                        SELECT 1 FROM connected_accounts WHERE provider = $1 AND account = $2
+                    ) AS "used!"
+                "#,
+                provider,
+                unlinked.account
+            )
+            .fetch_one(&self.pool)
+            .await
+        } else {
+            Ok(false)
+        };
 
         match used {
             Ok(true) => {}
             Ok(false) => {
-                if let Err(error) = adapter.revoke(&refresh_token).await {
+                if let Err(error) = adapter.revoke(&token).await {
                     tracing::warn!(%error, provider, "a connected account could not be revoked");
                 }
             }
@@ -204,17 +249,6 @@ impl Connections {
                 tracing::warn!(%error, provider, "a connected account was not revoked");
             }
         }
-    }
-
-    pub(crate) async fn discard(&self, provider: &str, linked: Linked) {
-        self.revoke(
-            provider,
-            Unlinked {
-                account: linked.account,
-                refresh_token: linked.grant.refresh_token,
-            },
-        )
-        .await;
     }
 
     pub(crate) async fn redeem(
@@ -236,7 +270,7 @@ impl Connections {
             return Ok(linked);
         }
 
-        self.discard(provider, linked).await;
+        self.revoke(provider, Unlinked::from(&linked)).await;
 
         Err(Error::NotGranted)
     }
@@ -246,19 +280,13 @@ impl Connections {
         transaction: &mut PgConnection,
         user: Uuid,
         provider: &str,
-        linked: Linked,
+        linked: &Linked,
     ) -> Result<(), Error> {
-        let Some(refresh_token) = linked.grant.refresh_token else {
-            return Err(Error::Provider(ProviderError::Failed(
-                "the answer has no refresh token".to_owned(),
-            )));
-        };
-
         let (tokens, nonce) = self.vault.seal(
             &owner(user, provider),
             &serde_json::to_string(&Tokens {
-                access_token: linked.grant.access_token,
-                refresh_token,
+                access_token: linked.grant.access_token.clone(),
+                refresh_token: linked.grant.refresh_token.clone(),
             })?,
         )?;
 
@@ -268,7 +296,7 @@ impl Connections {
              VALUES ($1, $2, $3, $4, $5, $6, now() + $7)",
             user,
             provider,
-            linked.account,
+            &linked.account,
             &linked.scopes,
             tokens,
             nonce.as_slice(),
@@ -297,10 +325,124 @@ impl Connections {
 
         Ok(deleted.map(|deleted| Unlinked {
             account: deleted.account,
-            refresh_token: self
+            token: self
                 .tokens(user, provider, &deleted.tokens, &deleted.nonce)
-                .map(|tokens| tokens.refresh_token),
+                .map(|tokens| tokens.refresh_token.unwrap_or(tokens.access_token)),
         }))
+    }
+
+    async fn current(&self, user: Uuid, provider: &str) -> Result<Stored, Error> {
+        sqlx::query_as!(
+            Stored,
+            r#"
+                SELECT account, tokens, nonce, reconnect_needed,
+                    coalesce(expires_at > now() + interval '1 minute', true) AS "fresh!"
+                FROM connected_accounts WHERE user_id = $1 AND provider = $2
+            "#,
+            user,
+            provider
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .filter(|stored| !stored.reconnect_needed)
+        .ok_or(Error::ReconnectNeeded)
+    }
+
+    async fn replaced(&self, user: Uuid, provider: &str) -> Result<String, Error> {
+        let stored = self.current(user, provider).await?;
+
+        self.tokens(user, provider, &stored.tokens, &stored.nonce)
+            .map(|tokens| tokens.access_token)
+            .ok_or(Error::ReconnectNeeded)
+    }
+
+    async fn refresh(
+        &self,
+        user: Uuid,
+        provider: &str,
+        refused: Option<&str>,
+    ) -> Result<String, Error> {
+        let lock = Arc::clone(
+            self.refreshing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry((user, provider.to_owned()))
+                .or_default(),
+        );
+
+        let _held = lock.lock().await;
+        let stored = self.current(user, provider).await?;
+        let tokens = self.tokens(user, provider, &stored.tokens, &stored.nonce);
+
+        if let Some(tokens) = &tokens
+            && tokens.usable(stored.fresh, refused)
+        {
+            return Ok(tokens.access_token.clone());
+        }
+
+        let refreshed = match tokens.and_then(|tokens| tokens.refresh_token) {
+            Some(refresh_token) => match self.ready(provider)?.refresh(&refresh_token).await {
+                Ok(grant) => Some((grant, refresh_token)),
+                Err(ProviderError::Refused) => None,
+                Err(error) => return Err(Error::Provider(error)),
+            },
+            None => None,
+        };
+
+        let Some((grant, refresh_token)) = refreshed else {
+            let marked = sqlx::query!(
+                "UPDATE connected_accounts SET reconnect_needed = true \
+                 WHERE user_id = $1 AND provider = $2 AND nonce = $3",
+                user,
+                provider,
+                stored.nonce
+            )
+            .execute(&self.pool)
+            .await?;
+
+            if marked.rows_affected() == 0 {
+                return self.replaced(user, provider).await;
+            }
+
+            return Err(Error::ReconnectNeeded);
+        };
+
+        let tokens = Tokens {
+            access_token: grant.access_token,
+            refresh_token: Some(grant.refresh_token.unwrap_or(refresh_token)),
+        };
+
+        let (sealed, nonce) = self
+            .vault
+            .seal(&owner(user, provider), &serde_json::to_string(&tokens)?)?;
+
+        let updated = sqlx::query!(
+            "UPDATE connected_accounts SET tokens = $3, nonce = $4, expires_at = now() + $5 \
+             WHERE user_id = $1 AND provider = $2 AND nonce = $6",
+            user,
+            provider,
+            sealed,
+            nonce.as_slice(),
+            grant.expires_in as _,
+            stored.nonce
+        )
+        .execute(&self.pool)
+        .await?;
+
+        if updated.rows_affected() == 0 {
+            self.revoke(
+                provider,
+                Unlinked {
+                    account: stored.account,
+                    token: tokens.refresh_token,
+                },
+            )
+            .await;
+
+            return self.replaced(user, provider).await;
+        }
+
+        Ok(tokens.access_token)
     }
 
     pub(crate) async fn access_token(
@@ -309,73 +451,23 @@ impl Connections {
         provider: &str,
         refused: Option<&str>,
     ) -> Result<String, Error> {
-        let mut transaction = self.pool.begin().await?;
+        let stored = self.current(user, provider).await?;
 
-        let stored: Stored = sqlx::query_as!(
-            Stored,
-            r#"
-                SELECT tokens, nonce, expires_at > now() + interval '1 minute' AS "fresh!",
-                    reconnect_needed
-                FROM connected_accounts
-                WHERE user_id = $1 AND provider = $2 FOR UPDATE
-            "#,
-            user,
-            provider
-        )
-        .fetch_optional(&mut *transaction)
-        .await?
-        .filter(|stored| !stored.reconnect_needed)
-        .ok_or(Error::ReconnectNeeded)?;
+        if let Some(tokens) = self.tokens(user, provider, &stored.tokens, &stored.nonce)
+            && tokens.usable(stored.fresh, refused)
+        {
+            return Ok(tokens.access_token);
+        }
 
-        let refreshed = match self.tokens(user, provider, &stored.tokens, &stored.nonce) {
-            Some(tokens) if stored.fresh && refused != Some(tokens.access_token.as_str()) => {
-                return Ok(tokens.access_token);
-            }
-            Some(tokens) => match self.ready(provider)?.refresh(&tokens.refresh_token).await {
-                Ok(grant) => Some((grant, tokens.refresh_token)),
-                Err(ProviderError::Refused) => None,
-                Err(error) => return Err(Error::Provider(error)),
-            },
-            None => None,
-        };
+        let (connections, provider) = (self.clone(), provider.to_owned());
+        let refused = refused.map(str::to_owned);
 
-        let Some((grant, refresh_token)) = refreshed else {
-            sqlx::query!(
-                "UPDATE connected_accounts SET reconnect_needed = true \
-                 WHERE user_id = $1 AND provider = $2",
-                user,
-                provider
-            )
-            .execute(&mut *transaction)
-            .await?;
-
-            transaction.commit().await?;
-            return Err(Error::ReconnectNeeded);
-        };
-
-        let tokens = Tokens {
-            access_token: grant.access_token,
-            refresh_token: grant.refresh_token.unwrap_or(refresh_token),
-        };
-
-        let (sealed, nonce) = self
-            .vault
-            .seal(&owner(user, provider), &serde_json::to_string(&tokens)?)?;
-
-        sqlx::query!(
-            "UPDATE connected_accounts SET tokens = $3, nonce = $4, expires_at = now() + $5 \
-             WHERE user_id = $1 AND provider = $2",
-            user,
-            provider,
-            sealed,
-            nonce.as_slice(),
-            grant.expires_in as _
-        )
-        .execute(&mut *transaction)
-        .await?;
-
-        transaction.commit().await?;
-
-        Ok(tokens.access_token)
+        self.tasks
+            .spawn(async move {
+                connections
+                    .refresh(user, &provider, refused.as_deref())
+                    .await
+            })
+            .await?
     }
 }

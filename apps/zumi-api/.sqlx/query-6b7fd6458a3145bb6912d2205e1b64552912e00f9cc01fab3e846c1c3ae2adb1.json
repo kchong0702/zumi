@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT EXISTS (\n                    SELECT 1 FROM connected_accounts WHERE provider = $1 AND account = $2\n                ) AS \"used!\"\n            ",
+  "query": "\n                    SELECT EXISTS (\n                        SELECT 1 FROM connected_accounts WHERE provider = $1 AND account = $2\n                    ) AS \"used!\"\n                ",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "f4ea961bc7bbe0ba2d4509f4703fee30f7e77796a804ce55ca43fa6e605c1fe2"
+  "hash": "6b7fd6458a3145bb6912d2205e1b64552912e00f9cc01fab3e846c1c3ae2adb1"
 }

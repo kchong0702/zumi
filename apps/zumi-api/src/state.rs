@@ -13,7 +13,7 @@ use crate::{
     connections::{Connections, Provider},
     history::History,
     marketplace::{Catalog, Marketplace},
-    mcp::ConnectedTools,
+    mcp::{self, ConnectedTools},
     rerank::Reranker,
     schedules::Schedules,
     search::Search,
@@ -87,9 +87,15 @@ impl AppState {
                 .iter()
                 .map(|provider| provider.id())
                 .collect::<Vec<_>>(),
+            &mcp::TOOL_SCOPES.map(|(tool, _)| tool),
         )?;
 
-        let connections = Connections::new(pool.clone(), vault.clone(), providers);
+        let connections = Connections::new(
+            pool.clone(),
+            vault.clone(),
+            providers,
+            background.tasks.clone(),
+        );
 
         let auth = Auth::new(
             Arc::clone(&keycloak),

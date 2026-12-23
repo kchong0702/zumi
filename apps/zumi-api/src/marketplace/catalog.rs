@@ -37,6 +37,7 @@ pub(super) enum Kind {
 pub(super) struct Server {
     pub(super) url: Url,
     pub(super) provider: String,
+    #[serde(default)]
     pub(super) scopes: Vec<String>,
     pub(super) tools: Vec<String>,
 }
@@ -96,10 +97,6 @@ fn server(entry: &mut Entry, providers: &[&str]) -> Result<Content, Problem> {
 
     if !providers.contains(&server.provider.as_str()) {
         return Err(Problem::Provider(server.provider));
-    }
-
-    if server.scopes.is_empty() {
-        return Err(Problem::Empty("scopes"));
     }
 
     if server.tools.is_empty() {
@@ -183,7 +180,11 @@ impl Item {
 pub(crate) struct Catalog(Vec<Item>);
 
 impl Catalog {
-    pub(crate) fn load(path: &Path, providers: &[&str]) -> Result<Self, CatalogError> {
+    pub(crate) fn load(
+        path: &Path,
+        providers: &[&str],
+        own_tools: &[&str],
+    ) -> Result<Self, CatalogError> {
         let entries: Vec<Entry> = yaml_serde::from_str(&fs::read_to_string(path)?)?;
         let skills = path.with_file_name("catalog").join("skills");
         let mut ids = HashSet::new();
@@ -199,14 +200,16 @@ impl Catalog {
             };
 
             let item = item.and_then(|item| {
-                if let Content::Server(server) = &item.content
-                    && let Some(tool) = server
-                        .tools
-                        .iter()
-                        .map(|tool| item.exposed(tool))
-                        .find(|tool| !exposed.insert(tool.clone()))
-                {
-                    return Err(Problem::Tool(tool));
+                if let Content::Server(server) = &item.content {
+                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                        if own_tools.contains(&tool.as_str()) {
+                            return Err(Problem::OwnTool(tool));
+                        }
+
+                        if !exposed.insert(tool.clone()) {
+                            return Err(Problem::Tool(tool));
+                        }
+                    }
                 }
 
                 Ok(item)

@@ -26,6 +26,7 @@ rand = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 rmcp = { version = "3.13", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+rmcp-reqwest = { package = "reqwest", version = "0.13", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
 schemars = { version = "1", features = ["uuid1"] }
@@ -49,4 +50,5 @@ yaml_serde = "0.10"
 figment = { version = "0.10", features = ["toml", "env", "test"] }
 jsonwebtoken = "9"
 tempfile = "3"
+tracing-subscriber = "0.3"
 uuid = { version = "1", features = ["v4"] }

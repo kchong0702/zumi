@@ -6,7 +6,7 @@ description: Sort the user's recent email into what needs a reply, what to read 
 # Email triage
 
 1. Find the recent mail with your email tools. Take what the user asked for, such as "since Friday" or "unread". Without that, take the unread mail in the inbox from the last two days.
-   - When you have no email tool, say that no mailbox is connected and that they can connect one on the Skills & MCP page, and stop there. When the user pastes emails into the chat, sort those instead.
+   - When you have no email tool, say that you can't use their mailbox right now and that the Skills & MCP page shows whether it needs connecting or reconnecting, and stop there. When the user pastes emails into the chat, sort those instead.
 2. Read the whole thread before you decide that a message needs a reply, because someone may have answered it already.
 3. Put each thread in exactly one group:
    - **Reply**: a person asks the user something or waits for them, and the user hasn't answered.

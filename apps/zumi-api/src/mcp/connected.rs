@@ -39,6 +39,7 @@ pub(crate) struct ConnectedTools {
     connections: Connections,
     limits: Arc<config::Connections>,
     listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
+    failed: Arc<Mutex<HashMap<(Uuid, String), Instant>>>,
 }
 
 async fn attempt<T, F: Future<Output = Result<T, ServiceError>>>(
@@ -84,6 +85,12 @@ fn readable(result: &CallToolResult) -> String {
         .map_or_else(|| "The answer has no text.".to_owned(), ToString::to_string)
 }
 
+fn writes(tool: &Tool) -> bool {
+    tool.annotations
+        .as_ref()
+        .is_some_and(|annotations| annotations.read_only_hint == Some(false))
+}
+
 fn problem(text: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
@@ -101,6 +108,7 @@ impl ConnectedTools {
             connections,
             limits: Arc::new(limits),
             listed: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -145,6 +153,19 @@ impl ConnectedTools {
             return Arc::clone(tools);
         }
 
+        let known = kept.map_or_default(|(_, tools)| tools);
+        let caller = (user, server.id.clone());
+
+        if self
+            .failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&caller)
+            .is_some_and(|at| at.elapsed() < self.limits.tools_retry_after)
+        {
+            return known;
+        }
+
         match self
             .ask(
                 user,
@@ -163,9 +184,20 @@ impl ConnectedTools {
 
                 tools
             }
+            Err(Failure::Access(connections::Error::ReconnectNeeded)) => known,
             Err(error) => {
-                tracing::warn!(%error, server = server.id, "an MCP server's tools could not be listed");
-                kept.map_or_default(|(_, tools)| tools)
+                tracing::warn!(
+                    error = error.reason(),
+                    server = server.id,
+                    "an MCP server's tools could not be listed"
+                );
+
+                self.failed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(caller, Instant::now());
+
+                known
             }
         }
     }
@@ -186,7 +218,9 @@ impl ConnectedTools {
                 .tools
                 .iter()
                 .filter_map(|(exposed, name)| {
-                    let tool = listed.iter().find(|tool| tool.name == *name)?;
+                    let tool = listed
+                        .iter()
+                        .find(|tool| tool.name == *name && !writes(tool))?;
 
                     Some(
                         Tool::new(
@@ -234,6 +268,17 @@ impl ConnectedTools {
             return Ok(Some(reconnect()));
         }
 
+        if self
+            .server_tools(user, server)
+            .await
+            .iter()
+            .any(|listed| listed.name == *tool && writes(listed))
+        {
+            return Ok(Some(problem(
+                "Zumi may not use this tool, since it can change things.".to_owned(),
+            )));
+        }
+
         let mut request = CallToolRequestParams::new(tool.clone());
         request.arguments = arguments;
 
@@ -253,11 +298,17 @@ impl ConnectedTools {
                 (error.message.into_owned(), Some(true))
             }
             Err(error) => {
-                tracing::warn!(%error, server = server.id, "an MCP server's tool failed");
+                tracing::warn!(
+                    error = error.reason(),
+                    server = server.id,
+                    "an MCP server's tool failed"
+                );
 
-                return Ok(Some(problem(format!(
-                    "{item} didn't answer. Try again later."
-                ))));
+                return Ok(Some(problem(if error.is_refused() {
+                    format!("{item} refused the request.")
+                } else {
+                    format!("{item} didn't answer. Try again later.")
+                })));
             }
         };
 

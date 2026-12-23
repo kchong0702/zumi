@@ -14,7 +14,7 @@ const IDENTITY: &str = "openid email";
 #[derive(Deserialize)]
 struct Tokens {
     access_token: String,
-    expires_in: u64,
+    expires_in: Option<u64>,
     refresh_token: Option<String>,
     #[serde(default)]
     scope: String,
@@ -26,7 +26,7 @@ impl From<Tokens> for Grant {
         Self {
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
-            expires_in: Duration::from_secs(tokens.expires_in),
+            expires_in: tokens.expires_in.map(Duration::from_secs),
         }
     }
 }
@@ -156,10 +156,14 @@ impl Provider for Google {
             .into())
     }
 
-    async fn revoke(&self, refresh_token: &str) -> Result<(), ProviderError> {
-        self.post(&self.config.revoke_url, &[("token", refresh_token)])
+    async fn revoke(&self, token: &str) -> Result<(), ProviderError> {
+        self.post(&self.config.revoke_url, &[("token", token)])
             .await?;
 
         Ok(())
+    }
+
+    fn revokes_the_account(&self) -> bool {
+        true
     }
 }

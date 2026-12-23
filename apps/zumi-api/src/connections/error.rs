@@ -19,6 +19,8 @@ pub(crate) enum Error {
     NotGranted,
     #[error("the user must connect the account again")]
     ReconnectNeeded,
+    #[error("the refresh stopped: {0}")]
+    Stopped(#[from] tokio::task::JoinError),
     #[error("{0}")]
     Provider(ProviderError),
     #[error("{0}")]

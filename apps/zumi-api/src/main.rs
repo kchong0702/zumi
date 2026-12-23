@@ -6,7 +6,9 @@ use secrecy::ExposeSecret;
 use sqlx::postgres::PgConnectOptions;
 use telemetry::{Service, Telemetry};
 use tracing::error;
-use zumi_api::{config::Config, delete_old_wiki_tokens, schema::Schema, server};
+use zumi_api::{
+    DISABLED_LOG_TARGETS, config::Config, delete_old_wiki_tokens, schema::Schema, server,
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Direction {
@@ -77,7 +79,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         &Service {
             version: env!("CARGO_PKG_VERSION"),
             environment: config.app.env.as_str(),
-            disabled_log_targets: &[],
+            disabled_log_targets: DISABLED_LOG_TARGETS,
         },
     )?;
 

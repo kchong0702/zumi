@@ -40,6 +40,8 @@ pub enum Problem {
     Provider(String),
     #[error("another item has a tool named {0}")]
     Tool(String),
+    #[error("Zumi has a tool named {0}")]
+    OwnTool(String),
     #[error("a skill needs an instruction")]
     NoInstruction,
     #[error("a built-in has no digest, since its files aren't served")]

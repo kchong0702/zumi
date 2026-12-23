@@ -8,7 +8,7 @@ use tracing_subscriber::{
 
 use crate::config::LogFormat;
 
-pub(crate) fn filter(level: &str, disabled_log_targets: &[&str]) -> Result<EnvFilter, ParseError> {
+pub fn filter(level: &str, disabled_log_targets: &[&str]) -> Result<EnvFilter, ParseError> {
     disabled_log_targets
         .iter()
         .try_fold(EnvFilter::try_new(level)?, |acc, target| {

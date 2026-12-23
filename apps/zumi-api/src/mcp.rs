@@ -43,11 +43,12 @@ pub(crate) use connected::ConnectedTools;
 
 use error::{Error, Refusal};
 
+pub const DISABLED_LOG_TARGETS: &[&str] = &["rmcp::transport::worker"];
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
 
-const TOOL_SCOPES: [(&str, &str); 5] = [
+pub(crate) const TOOL_SCOPES: [(&str, &str); 5] = [
     ("web_search", "search"),
     ("create_schedule", "schedule"),
     ("list_schedules", "schedule"),

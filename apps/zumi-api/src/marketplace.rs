@@ -30,7 +30,7 @@ use catalog::{Content, Item, Kind, Permission, Server};
 use skill::SkillFiles;
 
 use crate::{
-    connections::{self, Account, Authorization, Connections, Consent},
+    connections::{self, Account, Authorization, Connections, Consent, Linked, Unlinked},
     state::AppState,
 };
 
@@ -291,6 +291,81 @@ impl Marketplace {
         Ok(provider.consent_url(&self.scopes(user, item, server).await?, consent))
     }
 
+    async fn store(
+        &self,
+        user: Uuid,
+        item: &Item,
+        linked: Option<&Linked>,
+    ) -> Result<Option<Unlinked>, Error> {
+        let mut transaction = self.pool.begin().await?;
+
+        sqlx::query!(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))",
+            user
+        )
+        .execute(&mut *transaction)
+        .await?;
+
+        let (mut digest, mut files, mut tools, mut replaced) = (None, None, None, None);
+
+        match &item.content {
+            Content::BuiltIn { .. } => {}
+            Content::Skill {
+                digest: pinned,
+                files: served,
+                ..
+            } => {
+                digest = Some(pinned);
+                files = Some(types::Json(served));
+            }
+            Content::Server(server) => {
+                tools = Some(server.tools.as_slice());
+                let installs = installs(&mut *transaction, user).await?;
+
+                if let Some(linked) = linked {
+                    replaced = self
+                        .connections
+                        .unlink(&mut transaction, user, &server.provider)
+                        .await?;
+
+                    if replaced
+                        .as_ref()
+                        .is_some_and(|old| old.account != linked.account)
+                        && !self.siblings(item, server, &installs).is_empty()
+                    {
+                        return Err(Error::OtherAccount);
+                    }
+
+                    self.connections
+                        .link(&mut transaction, user, &server.provider, linked)
+                        .await?;
+                } else if !installs.contains_key(&item.id) {
+                    return Err(connections::Error::NotGranted.into());
+                }
+            }
+        }
+
+        sqlx::query!(
+            "INSERT INTO marketplace_installs \
+             (user_id, kind, item_id, version, digest, files, tools) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, item_id) DO UPDATE \
+             SET version = $4, digest = $5, files = $6, tools = $7, approved_at = now()",
+            user,
+            item.kind as _,
+            &item.id,
+            &item.version,
+            digest,
+            files as _,
+            tools
+        )
+        .execute(&mut *transaction)
+        .await?;
+
+        transaction.commit().await?;
+
+        Ok(replaced)
+    }
+
     async fn install(&self, user: Uuid, id: &str, approval: Approval) -> Result<Listed, Error> {
         let item = self.catalog.item(id).ok_or(Error::NotFound)?;
 
@@ -323,73 +398,24 @@ impl Marketplace {
             _ => None,
         };
 
-        let mut transaction = self.pool.begin().await?;
+        let stored = self.store(user, item, linked.as_ref()).await;
 
-        sqlx::query!(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))",
-            user
-        )
-        .execute(&mut *transaction)
-        .await?;
-
-        let (mut digest, mut files, mut tools, mut replaced) = (None, None, None, None);
-
-        match &item.content {
-            Content::BuiltIn { .. } => {}
-            Content::Skill {
-                digest: pinned,
-                files: served,
-                ..
-            } => {
-                digest = Some(pinned);
-                files = Some(types::Json(served));
-            }
-            Content::Server(server) => {
-                tools = Some(server.tools.as_slice());
-                let installs = installs(&mut *transaction, user).await?;
-
-                if let Some(linked) = linked {
-                    let old = self
-                        .connections
-                        .unlink(&mut transaction, user, &server.provider)
-                        .await?
-                        .filter(|old| old.account != linked.account);
-
-                    if old.is_some() && !self.siblings(item, server, &installs).is_empty() {
-                        transaction.rollback().await?;
-                        self.connections.discard(&server.provider, linked).await;
-                        return Err(Error::OtherAccount);
-                    }
-
-                    self.connections
-                        .link(&mut transaction, user, &server.provider, linked)
-                        .await?;
-
-                    replaced = old.map(|old| (&server.provider, old));
-                } else if !installs.contains_key(&item.id) {
-                    return Err(connections::Error::NotGranted.into());
+        if let Content::Server(server) = &item.content {
+            let ended = match (&stored, &linked) {
+                (Ok(replaced), _) => replaced.clone(),
+                (Err(error), Some(linked)) => {
+                    tracing::warn!(%error, id, "a new connection was not stored");
+                    Some(Unlinked::from(linked))
                 }
+                (Err(_), None) => None,
+            };
+
+            if let Some(ended) = ended {
+                self.connections.revoke(&server.provider, ended).await;
             }
         }
 
-        sqlx::query!(
-"INSERT INTO marketplace_installs              (user_id, kind, item_id, version, digest, files, tools)              VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, item_id) DO UPDATE \
-             SET version = $4, digest = $5, files = $6, tools = $7, approved_at = now()",
-user,
-item.kind as _,
-&item.id,
-&item.version,
-digest,
-files as _,
-tools)
-        .execute(&mut *transaction)
-        .await?;
-
-        transaction.commit().await?;
-
-        if let Some((provider, old)) = replaced {
-            self.connections.revoke(provider, old).await;
-        }
+        stored?;
 
         self.show(user, item).await
     }
