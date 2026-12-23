@@ -1,6 +1,5 @@
 use crate::vault::SealError;
 
-/// Why a provider didn't do what was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
     #[error("the provider no longer accepts the code or token")]

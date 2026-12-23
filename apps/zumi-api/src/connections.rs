@@ -21,7 +21,6 @@ pub use error::ProviderError;
 
 use google::Google;
 
-/// What the app sends to get a provider's consent page.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consent {
@@ -30,7 +29,6 @@ pub struct Consent {
     pub state: String,
 }
 
-/// What the app got back from the consent page, and the verifier of its challenge.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Authorization {
@@ -39,33 +37,24 @@ pub struct Authorization {
     pub redirect_uri: String,
 }
 
-/// The tokens a provider issued.
 pub struct Grant {
     pub access_token: String,
-    /// The new refresh token, when the provider issued one. An account without any uses its
-    /// access token until the provider refuses it.
     pub refresh_token: Option<String>,
-    /// How long the access token lasts, when the provider says.
     pub expires_in: Option<Duration>,
 }
 
-/// What a user's consent gave.
 pub struct Linked {
-    /// The account's name for the user, such as its email address.
     pub account: String,
     pub scopes: Vec<String>,
     pub grant: Grant,
 }
 
-/// A company whose accounts users connect. An adapter holds only what differs between them.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    /// The id the catalog's items name it by, such as `google`.
     fn id(&self) -> &'static str;
 
     fn name(&self) -> &'static str;
 
-    /// Whether this Zumi has the provider's client id and secret.
     fn is_set_up(&self) -> bool;
 
     fn consent_url(&self, scopes: &[String], consent: &Consent) -> Url;
@@ -74,18 +63,11 @@ pub trait Provider: Send + Sync {
 
     async fn refresh(&self, refresh_token: &str) -> Result<Grant, ProviderError>;
 
-    /// Ends the refresh token, or the access token of an account without one.
     async fn revoke(&self, token: &str) -> Result<(), ProviderError>;
 
-    /// Whether revoking one token ends every token this Zumi has for the account.
     fn revokes_the_account(&self) -> bool;
 }
 
-/// The providers users can connect.
-///
-/// # Errors
-///
-/// Fails when the HTTP client can't be built.
 pub fn providers(config: &config::Connections) -> Result<Vec<Arc<dyn Provider>>, reqwest::Error> {
     let http = reqwest::Client::builder().timeout(config.timeout).build()?;
 
