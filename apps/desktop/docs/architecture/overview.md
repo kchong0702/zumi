@@ -130,9 +130,9 @@ History holds only the text of messages, so an answer from an earlier session sh
 **Quizzes** come from `GET /api/quizzes?threadId=<id>`, with what the user has answered, so a card is the same after a restart. The app doesn't read them from the live run: when a run's `write_quiz` or `mark_quiz` step ends, it asks for the list again, and for the topics' levels.
 
 - `QuizCard` shows under the reply of the run that wrote the quiz, one question at a time. A check question after an answer is a quiz of one optional question.
-- Picking an option sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered.
-- An open question has a text field, whose answer goes to the chat as an ordinary message. The research agent marks it, and the card then shows the mark.
-- The topic's level moves with the last answer, and the card says what it is now.
+- Picking an option, or sending a typed answer, sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered.
+- A typed answer is marked by a model, which can take some seconds. The card says so meanwhile and takes no second answer.
+- The topic's level moves with the last answer, and the card says what it did to the level.
 - Questions and options come from the agent and show as plain text.
 
 A check question at the end of a deep research report isn't listed for the general chat, so the app doesn't show it.

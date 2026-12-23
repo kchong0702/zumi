@@ -33,10 +33,7 @@ const show = (changes: Partial<Quiz>) =>
     createElement(
       QueryClientProvider,
       { client: queryClient },
-      createElement(QuizCard, {
-        quiz: { ...quiz, ...changes },
-        onSent: () => undefined,
-      }),
+      createElement(QuizCard, { quiz: { ...quiz, ...changes } }),
     ),
   );
 
@@ -62,7 +59,7 @@ test("a finished quiz says how it went and the topic's level", () => {
     { ...holds, answer: right },
   ];
   expect(show({ questions, level: "known" })).toContain(
-    "You got 2 of 2 right, so this topic is now Known.",
+    "You got 2 of 2 right, so this marked the topic Known.",
   );
 });
 
@@ -72,7 +69,7 @@ test("an answered quick check says what it did to the topic's level", () => {
 
   expect(html).toContain("Quick check on Pods · optional");
   expect(html).toContain(
-    "Right. That counts like a quiz answer, so this topic is now Known.",
+    "Right. That counts like a quiz answer, so this marked the topic Known.",
   );
 });
 

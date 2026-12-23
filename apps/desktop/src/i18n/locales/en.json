@@ -157,17 +157,16 @@
       "right": "Right.",
       "wrong": "Not quite.",
       "checkLevels": {
-        "known": "That counts like a quiz answer, so this topic is now Known.",
-        "new": "This topic now counts as New."
+        "known": "That counts like a quiz answer, so this marked the topic Known.",
+        "new": "This marked the topic New."
       },
       "levels": {
-        "known": "You got {{right}} of {{count}} right, so this topic is now Known.",
-        "new": "You got {{right}} of {{count}} right. That isn't enough to pass, so this topic now counts as New."
+        "known": "You got {{right}} of {{count}} right, so this marked the topic Known.",
+        "new": "You got {{right}} of {{count}} right. That wasn't enough to pass, so this marked the topic New."
       },
       "answerLabel": "Your answer",
       "answer": "Answer",
-      "markedInChat": "Goes to the chat, where it's marked.",
-      "myAnswer": "My answer to “{{question}}”: {{answer}}",
+      "marking": "Marking your answer…",
       "notSaved": "Your answer couldn't be saved. Try again.",
       "loadFailed": "Your quizzes couldn't be loaded."
     },

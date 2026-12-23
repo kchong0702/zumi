@@ -4,7 +4,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { topicsQueryOptions } from "@/shared/api/topics";
-import { fetchQuizzes, pickOption } from "../api/quizzes";
+import { answerQuiz, fetchQuizzes } from "../api/quizzes";
 
 export const quizzesQueryOptions = (threadId: string) =>
   queryOptions({
@@ -19,8 +19,8 @@ export const reloadQuizzes = (client: QueryClient) =>
     client.invalidateQueries({ queryKey: topicsQueryOptions.queryKey }),
   ]);
 
-export const pickOptionMutationOptions = mutationOptions({
-  mutationFn: pickOption,
-  onSettled: (_data, _error, _picked, _result, { client }) =>
+export const answerQuizMutationOptions = mutationOptions({
+  mutationFn: answerQuiz,
+  onSettled: (_data, _error, _answer, _result, { client }) =>
     reloadQuizzes(client),
 });

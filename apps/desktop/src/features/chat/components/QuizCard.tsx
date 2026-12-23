@@ -1,23 +1,13 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
 import type { Quiz } from "../api/quizzes";
-import { usePickOption } from "../hooks/useQuizzes";
+import { useAnswerQuiz } from "../hooks/useQuizzes";
 import OpenAnswer from "./OpenAnswer";
 import styles from "./QuizCard.module.css";
 
-export default function QuizCard({
-  quiz,
-  subject,
-  openNote,
-  onSent,
-}: {
-  quiz: Quiz;
-  subject?: string;
-  openNote?: string;
-  onSent: () => void;
-}) {
+export default function QuizCard({ quiz }: { quiz: Quiz }) {
   const { t } = useTranslation();
-  const pick = usePickOption();
+  const send = useAnswerQuiz();
   const { id, topic, check, questions, level } = quiz;
   const current = questions.findIndex(({ answer }) => !answer);
 
@@ -48,12 +38,11 @@ export default function QuizCard({
                         (answer.right ? styles.right : styles.wrong),
                     )}
                     aria-pressed={answer?.choice === place + 1}
-                    disabled={answer !== null || pick.isPending}
+                    disabled={answer !== null || send.isPending}
                     onClick={() =>
-                      pick.mutate({
+                      send.mutate({
                         quizId: id,
-                        question: index + 1,
-                        choice: place + 1,
+                        answer: { question: index + 1, choice: place + 1 },
                       })
                     }
                   >
@@ -72,17 +61,22 @@ export default function QuizCard({
             )}
             {!answer && options.length === 0 && (
               <OpenAnswer
-                question={question}
-                subject={subject}
-                openNote={openNote}
-                onSent={onSent}
+                marking={send.isPending}
+                onAnswer={(text) =>
+                  send.mutate({
+                    quizId: id,
+                    answer: { question: index + 1, text },
+                  })
+                }
               />
             )}
-            {!answer && pick.isError && (
-              <p role="alert" className={styles.failure}>
-                {t("chat.quiz.notSaved")}
-              </p>
-            )}
+            {!answer &&
+              send.isError &&
+              send.variables.answer.question === index + 1 && (
+                <p role="alert" className={styles.failure}>
+                  {t("chat.quiz.notSaved")}
+                </p>
+              )}
           </div>
         ))}
       {!check && level && (
