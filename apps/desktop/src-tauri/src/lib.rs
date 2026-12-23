@@ -4,7 +4,6 @@ use auth::Auth;
 
 const API_URL: &str = env!("VITE_ZUMI_API_URL");
 
-/// Opens the app and runs it until its window closes.
 pub fn run() -> tauri::Result<()> {
     tracing_subscriber::fmt().init();
 

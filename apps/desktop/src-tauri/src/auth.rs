@@ -20,7 +20,6 @@ pub use session::AccessToken;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(5);
 const SIGNED_IN_PAGE: &str = include_str!("auth/signed_in.html");
 
-/// Signs the user in and keeps their session between runs of the app.
 #[derive(Default)]
 pub struct Auth {
     http: reqwest::Client,
@@ -43,7 +42,6 @@ impl Auth {
     }
 }
 
-/// Signs in through the system browser and stores the session in the OS keychain.
 #[tauri::command]
 pub async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> Result<AccessToken, AuthError> {
     let (sender, callback) = oneshot::channel();
@@ -84,7 +82,6 @@ pub async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> Result<AccessToke
     Ok(access_token)
 }
 
-/// Stops waiting for the browser.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Tauri passes a command its state by value"
@@ -94,13 +91,11 @@ pub fn cancel_sign_in(auth: State<'_, Auth>) {
     auth.listen_on(None);
 }
 
-/// Gets a new access token, or `None` when the user has to sign in.
 #[tauri::command]
 pub async fn access_token(auth: State<'_, Auth>) -> Result<Option<AccessToken>, AuthError> {
     session::renew(&auth.http).await
 }
 
-/// Ends the session on the server and removes it from the OS keychain.
 #[tauri::command]
 pub async fn sign_out(auth: State<'_, Auth>) -> Result<(), AuthError> {
     session::close(&auth.http).await

@@ -8,7 +8,6 @@ use crate::API_URL;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A token for the Zumi API and the socket, and the seconds it lasts.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessToken {
