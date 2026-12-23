@@ -31,7 +31,7 @@ export interface Run {
   lastEventId: number;
   reconnecting: boolean;
   textBeforeEdit: string | null;
-  tooLate: boolean;
+  notice: "too_late" | "not_done" | null;
 }
 
 export type Connection = "connecting" | "connected" | "reconnecting";
@@ -139,12 +139,15 @@ function applyMessage(run: Run, message: RunMessage): Run {
     case "status":
       return { ...run, reconnecting: message.state === "reconnecting" };
     case "error":
-      if (message.code === "not_queued")
+      if (
+        message.code === "not_queued" ||
+        (message.code === "harness_error" && run.state.status !== "sending")
+      )
         return {
           ...run,
           text: run.textBeforeEdit ?? run.text,
           textBeforeEdit: null,
-          tooLate: true,
+          notice: message.code === "not_queued" ? "too_late" : "not_done",
         };
       if (message.code === "run_in_progress" && run.lastEventId > 0) return run;
       if (
@@ -173,6 +176,7 @@ interface ChatState {
     runs: Pick<Run, "id" | "threadId" | "text" | "mode" | "sentAt" | "state">[],
   ) => void;
   edit: (runId: string, text: string) => void;
+  act: (runId: string) => void;
   receive: (message: RunMessage) => void;
   reset: () => void;
 }
@@ -203,7 +207,7 @@ export const useChatStore = create<ChatState>()((set) => ({
           lastEventId: 0,
           reconnecting: false,
           textBeforeEdit: null,
-          tooLate: false,
+          notice: null,
         })),
       ],
     })),
@@ -213,7 +217,15 @@ export const useChatStore = create<ChatState>()((set) => ({
         ...run,
         text,
         textBeforeEdit: run.text,
-        tooLate: false,
+        notice: null,
+      })),
+    })),
+  act: (runId) =>
+    set(({ runs }) => ({
+      runs: withRun(runs, runId, (run) => ({
+        ...run,
+        textBeforeEdit: null,
+        notice: null,
       })),
     })),
   receive: (message) =>

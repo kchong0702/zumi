@@ -6,7 +6,7 @@ The app needs Node, pnpm and the Rust toolchain from the root README, and on Lin
 
 1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/desktop/.env.example` to `apps/desktop/.env`.
 2. Start Keycloak and the Zumi API, as [the Zumi API's guide](../../../zumi-api/docs/development/getting-started.md) says. A local Keycloak keeps the realm it imported first: when sign-in fails with `invalid_scope`, [import the realm again](../../../../README.md#changing-the-realm).
-3. To chat, start the harness and the channel service, as [the channel service's guide](../../../channel-service/docs/development/getting-started.md) says. The dev server's page comes from `http://localhost:1420`, so `apps/channel-service/.env` needs `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS='["tauri://localhost","http://localhost:1420"]'`. Without it the socket is refused with 403 and the app keeps reconnecting.
+3. To chat, start the harness and the channel service, as [the channel service's guide](../../../channel-service/docs/development/getting-started.md) says. The dev server's page comes from `http://localhost:1420`, so `apps/channel-service/.env` needs the `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS` line of its `.env.example`. Without it the socket is refused with 403 and the app keeps reconnecting.
 4. Run `pnpm exec nx run desktop:dev`. It starts Vite on `http://localhost:1420` and opens the app. A change to the React code shows at once, and a change to the Rust code restarts the app.
 
 On macOS the keychain asks again after each Rust rebuild, because an unsigned build counts as a new app. Choose Always Allow.

@@ -114,12 +114,14 @@ sequenceDiagram
 - `applyEvent` turns one AG-UI event into the run's next state. Events it doesn't know change nothing but show that the run is going.
 - Each run remembers its highest event id, and an event at or below it is dropped.
 - A run is `sending` until its first event. When the socket is ready, each `sending` run is sent again under the same id and every other open run is resumed, so nothing is lost or run twice.
-- `run_queued` puts a run in the queue, and its next event takes it out. While it is queued the user can edit it, delete it or send it now. The service doesn't confirm an edit, so the new text shows at once and is taken back when the answer is `not_queued`.
+- `run_queued` puts a run in the queue, and its next event takes it out. While it is queued the user can edit it, delete it or send it now. The service doesn't confirm an edit, so the new text shows at once and is taken back when the answer is `not_queued`. `harness_error` on a run that is already going means only that the button's action failed: the run goes on, and its message says so.
 - `run_resumed` drops text that never got its end.
 
-**History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. When the newest messages have no reply, such as after a restart in the middle of one, the app resumes their runs from the start.
+**History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. The app resumes, from its start, the run of every message on the newest page that has no reply, such as after a restart in the middle of one. While Chat is open the history reloads every 30 seconds, because what Zumi writes once background research ends isn't sent over the socket.
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
+
+The mode menu leaves out deep research, because its plan waits for the user's OK and the app can't ask for it yet.
 
 A reply is markdown. Links open in the browser, and a picture shows as a link, because the content security policy loads none from the internet. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
 

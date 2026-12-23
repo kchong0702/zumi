@@ -36,15 +36,15 @@
   "capabilities": {
     "chat": {
       "name": "Chat",
-      "description": "One ongoing chat with Zumi. Pick Normal, Research or Deep research for each message.",
+      "description": "One ongoing chat with Zumi. Pick Normal or Research for each message.",
       "features": [
         {
           "name": "General chat",
           "what": "Remembers you across chats"
         },
         {
-          "name": "Research modes",
-          "what": "Research or Deep research in the same chat"
+          "name": "Research mode",
+          "what": "Research in the same chat"
         }
       ]
     }
@@ -100,7 +100,10 @@
     "editLabel": "Edit your message",
     "delete": "Delete",
     "sendNow": "Send now",
-    "alreadyStarted": "Zumi had already started on this message, so it wasn't changed.",
+    "notices": {
+      "too_late": "Zumi had already started on this message, so it wasn't changed.",
+      "not_done": "That didn't work. Try again."
+    },
     "stopped": "Stopped.",
     "joined": "Added to the reply Zumi was already working on.",
     "waiting": "Zumi needs your OK to go on, and this app can't ask for it yet.",
@@ -116,7 +119,7 @@
       },
       "research": {
         "name": "Research",
-        "description": "Research agent picks quick or deep"
+        "description": "Research agent looks it up right away"
       },
       "deep_research": {
         "name": "Deep research",

@@ -126,17 +126,21 @@ test("a message written while offline is sent once the socket is ready", async (
   expect(socket.received.map(({ type }) => type)).toEqual(["auth", "message"]);
 });
 
-test("a message left without a reply is followed from its start", async () => {
+test("every message left without a reply is followed from its start", async () => {
   const socket = await ready(1);
   const message = { content: "", createdAt: "2026-12-23T09:00:00Z" };
 
   followUnanswered("thread-1", [
     { ...message, id: "1", runId: "old", role: "user" },
     { ...message, id: "2", runId: "old", role: "assistant" },
-    { ...message, id: "3", runId: "new", role: "user" },
+    { ...message, id: "3", runId: "skipped", role: "user" },
+    { ...message, id: "4", runId: "sent now", role: "user" },
+    { ...message, id: "5", runId: "sent now", role: "assistant" },
+    { ...message, id: "6", runId: "new", role: "user" },
   ]);
 
   expect(socket.received.slice(1)).toEqual([
+    { type: "resume", runId: "skipped", lastEventId: 0 },
     { type: "resume", runId: "new", lastEventId: 0 },
   ]);
 });
