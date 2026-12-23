@@ -229,7 +229,7 @@ impl Config {
         if problems.is_empty() {
             Ok(config)
         } else {
-            Err(Error::Contradictory(problems))
+            Err(Error::Invalid(problems))
         }
     }
 }

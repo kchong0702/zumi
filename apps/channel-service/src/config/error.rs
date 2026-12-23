@@ -5,5 +5,5 @@ pub enum Error {
     #[error("{0}")]
     Figment(#[from] Box<figment::Error>),
     #[error("{}", .0.join("; "))]
-    Contradictory(Vec<&'static str>),
+    Invalid(Vec<&'static str>),
 }
