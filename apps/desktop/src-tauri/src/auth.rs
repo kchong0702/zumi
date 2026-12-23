@@ -12,13 +12,14 @@ pub use error::AuthError;
 pub use session::AccessToken;
 
 const CLIENT_ID: &str = "zumi-app";
-const SCOPES: [&str; 6] = [
+const SCOPES: [&str; 7] = [
     "openid",
     "offline_access",
     "app",
     "search",
     "browse",
     "schedule",
+    "connections",
 ];
 
 #[derive(Default)]

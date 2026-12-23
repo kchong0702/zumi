@@ -52,7 +52,7 @@ fn the_sign_in_page_asks_for_a_code_with_pkce_at_the_loopback_address() {
     assert_eq!(query["code_challenge_method"], "S256");
     assert_eq!(
         query["scope"],
-        "openid offline_access app search browse schedule"
+        "openid offline_access app search browse schedule connections"
     );
 }
 
