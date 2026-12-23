@@ -13,7 +13,12 @@ export type Entry =
   | { kind: "message"; message: Message }
   | { kind: "run"; run: Run };
 
-export function mergeEntries(messages: Message[], runs: Run[]): Entry[] {
+export function conversationOf(
+  threadId: string | undefined,
+  messages: Message[],
+  allRuns: Run[],
+) {
+  const runs = allRuns.filter((run) => run.threadId === threadId);
   const byRun = new Map<string, Entry[]>();
   for (const message of messages)
     byRun.set(message.runId, [
@@ -25,7 +30,11 @@ export function mergeEntries(messages: Message[], runs: Run[]): Entry[] {
     else if (run.state.status !== "unknown")
       byRun.set(run.id, [{ kind: "run", run }]);
   }
-  return [...byRun.values()].flat();
+  return {
+    entries: [...byRun.values()].flat(),
+    running: runs.find(({ state }) => state.status === "running"),
+    sending: runs.some(({ state }) => state.status === "sending"),
+  };
 }
 
 export function useChatConnection() {
@@ -43,15 +52,16 @@ export function useConversation(subject?: string) {
     ...messagesQueryOptions(threadId ?? ""),
     enabled: threadId !== undefined,
   });
-  const allRuns = useChatStore((state) => state.runs);
-  const runs = useMemo(
-    () => allRuns.filter((run) => run.threadId === threadId),
-    [allRuns, threadId],
-  );
+  const runs = useChatStore((state) => state.runs);
   const newest = history.data?.pages[0];
-  const entries = useMemo(
-    () => mergeEntries([...(history.data?.pages ?? [])].reverse().flat(), runs),
-    [history.data, runs],
+  const conversation = useMemo(
+    () =>
+      conversationOf(
+        threadId,
+        [...(history.data?.pages ?? [])].reverse().flat(),
+        runs,
+      ),
+    [history.data, runs, threadId],
   );
 
   useEffect(() => {
@@ -59,9 +69,7 @@ export function useConversation(subject?: string) {
   }, [newest, threadId]);
 
   return {
-    entries,
-    running: runs.find(({ state }) => state.status === "running"),
-    sending: runs.some(({ state }) => state.status === "sending"),
+    ...conversation,
     history,
     error: thread.error ?? history.error,
     retry: () => void (thread.error ? thread : history).refetch(),
