@@ -169,6 +169,76 @@ test("a callout shows its title and text without its marker", () => {
   ]);
 });
 
+test("a callout keeps the code, bold and citations of its title on one line", () => {
+  const html = show(
+    `> [!warning] The \`port\` changed **now** [${DOCS}:4]\n> It is 443.`,
+    {
+      citations: [
+        {
+          marker: `[${DOCS}:4]`,
+          sourceId: DOCS,
+          quote: "443",
+          machineRead: false,
+        },
+      ],
+    },
+  );
+
+  expect(text(html).trim().split(/\n+/)).toEqual([
+    "The port changed now 1",
+    "It is 443.",
+  ]);
+});
+
+test("a claim whose source changed is highlighted, with its formatting and citation", () => {
+  const html = show(
+    `A node is a machine. ==[outdated] It holds **100** pods [${DOCS}:4].== Next.`,
+    {
+      citations: [
+        {
+          marker: `[${DOCS}:4]`,
+          sourceId: DOCS,
+          quote: "110",
+          machineRead: false,
+        },
+      ],
+    },
+  );
+
+  expect(text(html)).toBe(
+    "A node is a machine. Outdated: It holds 100 pods 1. Next.",
+  );
+  expect(text(/<mark.*<\/mark>/.exec(html)?.[0] ?? "")).toBe(
+    "Outdated: It holds 100 pods 1.",
+  );
+});
+
+test("an experiment's result shows without the ids it is filed under", () => {
+  const html = show(
+    [
+      "> [!experiment] Experiment · supported",
+      ">",
+      "> | Metric | Result |",
+      "> | --- | --- |",
+      "> | accuracy | 0.93 [run_12:accuracy] |",
+      ">",
+      "> run_12 · Python · sandbox · 1.2 s",
+    ].join("\n"),
+  );
+
+  expect(html).toContain("<td>0.93</td>");
+  expect(text(html)).toContain("Python · sandbox · 1.2 s");
+  expect(html).not.toContain("run_12");
+});
+
+test("a note shown inside another is a link to it", () => {
+  queryClient.setQueryData(notesQueryOptions.queryKey, [listed]);
+
+  expect(show("![[Kubernetes/Pods]]")).toContain(
+    'href="/notes/Kubernetes/Pods.md"',
+  );
+});
+
 test("front matter and comments stay out of the note", () => {
   expect(
     text(show("---\ntags: [k8s]\n---\n\n# Pods\n\n<!-- hidden -->\n\nText")),

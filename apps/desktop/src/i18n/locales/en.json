@@ -257,6 +257,7 @@
     "levelsFailed": "Your levels couldn't be loaded.",
     "source": "Source {{number}}",
     "sources": "Sources",
+    "outdated": "Outdated:",
     "quoteMissing": "The quote is missing.",
     "machineRead": "This was read from a picture, so check it against the source.",
     "sourceMissing": "The details of this source are missing.",
