@@ -200,6 +200,7 @@
     },
     "startFailed": "“{{question}}” couldn't be started. Try again.",
     "loadFailed": "Your research couldn't be loaded.",
+    "stopped": "Something went wrong with your research, so it stopped. Ask again if you still need it.",
     "inProgress": "In progress",
     "reports": "Reports arrive in chat",
     "starting": "Getting started…",
