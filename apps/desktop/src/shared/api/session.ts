@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
+import { jwtDecode } from "jwt-decode";
 import { queryClient } from "./queryClient";
 
 export interface AccessToken {
@@ -26,6 +27,9 @@ export const toSession = (token: AccessToken): Session => ({
   accessToken: token.accessToken,
   expiresAt: Date.now() + token.expiresIn * 1000,
 });
+
+export const userIdOf = ({ accessToken }: Session) =>
+  jwtDecode(accessToken).sub;
 
 export const sessionQueryOptions = queryOptions<Session | null, AuthErrorCode>({
   queryKey: ["session"],

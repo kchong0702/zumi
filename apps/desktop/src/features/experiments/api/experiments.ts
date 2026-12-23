@@ -1,5 +1,5 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import { http } from "@/shared/api/http";
+import { http, HttpError } from "@/shared/api/http";
 import { wikiPath } from "@/shared/lib/wikiPath";
 
 export interface ExperimentRun {
@@ -44,7 +44,12 @@ export const fetchExperiment = (name: string, signal: AbortSignal) =>
   http.get<ExperimentDetails>(`/api/experiments/${name}`, signal);
 
 export const fetchFiles = (name: string, signal: AbortSignal) =>
-  http.get<ExperimentFile[]>(`/api/experiments/${name}/files`, signal);
+  http
+    .get<ExperimentFile[]>(`/api/experiments/${name}/files`, signal)
+    .catch((error: unknown) => {
+      if (error instanceof HttpError && error.status === 404) return [];
+      throw error;
+    });
 
 export const saveFile = (
   name: string,

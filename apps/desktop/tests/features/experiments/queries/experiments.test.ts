@@ -9,9 +9,13 @@ import {
   saveDraftsMutationOptions,
   undoAddToNoteMutationOptions,
 } from "@/features/experiments/queries/experiments";
-import { useDraftStore } from "@/features/experiments/state/draftStore";
+import {
+  draftsKey,
+  useDraftStore,
+} from "@/features/experiments/state/draftStore";
 import { notesQueryOptions } from "@/shared/api/notes";
 import { queryClient } from "@/shared/api/queryClient";
+import { sessionQueryOptions, toSession } from "@/shared/api/session";
 
 vi.mock("@tauri-apps/plugin-http");
 
@@ -23,11 +27,15 @@ const loaded = [
 
 const name = "modulo-hits";
 
+const tokenOf = (sub: string) => ({
+  accessToken: `.${btoa(JSON.stringify({ sub }))}.`,
+  expiresIn: 300,
+});
+
 beforeEach(() => {
   vi.stubGlobal("window", globalThis);
   mockIPC((command) => {
-    if (command === "access_token")
-      return { accessToken: "app-token", expiresIn: 300 };
+    if (command === "access_token") return tokenOf("ada");
   });
   for (const key of loaded) queryClient.setQueryData<unknown>(key, []);
   queryClient.setQueryData(filesQueryOptions(name).queryKey, [
@@ -51,15 +59,18 @@ afterEach(() => {
 const file = () =>
   queryClient.getQueryData(filesQueryOptions(name).queryKey)?.[0];
 
-const draft = () => useDraftStore.getState().experiments[name]?.["main.py"];
+const draft = () =>
+  useDraftStore.getState().experiments[draftsKey("ada", name)]?.["main.py"];
 
 const type = (text: string, sha = "sha-1") =>
-  useDraftStore.getState().setDraft(name, "main.py", { text, sha });
+  useDraftStore
+    .getState()
+    .setDraft(draftsKey("ada", name), "main.py", { text, sha });
 
-const save = () =>
+const save = (userId = "ada") =>
   queryClient
     .getMutationCache()
-    .build(queryClient, saveDraftsMutationOptions(name))
+    .build(queryClient, saveDraftsMutationOptions(userId, name))
     .execute();
 
 const run = (onOutput: (output: string) => void) =>
@@ -143,9 +154,64 @@ test("what is typed while a save goes on is kept for the next one", async () => 
   });
   type("print(2)\n");
 
-  expect(await save()).toBe(false);
+  expect(await save()).toBe(true);
 
   expect(draft()).toEqual({ text: "print(3)\n", sha: "sha-2" });
+});
+
+test("what one user typed is never saved to the next one who signs in", async () => {
+  type("ada's code");
+  queryClient.setQueryData(
+    sessionQueryOptions.queryKey,
+    toSession(tokenOf("grace")),
+  );
+  vi.mocked(fetch).mockClear();
+
+  expect(await save("grace")).toBe(true);
+  expect(await save("ada")).toBe(false);
+
+  expect(fetch).not.toHaveBeenCalled();
+  expect(draft()).toEqual({
+    text: "ada's code",
+    sha: "sha-1",
+    problem: "failed",
+  });
+});
+
+test.each([
+  ["the file", '[{"path":"other.py","sha":"sha-3","content":""}]', 200],
+  ["all the code", "{}", 404],
+])(
+  "text typed in a file is kept when %s was deleted elsewhere",
+  async (_, files, status) => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(new Response(files, { status }));
+    type("mine");
+
+    expect(await save()).toBe(false);
+    expect(draft()).toEqual({ text: "mine", sha: "sha-1", problem: "deleted" });
+  },
+);
+
+test("an experiment loading while a save lands is loaded again", async () => {
+  const { queryKey } = experimentQueryOptions(name);
+  vi.mocked(fetch).mockImplementation(async (_, init) =>
+    init?.method === "PUT"
+      ? new Response('{"sha":"sha-2"}')
+      : new Promise<Response>(() => undefined),
+  );
+  void queryClient.fetchQuery({
+    ...experimentQueryOptions(name),
+    staleTime: 0,
+  });
+  type("print(2)\n");
+
+  await save();
+
+  expect(queryClient.getQueryData(queryKey)).toMatchObject({ edited: true });
+  expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+  await queryClient.cancelQueries({ queryKey });
 });
 
 test("a failed save keeps the text and says so, and trying again saves it", async () => {

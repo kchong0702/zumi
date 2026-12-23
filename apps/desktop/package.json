@@ -25,6 +25,7 @@
     "cmdk": "^1.1.1",
     "eventsource-parser": "^4.1.3",
     "i18next": "^27.2.16",
+    "jwt-decode": "^4.0.0",
     "katex": "^0.16.47",
     "lucide-react": "^1.70.0",
     "mdast-util-find-and-replace": "^3.0.5",

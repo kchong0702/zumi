@@ -252,11 +252,11 @@ sequenceDiagram
   P->>A: load the experiment and the notes again
 ```
 
-**Nothing typed is lost.** Every change goes into a draft on the device, in `localStorage` as `zumi:drafts`, and a draft goes only once its text is saved or the user picks the other version. So it outlives leaving the page and restarting the app.
+**Nothing typed is lost.** Every change goes into a draft on the device, in `localStorage` as `zumi:drafts`, and a draft goes only once its text is saved or the user gives it up. So it outlives leaving the page, restarting the app and signing out. A draft is kept under the id of the user who typed it, so another account on the device neither sees nor saves it.
 
 - A draft is saved 1 second after the user stops typing, before a run, and when the page opens or closes.
-- When a save fails, the page says that the changes are kept on this device and offers to try again. A run doesn't start while something isn't saved.
-- A save names the version it was typed over. When the file has changed since, the API answers 409 and the user picks a version. When the newer version has the same text, it counts as saved.
+- When a save fails, the page says that the changes are kept on this device and offers to try again. A run doesn't start after a failed save. What the user types while Run saves waits for the next save.
+- A save names the version it was typed over. When the file has changed since, the API answers 409 and the user picks a version. When the newer version has the same text, it counts as saved. A file deleted since stays in the list with the user's text until they discard it.
 - Saves of one experiment go one at a time.
 
 **A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters.
