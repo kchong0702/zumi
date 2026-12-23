@@ -116,6 +116,16 @@ fn refuses_a_bad_config() {
             "must not be empty for key \"database.url\"",
         ),
         (
+            "a blank database url",
+            ("ZUMI_CHANNEL_DATABASE__URL", "\" \""),
+            "must not be empty for key \"database.url\"",
+        ),
+        (
+            "a blank client secret",
+            ("ZUMI_CHANNEL_AUTH__CLIENT_SECRET", "\" \""),
+            "must not be empty for key \"auth.client_secret\"",
+        ),
+        (
             "no allowed origins",
             ("ZUMI_CHANNEL_WEBSOCKET__ALLOWED_ORIGINS", "[]"),
             "websocket.allowed_origins",

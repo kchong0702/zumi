@@ -17,7 +17,7 @@ pub(super) fn non_empty_secret<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<SecretString, D::Error> {
     let secret = SecretString::deserialize(deserializer)?;
-    if secret.expose_secret().is_empty() {
+    if secret.expose_secret().trim().is_empty() {
         return Err(de::Error::custom("must not be empty"));
     }
     Ok(secret)
