@@ -225,7 +225,7 @@ impl Peer {
         } = &input
             && text.trim().is_empty()
         {
-            let reason = "A message's text must not be empty.".to_owned();
+            let reason = "The text must not be empty.".to_owned();
             return self.fail(Some(id), ErrorCode::BadRequest, reason).await;
         }
 
