@@ -34,7 +34,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p channel-servi
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p channel-service`.
 
-Tests need no Keycloak or harness. They sign tokens with RSA keys of their own and serve the realm's discovery document, keys and token endpoint from a fake Keycloak, and script a fake harness. Both are axum servers on `127.0.0.1:0`, in `tests/service/fakes.rs`. The tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment or `.env`, creates a database per test, named `_sqlx_test_*`, and drops the previous run's databases when the next run starts.
+Tests need no Keycloak or harness. They sign tokens with RSA keys of their own and serve the realm's discovery document, keys and token endpoint from a fake Keycloak, and script a fake harness. Both are axum servers on `127.0.0.1:0`, in `tests/channel_service/common/`. The tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment or `.env`, creates a database per test, named `_sqlx_test_*`, and drops the previous run's databases when the next run starts.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p channel-service

@@ -15,9 +15,10 @@ Before you build a mechanism, check whether the standard library or a crate the 
 
 ## Layout
 
-- `src/main.rs` stays thin: it reads the command from the arguments, loads the config, starts telemetry, then migrates or serves. `src/lib.rs` declares the modules and builds the router.
+- `src/main.rs` stays thin: it loads the config, starts telemetry, then runs the service. `src/lib.rs` only declares the modules. `src/router.rs` holds the routes and `src/server.rs` starts and stops the server.
+- Each section of `config.toml` is a struct in its own file under `src/config/`. Put its checks on its fields with the `validator` derive, or give the field a type that can't hold a wrong value, such as `Url` or `NonZeroUsize`.
 - A module with children is `name.rs` beside a `name/` folder, never `mod.rs`.
-- Each module keeps its errors in its own `error.rs`, as a `thiserror` enum. An error implements `IntoResponse` only where it reaches HTTP.
+- Each module whose caller acts on its errors keeps them in its own `error.rs`, as a `thiserror` enum. Startup code (`main`, `server`, `config`, `telemetry`) returns `anyhow::Result` and adds `context`, because its errors are only printed. An error implements `IntoResponse` only where it reaches HTTP.
 - Define a type, function or helper above the code that uses it.
 - Keep items private, or `pub(crate)`, unless another crate needs them.
 - Take settings such as URLs, limits and timeouts from config. Never hardcode them.
@@ -43,9 +44,10 @@ Before you build a mechanism, check whether the standard library or a crate the 
 
 ## Tests
 
+- The tests are one crate, `tests/channel_service/`, laid out like `lib/keycloak-auth/tests`: `main.rs` lists the modules, each file tests one module, `common.rs` holds what they share, and data files go in `tests/fixtures/`.
 - Assert what a user of the code can observe: messages on the socket, requests the harness got and what Postgres recorded. Don't assert how it works inside.
 - Write table-driven tests where cases differ only in their input.
-- Never call the real Keycloak or harness. Use the fakes in `tests/service/fakes.rs`.
+- Never call the real Keycloak or harness. Use the fakes in `tests/channel_service/common/`.
 - Tests that need Postgres use `#[sqlx::test(migrations = false)]` and call `Runs::migrate`, so the schema and `search_path` are tested too.
 
 ## Formatting and lint

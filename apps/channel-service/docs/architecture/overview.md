@@ -23,8 +23,10 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | Module          | Holds                                                                                                          |
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
 | `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves             |
-| `lib.rs`        | `app()`, which builds the HTTP client, Keycloak, `Users`, `Relays` and the router for `/health` and `/ws`      |
-| `config`        | `Config`, read from `config.toml`, then `.env`, then the environment                                           |
+| `lib.rs`        | The module list, nothing else                                                                                  |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
+| `router`        | The routes, `/health` and `/ws`                                                                                |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks           |
 | `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                           |
 | `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
 | `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
@@ -46,7 +48,8 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | Reconnect backoff | Computed in `relay`, jitter from `fastrand`              | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
 | Postgres          | `sqlx` 0.9, runtime queries                              | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
 | Migrations        | `sqlx::migrate!`, reversible, embedded                   | `refinery`, which has no down migrations                                                             |
-| Config            | `figment` with `dotenvy`                                 | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
+| Commands          | `clap`                                                   | Reading `std::env::args` by hand                                                                     |
+| Config            | `figment` with `dotenvy`, checked with `validator`       | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
 | Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`          | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
 | Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp` |                                                                                                      |
 
@@ -161,8 +164,8 @@ A run whose end no relay sees, because the app left before it ended and never re
 
 ## Stopping
 
-On SIGINT or SIGTERM the binary stops accepting connections, cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `[app] shutdown_timeout` for the relays to finish their last writes. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs.
+On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish. Then it cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `shutdown_timeout` again for the relays to finish their last writes. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs.
 
 ## Settings
 
-`config.toml` holds every URL, limit and timeout. Environment variables with the `ZUMI_CHANNEL_` prefix override it, and `__` separates the section from the key, such as `ZUMI_CHANNEL_APP__PORT` or `ZUMI_CHANNEL_DATABASE__URL`. The `.env` next to `config.toml` is read into the environment first and never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. `Config::load` refuses unknown keys, empty required settings, zero durations and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.
+`config.toml` holds every URL, limit and timeout. Environment variables with the `ZUMI_CHANNEL_` prefix override it, and `__` separates the section from the key, such as `ZUMI_CHANNEL_APP__PORT` or `ZUMI_CHANNEL_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.

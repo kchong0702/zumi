@@ -1,5 +1,4 @@
-mod error;
-
+use anyhow::Context;
 use opentelemetry::{KeyValue, trace::TracerProvider};
 use opentelemetry_otlp::{SpanExporter, WithExportConfig};
 use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
@@ -7,24 +6,27 @@ use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::Subscribe
 
 use crate::config::{App, LogFormat, Observability};
 
-pub use error::Error;
-
 pub struct Telemetry {
     tracer: Option<SdkTracerProvider>,
 }
 
 impl Telemetry {
-    pub fn init(app: &App, observability: &Observability) -> Result<Self, Error> {
-        let filter = EnvFilter::try_new(&observability.log_level)?;
+    pub fn init(app: &App, observability: &Observability) -> anyhow::Result<Self> {
+        let filter = EnvFilter::try_new(&observability.log_level)
+            .context("observability.log_level is not a valid filter")?;
         let provider = if observability.tracing_enabled {
             let exporter = SpanExporter::builder()
                 .with_http()
-                .with_endpoint(format!("{}/v1/traces", observability.otlp_endpoint))
-                .build()?;
+                .with_endpoint(format!(
+                    "{}/v1/traces",
+                    observability.otlp_endpoint.as_str().trim_end_matches('/')
+                ))
+                .build()
+                .context("failed to build the OTLP exporter")?;
             let resource = Resource::builder()
                 .with_service_name(observability.service_name.clone())
                 .with_attributes([
-                    KeyValue::new("service.version", app.version.clone()),
+                    KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
                     KeyValue::new("deployment.environment.name", app.env.as_str()),
                 ])
                 .build();

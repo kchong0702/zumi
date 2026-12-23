@@ -1,6 +1,5 @@
 [app]
 env = "dev"
-version = "0.1.0"
 host = "127.0.0.1"
 port = 8400
 header_timeout = "10s"

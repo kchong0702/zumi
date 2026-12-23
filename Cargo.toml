@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/channel-service", "apps/zumi-api", "lib/keycloak-auth"]
+members = ["apps/channel-service", "lib/keycloak-auth"]
 
 [workspace.package]
 edition = "2024"
