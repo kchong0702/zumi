@@ -117,6 +117,25 @@ async fn hands_each_run_a_token_for_its_users_private_wiki_only(
 }
 
 #[sqlx::test(migrations = false)]
+async fn finishes_a_wiki_that_was_left_half_made(_: PgPoolOptions, options: PgConnectOptions) {
+    let api = Api::start(options, |_| {}).await;
+
+    for (creations, user, run) in [(0, ME, MY_RUN), (1, SOMEONE_ELSE, THEIR_RUN)] {
+        *api.gitea.creations_until_outage.lock().unwrap() = Some(creations);
+        let body = json!({ "runId": run, "userId": user });
+        let (interrupted, _) = api.wiki_token(&api.harness(), body.clone()).await;
+        let (finished, answer) = api.wiki_token(&api.harness(), body).await;
+
+        assert_eq!(interrupted, StatusCode::BAD_GATEWAY, "{creations}");
+        assert_eq!(finished, StatusCode::OK, "{creations}: {answer}");
+
+        let token = answer["accessToken"].as_str().unwrap();
+
+        assert_eq!(api.gitea.repos_open_to(token), [user.to_string()]);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn gives_no_token_to_other_callers_or_for_a_run_that_is_not_the_users_or_has_ended(
     _: PgPoolOptions,
     options: PgConnectOptions,

@@ -37,6 +37,7 @@ struct Kept {
 #[derive(Default)]
 pub struct FakeGitea {
     pub url: String,
+    pub creations_until_outage: Mutex<Option<usize>>,
     pub undeletable: Mutex<Option<String>>,
     kept: Mutex<Kept>,
 }
@@ -55,6 +56,10 @@ async fn admin_only(request: Request, next: Next) -> Response {
 }
 
 async fn create_repo(State(gitea): State<Arc<FakeGitea>>, Json(repo): Json<Value>) -> StatusCode {
+    if gitea.is_down() {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+
     let name = repo["name"].as_str().unwrap().to_owned();
 
     match gitea.kept.lock().unwrap().repos.insert(name, repo) {
@@ -64,6 +69,10 @@ async fn create_repo(State(gitea): State<Arc<FakeGitea>>, Json(repo): Json<Value
 }
 
 async fn create_user(State(gitea): State<Arc<FakeGitea>>, Json(user): Json<Value>) -> StatusCode {
+    if gitea.is_down() {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+
     let name = user["username"].as_str().unwrap().to_owned();
 
     match gitea.kept.lock().unwrap().users.insert(name, user) {
@@ -76,8 +85,12 @@ async fn collaborates(
     State(gitea): State<Arc<FakeGitea>>,
     Path(access): Path<(String, String)>,
 ) -> StatusCode {
-    if gitea.kept.lock().unwrap().collaborators.contains(&access) {
+    let kept = gitea.kept.lock().unwrap();
+
+    if kept.collaborators.contains(&access) {
         StatusCode::NO_CONTENT
+    } else if kept.repos.contains_key(&access.0) && !kept.users.contains_key(&access.1) {
+        StatusCode::UNPROCESSABLE_ENTITY
     } else {
         StatusCode::NOT_FOUND
     }
@@ -215,6 +228,14 @@ impl FakeGitea {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
         gitea
+    }
+
+    fn is_down(&self) -> bool {
+        let mut until = self.creations_until_outage.lock().unwrap();
+        let down = *until == Some(0);
+        *until = until.and_then(|left| left.checked_sub(1));
+
+        down
     }
 
     pub fn repos(&self) -> Vec<Value> {
