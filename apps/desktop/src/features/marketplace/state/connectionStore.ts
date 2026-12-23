@@ -1,14 +1,17 @@
 import { create } from "zustand";
 
 interface ConnectionState {
-  inBrowser: string | null;
+  inBrowser: string[];
   enterBrowser: (id: string) => void;
   leaveBrowser: (id: string) => void;
 }
 
 export const useConnectionStore = create<ConnectionState>()((set) => ({
-  inBrowser: null,
-  enterBrowser: (id) => set({ inBrowser: id }),
+  inBrowser: [],
+  enterBrowser: (id) =>
+    set(({ inBrowser }) => ({ inBrowser: [...inBrowser, id] })),
   leaveBrowser: (id) =>
-    set(({ inBrowser }) => (inBrowser === id ? { inBrowser: null } : {})),
+    set(({ inBrowser }) => ({
+      inBrowser: inBrowser.filter((waiting) => waiting !== id),
+    })),
 }));

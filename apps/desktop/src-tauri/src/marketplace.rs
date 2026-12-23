@@ -79,18 +79,29 @@ pub async fn finish_connection(
     Ok(redemption)
 }
 
-/// Stops connecting an account.
+/// Stops connecting an account; with a `state`, only when that connection still waits for its
+/// consent page.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Tauri passes a command its state by value"
 )]
 #[tauri::command]
-pub fn cancel_connection(loopback: State<'_, Loopback>, connecting: State<'_, Connecting>) {
-    connecting
+pub fn cancel_connection(
+    loopback: State<'_, Loopback>,
+    connecting: State<'_, Connecting>,
+    state: Option<String>,
+) {
+    let cancelled = connecting
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .take();
+        .take_if(|started| {
+            state
+                .as_ref()
+                .is_none_or(|state| started.state().secret() == state)
+        });
 
-    loopback.cancel();
+    if state.is_none() || cancelled.is_some() {
+        loopback.cancel();
+    }
 }

@@ -19,7 +19,7 @@ export function useItemChange(id: string) {
     approve,
     remove,
     cancel,
-    isInBrowser: useConnectionStore(({ inBrowser }) => inBrowser === id),
+    isInBrowser: useConnectionStore(({ inBrowser }) => inBrowser.includes(id)),
     isPending: latest?.status === "pending",
     error: latest?.error ?? null,
   };

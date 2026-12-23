@@ -30,7 +30,7 @@ const reloadItems = (client: QueryClient) =>
 async function authorize(id: string) {
   const request = await startConnection();
   const { url } = await fetchConsentPage(id, request).catch(async (error) => {
-    await cancelConnection();
+    await cancelConnection(request.state);
     throw error;
   });
   const { enterBrowser, leaveBrowser } = useConnectionStore.getState();
@@ -66,5 +66,5 @@ export const removeItemMutationOptions = (id: string) =>
   });
 
 export const cancelConnectionMutationOptions = mutationOptions({
-  mutationFn: cancelConnection,
+  mutationFn: () => cancelConnection(),
 });

@@ -65,4 +65,5 @@ export const startConnection = () => invoke<ConsentRequest>("start_connection");
 export const finishConnection = (state: string, url: string) =>
   invoke<Authorization>("finish_connection", { state, url });
 
-export const cancelConnection = () => invoke<void>("cancel_connection");
+export const cancelConnection = (state?: string) =>
+  invoke<void>("cancel_connection", { state });
