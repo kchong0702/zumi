@@ -17,6 +17,7 @@ thiserror = "2"
 time = "0.3"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde"] }
+validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
 jsonwebtoken = "9"
