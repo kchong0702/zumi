@@ -73,7 +73,7 @@ From the app:
 
 | Message                                                                         | Does                                                                                                                                                                        |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode"}`                | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote"}`     | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
 | `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}` | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
 | `{"type":"resume","runId","lastEventId"}`                                       | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
 | `{"type":"cancel","runId"}`                                                     | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
@@ -104,8 +104,9 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 - **`threadId`**, required, is one of the user's threads. The app opens and lists threads through the Zumi API's `/api/threads`. The harness checks the thread, so another user's thread is `not_found`.
 - **`mode`** is `normal` (the default), `research` or `deep_research`. The harness gets it in `forwardedProps`. It counts only in the general chat.
+- **`openNote`**, optional, is the path of the note the user has open beside a subject's chat, such as `Kubernetes/Pods.md`. The harness gets it in `forwardedProps` as `open_note`. It counts only in a subject's chat.
 
-The thread and the mode aren't recorded: only posting the run needs them.
+The thread, the mode and the open note aren't recorded: only posting the run needs them.
 
 ### Deciding on a plan
 
@@ -135,7 +136,7 @@ A reused id follows its recorded run, whatever `threadId` and `mode` the message
 
 `Relays` keeps one relay task per run in the process, in a map from `RunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode"}`, and `state`, `tools` and `context` are empty; for a decision on a plan `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode", "open_note"}`, and `state`, `tools` and `context` are empty; for a decision on a plan `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
