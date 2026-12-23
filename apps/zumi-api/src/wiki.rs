@@ -1,4 +1,5 @@
 mod error;
+mod experiments;
 mod gitea;
 mod notes;
 
@@ -8,7 +9,7 @@ use anyhow::{Context, ensure};
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -122,4 +123,9 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/wiki/notes", get(notes::notes))
         .route("/api/wiki/notes/{*path}", get(notes::note))
         .route("/api/wiki/files/{*path}", get(notes::file))
+        .route("/api/experiments/{name}/files", get(experiments::files))
+        .route(
+            "/api/experiments/{name}/files/{*path}",
+            put(experiments::save),
+        )
 }

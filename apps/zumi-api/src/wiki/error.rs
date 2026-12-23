@@ -14,6 +14,7 @@ use crate::{auth, history};
 enum ErrorCode {
     InvalidRequest,
     NotFound,
+    FileChanged,
     WikiUnavailable,
 }
 
@@ -22,6 +23,7 @@ impl ErrorCode {
         match self {
             Self::InvalidRequest => "The request is not valid.",
             Self::NotFound => "There is no such note or file.",
+            Self::FileChanged => "This file changed since you opened it, so nothing was saved.",
             Self::WikiUnavailable => "Your notes are unavailable right now. Try again.",
         }
     }
@@ -37,6 +39,8 @@ pub(crate) enum Error {
     Invalid,
     #[error("no such note or file")]
     NotFound,
+    #[error("the file changed since the app read it")]
+    FileChanged,
     #[error("{0}")]
     Auth(#[from] auth::Error),
     #[error("{0}")]
@@ -70,6 +74,7 @@ impl IntoResponse for Error {
             Self::History(error) => return error.into_response(),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
+            Self::FileChanged => (StatusCode::CONFLICT, ErrorCode::FileChanged),
             Self::Gitea(_) | Self::Refused(_) | Self::NoFiles | Self::Encoding(_) => {
                 tracing::warn!(error = %self, "the wiki is unavailable");
                 (StatusCode::BAD_GATEWAY, ErrorCode::WikiUnavailable)
