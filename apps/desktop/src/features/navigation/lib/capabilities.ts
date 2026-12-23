@@ -1,11 +1,12 @@
 import {
   BookOpen,
   CalendarClock,
+  Layers,
   MessageSquare,
   type LucideIcon,
 } from "lucide-react";
 
-export type CapabilityKey = "chat" | "schedule" | "research";
+export type CapabilityKey = "chat" | "schedule" | "research" | "marketplace";
 
 export type Category = "core" | "knowledge";
 
@@ -25,6 +26,7 @@ export const capabilities: Capability[] = [
     path: "/research",
     icon: BookOpen,
   },
+  { key: "marketplace", category: "core", path: "/marketplace", icon: Layers },
 ];
 
 export function capabilityAt(pathname: string): Capability | undefined {

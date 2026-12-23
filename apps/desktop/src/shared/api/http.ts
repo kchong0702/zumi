@@ -4,7 +4,10 @@ import { queryClient } from "./queryClient";
 import { currentSession, sessionQueryOptions } from "./session";
 
 export class HttpError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super(`The Zumi API answered ${status}`);
   }
 }
@@ -26,7 +29,12 @@ async function request(
     void queryClient.invalidateQueries({
       queryKey: sessionQueryOptions.queryKey,
     });
-  if (response.status >= 400) throw new HttpError(response.status);
+  if (response.status >= 400) {
+    const problem: { code?: string } | null = await response
+      .json()
+      .catch(() => null);
+    throw new HttpError(response.status, problem?.code);
+  }
   return response;
 }
 

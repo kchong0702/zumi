@@ -76,6 +76,20 @@
           "what": "Plans first, reports back in chat"
         }
       ]
+    },
+    "marketplace": {
+      "name": "Skills & MCP",
+      "description": "Turn on skills and connect services such as mail and calendars. You see what each one can do before you approve it.",
+      "features": [
+        {
+          "name": "Skills",
+          "what": "Teach Zumi how to do a job"
+        },
+        {
+          "name": "MCP servers",
+          "what": "Let Zumi use your accounts"
+        }
+      ]
     }
   },
   "auth": {
@@ -498,5 +512,77 @@
     "changed": "This job just changed. Check it, then try again.",
     "changedWhileEditing": "This job changed while you were editing, so nothing was saved. Close this and open it again.",
     "saveFailed": "Your change couldn't be saved. Try again."
+  },
+  "marketplace": {
+    "title": "Skills & MCP Marketplace",
+    "subtitle": "Install skills and connect MCP servers. Nothing is turned on before you approve what it can do.",
+    "loadFailed": "The marketplace couldn't be loaded.",
+    "empty": "There is nothing here yet.",
+    "nothing": "Nothing matches “{{query}}”.",
+    "filter": "Filter",
+    "filterPlaceholder": "Filter skills and MCP...",
+    "kind": "Kind",
+    "tabs": {
+      "all": "All",
+      "skill": "Skills ({{total}})",
+      "mcp": "MCP servers ({{total}})"
+    },
+    "sections": {
+      "skill": "Skills",
+      "mcp": "MCP servers"
+    },
+    "version": "v{{version}}",
+    "toolCount_one": "{{count}} tool",
+    "toolCount_other": "{{count}} tools",
+    "tools": "Tools: {{tools}}",
+    "account": "Account: {{account}}",
+    "builtIn": "Built in",
+    "on": {
+      "skill": "Active in chat",
+      "mcp": "Connected"
+    },
+    "add": {
+      "skill": "Install skill",
+      "mcp": "Connect MCP"
+    },
+    "remove": {
+      "skill": "Uninstall",
+      "mcp": "Disconnect"
+    },
+    "update": "Update",
+    "reconnect": "Reconnect",
+    "updateAvailable": "Update available",
+    "reconnectNeeded": "Needs connecting again",
+    "notSetUp": "This isn't set up on this Zumi yet.",
+    "waiting": "Finish in your browser…",
+    "working": "One moment…",
+    "approval": {
+      "title": {
+        "skill": "Install {{name}}?",
+        "mcp": "Connect {{name}}?",
+        "update": "Update {{name}}?"
+      },
+      "subtitle": "Here is everything it can do.",
+      "kinds": {
+        "reads": "Reads",
+        "writes": "Writes",
+        "runs": "Runs",
+        "keys": "Keys"
+      },
+      "approve": "Approve"
+    },
+    "problems": {
+      "item_changed": "{{name}} just changed. Check what it can do now, then approve it again.",
+      "built_in": "{{name}} is built in, so it is always on.",
+      "not_set_up": "{{name}} isn't set up on this Zumi yet.",
+      "other_account": "You are already connected to {{provider}} with a different account. Use that account, or disconnect it first.",
+      "access_not_granted": "Zumi didn't get all the access {{name}} needs. Try again and leave every permission ticked.",
+      "provider_unavailable": "{{provider}} can't be reached right now. Try again later.",
+      "refused": "{{provider}} gave Zumi no access, so {{name}} isn't connected.",
+      "timed_out": "The browser took too long. Try again.",
+      "browser": "Your browser couldn't be opened.",
+      "not_https": "The page for connecting {{name}} isn't secure, so Zumi didn't open it.",
+      "failed": "That didn't work. Try again."
+    }
   }
 }
