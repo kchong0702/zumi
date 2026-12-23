@@ -23,12 +23,15 @@ export interface Quiz {
 export const fetchQuizzes = (threadId: string, signal: AbortSignal) =>
   http.get<Quiz[]>(`/api/quizzes?threadId=${threadId}`, signal);
 
-export const pickOption = ({
+export type QuizAnswer = { question: number } & (
+  | { choice: number }
+  | { text: string }
+);
+
+export const answerQuiz = ({
   quizId,
-  question,
-  choice,
+  answer,
 }: {
   quizId: string;
-  question: number;
-  choice: number;
-}) => http.post(`/api/quizzes/${quizId}/answers`, [{ question, choice }]);
+  answer: QuizAnswer;
+}) => http.post(`/api/quizzes/${quizId}/answers`, [answer]);

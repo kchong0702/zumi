@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
-  pickOptionMutationOptions,
+  answerQuizMutationOptions,
   quizzesQueryOptions,
   reloadQuizzes,
 } from "../queries/quizzes";
@@ -28,6 +28,6 @@ export function useQuizzes(threadId: string | undefined, runs: Run[]) {
   });
 }
 
-export function usePickOption() {
-  return useMutation(pickOptionMutationOptions);
+export function useAnswerQuiz() {
+  return useMutation(answerQuizMutationOptions);
 }

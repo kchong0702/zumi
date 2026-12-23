@@ -1,4 +1,4 @@
-import { Fragment, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import Markdown from "@/shared/components/Markdown";
@@ -33,7 +33,9 @@ export default function Conversation({
   const setSentinel = useOlderMessages(history);
   const scroller = useSteadyScroll({ entries, history });
 
-  const toNewest = () => scroller.current?.scrollTo({ top: 0 });
+  useEffect(() => {
+    if (sending) scroller.current?.scrollTo({ top: 0 });
+  }, [scroller, sending]);
 
   if (error && !history.data)
     return (
@@ -87,13 +89,7 @@ export default function Conversation({
                 <RunReply run={entry.run} Answer={Answer} />
               </Fragment>
             ) : entry.kind === "quiz" ? (
-              <QuizCard
-                key={entry.quiz.id}
-                quiz={entry.quiz}
-                subject={subject}
-                openNote={openNote}
-                onSent={toNewest}
-              />
+              <QuizCard key={entry.quiz.id} quiz={entry.quiz} />
             ) : (
               <Bubble
                 key={entry.message.id}
@@ -123,12 +119,7 @@ export default function Conversation({
         </div>
       </div>
       <RunStatus running={running} sending={sending} />
-      <AskBox
-        variant="chat"
-        subject={subject}
-        openNote={openNote}
-        onSent={toNewest}
-      />
+      <AskBox variant="chat" subject={subject} openNote={openNote} />
     </>
   );
 }
