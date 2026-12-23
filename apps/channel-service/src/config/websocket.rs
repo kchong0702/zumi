@@ -5,6 +5,14 @@ use validator::{Validate, ValidationError};
 
 use super::validation::positive;
 
+fn pings_after_a_write_can_time_out(websocket: &WebSocket) -> Result<(), ValidationError> {
+    if websocket.ping_interval <= websocket.write_timeout {
+        return Err(ValidationError::new("ping_interval")
+            .with_message("ping_interval must be longer than write_timeout".into()));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 #[validate(schema(function = "pings_after_a_write_can_time_out"))]
@@ -21,12 +29,4 @@ pub struct WebSocket {
     #[serde(with = "humantime_serde")]
     pub ping_interval: Duration,
     pub max_unauthenticated: NonZeroUsize,
-}
-
-fn pings_after_a_write_can_time_out(websocket: &WebSocket) -> Result<(), ValidationError> {
-    if websocket.ping_interval <= websocket.write_timeout {
-        return Err(ValidationError::new("ping_interval")
-            .with_message("ping_interval must be longer than write_timeout".into()));
-    }
-    Ok(())
 }
