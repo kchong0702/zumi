@@ -17,11 +17,7 @@ from src.agents.learner.learner_model import Level, record_quiz
 from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
 from src.features.quizzes.enums import QuestionFormat, QuizType
-from src.features.quizzes.repository import (
-    create_quiz_responses,
-    get_quiz,
-    list_quizzes,
-)
+from src.features.quizzes.repository import get_quiz, list_quizzes, quiz_responses_kept
 from src.features.quizzes.schemas import QuizQuestionWrite, QuizRead, QuizResponseWrite
 
 WRITE_QUIZ = "write_quiz"
@@ -90,7 +86,7 @@ class Answer(BaseModel):
     choice: int | None = Field(default=None, ge=1)
     """The option picked, numbered from 1, for a choice question"""
 
-    text: str | None = None
+    text: str | None = Field(default=None, max_length=8_000)
     """The answer in the user's words, for an open question"""
 
 
@@ -107,6 +103,18 @@ class Mark(BaseModel):
 
     reason: str
     """Why, with the right answer when it was wrong"""
+
+
+class QuizScore(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    right: int
+    """How many of the quiz's answers so far are right"""
+
+    passed: bool | None
+    """Whether the quiz passed, none while a question has no answer"""
 
 
 class ShownAnswer(BaseModel):
@@ -296,11 +304,10 @@ async def record_marks(
     pass_share: float,
     settings: LearnerSettings,
     memory: MemoryStore | None,
-) -> bool | None:
-    """Keeps answers with their marks and, once every question has one, records in the
-    learner model whether the quiz passed, which it returns, else none. Raises when one
-    of the questions was answered before"""
-    right = await create_quiz_responses(
+) -> QuizScore:
+    """Keeps answers with their marks and, once every question has one, records the
+    result in the learner model. Raises when a question was answered before"""
+    async with quiz_responses_kept(
         sessions,
         quiz.id,
         [
@@ -311,7 +318,7 @@ async def record_marks(
                 else None,
                 text=None
                 if question.format == QuestionFormat.multiple_choice
-                else answer.text or "",
+                else answer.text,
                 correct=mark.right,
                 reason=mark.reason,
             )
@@ -322,18 +329,18 @@ async def record_marks(
                 strict=True,
             )
         ],
-    )
-    if right is None:
-        answered = {response.question_number for response in quiz.responses}
-        raise QuizAlreadyMarked(
-            quiz.id.hex,
-            [
-                number
-                for number in range(1, len(quiz.questions) + 1)
-                if number not in answered
-            ],
-        )
-    passed = _passed(quiz, right, pass_share)
-    if passed is not None:
-        await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
-    return passed
+    ) as before:
+        if any(mark.question in before for mark in marks):
+            raise QuizAlreadyMarked(
+                quiz.id.hex,
+                [
+                    number
+                    for number in range(1, len(quiz.questions) + 1)
+                    if number not in before
+                ],
+            )
+        right = [*before.values(), *(mark.right for mark in marks)]
+        passed = _passed(quiz, right, pass_share)
+        if passed is not None:
+            await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
+    return QuizScore(right=sum(right), passed=passed)

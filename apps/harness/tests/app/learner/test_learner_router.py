@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from sqlalchemy import Engine, text
 
 from src.app.app import create_app
@@ -16,7 +17,13 @@ from src.features.quizzes.schemas import (
     QuizQuestionWrite,
     QuizWrite,
 )
-from tests.conftest import DATABASE_URL, USER, Realm, RememberingStore
+from tests.conftest import (
+    DATABASE_URL,
+    USER,
+    Realm,
+    RememberingStore,
+    ScriptedChatModel,
+)
 
 pytestmark = [
     pytest.mark.postgres,
@@ -68,6 +75,15 @@ CHOICE = QuizQuestionWrite(
 )
 
 
+OPEN = QuizQuestionWrite(
+    format=QuestionFormat.free_text,
+    question="Why pods?",
+    reference_answer="They group containers.",
+    options=(),
+    citations=CITATIONS,
+)
+
+
 def _check(quiz_id: UUID) -> QuizWrite:
     return QuizWrite(
         id=quiz_id,
@@ -90,15 +106,7 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
         run_id=None,
         topic="Pods",
         type=QuizType.full,
-        questions=(
-            QuizQuestionWrite(
-                format=QuestionFormat.free_text,
-                question="Why pods?",
-                reference_answer="They group containers.",
-                options=(),
-                citations=CITATIONS,
-            ),
-        ),
+        questions=(OPEN,),
     )
     with TestClient(create_app(Container())) as client:
         for quiz in (_check(check), open_quiz):
@@ -123,7 +131,7 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
         opened = client.post(
             f"/learner/quizzes/{open_quiz.id}/answers",
             headers=realm.headers(),
-            json=[{"question": 1, "text": "To group containers"}],
+            json=[{"question": 1, "text": " "}],
         )
         unanswered = client.post(f"/learner/quizzes/{check}/answers", json=[])
 
@@ -135,8 +143,100 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
     assert again.status_code == 409
     assert missing.status_code == 404
     assert opened.status_code == 422
-    assert "Only a run can mark" in opened.json()["detail"]
+    assert opened.json()["detail"] == "Answer 1 must be in the user's words."
     assert unanswered.status_code in (401, 403)
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_an_open_answer_outside_a_run_is_marked_by_the_model(realm: Realm):
+    quiz = _check(uuid4()).model_copy(
+        update={"type": QuizType.full, "questions": (OPEN,)}
+    )
+    marker = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "id": "mark",
+                        "name": "AnswerMark",
+                        "args": {"reason": "It says why.", "right": True},
+                    }
+                ],
+            )
+        ]
+    )
+    with TestClient(create_app(Container())) as client:
+        client.app.state.mark_model = lambda: marker
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        answered = client.post(
+            f"/learner/quizzes/{quiz.id}/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "text": "To group containers"}],
+        )
+        levels = client.get("/learner/topics", headers=realm.headers())
+
+    assert answered.json() == [{"question": 1, "right": True, "reason": "It says why."}]
+    assert [topic["level"] for topic in levels.json()] == ["known"]
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(realm: Realm):
+    check = uuid4()
+
+    def answer(client: TestClient) -> int:
+        return client.post(
+            f"/learner/quizzes/{check}/answers",
+            headers=realm.headers(),
+            json=[{"question": 1, "choice": 1}],
+        ).status_code
+
+    with TestClient(create_app(Container()), raise_server_exceptions=False) as client:
+        client.portal.call(create_quiz, client.app.state.sessions, _check(check))
+        store = client.app.state.learner_store
+        client.app.state.learner_store = None
+        failed = answer(client)
+        client.app.state.learner_store = store
+        again = answer(client)
+        levels = client.get("/learner/topics", headers=realm.headers())
+
+    assert (failed, again) == (500, 200)
+    assert [topic["level"] for topic in levels.json()] == ["known"]
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_the_last_two_answers_at_once_record_the_result_once(realm: Realm):
+    memory = RememberingStore()
+    container = Container()
+    container.memory.override(memory)
+    quiz = _check(uuid4()).model_copy(
+        update={"type": QuizType.full, "questions": (CHOICE, CHOICE)}
+    )
+
+    async def answer_both(app: object) -> list[int]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://harness"
+        ) as client:
+            responses = await asyncio.gather(
+                *(
+                    client.post(
+                        f"/learner/quizzes/{quiz.id}/answers",
+                        headers=realm.headers(),
+                        json=[{"question": question, "choice": 1}],
+                    )
+                    for question in (1, 2)
+                )
+            )
+        return [response.status_code for response in responses]
+
+    with TestClient(create_app(container)) as client:
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        statuses = client.portal.call(answer_both, client.app)
+        levels = client.get("/learner/topics", headers=realm.headers())
+
+    assert statuses == [200, 200]
+    assert len(memory.retained) == 1
+    assert [topic["level"] for topic in levels.json()] == ["known"]
 
 
 @pytest.mark.usefixtures("snapshot")
@@ -192,9 +292,9 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
     with TestClient(create_app(Container())) as client:
         client.portal.call(create_quiz, client.app.state.sessions, quiz)
 
-        def listed(**claims: object) -> httpx.Response:
+        def listed(chat: UUID = thread, **claims: object) -> httpx.Response:
             return client.get(
-                f"/learner/quizzes?thread_id={thread}", headers=realm.headers(**claims)
+                f"/learner/quizzes?thread_id={chat}", headers=realm.headers(**claims)
             )
 
         def answer(question: int, choice: int) -> httpx.Response:
@@ -212,6 +312,7 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
         done = listed()
         topics_done = client.get("/learner/topics", headers=realm.headers())
         someone_elses = listed(sub=str(uuid4()))
+        another_chats = listed(uuid4())
 
     question = {
         "question": "What does a pod run?",
@@ -253,3 +354,4 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
         ("Pods", "new")
     ]
     assert someone_elses.json() == []
+    assert another_chats.json() == []

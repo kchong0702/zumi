@@ -17,12 +17,11 @@ from src.agents.learner.quizzes import (
     answers_by_question,
     find_quiz,
     list_shown_quizzes,
-    mark_choice,
     record_marks,
 )
+from src.agents.sothoth.mark_answer import mark_answers
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
-from src.features.quizzes.enums import QuestionFormat
 
 router = APIRouter(prefix="/learner")
 
@@ -65,22 +64,12 @@ async def answer_quiz(
     answers: list[Answer],
     claims: Annotated[Claims, Depends(verified_claims)],
 ) -> list[Mark]:
-    """Marks the caller's answers to choice questions of their quiz, and records its
-    result once every question has an answer"""
+    """Marks the caller's answers to questions of their quiz, and records its result
+    once every question has an answer"""
     try:
         quiz = await find_quiz(request.app.state.sessions, claims.user_id, quiz_id)
         ordered = answers_by_question(quiz, answers)
-        if any(
-            quiz.questions[answer.question - 1].format != QuestionFormat.multiple_choice
-            for answer in ordered
-        ):
-            raise QuizAnswersInvalid(
-                "Only a run can mark an open question: answer it in the chat."
-            )
-        marks = [
-            mark_choice(answer.question, quiz.questions[answer.question - 1], answer)
-            for answer in ordered
-        ]
+        marks = await mark_answers(request.app.state.mark_model, quiz, ordered)
         await record_marks(
             request.app.state.sessions,
             request.app.state.learner_store,
