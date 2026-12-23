@@ -263,6 +263,16 @@ def _wakes_kept(database: Engine) -> int:
     return len(_rows(database, "SELECT id FROM outbox WHERE subject = 'wakes'"))
 
 
+def _steps(*statuses: str) -> list[dict[str, str]]:
+    """The listed steps of WRITE_PLAN's plan with statuses"""
+    return [
+        {"question": question, "status": status}
+        for question, status in zip(
+            ["Who wrote the first program?", "When?"], statuses, strict=True
+        )
+    ]
+
+
 def _decide(
     client: TestClient, realm: Realm, database: Engine, decision: dict[str, object]
 ) -> list[Event]:
@@ -378,11 +388,15 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
         "status": "awaiting_approval",
         "question": QUESTION,
         "elapsedS": 0,
-        "steps": 2,
-        "stepsDone": 0,
+        "steps": _steps("open", "open"),
         "round": 0,
         "maxRounds": 3,
         "note": "history/first-program.md",
+        "interruptId": _rows(
+            database,
+            "SELECT event #>> '{outcome,interrupts,0,id}' AS id FROM run_events"
+            " WHERE type = 'RUN_FINISHED' AND event #> '{outcome,interrupts}' IS NOT NULL",
+        )[0]["id"],
     }
     assert strangers_list.json() == []
     assert ended_list.json() == []
@@ -454,9 +468,9 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         RESEARCH_MAY_GO_ON.set()
 
     done = zumi.requests[0][-1]
-    assert [(e["status"], e["round"], e["steps"], e["stepsDone"]) for e in running] == [
-        ("running", 1, 2, 0)
-    ]
+    assert [
+        (e["status"], e["round"], e["steps"], e["interruptId"]) for e in running
+    ] == [("running", 1, _steps("open", "open"), None)]
     assert get_notification_metadata(done)["data"]["status"] == "success"
     assert REPORT in done.text
     assert _rows(
@@ -501,7 +515,7 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     assert refused[-1]["type"] == "RUN_ERROR"
     assert refused[-1]["code"] == "invalid_resume"
     assert [(entry["status"], entry["steps"]) for entry in listed] == [
-        ("awaiting_approval", 2)
+        ("awaiting_approval", _steps("open", "open"))
     ]
     assert REPORT in zumi.requests[-1][-1].text
     assert [
@@ -512,6 +526,65 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
         row["status"]
         for row in _rows(database, "SELECT status FROM runs ORDER BY created_at")
     ] == ["finished", "interrupted", "finished", "interrupted", "finished", "finished"]
+
+
+def test_a_change_the_user_asks_for_is_planned_again_and_waits_for_them(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = HandingOverChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            AIMessage("Your new plan is ready."),
+            AIMessage("Your report is done."),
+        ]
+    )
+    research = _HeldChatModel(
+        replies=[
+            WRITE_PLAN,
+            AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "write_research_plan",
+                        "args": {
+                            "sub_questions": ["Where was the first program written?"],
+                            "note": "history/first-program.md",
+                        },
+                        "id": "c-changed-plan",
+                    }
+                ],
+            ),
+            MARK_FIRST,
+            AIMessage(REPORT),
+        ]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(database, 3)
+        changed = _decide(
+            client, realm, database, {"type": "respond", "message": "Only ask where"}
+        )
+        _settled(database, 5)
+        listed = client.get("/deep-research", headers=realm.headers()).json()
+        researched = _decide(client, realm, database, {"type": "approve"})
+        _settled(database, 7)
+
+    assert changed[-1]["outcome"]["type"] == "interrupt"
+    assert research.requests[1][-1].text == "Only ask where"
+    assert [(e["status"], e["round"], e["steps"]) for e in listed] == [
+        (
+            "awaiting_approval",
+            0,
+            [{"question": "Where was the first program written?", "status": "open"}],
+        )
+    ]
+    assert _text(researched).endswith(REPORT)
+    assert [
+        get_notification_metadata(request[-1])["data"]["status"]
+        for request in zumi.requests
+    ] == ["waiting", "waiting", "success"]
 
 
 def test_a_plan_zumi_wasnt_told_of_yet_is_told_after_a_decision_that_doesnt_fit(

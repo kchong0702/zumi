@@ -160,6 +160,18 @@ class RunRead(RunOutcome):
     """When the run was created"""
 
 
+class DeepResearchStep(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    question: str
+    """The sub-question of the plan"""
+
+    status: Literal["open", "answered", "not_found"]
+    """Whether the research answered it, found no answer or hasn't marked it yet"""
+
+
 class DeepResearchProgress(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -186,12 +198,8 @@ class DeepResearchProgress(BaseModel):
     elapsed_s: float
     """Seconds since the research of that question started"""
 
-    steps: int | None
-    """How many sub-questions its plan has, none before it is written"""
-
-    steps_done: int | None
-    """How many of them are marked answered or not found, none before the plan is
-    written"""
+    steps: list[DeepResearchStep] | None
+    """Its plan's sub-questions, in order, none before it is written"""
 
     round: int | None
     """The round the research is in, 0 while the plan waits, none before it is
@@ -202,6 +210,9 @@ class DeepResearchProgress(BaseModel):
 
     note: str | None
     """The wiki note the report updates or creates, none before the plan is written"""
+
+    interrupt_id: str | None
+    """What the user's decision on the plan answers, none unless the plan waits"""
 
 
 class LeasedRun(BaseModel):

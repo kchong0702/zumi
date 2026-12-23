@@ -260,8 +260,8 @@ async def list_deep_research_progress(
 ) -> list[DeepResearchProgress]:
     """The user's research threads whose latest run, but a queued run that never
     started, waits for them, waits to start or is running, newest first, each with its
-    latest question, asked by the latest such run with the user's text, and the progress
-    the runs since sent last"""
+    latest question, asked by the latest such run with the user's text, the progress the
+    runs since sent last and the interrupt a waiting one ended with"""
     latest = (
         select(models.Run.id, models.Run.status)
         .where(models.Run.thread_id == models.Thread.id, _COUNTS_AS_LATEST)
@@ -296,6 +296,14 @@ async def list_deep_research_progress(
         .limit(1)
         .scalar_subquery()
     )
+    interrupt_id = (
+        select(models.RunEvent.event["outcome"]["interrupts"][0]["id"].astext)
+        .where(
+            models.RunEvent.run_id == latest.c.id,
+            models.RunEvent.type == EventType.RUN_FINISHED,
+        )
+        .scalar_subquery()
+    )
     async with sessions() as session:
         rows = (
             await session.execute(
@@ -308,6 +316,7 @@ async def list_deep_research_progress(
                         "elapsed_s"
                     ),
                     progress.label("progress"),
+                    interrupt_id.label("interrupt_id"),
                 )
                 .select_from(models.Thread)
                 .join(latest, true())
@@ -336,13 +345,11 @@ async def list_deep_research_progress(
             else row.status,
             question=row.question,
             elapsed_s=float(row.elapsed_s),
-            steps=None if row.progress is None else len(row.progress["steps"]),
-            steps_done=None
-            if row.progress is None
-            else sum(step["status"] != "open" for step in row.progress["steps"]),
+            steps=None if row.progress is None else row.progress["steps"],
             round=None if row.progress is None else row.progress["round"],
             max_rounds=None if row.progress is None else row.progress["maxRounds"],
             note=None if row.progress is None else row.progress["note"],
+            interrupt_id=row.interrupt_id,
         )
         for row in rows
     ]
