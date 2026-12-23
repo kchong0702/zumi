@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Deserializer, de};
 use validator::ValidationError;
 
 pub(super) fn positive(duration: &Duration) -> Result<(), ValidationError> {
@@ -9,4 +11,14 @@ pub(super) fn positive(duration: &Duration) -> Result<(), ValidationError> {
         );
     }
     Ok(())
+}
+
+pub(super) fn non_empty_secret<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SecretString, D::Error> {
+    let secret = SecretString::deserialize(deserializer)?;
+    if secret.expose_secret().is_empty() {
+        return Err(de::Error::custom("must not be empty"));
+    }
+    Ok(secret)
 }

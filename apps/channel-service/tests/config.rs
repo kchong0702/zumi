@@ -5,6 +5,7 @@
 
 use channel_service::config::{Config, Environment, LogFormat};
 use figment::Jail;
+use secrecy::ExposeSecret;
 
 const CONFIG: &str = include_str!("../config.toml");
 
@@ -23,7 +24,7 @@ fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
 
         assert!(matches!(config.app.env, Environment::Dev));
         assert!(matches!(config.observability.log_format, LogFormat::Json));
-        assert_eq!(config.auth.client_secret, "from-env");
+        assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
         assert_eq!(config.harness.agent, "sothoth");
         assert_eq!(config.websocket.send_buffer.get(), 256);
         Ok(())
@@ -112,7 +113,7 @@ fn refuses_a_bad_config() {
         (
             "an empty database url",
             ("ZUMI_CHANNEL_DATABASE__URL", ""),
-            "database.url: must not be empty",
+            "must not be empty for key \"database.url\"",
         ),
         (
             "no allowed origins",

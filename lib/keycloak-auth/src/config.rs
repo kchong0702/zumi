@@ -1,6 +1,15 @@
-use serde::Deserialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Deserializer, de};
 use url::Url;
 use validator::Validate;
+
+fn non_empty_secret<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SecretString, D::Error> {
+    let secret = SecretString::deserialize(deserializer)?;
+    if secret.expose_secret().is_empty() {
+        return Err(de::Error::custom("must not be empty"));
+    }
+    Ok(secret)
+}
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -11,6 +20,6 @@ pub struct Config {
     pub realm: String,
     #[validate(length(min = 1, message = "must not be empty"))]
     pub client_id: String,
-    #[validate(length(min = 1, message = "must not be empty"))]
-    pub client_secret: String,
+    #[serde(deserialize_with = "non_empty_secret")]
+    pub client_secret: SecretString,
 }

@@ -9,6 +9,7 @@ use axum_keycloak_auth::{
     layer::KeycloakAuthLayer,
     validation::{Algorithm, ValidationPolicy},
 };
+use secrecy::SecretString;
 use serde_json::Value;
 
 use crate::{Config, ConfigError};
@@ -39,7 +40,7 @@ pub struct Keycloak {
     http: reqwest::Client,
     token_endpoint: String,
     client_id: String,
-    client_secret: String,
+    client_secret: SecretString,
 }
 
 impl Keycloak {
