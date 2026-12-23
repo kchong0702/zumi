@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::{
     config,
-    harness::{EventId, RunAction, UserMessage},
+    harness::{EventId, Input, PlanDecision, RunAction},
     relay::{Begin, Relays},
     runs::{Run, RunId, RunStatus, Runs, Source},
     users::{Membership, Users},
@@ -217,8 +217,14 @@ impl Peer {
         }
     }
 
-    async fn message(&self, id: RunId, message: UserMessage) {
-        if message.text.trim().is_empty() {
+    async fn run(&self, id: RunId, thread_id: Uuid, input: Input) {
+        if let Input::Message { text, .. }
+        | Input::PlanDecision {
+            decision: PlanDecision::Edit { change: text },
+            ..
+        } = &input
+            && text.trim().is_empty()
+        {
             let reason = "A message's text must not be empty.".to_owned();
             return self.fail(Some(id), ErrorCode::BadRequest, reason).await;
         }
@@ -234,7 +240,7 @@ impl Peer {
                     status: RunStatus::Running,
                 };
 
-                relays.start(run, Begin::Post(message));
+                relays.start(run, Begin::Post { thread_id, input });
             }
             Ok(Some(run)) if run.user_id != self.user_id => {
                 self.refuse(id, ErrorCode::NotFound).await;
@@ -331,13 +337,20 @@ impl Peer {
                     mode,
                     text,
                 }) => {
-                    let message = UserMessage {
-                        thread_id,
-                        mode,
-                        text,
+                    self.run(id, thread_id, Input::Message { mode, text }).await;
+                }
+                Ok(ClientMessage::DecidePlan {
+                    id,
+                    thread_id,
+                    interrupt_id,
+                    decision,
+                }) => {
+                    let input = Input::PlanDecision {
+                        interrupt_id,
+                        decision,
                     };
 
-                    self.message(id, message).await;
+                    self.run(id, thread_id, input).await;
                 }
                 Ok(ClientMessage::Resume {
                     run_id,
