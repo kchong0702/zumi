@@ -274,16 +274,20 @@ def _steps(*statuses: str) -> list[dict[str, str]]:
 
 
 def _decide(
-    client: TestClient, realm: Realm, database: Engine, decision: dict[str, object]
+    client: TestClient,
+    realm: Realm,
+    database: Engine,
+    decision: dict[str, object],
+    interrupt_id: str | None = None,
 ) -> list[Event]:
-    """Answers the deep research plan waiting for the user with decision, as the
-    client does, streaming the run that goes on"""
+    """Answers the deep research plan waiting for the user, or the one interrupt_id
+    names, with decision, as the client does, streaming the run that goes on"""
     waiting = _rows(
         database,
         "SELECT runs.id, runs.thread_id FROM runs"
         " JOIN threads ON threads.id = runs.thread_id"
         " WHERE threads.kind = 'research' AND runs.status = 'interrupted'"
-        " ORDER BY runs.created_at",
+        " AND runs.error_code IS NULL ORDER BY runs.created_at DESC",
     )[0]
     asked = _events(
         client.get(f"/runs/{waiting['id']}/events", headers=realm.headers())
@@ -300,9 +304,8 @@ def _decide(
                     "messages": [],
                     "resume": [
                         {
-                            "interruptId": asked[-1][1]["outcome"]["interrupts"][0][
-                                "id"
-                            ],
+                            "interruptId": interrupt_id
+                            or asked[-1][1]["outcome"]["interrupts"][0]["id"],
                             "status": "resolved",
                             "payload": decision,
                         }
@@ -517,6 +520,7 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     assert [(entry["status"], entry["steps"]) for entry in listed] == [
         ("awaiting_approval", _steps("open", "open"))
     ]
+    assert listed[0]["interruptId"] is not None
     assert REPORT in zumi.requests[-1][-1].text
     assert [
         get_notification_metadata(request[-1])["data"]["status"]
@@ -563,15 +567,26 @@ def test_a_change_the_user_asks_for_is_planned_again_and_waits_for_them(
         _run(client, realm, QUESTION, mode="deep_research")
         RESEARCH_MAY_ANSWER.set()
         _settled(database, 3)
+        [first] = client.get("/deep-research", headers=realm.headers()).json()
         changed = _decide(
             client, realm, database, {"type": "respond", "message": "Only ask where"}
         )
         _settled(database, 5)
+        outdated = _decide(
+            client, realm, database, {"type": "approve"}, first["interruptId"]
+        )
         listed = client.get("/deep-research", headers=realm.headers()).json()
         researched = _decide(client, realm, database, {"type": "approve"})
-        _settled(database, 7)
+        _settled(database, 8)
+        late = _decide(client, realm, database, {"type": "approve"})
+        ended_list = client.get("/deep-research", headers=realm.headers())
 
     assert changed[-1]["outcome"]["type"] == "interrupt"
+    assert [outdated[-1]["code"], late[-1]["code"]] == ["invalid_resume"] * 2
+    assert [e["interruptId"] for e in listed] == [
+        changed[-1]["outcome"]["interrupts"][0]["id"]
+    ]
+    assert ended_list.json() == []
     assert research.requests[1][-1].text == "Only ask where"
     assert [(e["status"], e["round"], e["steps"]) for e in listed] == [
         (
