@@ -3,8 +3,8 @@ use std::time::Duration;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::{AuthError, authorization::Redemption, keychain};
-use crate::API_URL;
+use super::{AuthError, keychain};
+use crate::{API_URL, authorization::Redemption};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 

@@ -1,6 +1,8 @@
 pub mod auth;
+pub mod authorization;
 
 use auth::Auth;
+use authorization::Loopback;
 use tauri::{Manager, ipc::CapabilityBuilder};
 
 const API_URL: &str = env!("VITE_ZUMI_API_URL");
@@ -12,6 +14,7 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         .manage(Auth::default())
+        .manage(Loopback::default())
         .setup(|app| {
             app.add_capability(
                 CapabilityBuilder::new("zumi-api")
