@@ -32,7 +32,7 @@ src/
 src-tauri/
   src/
     auth/
-      domain.rs   the access token and the authorization
+      domain.rs   the access token
       service.rs  signing in, renewing and signing out
       handlers.rs the commands: sign_in, cancel_sign_in, access_token and sign_out
       zumi_api.rs the session at the Zumi API

@@ -1,10 +1,48 @@
+use oauth2::{AuthUrl, ClientId, RedirectUrl, Scope, basic::BasicClient};
 use tauri::{AppHandle, State};
+use url::Url;
 
 use super::{AccessToken, Auth, AuthError};
+use crate::authorization::{Authorization, Loopback, focus_window, open_page};
+
+const CLIENT_ID: &str = "zumi-app";
+const SCOPES: [&str; 6] = [
+    "openid",
+    "offline_access",
+    "app",
+    "search",
+    "browse",
+    "schedule",
+];
+
+pub fn sign_in_page(authorization: &Authorization) -> Result<Url, AuthError> {
+    let (page, _) = BasicClient::new(ClientId::new(CLIENT_ID.to_owned()))
+        .set_auth_uri(AuthUrl::new(format!(
+            "{}/protocol/openid-connect/auth",
+            env!("KEYCLOAK_URL")
+        ))?)
+        .set_redirect_uri(RedirectUrl::new(authorization.redirect_uri().to_owned())?)
+        .authorize_url(|| authorization.state().clone())
+        .add_scopes(SCOPES.map(|scope| Scope::new(scope.to_owned())))
+        .set_pkce_challenge(authorization.challenge().clone())
+        .url();
+
+    Ok(page)
+}
 
 #[tauri::command]
-pub async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> Result<AccessToken, AuthError> {
-    auth.sign_in(&app).await
+pub async fn sign_in(
+    app: AppHandle,
+    auth: State<'_, Auth>,
+    loopback: State<'_, Loopback>,
+) -> Result<AccessToken, AuthError> {
+    let authorization = loopback.start("/callback")?;
+    open_page(&app, &sign_in_page(&authorization)?)?;
+    let redemption = loopback.finish(authorization).await?;
+    let access_token = auth.sign_in(&redemption).await?;
+    focus_window(&app);
+
+    Ok(access_token)
 }
 
 #[expect(
@@ -12,8 +50,8 @@ pub async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> Result<AccessToke
     reason = "Tauri passes a command its state by value"
 )]
 #[tauri::command]
-pub fn cancel_sign_in(auth: State<'_, Auth>) {
-    auth.cancel_sign_in();
+pub fn cancel_sign_in(loopback: State<'_, Loopback>) {
+    loopback.cancel();
 }
 
 #[tauri::command]

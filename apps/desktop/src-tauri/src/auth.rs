@@ -5,7 +5,7 @@ mod keychain;
 mod service;
 mod zumi_api;
 
-pub use domain::{AccessToken, Authorization};
+pub use domain::AccessToken;
 pub use error::AuthError;
 pub use handlers::*;
 pub use service::Auth;
