@@ -447,8 +447,8 @@ async def list_user_sources(
     user_id: UUID,
     snapshot_ids: Collection[str],
 ) -> list[UserSource]:
-    """user_id's latest read of each source or image in snapshot_ids, with when it was
-    fetched and last checked"""
+    """user_id's latest read of each source or image in snapshot_ids, one that kept its
+    raw file first, with when it was fetched and last checked"""
     async with sessions() as session:
         found = await session.execute(
             select(
@@ -492,6 +492,7 @@ async def list_user_sources(
             )
             .order_by(
                 models.ResearchSnapshot.id,
+                models.ResearchRead.file_id.is_(None),
                 models.ResearchRead.read_at.desc(),
                 models.ResearchRead.id.desc(),
             )

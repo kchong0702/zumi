@@ -112,6 +112,7 @@ def test_a_user_sees_their_own_sources_with_when_each_was_fetched_and_checked(
     private = _source(database, "src_dddddddddddd", "pdf", None)
     _read(database, mine, page, "agent", "1" * 64)
     _read(database, later, page, "user", "2" * 64)
+    _read(database, _run(database, USER), page, "agent", None)
     _read(database, theirs, page, "agent", "3" * 64)
     _read(database, mine, image, "agent", None)
     _read(database, mine, gone, "agent", None)
