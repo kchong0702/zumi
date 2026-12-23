@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { notesQueryOptions } from "@/shared/api/notes";
+import { sessionQueryOptions, userIdOf } from "@/shared/api/session";
 import {
   addToNoteMutationOptions,
   experimentQueryOptions,
@@ -9,7 +10,7 @@ import {
   saveDraftsMutationOptions,
   undoAddToNoteMutationOptions,
 } from "../queries/experiments";
-import { useDraftStore } from "../state/draftStore";
+import { type Draft, draftsKey, useDraftStore } from "../state/draftStore";
 
 const SAVE_AFTER_MS = 1_000;
 const MAX_OUTPUT_LENGTH = 20_000;
@@ -23,8 +24,12 @@ export function useExperimentFiles(name: string) {
 }
 
 export function useDrafts(name: string) {
-  const drafts = useDraftStore((state) => state.experiments[name]);
-  const save = useMutation(saveDraftsMutationOptions(name));
+  const { data: session } = useQuery(sessionQueryOptions);
+  const userId = session ? userIdOf(session) : undefined;
+  const key = draftsKey(userId, name);
+  const drafts = useDraftStore((state) => state.experiments[key]);
+  const setDraft = useDraftStore((state) => state.setDraft);
+  const save = useMutation(saveDraftsMutationOptions(userId, name));
   const { mutate } = save;
 
   useEffect(() => {
@@ -39,7 +44,11 @@ export function useDrafts(name: string) {
     return () => mutate();
   }, [mutate]);
 
-  return { drafts: drafts ?? {}, save };
+  return {
+    drafts: drafts ?? {},
+    setDraft: (path: string, draft: Draft | null) => setDraft(key, path, draft),
+    save,
+  };
 }
 
 export function useRunExperiment(name: string) {

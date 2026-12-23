@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { HttpError } from "@/shared/api/http";
 import { notesQueryOptions } from "@/shared/api/notes";
+import { currentSession, userIdOf } from "@/shared/api/session";
 import {
   addToNote,
   fetchExperiment,
@@ -13,7 +14,7 @@ import {
   saveFile,
   undoAddToNote,
 } from "../api/experiments";
-import { useDraftStore } from "../state/draftStore";
+import { draftsKey, useDraftStore } from "../state/draftStore";
 
 export const experimentQueryOptions = (name: string) =>
   queryOptions({
@@ -29,21 +30,29 @@ export const filesQueryOptions = (name: string) =>
     refetchOnWindowFocus: true,
   });
 
-async function saveDraft(client: QueryClient, name: string, path: string) {
-  const draftOf = () => useDraftStore.getState().experiments[name]?.[path];
+async function saveDraft(
+  client: QueryClient,
+  userId: string | undefined,
+  name: string,
+  path: string,
+) {
+  const key = draftsKey(userId, name);
+  const draftOf = () => useDraftStore.getState().experiments[key]?.[path];
   const { setDraft } = useDraftStore.getState();
   const draft = draftOf();
   if (!draft || draft.problem === "changed") return;
   const { queryKey } = filesQueryOptions(name);
   let sha: string;
   try {
+    if (userIdOf(await currentSession()) !== userId)
+      throw new Error("Another user signed in");
     ({ sha } = await saveFile(name, path, {
       content: draft.text,
       sha: draft.sha,
     }));
   } catch (error) {
     const files =
-      error instanceof HttpError && error.status === 409
+      error instanceof HttpError && [404, 409].includes(error.status)
         ? await client
             .fetchQuery(filesQueryOptions(name))
             .catch(() => undefined)
@@ -51,9 +60,9 @@ async function saveDraft(client: QueryClient, name: string, path: string) {
     const newest = files?.find((file) => file.path === path);
     const current = draftOf() ?? draft;
     if (newest?.content !== draft.text) {
-      setDraft(name, path, {
+      setDraft(key, path, {
         ...current,
-        problem: newest ? "changed" : "failed",
+        problem: newest ? "changed" : files ? "deleted" : "failed",
       });
       return;
     }
@@ -65,8 +74,9 @@ async function saveDraft(client: QueryClient, name: string, path: string) {
       file.path === path ? { ...file, sha, content: draft.text } : file,
     ),
   );
+  const experimentKey = experimentQueryOptions(name).queryKey;
   client.setQueryData(
-    experimentQueryOptions(name).queryKey,
+    experimentKey,
     (experiment) =>
       experiment && {
         ...experiment,
@@ -74,18 +84,24 @@ async function saveDraft(client: QueryClient, name: string, path: string) {
         editedFiles: [...new Set([...experiment.editedFiles, path])],
       },
   );
+  if (client.isFetching({ queryKey: experimentKey }))
+    void client.invalidateQueries({ queryKey: experimentKey });
   const { text = draft.text } = draftOf() ?? {};
-  setDraft(name, path, text === draft.text ? null : { text, sha });
+  setDraft(key, path, text === draft.text ? null : { text, sha });
 }
 
-export const saveDraftsMutationOptions = (name: string) =>
+export const saveDraftsMutationOptions = (
+  userId: string | undefined,
+  name: string,
+) =>
   mutationOptions({
-    scope: { id: `drafts:${name}` },
+    scope: { id: `drafts:${draftsKey(userId, name)}` },
     mutationFn: async (_: void, { client }) => {
-      const drafts = () => useDraftStore.getState().experiments[name] ?? {};
+      const drafts = () =>
+        useDraftStore.getState().experiments[draftsKey(userId, name)] ?? {};
       for (const path of Object.keys(drafts()))
-        await saveDraft(client, name, path);
-      return Object.keys(drafts()).length === 0;
+        await saveDraft(client, userId, name, path);
+      return Object.values(drafts()).every(({ problem }) => !problem);
     },
   });
 

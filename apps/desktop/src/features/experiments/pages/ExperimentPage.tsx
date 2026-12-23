@@ -18,7 +18,6 @@ import {
   useRunExperiment,
 } from "../hooks/useExperiment";
 import { languageOf } from "../lib/languages";
-import { useDraftStore } from "../state/draftStore";
 import styles from "./ExperimentPage.module.css";
 
 function OpenExperiment({
@@ -31,12 +30,15 @@ function OpenExperiment({
   const { t } = useTranslation();
   const { runs, scriptPath } = experiment;
   const added = useAddedTo(name);
-  const { data: files = [] } = useExperimentFiles(name);
+  const { data: saved = [] } = useExperimentFiles(name);
   const [path, setPath] = useState(scriptPath);
   const [reopened, setReopened] = useState(0);
-  const { drafts, save } = useDrafts(name);
-  const setDraft = useDraftStore((state) => state.setDraft);
+  const { drafts, setDraft, save } = useDrafts(name);
   const run = useRunExperiment(name);
+  const deleted = Object.entries(drafts)
+    .filter(([path]) => !saved.some((found) => found.path === path))
+    .map(([path, { text, sha }]) => ({ path, sha, content: text }));
+  const files = [...saved, ...deleted];
   const file = files.find((found) => found.path === path) ?? files[0];
   const draft = file && drafts[file.path];
   const edited = [...experiment.editedFiles, ...Object.keys(drafts)];
@@ -45,7 +47,7 @@ function OpenExperiment({
   const status = run.isPending ? "running" : latest?.verdict;
   const cannotRun = !scriptPath.endsWith(".py")
     ? "onlyPython"
-    : !files.some((found) => found.path === scriptPath) && "scriptMissing";
+    : !saved.some((found) => found.path === scriptPath) && "scriptMissing";
   const language = file && languageOf(file.path);
 
   return (
@@ -85,7 +87,7 @@ function OpenExperiment({
               run.isPending ||
               save.isPending ||
               Boolean(cannotRun) ||
-              problem?.[1].problem === "changed"
+              (problem && problem[1].problem !== "failed")
             }
             onClick={() => void run.start(save.mutateAsync)}
           >
@@ -107,7 +109,7 @@ function OpenExperiment({
                 onClick={() => {
                   const newest = files.find(({ path }) => path === problem[0]);
                   if (newest)
-                    setDraft(name, problem[0], {
+                    setDraft(problem[0], {
                       text: problem[1].text,
                       sha: newest.sha,
                     });
@@ -119,13 +121,21 @@ function OpenExperiment({
                 type="button"
                 className={button.quiet}
                 onClick={() => {
-                  setDraft(name, problem[0], null);
+                  setDraft(problem[0], null);
                   setReopened(reopened + 1);
                 }}
               >
                 {t("experiments.useOther")}
               </button>
             </>
+          ) : problem[1].problem === "deleted" ? (
+            <button
+              type="button"
+              className={button.quiet}
+              onClick={() => setDraft(problem[0], null)}
+            >
+              {t("experiments.discard")}
+            </button>
           ) : (
             <button
               type="button"
@@ -181,11 +191,11 @@ function OpenExperiment({
                   path={file.path}
                   text={draft?.text ?? file.content}
                   onChange={(text) =>
-                    setDraft(name, file.path, {
+                    setDraft(file.path, {
                       text,
                       sha: draft?.sha ?? file.sha,
-                      ...(draft?.problem === "changed" && {
-                        problem: "changed",
+                      ...(draft?.problem !== "failed" && {
+                        problem: draft?.problem,
                       }),
                     })
                   }

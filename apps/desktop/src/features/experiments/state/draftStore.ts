@@ -4,27 +4,30 @@ import { persist } from "zustand/middleware";
 export interface Draft {
   text: string;
   sha: string;
-  problem?: "failed" | "changed";
+  problem?: "failed" | "changed" | "deleted";
 }
 
 type Drafts = Record<string, Draft>;
 
+export const draftsKey = (userId: string | undefined, name: string) =>
+  `${userId}/${name}`;
+
 interface DraftState {
   experiments: Record<string, Drafts>;
-  setDraft: (name: string, path: string, draft: Draft | null) => void;
+  setDraft: (key: string, path: string, draft: Draft | null) => void;
 }
 
 export const useDraftStore = create<DraftState>()(
   persist(
     (set) => ({
       experiments: {},
-      setDraft: (name, path, draft) =>
+      setDraft: (key, path, draft) =>
         set(({ experiments }) => {
-          const { [path]: _, ...others } = experiments[name] ?? {};
+          const { [path]: _, ...others } = experiments[key] ?? {};
           return {
             experiments: {
               ...experiments,
-              [name]: draft ? { ...others, [path]: draft } : others,
+              [key]: draft ? { ...others, [path]: draft } : others,
             },
           };
         }),

@@ -14,10 +14,12 @@ import {
 } from "@/features/experiments/queries/experiments";
 import {
   type Draft,
+  draftsKey,
   useDraftStore,
 } from "@/features/experiments/state/draftStore";
 import { notesQueryOptions } from "@/shared/api/notes";
 import { queryClient } from "@/shared/api/queryClient";
+import { sessionQueryOptions, toSession } from "@/shared/api/session";
 import "@/i18n";
 
 const name = "modulo-hits";
@@ -60,6 +62,13 @@ const show = (
   changes: Partial<ExperimentDetails> = {},
   code: ExperimentFile[] = files,
 ) => {
+  queryClient.setQueryData(
+    sessionQueryOptions.queryKey,
+    toSession({
+      accessToken: `.${btoa(JSON.stringify({ sub: "ada" }))}.`,
+      expiresIn: 300,
+    }),
+  );
   queryClient.setQueryData(experimentQueryOptions(name).queryKey, {
     ...experiment,
     ...changes,
@@ -91,9 +100,9 @@ const render = () =>
 const runButton = (html: string) =>
   /<button[^>]*>(?:(?!<\/button>).)*Run<\/button>/.exec(html)?.[0];
 
-const keep = (draft: Draft) =>
+const keep = (draft: Draft, userId = "ada") =>
   Object.assign(useDraftStore.getInitialState(), {
-    experiments: { [name]: { "main.py": draft } },
+    experiments: { [draftsKey(userId, name)]: { "main.py": draft } },
   });
 
 afterEach(() => {
@@ -172,6 +181,22 @@ test("a file changed elsewhere asks which version to keep before it runs", () =>
   expect(html).toContain("Keep my version");
   expect(html).toContain("Use the other version");
   expect(runButton(html)).toContain("disabled");
+});
+
+test("a file deleted elsewhere keeps the user's text until they discard it", () => {
+  keep({ text: "print(2)\n", sha: "sha-0", problem: "deleted" });
+  const html = show({}, files.slice(1));
+
+  expect(html).toContain("was deleted somewhere else");
+  expect(html).toContain("Discard my version");
+  expect(html).toContain("main.py</span>");
+  expect(runButton(html)).toContain("disabled");
+});
+
+test("text another user typed on this device doesn't show", () => {
+  keep({ text: "print(2)\n", sha: "sha-1" }, "grace");
+
+  expect(show()).toContain("experiments/modulo-hits · saved in your notes");
 });
 
 test("code that isn't Python can be edited but not run", () => {
