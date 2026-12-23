@@ -17,7 +17,11 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import (
+    HumanMessage,
+    SystemMessage,
+    get_notification_metadata,
+)
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
@@ -120,7 +124,7 @@ class LearnerMiddleware(AgentMiddleware[LearnerState]):
                 exc_info=True,
             )
             return {"topic_lines": []}
-        if self._claims:
+        if self._claims and get_notification_metadata(message) is None:
             for topic in tags.claimed:
                 await record_claim(self._store, self._user_id, topic, now)
         if not self._explains:

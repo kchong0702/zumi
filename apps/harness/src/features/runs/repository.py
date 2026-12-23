@@ -1103,8 +1103,15 @@ async def list_thread_messages(
             models.Message.run_id,
             models.Message.role,
             models.Message.content,
+            and_(
+                models.Message.role == MessageRole.user,
+                models.Run.input["forwardedProps"][
+                    "source"
+                ].astext.is_not_distinct_from("schedule"),
+            ).label("scheduled"),
             models.Message.created_at,
         )
+        .join(models.Run, models.Run.id == models.Message.run_id)
         .where(models.Message.thread_id == thread_id)
         .order_by(models.Message.created_at.desc())
         .limit(limit)
