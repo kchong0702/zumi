@@ -21,7 +21,6 @@ const PAGE_KEY: &AsciiSet = &CONTROLS
     .add(b'{')
     .add(b'}');
 
-/// Where each keyless public site is.
 impl Site {
     const ALL: [Self; 5] = [
         Self::Openalex,

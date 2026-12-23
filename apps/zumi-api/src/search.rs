@@ -16,7 +16,6 @@ use crate::{
 
 use error::Failure;
 
-/// A web search provider, as `[search] order` names it.
 impl Provider {
     pub(crate) fn name(self) -> &'static str {
         match self {
