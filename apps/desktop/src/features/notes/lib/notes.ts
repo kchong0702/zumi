@@ -1,5 +1,6 @@
+import type { Topic } from "@/shared/api/topics";
 import { isWebAddress } from "@/shared/lib/isWebAddress";
-import type { Citation, ListedNote, Source, Topic } from "../api/notes";
+import type { Citation, ListedNote, Source } from "../api/notes";
 
 export const wikiPath = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");

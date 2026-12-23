@@ -5,6 +5,7 @@ import Markdown from "@/shared/components/Markdown";
 import StateMessage from "@/shared/components/StateMessage";
 import AskBox from "./AskBox";
 import Bubble from "./Bubble";
+import QuizCard from "./QuizCard";
 import RunReply from "./RunReply";
 import RunStatus from "./RunStatus";
 import UserMessage from "./UserMessage";
@@ -27,10 +28,12 @@ export default function Conversation({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { entries, running, sending, history, error, retry } =
+  const { entries, running, sending, history, quizzes, error, retry } =
     useConversation(subject);
   const setSentinel = useOlderMessages(history);
   const scroller = useSteadyScroll({ entries, history });
+
+  const toNewest = () => scroller.current?.scrollTo({ top: 0 });
 
   if (error && !history.data)
     return (
@@ -83,6 +86,14 @@ export default function Conversation({
                 <UserMessage run={entry.run} />
                 <RunReply run={entry.run} Answer={Answer} />
               </Fragment>
+            ) : entry.kind === "quiz" ? (
+              <QuizCard
+                key={entry.quiz.id}
+                quiz={entry.quiz}
+                subject={subject}
+                openNote={openNote}
+                onSent={toNewest}
+              />
             ) : (
               <Bubble
                 key={entry.message.id}
@@ -97,6 +108,18 @@ export default function Conversation({
               </Bubble>
             ),
           )}
+          {quizzes.isError && (
+            <p role="alert" className={styles.empty}>
+              {t("chat.quiz.loadFailed")}{" "}
+              <button
+                type="button"
+                className={button.quiet}
+                onClick={() => void quizzes.refetch()}
+              >
+                {t("common.retry")}
+              </button>
+            </p>
+          )}
         </div>
       </div>
       <RunStatus running={running} sending={sending} />
@@ -104,7 +127,7 @@ export default function Conversation({
         variant="chat"
         subject={subject}
         openNote={openNote}
-        onSent={() => scroller.current?.scrollTo({ top: 0 })}
+        onSent={toNewest}
       />
     </>
   );
