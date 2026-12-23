@@ -5,7 +5,10 @@ use axum::extract::FromRef;
 use keycloak_auth::Keycloak;
 use sqlx::PgPool;
 
-use crate::{auth::Auth, config::Config, history::History, rerank::Reranker, search::Search};
+use crate::{
+    auth::Auth, config::Config, history::History, rerank::Reranker, search::Search,
+    sources::Sources, wiki::Wiki,
+};
 
 #[derive(Clone, FromRef)]
 pub(crate) struct AppState {
@@ -14,6 +17,8 @@ pub(crate) struct AppState {
     pub(crate) auth: Auth,
     pub(crate) history: History,
     pub(crate) search: Arc<Search>,
+    pub(crate) wiki: Wiki,
+    pub(crate) sources: Sources,
 }
 
 impl AppState {
@@ -26,6 +31,8 @@ impl AppState {
             rerank,
             sign_in,
             runs,
+            gitea,
+            sources,
             ..
         } = config;
 
@@ -59,7 +66,7 @@ impl AppState {
 
         let reranker = Reranker::new(http.clone(), rerank);
 
-        let history = History::new(Arc::clone(&keycloak), http, harness);
+        let history = History::new(Arc::clone(&keycloak), http.clone(), harness);
 
         let search = Arc::new(Search::new(
             client()
@@ -70,12 +77,19 @@ impl AppState {
             reranker,
         ));
 
+        let wiki = Wiki::new(auth.clone(), http.clone(), gitea);
+
+        let sources =
+            Sources::new(auth.clone(), http, sources).context("sources.url is invalid")?;
+
         Ok(Self {
             keycloak,
             pool,
             auth,
             history,
             search,
+            wiki,
+            sources,
         })
     }
 }

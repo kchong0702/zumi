@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea, and keeps the raw files of the sources runs read. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -8,11 +8,16 @@ flowchart LR
   app -- "GET /api/..., POST /api/threads, PUT /api/preferences, app token" --> history
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
+  harness -- "POST /api/wiki-tokens" --> wiki
+  harness -- "PUT /api/sources/{sha256}" --> sources
+  app -- "GET /api/sources/{sha256}, app token" --> sources
   subgraph api[Zumi API]
     auth[auth]
     history[history]
     mcp[mcp] --> search[search]
     mcp -- "run check" --> auth
+    wiki[wiki] -- "caller and run check" --> auth
+    sources[sources] -- "caller and run check" --> auth
   end
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
@@ -22,6 +27,9 @@ flowchart LR
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
+  wiki -- "admin API: repos, accounts, tokens" --> gitea[(Gitea: one private repo per user)]
+  harness -- "git with the run's wiki token" --> gitea
+  sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
   auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
   mcp --> schema
 ```
@@ -30,23 +38,25 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                        |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves                           |
-| `lib.rs`        | The module list and the public names                                                                                         |
-| `server`        | Builds the state and the router, listens on `[app]`, serves and stops cleanly, giving open requests up to `shutdown_timeout` |
-| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                           |
-| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                     |
-| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                           |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                         |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                             |
-| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                   |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                |
-| `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness               |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                |
-| `rerank`        | The reranker, which scores texts against a query; web search uses it                                                         |
-| `search`        | Web search: one file per provider, the order they are asked in and the results' text                                         |
-| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                 |
+| Module          | Holds                                                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads a command, `migrate`, `migrate down` or `delete-old-wiki-tokens`, and runs it, or serves without one |
+| `lib.rs`        | The module list and the public names                                                                                   |
+| `server`        | Builds the state and the router, listens on `[app]`, serves and stops cleanly, letting open requests finish            |
+| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                     |
+| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                               |
+| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                     |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                   |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                       |
+| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                             |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                          |
+| `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness         |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                          |
+| `rerank`        | The reranker, which scores texts against a query; web search uses it                                                   |
+| `search`        | Web search: one file per provider, the order they are asked in and the results' text                                   |
+| `wiki`          | Runs' tokens for their user's wiki, the accounts and repos behind them, and the calls to Gitea                         |
+| `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                               |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness           |
 
 ## Libraries
 
@@ -68,6 +78,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
 | Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust        |
 | Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
+| Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                    |
 
 ## Chat history
 
@@ -177,6 +188,69 @@ sequenceDiagram
   end
   H->>P: DELETE /api/runs/{runId} when the run ends
 ```
+
+## Wiki tokens
+
+Each user's wiki is one private repo on Gitea, named after their Keycloak id and owned by the Gitea admin the service signs in as (`[gitea] username`, `zumi-admin`). The research agent reads and writes it over git with a token of the run's own:
+
+| Route                   | Caller and credential                                                 | Does                                                                            |
+| ----------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `POST /api/wiki-tokens` | The harness, with its own client-credentials token, `{runId, userId}` | Makes the user's wiki on first use, answers `{repoUrl, accessToken, expiresIn}` |
+
+- **Check.** The caller and the run are checked as for a run token: only the harness, and only for a run that is that user's, has not ended and started less than `[runs] max_age` ago.
+- **One account per user.** Gitea can't limit a token to one repo, so the limit is the account the token belongs to. On first use the service makes a private repo and a Gitea account, both named after the user's id, and gives the account write access to that repo and nothing else. The account is restricted, so it sees no other repo, and nobody has its password. As the account doesn't own the repo, its tokens can't delete it, make it public or change its settings. `GITEA__repository__MAX_CREATION_LIMIT=0` and `GITEA__repository__ALLOW_FORK_WITHOUT_MAXIMUM_LIMIT=false` on Gitea keep it from making or forking repos of its own; any Gitea the service uses needs both.
+- **Expiry.** Gitea's tokens don't expire, so the service deletes them. A token lasts `[gitea] token_ttl` (1 day), which `expiresIn` says, and the harness asks for a new one 30 seconds before that (`[mcp] renew_before_s`), so no run uses a token this old. `zumi-api delete-old-wiki-tokens`, which a clock outside the service starts once a day (see [jobs](../development/getting-started.md#jobs)), asks Gitea for every account and each one's tokens and deletes those that are older. It touches only accounts named after a user's id and tokens named with an id, as the service names both, so never the admin's. A token Gitea can't delete is logged, the others still go, and the command exits with 1; the next one tries it again. So a token works for up to two days, also after its run ended.
+- **Address.** `repoUrl` is under `[gitea] url`, so the harness must reach Gitea at the same address as the service. Git LFS uses the address of the request, not Gitea's `ROOT_URL`.
+
+| Status | `code`             | When                                                                              |
+| ------ | ------------------ | --------------------------------------------------------------------------------- |
+| 403    | `forbidden`        | The caller isn't the harness's service account                                    |
+| 404    | `not_found`        | An unknown run or another user's                                                  |
+| 409    | `run_ended`        | The run ended or is older than `[runs] max_age`                                   |
+| 422    | `invalid_request`  | A body the service can't parse                                                    |
+| 502    | `wiki_unavailable` | Gitea can't be reached or refuses, such as for a wrong `ZUMI_API_GITEA__PASSWORD` |
+
+```mermaid
+sequenceDiagram
+  participant H as Harness (zumi-harness)
+  participant P as Zumi API wiki
+  participant G as Gitea
+  participant C as delete-old-wiki-tokens
+  H->>P: POST /api/wiki-tokens {runId, userId}, Bearer harness token
+  P->>P: the caller is the harness, the run is the user's and open
+  P->>G: does the user's account reach their repo?
+  opt first use
+    P->>G: make the private repo and the restricted account, give it write access
+  end
+  P->>G: make the token, scope write:repository
+  P-->>H: repoUrl, accessToken, expiresIn
+  H->>G: clone and push with the token
+  loop every day
+    C->>G: the wiki accounts and each one's tokens
+    C->>G: delete each token older than a day
+  end
+```
+
+## Source files
+
+The raw file of each source a run reads, such as the PDF behind a citation, is kept in a private S3 bucket (`[sources]`), R2 when deployed. Nobody but this service has its keys.
+
+| Route                       | Caller and credential                                                                   | Does                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `PUT /api/sources/{sha256}` | The harness, with its own client-credentials token, `Run-Id`, `User-Id`, `Content-Type` | Keeps the body, answers `{"url": "/api/sources/{sha256}"}` |
+| `GET /api/sources/{sha256}` | The app, with its app token                                                             | 307 to a fresh signed link to the file                     |
+
+- **Private to one user.** The object's key is `<user id>/<sha256>`, so every file belongs to one user, whether they uploaded it or a run found it on the web, and the `Source-Origin` header the harness sends changes nothing. `GET` looks only under the caller's own id: another user's file is 404 like one that doesn't exist, until a run of the caller's own keeps the same bytes.
+- **Keeping.** The caller and run are checked as for a wiki token, and the body must hash to the path's SHA-256 and be at most `[sources] max_bytes` (50 MB, the harness's own limit).
+- **Opening.** The link is signed for `[sources] link_ttl` (5 minutes) and works without a token, so the app must not store it. It should read `Location` rather than follow the redirect with its `Authorization` header, which S3 refuses beside a signed URL.
+
+| Status | `code`                | When                                                                                     |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------- |
+| 403    | `forbidden`           | A `PUT` whose caller isn't the harness's service account                                 |
+| 404    | `not_found`           | A `PUT` for an unknown run or another user's; a `GET` for a file the caller doesn't have |
+| 409    | `run_ended`           | A `PUT` for a run that ended                                                             |
+| 422    | `invalid_request`     | A missing or malformed header, a body over the limit or one that doesn't match its hash  |
+| 502    | `sources_unavailable` | The bucket can't be reached or refuses, such as while its keys are empty                 |
 
 ## Tokens
 
@@ -303,7 +377,7 @@ The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format 
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish, then cancels the ones still open. It waits up to `shutdown_timeout` again for the tool calls still running, which `rmcp` runs apart from their requests. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `shutdown_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The service then waits up to `shutdown_timeout` for the tool calls and the other tasks still running. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
 
 ## Postgres
 

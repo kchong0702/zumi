@@ -25,7 +25,9 @@ use uuid::Uuid;
 
 use crate::{config, state::AppState};
 
-use error::{Error, KeycloakError};
+pub(crate) use error::Error;
+
+use error::KeycloakError;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +205,25 @@ pub(crate) struct Auth {
     broker: Arc<Broker>,
 }
 
+pub(crate) async fn run_active(
+    pool: &PgPool,
+    run: Uuid,
+    user: Uuid,
+    max_age: Duration,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+            SELECT ended_at IS NULL AND created_at > now() - $3::interval AS "active!" FROM runs
+            WHERE id = $1 AND user_id = $2
+        "#,
+        run,
+        user,
+        max_age as _
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 impl Auth {
     pub(crate) fn new(
         keycloak: Arc<Keycloak>,
@@ -225,6 +246,14 @@ impl Auth {
                 session_idle: sign_in.session_idle,
                 runs,
             }),
+        }
+    }
+
+    pub(crate) async fn check_run(&self, run: Uuid, user: Uuid) -> Result<(), Error> {
+        match run_active(&self.pool, run, user, self.broker.runs.max_age).await? {
+            Some(true) => Ok(()),
+            Some(false) => Err(Error::RunEnded),
+            None => Err(Error::NotFound),
         }
     }
 
@@ -254,25 +283,6 @@ impl Auth {
     }
 }
 
-pub(crate) async fn run_active(
-    pool: &PgPool,
-    run: Uuid,
-    user: Uuid,
-    max_age: Duration,
-) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"
-            SELECT ended_at IS NULL AND created_at > now() - $3::interval AS "active!" FROM runs
-            WHERE id = $1 AND user_id = $2
-        "#,
-        run,
-        user,
-        max_age as _
-    )
-    .fetch_optional(pool)
-    .await
-}
-
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)
@@ -284,7 +294,7 @@ fn digest(session_token: &str) -> Vec<u8> {
     Sha256::digest(session_token.as_bytes()).to_vec()
 }
 
-struct Harness;
+pub(crate) struct Harness;
 
 impl<S: Sync> FromRequestParts<S> for Harness
 where
