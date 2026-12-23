@@ -202,6 +202,32 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
     )
 
 
+async def test_a_print_arrives_while_the_script_still_runs(
+    sessions: async_sessionmaker[AsyncSession], run_id: str, local_e2b: LocalE2B
+):
+    script = "import time\nprint('counting')\ntime.sleep(60)\n"
+    experiment = await _declare(sessions, run_id, {"score.py": script})
+    printed = asyncio.Event()
+
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+    ) as sandbox:
+        running = asyncio.create_task(
+            execute_experiment(
+                sessions,
+                sandbox.start,
+                ExperimentSettings(),
+                experiment,
+                Author.user,
+                lambda _: printed.set(),
+            )
+        )
+        await asyncio.wait_for(printed.wait(), 20)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+
 @pytest.mark.parametrize("folder", ["runs", "runs; touch hacked"])
 async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
     sessions: async_sessionmaker[AsyncSession],
