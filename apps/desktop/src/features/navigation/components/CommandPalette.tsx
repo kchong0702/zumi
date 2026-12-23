@@ -3,11 +3,12 @@ import { FileText, House, Table } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { noteLink, useNotes } from "@/features/notes";
+import { useNotes } from "@/features/notes";
 import Dialog from "@/shared/components/Dialog";
+import styles from "@/shared/components/palette.module.css";
+import { noteLink } from "@/shared/lib/wikiPath";
 import { capabilities } from "../lib/capabilities";
 import { useNavigationStore } from "../state/navigationStore";
-import styles from "./CommandPalette.module.css";
 
 function NoteItems({ goTo }: { goTo: (path: string) => void }) {
   const { data: notes } = useNotes();

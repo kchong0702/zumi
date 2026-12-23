@@ -1,11 +1,12 @@
 import { FileText, Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
+import type { ListedNote } from "@/shared/api/notes";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
-import type { ListedNote } from "../api/notes";
+import { noteLink } from "@/shared/lib/wikiPath";
 import { useLevels, useNotes } from "../hooks/useNotes";
-import { noteLink, notesBySubject } from "../lib/notes";
+import { notesBySubject } from "../lib/notes";
 import LevelDot from "./LevelDot";
 import styles from "./NotesTree.module.css";
 
