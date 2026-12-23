@@ -1,6 +1,5 @@
 use crate::{config, telemetry};
 
-/// Why the service could not start, migrate or serve.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]

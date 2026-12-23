@@ -1,4 +1,3 @@
-/// Why the config could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("could not read .env: {0}")]

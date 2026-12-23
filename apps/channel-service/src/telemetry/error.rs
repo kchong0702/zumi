@@ -1,4 +1,3 @@
-/// Why logging or tracing could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("observability.log_level is not a valid filter: {0}")]

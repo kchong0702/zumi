@@ -9,18 +9,11 @@ use crate::config::{App, LogFormat, Observability};
 
 pub use error::Error;
 
-/// The installed tracer, flushed by [`Telemetry::shutdown`].
 pub struct Telemetry {
     tracer: Option<SdkTracerProvider>,
 }
 
 impl Telemetry {
-    /// Writes JSON or text logs to stderr and, when enabled, sends traces over OTLP HTTP.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the log filter is invalid, the exporter can't be built, or a subscriber is
-    /// already installed.
     pub fn init(app: &App, observability: &Observability) -> Result<Self, Error> {
         let filter = EnvFilter::try_new(&observability.log_level)?;
         let provider = if observability.tracing_enabled {
@@ -64,7 +57,6 @@ impl Telemetry {
         Ok(Self { tracer: provider })
     }
 
-    /// Sends the spans still waiting and stops the exporter.
     pub fn shutdown(self) {
         if let Some(Err(error)) = self.tracer.map(|provider| provider.shutdown()) {
             tracing::warn!(%error, "could not flush traces");

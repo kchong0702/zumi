@@ -38,8 +38,7 @@ Before you build a mechanism, check whether the standard library or a crate the 
 
 ## Comments
 
-- Give every public item a `///` doc comment of one or two lines. Say what it does, not who calls it.
-- Write no other comments: no module docs, no comments on private code and no comments inside functions. If code needs one, rename or restructure it.
+- Write no comments, doc comments included. If code needs one, rename or restructure it.
 - Log with `tracing`, never `println!`.
 
 ## Tests

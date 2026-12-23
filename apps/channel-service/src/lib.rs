@@ -20,11 +20,6 @@ use crate::{config::Config, relay::Relays, runs::Runs, socket::Sockets, users::U
 
 pub use error::Error;
 
-/// Builds the service's routes and the relays they start. Call it inside a Tokio runtime.
-///
-/// # Errors
-///
-/// Fails when the HTTP client or the Keycloak client can't be built.
 pub fn app(config: Config, runs: Runs) -> Result<(Router, Arc<Relays>), Error> {
     let Config {
         app,
