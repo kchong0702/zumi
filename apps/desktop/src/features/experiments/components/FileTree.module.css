@@ -1,0 +1,60 @@
+.files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files .files {
+  padding-left: 14px;
+}
+
+.row {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.row::-webkit-details-marker {
+  display: none;
+}
+
+.row:hover,
+.open {
+  background: var(--fill2);
+  color: var(--t1);
+}
+
+.row svg {
+  flex-shrink: 0;
+  color: var(--t4);
+}
+
+details[open] > .row .chevron {
+  transform: rotate(90deg);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--amb);
+}

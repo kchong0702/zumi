@@ -10,6 +10,7 @@ const NOTE_LINK = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g;
 const CALLOUT = /^\[!([\w-]+)\][+-]?[ \t]*/;
 const OUTDATED = "==[outdated] ";
 const RUN = /^run_\w+ · |\s*\[run_\w+:[^\]]+\]/g;
+const EXPERIMENT = /^<!-- experiment ([a-z0-9-]+) -->/;
 const VIDEO_PART =
   /^<iframe src="(https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]+\?start=\d+(?:&end=\d+)?)"(?: allowfullscreen)?><\/iframe>\s*$/;
 
@@ -53,6 +54,13 @@ export function noteSyntax({ notes }: { notes: ListedNote[] }) {
         parent.children[index] = {
           type: "paragraph",
           data: { hName: "video", hProperties: { src } },
+          children: [],
+        };
+      const experiment = EXPERIMENT.exec(node.value)?.[1];
+      if (experiment && parent && index !== undefined)
+        parent.children[index] = {
+          type: "paragraph",
+          data: { hName: "data", hProperties: { value: experiment } },
           children: [],
         };
     });

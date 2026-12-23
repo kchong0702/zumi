@@ -52,6 +52,7 @@ test("a supported result shows its numbers, what the claim needed and Add to not
     "Code saved in experiments/modulo-hits · not in a note yet",
   );
   expect(html).toContain("Add to note");
+  expect(html).toMatch(/href="\/experiments\/modulo-hits"[^>]*>Open code</);
 });
 
 test("a result that misses the claim says so and can go in a note too", () => {
@@ -101,6 +102,7 @@ test("nothing can go in a note while the experiment or its reply goes on", () =>
   );
   expect(show({ ...running, codePath: null })).not.toContain("Add to note");
   expect(show({ codePath: null })).not.toContain("Add to note");
+  expect(show({ codePath: null })).not.toContain("Open code");
 });
 
 test("a failed experiment leaves the claim untested and offers no note", () => {
