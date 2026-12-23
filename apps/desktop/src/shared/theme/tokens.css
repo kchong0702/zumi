@@ -21,10 +21,13 @@
   --ont: #f7f8f8;
   --err: #fca5a5;
   --grn: #4cb782;
+  --amb: #f2994a;
   --inv: 255, 255, 255;
   --bgr: 8, 9, 10;
   --cardr: 13, 14, 17;
   --accr: 94, 106, 210;
+  --grnr: 76, 183, 130;
+  --ambr: 242, 153, 74;
   color-scheme: dark;
 }
 
@@ -47,9 +50,12 @@
   --ont: #ffffff;
   --err: #b91c1c;
   --grn: #16a34a;
+  --amb: #d97706;
   --inv: 24, 24, 27;
   --bgr: 250, 250, 250;
   --cardr: 255, 255, 255;
   --accr: 37, 99, 235;
+  --grnr: 22, 163, 74;
+  --ambr: 217, 119, 6;
   color-scheme: light;
 }

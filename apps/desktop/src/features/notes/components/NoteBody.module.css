@@ -1,0 +1,84 @@
+.body {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--t2);
+}
+
+.body h1 {
+  margin: 0 0 16px;
+  font-size: 30px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.body h2 {
+  margin: 28px 0 10px;
+}
+
+.body h1 + p {
+  font-size: 16px;
+  color: var(--t1);
+}
+
+.body li + li {
+  margin-top: 8px;
+}
+
+.body blockquote p,
+.body aside p {
+  white-space: pre-line;
+}
+
+.body aside {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 13px;
+}
+
+.body aside[data-callout="warning"] {
+  border-color: rgba(var(--ambr), 0.3);
+  background: rgba(var(--ambr), 0.07);
+}
+
+.body aside[data-callout="warning"] p:first-child strong {
+  color: var(--amb);
+}
+
+.body aside p {
+  margin: 0;
+}
+
+.body aside p:first-child::first-letter {
+  text-transform: uppercase;
+}
+
+.body figure {
+  margin: 24px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  font-size: 11px;
+  text-align: center;
+  color: var(--t3);
+}
+
+.body pre img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.body :global(.katex-display) {
+  margin: 20px 0;
+  padding: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--t1);
+}

@@ -19,6 +19,7 @@ src/
     chat/         the chat page, the ask box, the socket and the run store
     home/         the first page
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
+    notes/        the note page, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
   i18n/           every text the user reads, in locales/en.json
   shared/
@@ -35,7 +36,7 @@ src-tauri/
 tests/            Vitest tests, laid out as src/
 ```
 
-A feature holds its own `api/`, `queries/`, `hooks/`, `components/`, `pages/` and `state/`, and other code imports it only through its `index.ts`.
+A feature holds its own `api/`, `queries/`, `hooks/`, `components/`, `pages/`, `state/` and `lib/`, and other code imports it only through its `index.ts`.
 
 ## Sign-in
 
@@ -122,7 +123,7 @@ sequenceDiagram
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
-A reply is markdown. Links open in the browser, and a picture shows as a link, because the content security policy loads none from the internet. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
+A reply is markdown. Web links open in the browser, any other link is plain text, and a picture shows as a link, because the content security policy loads none from the internet. Notes share this in `src/shared/components/Markdown.tsx`. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
 
 ## Research
 
@@ -153,11 +154,49 @@ sequenceDiagram
 
 **Cancel** shows only once the research has started, because the channel service can stop only a run that came through it.
 
+## Notes
+
+The research agent writes notes into the user's wiki, a folder per subject. The app only reads them:
+
+| Request                      | Gives                                                                       |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| `GET /api/wiki/notes`        | Every note, newest first, for the notes panel, recent notes and ⌘K          |
+| `GET /api/wiki/notes/{path}` | A note's markdown, with the quote, source and file behind each of its marks |
+| `GET /api/wiki/files/{path}` | A picture, diagram or video in a note                                       |
+| `GET /api/sources/{sha256}`  | A redirect to the saved copy of a source                                    |
+| `GET /api/topics`            | How well the user knows each topic                                          |
+
+```mermaid
+flowchart LR
+  content["A note's markdown"] --> math["remark-math"]
+  math --> syntax["lib/noteSyntax.ts: citations, embeds, note links, callouts, video parts"]
+  syntax --> skip["react-markdown, raw HTML dropped"]
+  skip --> katex["rehype-katex"]
+  katex --> parts["CitationButton, Picture, Diagram, VideoPart"]
+```
+
+**Levels** belong to topics, so a note takes the level of the topic named like its title or its file, and is new without one.
+
+**Citations** are numbered by source, in the order the note first cites them, and the sources list under the note has the same numbers. A quote, source or file the API couldn't find shows as missing in its place.
+
+**Notes hold text and files from the web, so nothing in them is trusted:**
+
+- Raw HTML is dropped. The one exception is the YouTube part the agent writes, which `noteSyntax.ts` reads for its address and turns into a card that opens YouTube in the browser.
+- SVGs, and the Mermaid diagrams the app draws, show only through `<img>`, where scripts don't run and nothing loads.
+- Links open in the browser, and only `http` and `https` ones.
+- The content security policy lets pictures and videos come from the app itself and from `blob:` addresses, never from the internet.
+
+**Files** need the user's token, so `http.file` fetches them and the page shows them from an object URL, which it releases when the picture leaves the page. With reduced motion on, a GIF shows its first frame.
+
+**A saved copy** sits behind a signed link that lasts minutes. `http.redirect` asks the Zumi API for it without following it, so the user's token never reaches the file store, and the link opens in the browser.
+
 ## Navigation
 
 `src/features/navigation/lib/capabilities.ts` lists the parts of Zumi that have a page, each with its category, path and icon. The rail, the All capabilities dialog, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `capabilities` texts. Add one only when its page works.
 
-The rail shows the pinned capabilities. Pins are kept on the device, in `localStorage` as `zumi:pins`. Only the page scrolls: the rail and the header stay in place, and no scrollbar shows.
+The rail shows the pinned capabilities. Pins are kept on the device, in `localStorage` as `zumi:pins`. ⌘K also finds notes by title. The notes panel beside the rail lists every note by subject, and is closed at first.
+
+Only the page scrolls: the rail and the header stay in place, and no scrollbar shows.
 
 ## Configuration
 
