@@ -1,6 +1,7 @@
 import { Navigate, RouterProvider, createBrowserRouter } from "react-router";
 import { RequireAuth, SignInPage } from "@/features/auth";
 import { ChatPage } from "@/features/chat";
+import { ExperimentPage } from "@/features/experiments";
 import { HomePage } from "@/features/home";
 import { NotePage } from "@/features/notes";
 import { ResearchPage } from "@/features/research";
@@ -20,6 +21,7 @@ const router = createBrowserRouter([
       { path: "/chat", element: <ChatPage /> },
       { path: "/research", element: <ResearchPage /> },
       { path: "/notes/*", element: <NotePage /> },
+      { path: "/experiments/:name", element: <ExperimentPage /> },
       { path: "*", element: <Navigate to="/" replace /> },
     ],
   },

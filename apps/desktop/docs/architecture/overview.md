@@ -17,6 +17,7 @@ src/
   features/
     auth/         sign-in, sign-out and the guard on signed-in pages
     chat/         the chat page, the conversation every chat shows, the ask box, the socket and the run store
+    experiments/  the page of an experiment's code, its runs, and adding a result to a note
     home/         the first page
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
@@ -142,8 +143,9 @@ History holds only the text of messages, so an answer from an earlier session sh
 **Experiments** come from `GET /api/experiments?threadId=<id>`, a page for each page of messages the chat has loaded (`fetchLoadedPages` in `queries/messages.ts`), so a card is the same after a restart. The app asks for the list again when a run's `declare_experiment` or `run_experiment` step ends, and once more when that run ends, because only then is the code in the user's notes.
 
 - `ExperimentCard` shows under the reply of the run that did the experiment: whether the result supports the claim, the claim, the numbers it gave, what the claim needed, how long it took and where the code is. The API records no sentence for the result, so the card makes one from the numbers.
-- **Add to note** sends `POST /api/experiments/{name}/note`. In a subject's chat the result goes in the open note. The general chat has no open note and an experiment doesn't say which note it is about, so `NotePicker` lets the user choose. A failed experiment has no result to add, so it has no button. The card says where the code is but can't open it yet.
-- **Added to** comes from the list of notes, where each note names the results it shows, so it is right after the user renames a note in Obsidian. The card names the notes that show its result, each with its own Undo.
+- **Add to note** sends `POST /api/experiments/{name}/note`. In a subject's chat the result goes in the open note. The general chat has no open note and an experiment doesn't say which note it is about, so `NotePicker` lets the user choose. A failed experiment has no result to add, so it has no button. `AddToNote` is shared with the experiment's page.
+- **Open code** opens the [experiment's page](#experiments), for a failed experiment too.
+- **Added to** comes from the list of notes, where each note names the results it shows, so it is right after the user renames a note in Obsidian. The card names the notes that show its own result, and the experiment's page every note that shows any of them, each with its own Undo.
 - **Undo** sends `DELETE /api/experiments/{name}/note?run=<run>&note=<path>`, which takes the result out of that note, puts back the earlier one it replaced and keeps everything else. When the user changed the result itself, the API answers 409, the note stays as it is and the card says so.
 - Both change the user's notes, so the open note and the list of notes load again after them.
 - Claims come from the agent and show as plain text. An answer's `[run_12:accuracy]` marks, which say where a number is from, are hidden.
@@ -222,6 +224,48 @@ Each message says which note is open, so "explain this part" is about that note.
 **Files** need the user's token, so `http.file` fetches them and the page shows them from an object URL, which it releases when the picture leaves the page. With reduced motion on, a GIF shows its first frame.
 
 **A saved copy** sits behind a signed link that lasts minutes. `http.redirect` asks the Zumi API for it without following it, so the user's token never reaches the file store, and the link opens in the browser.
+
+## Experiments
+
+`/experiments/{name}` shows the code of one experiment in the user's notes, which they can edit and run again.
+
+| Request                                    | Gives                                                    |
+| ------------------------------------------ | -------------------------------------------------------- |
+| `GET /api/experiments/{name}`              | Its runs, the last output and what the user edited       |
+| `GET /api/experiments/{name}/files`        | Its files, each with the version it is at                |
+| `PUT /api/experiments/{name}/files/{path}` | Saves one file as the user, over the version they opened |
+| `POST /api/experiments/{name}/runs`        | Runs it, with the output as server-sent events           |
+
+```mermaid
+sequenceDiagram
+  participant P as Experiment page
+  participant D as Drafts on the device
+  participant A as Zumi API
+  P->>D: every change
+  Note over P,A: 1 s without typing, Run, or leaving the page
+  P->>A: PUT the file {content, sha}
+  A-->>P: the new sha
+  P->>D: drop the draft
+  P->>A: POST runs
+  A-->>P: output, as it is printed
+  A-->>P: finished, or failed with why
+  P->>A: load the experiment and the notes again
+```
+
+**Nothing typed is lost.** Every change goes into a draft on the device, in `localStorage` as `zumi:drafts`, and a draft goes only once its text is saved or the user picks the other version. So it outlives leaving the page and restarting the app.
+
+- A draft is saved 1 second after the user stops typing, before a run, and when the page opens or closes.
+- When a save fails, the page says that the changes are kept on this device and offers to try again. A run doesn't start while something isn't saved.
+- A save names the version it was typed over. When the file has changed since, the API answers 409 and the user picks a version. When the newer version has the same text, it counts as saved.
+- Saves of one experiment go one at a time.
+
+**A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters.
+
+**Only Python runs.** When the script is in another language, the page says that it can be edited but not run. CUDA files are highlighted as C++ with CUDA's own words marked by `lib/languages.ts`.
+
+**Edited code** is marked until it runs again: on the page, and in the note that has its result. `NoteBody` finds a result by the comment the API puts before it and loads that experiment to know.
+
+The editor is CodeMirror through `@uiw/react-codemirror`. Its colours are the theme's, so it follows light and dark without a second theme.
 
 ## Navigation
 

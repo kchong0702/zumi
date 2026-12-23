@@ -11,6 +11,7 @@ import { NoteContext, type CitedText } from "../lib/noteContext";
 import { noteSyntax } from "../lib/noteSyntax";
 import CitationButton from "./CitationButton";
 import Diagram from "./Diagram";
+import EditedExperiment from "./EditedExperiment";
 import styles from "./NoteBody.module.css";
 import OutdatedClaim from "./OutdatedClaim";
 import Picture from "./Picture";
@@ -34,6 +35,8 @@ const components: Options["components"] = {
     ) : (
       <code>{children}</code>
     ),
+  data: ({ value }) =>
+    typeof value === "string" ? <EditedExperiment name={value} /> : null,
   mark: ({ children }) => <OutdatedClaim>{children}</OutdatedClaim>,
   picture: ({ children }) => <Picture target={String(children)} />,
   video: ({ src }) =>

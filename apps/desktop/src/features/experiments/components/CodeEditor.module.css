@@ -1,0 +1,56 @@
+.editor {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.editor :global(.cm-editor) {
+  color: var(--t2);
+}
+
+.editor :global(.cm-editor.cm-focused) {
+  outline: 0;
+}
+
+.editor :global(.cm-scroller) {
+  font: 12px/20px var(--font-mono);
+}
+
+.editor :global(.cm-content) {
+  padding: 12px 0;
+  caret-color: var(--t1);
+}
+
+.editor :global(.cm-gutters) {
+  border: 0;
+  background: var(--bg);
+  color: var(--t4);
+}
+
+.editor :global(.cm-lineNumbers .cm-gutterElement) {
+  padding: 0 10px 0 16px;
+}
+
+.editor :global(.cm-cursor) {
+  border-left-color: var(--t1);
+}
+
+.editor :global(.cm-editor .cm-activeLine),
+.editor :global(.cm-editor .cm-activeLineGutter) {
+  background: rgba(var(--inv), 0.03);
+}
+
+.editor :global(.cm-editor .cm-selectionBackground),
+.editor :global(.cm-editor.cm-focused .cm-selectionBackground) {
+  background: rgba(var(--accr), 0.35) !important;
+}
+
+.editor :global(.cm-editor .cm-matchingBracket),
+.editor :global(.cm-editor .cm-selectionMatch) {
+  background: rgba(var(--accr), 0.2);
+}
+
+.editor :global(.cm-cuda),
+.editor :global(.cm-cuda *) {
+  color: var(--kw);
+}

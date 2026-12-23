@@ -26,25 +26,3 @@ export const fetchExperiments = (
     `/api/experiments?threadId=${threadId}&${pageQuery(before)}`,
     signal,
   );
-
-export const addToNote = ({
-  name,
-  ...added
-}: {
-  name: string;
-  run: string;
-  note: string;
-}) => http.post(`/api/experiments/${name}/note`, added);
-
-export const undoAddToNote = ({
-  name,
-  run,
-  note,
-}: {
-  name: string;
-  run: string;
-  note: string;
-}) =>
-  http.delete(
-    `/api/experiments/${name}/note?run=${run}&note=${encodeURIComponent(note)}`,
-  );
