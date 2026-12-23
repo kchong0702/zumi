@@ -9,6 +9,7 @@ use crate::common::{self, FakeHarness, FakeKeycloak};
 
 const ME: Uuid = Uuid::from_u128(1);
 const QUIZ: Uuid = Uuid::from_u128(30);
+const THREAD: Uuid = Uuid::from_u128(10);
 
 struct Env {
     keycloak: Arc<FakeKeycloak>,
@@ -98,6 +99,49 @@ async fn lists_how_well_the_user_knows_each_topic() {
 }
 
 #[tokio::test]
+async fn lists_a_chats_quizzes_without_anything_else_the_harness_adds() {
+    let env = Env::start().await;
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "id": "00000000-0000-0000-0000-00000000001e", "runId": "run-1", "topic": "Pods",
+              "check": false, "level": null, "questions": [
+              { "question": "What does a pod run?", "options": ["VMs", "Containers"], "correct": 2,
+                "answer": { "choice": 2, "text": null, "right": true, "reason": "Right." } },
+              { "question": "Why pods?", "options": [], "reference": "To group.", "answer": null }] }]"#,
+    );
+
+    let (status, quizzes) = env
+        .send(
+            Method::GET,
+            &format!("/api/quizzes?threadId={THREAD}"),
+            None,
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{quizzes}");
+    assert_eq!(
+        quizzes,
+        json!([{ "id": QUIZ, "runId": "run-1", "topic": "Pods", "check": false, "level": null,
+            "questions": [
+                { "question": "What does a pod run?", "options": ["VMs", "Containers"],
+                  "answer": { "choice": 2, "text": null, "right": true, "reason": "Right." } },
+                { "question": "Why pods?", "options": [], "answer": null },
+            ] }])
+    );
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/learner/quizzes");
+    assert_eq!(
+        requests[0].query.as_deref(),
+        Some(format!("thread_id={THREAD}").as_str())
+    );
+    assert_eq!(requests[0].claims["sub"], ME.to_string());
+}
+
+#[tokio::test]
 async fn records_an_answer_to_a_quick_check_as_the_user() {
     let env = Env::start().await;
     let marks = r#"[{ "question": 1, "right": true, "reason": "Right." }]"#;
@@ -162,12 +206,22 @@ async fn refuses_an_answer_it_cannot_record() {
 }
 
 #[tokio::test]
-async fn answers_502_for_topics_when_the_harness_fails() {
+async fn answers_502_for_topics_and_quizzes_when_the_harness_fails() {
     let env = Env::start().await;
     env.harness_answers(StatusCode::INTERNAL_SERVER_ERROR, "Traceback");
 
-    let (status, answer) = env.send(Method::GET, "/api/topics", None).await;
+    for (path, code) in [
+        ("/api/topics".to_owned(), "topics_not_loaded"),
+        (
+            format!("/api/quizzes?threadId={THREAD}"),
+            "quizzes_not_loaded",
+        ),
+    ] {
+        let (status, answer) = env.send(Method::GET, &path, None).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(answer["code"], "topics_not_loaded");
+        assert_eq!(
+            (status, &answer["code"]),
+            (StatusCode::BAD_GATEWAY, &json!(code))
+        );
+    }
 }

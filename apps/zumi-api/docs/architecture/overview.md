@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and records their quick check answers, and keeps the raw files of the sources runs read. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, and keeps the raw files of the sources runs read. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -12,7 +12,7 @@ flowchart LR
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
   app -- "GET /api/wiki/notes, /api/wiki/files, app token" --> wiki
-  app -- "GET /api/topics, POST /api/quizzes/{id}/answers, app token" --> learner
+  app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
     history[history]
@@ -27,7 +27,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /learner/topics, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -55,7 +55,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                             |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                          |
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness         |
-| `learner`       | The topic level and quick check answer routes, sent to the harness through `history`                                   |
+| `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `history`                                    |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                          |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                   |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                   |
@@ -124,25 +124,28 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 502    | `research_not_loaded`                         | The same failures on `GET /api/deep-research`, with a message about the user's research             |
 | 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
 
-## Topics and quick checks
+## Topics and quizzes
 
 What the user knows is the harness's learner model. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
 
-| Route                                 | Body                      | Harness route                             |
+| Route                                 | Query or body             | Harness route                             |
 | ------------------------------------- | ------------------------- | ----------------------------------------- |
 | `GET /api/topics`                     | none                      | `GET /learner/topics`                     |
+| `GET /api/quizzes`                    | `threadId`                | `GET /learner/quizzes`                    |
 | `POST /api/quizzes/{quiz_id}/answers` | `[{"question","choice"}]` | `POST /learner/quizzes/{quiz_id}/answers` |
 
 - **Topics.** Every topic the user has a level in: `[{"topic","level"}]`, where `level` is `new`, `claimed`, `known` or `fading`. The wiki doesn't record which topic a note is about, so the app shows the level of the topic named like the note's title or file name, ignoring case, and `new` without one.
-- **Quick check answers.** Records an answer given outside a run, such as on the note page, and answers `[{"question","right","reason"}]`. `question` and `choice` count from 1. A right answer can change the topic's level.
+- **Quizzes.** The quizzes and check questions written in one chat, oldest first: `[{"id","runId","topic","check","questions":[{"question","options","answer"}],"level"}]`. `check` is true for one optional question after an answer. `options` is empty for an open question. `answer` is null until the user answers, then `{"choice","text","right","reason"}`, so the right answer of an unanswered question never leaves the harness. `level` is null until every question has an answer, then the level the result gave the topic.
+- **Quiz answers.** Records answers to choice questions given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. `question` and `choice` count from 1. The topic's level changes once the quiz's last question is answered.
 
 Errors are those of [chat history](#chat-history), with these besides:
 
 | Status | `code`                 | When                                              |
 | ------ | ---------------------- | ------------------------------------------------- |
 | 404    | `not_found`            | An unknown quiz or another user's                 |
-| 409    | `already_answered`     | The user already answered the quiz                |
+| 409    | `already_answered`     | The user already answered one of the questions    |
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
+| 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
 
 ## Sign-in and run tokens

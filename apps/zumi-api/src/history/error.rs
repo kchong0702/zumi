@@ -19,6 +19,7 @@ pub(crate) enum ErrorCode {
     SettingsNotLoaded,
     SettingsNotApplied,
     TopicsNotLoaded,
+    QuizzesNotLoaded,
     AlreadyAnswered,
     AnswersNotRecorded,
     NoteSourcesNotLoaded,
@@ -35,6 +36,7 @@ impl ErrorCode {
             Self::SettingsNotLoaded => "Unable to load your settings right now. Try again.",
             Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
             Self::TopicsNotLoaded => "Unable to load what you know right now. Try again.",
+            Self::QuizzesNotLoaded => "Unable to load your quizzes right now. Try again.",
             Self::AlreadyAnswered => "You already answered this question.",
             Self::AnswersNotRecorded => "Unable to record your answer right now. Try again.",
             Self::NoteSourcesNotLoaded => {
@@ -92,6 +94,13 @@ impl Error {
         Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::TopicsNotLoaded,
+        }
+    }
+
+    pub(crate) fn loading_quizzes(self) -> Self {
+        Self::Unavailable {
+            error: Box::new(self),
+            code: ErrorCode::QuizzesNotLoaded,
         }
     }
 

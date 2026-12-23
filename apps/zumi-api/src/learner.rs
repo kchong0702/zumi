@@ -1,8 +1,8 @@
 use axum::{
     Json, Router,
     extract::{
-        Path, State,
-        rejection::{JsonRejection, PathRejection},
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     routing::{get, post},
 };
@@ -44,6 +44,38 @@ struct Mark {
     reason: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuizzesQuery {
+    thread_id: Uuid,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MarkedAnswer {
+    choice: Option<u32>,
+    text: Option<String>,
+    right: bool,
+    reason: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct QuizQuestion {
+    question: String,
+    options: Vec<String>,
+    answer: Option<MarkedAnswer>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Quiz {
+    id: Uuid,
+    run_id: String,
+    topic: String,
+    check: bool,
+    questions: Vec<QuizQuestion>,
+    level: Option<Level>,
+}
+
 async fn topics(State(history): State<History>, user: User) -> Result<Json<Vec<Topic>>, Error> {
     let request = history.request(Method::GET, "learner/topics");
 
@@ -52,6 +84,25 @@ async fn topics(State(history): State<History>, user: User) -> Result<Json<Vec<T
             .send(&user, request)
             .await
             .map_err(Error::loading_topics)?,
+    ))
+}
+
+async fn quizzes(
+    State(history): State<History>,
+    user: User,
+    query: Result<Query<QuizzesQuery>, QueryRejection>,
+) -> Result<Json<Vec<Quiz>>, Error> {
+    let Query(query) = query?;
+
+    let request = history
+        .request(Method::GET, "learner/quizzes")
+        .query(&[("thread_id", query.thread_id)]);
+
+    Ok(Json(
+        history
+            .send(&user, request)
+            .await
+            .map_err(Error::loading_quizzes)?,
     ))
 }
 
@@ -80,5 +131,6 @@ async fn answer_quiz(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/topics", get(topics))
+        .route("/api/quizzes", get(quizzes))
         .route("/api/quizzes/{quiz_id}/answers", post(answer_quiz))
 }
