@@ -2,13 +2,14 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path as FilePath
 from pathlib import PurePosixPath
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
@@ -25,15 +26,18 @@ from src.core.config import (
     SandboxSettings,
     WikiSettings,
 )
+from src.features.experiments.enums import Comparison, Verdict
 from src.features.experiments.repository import (
     create_experiment,
     get_latest_experiment,
     list_experiment_runs,
+    list_thread_experiments,
 )
 from src.features.experiments.schemas import ExperimentRead, ExperimentRunRead
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     NAME_PATTERN,
+    ExperimentBlockEdited,
     ExperimentCard,
     ExperimentSlots,
     ExperimentUnrunnable,
@@ -44,6 +48,8 @@ from src.infrastructure.experiments import (
     found_note_block,
     note_block,
     read_code,
+    rendered,
+    shown_run,
     with_note_block,
 )
 from src.infrastructure.sources import MEDIA, SOURCES
@@ -55,8 +61,10 @@ from src.infrastructure.wiki import (
     WikiFailed,
     last_author,
     open_checkout,
+    page_before,
     page_checks,
     save_checkout,
+    user_lines,
 )
 from src.shared.author.enums import Author
 
@@ -79,6 +87,9 @@ def _note_path(path: str) -> str:
 
 Name = Annotated[str, Path(pattern=NAME_PATTERN)]
 """An experiment's name in a path"""
+
+RUN_PATTERN = r"^run_[0-9]+$"
+"""An experiment run's id, such as run_12"""
 
 NotePath = Annotated[
     str, Field(pattern=r"^[^/.][^\\]*\.md$"), AfterValidator(_note_path)
@@ -139,8 +150,61 @@ class AddToNote(BaseModel):
     note: NotePath
     """The note to add it to"""
 
-    run: str = Field(pattern=r"^run_[0-9]+$")
+    run: str = Field(pattern=RUN_PATTERN)
     """The run whose card was added, such as run_12"""
+
+
+class ShownPrediction(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    metric: str
+    """The metric that decides the verdict"""
+
+    operator: Comparison
+    """How the metric must compare with threshold for the claim to hold"""
+
+    threshold: str
+    """The number the metric is compared with"""
+
+
+class ShownExperiment(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    run_id: str
+    """The research agent's run that declared it"""
+
+    name: str
+    """The experiment's name"""
+
+    claim: str
+    """The hypothesis the experiment tests"""
+
+    prediction: ShownPrediction
+    """What the result must be for the claim to hold"""
+
+    run: str | None
+    """The experiment run's id, such as run_12, none until it ended"""
+
+    verdict: Verdict | None
+    """Whether the result met the prediction or the run failed, none until it ended"""
+
+    result: dict[str, str]
+    """Each metric the run logged"""
+
+    duration_ms: int | None
+    """How long its script ran, none until it ended"""
+
+    code_path: str | None
+    """The folder in the user's wiki its code was saved in, none until the research
+    agent's run ends, which saves it"""
 
 
 def experiments(request: Request) -> Experiments:
@@ -205,19 +269,33 @@ async def _save_notes(
     checkout: Checkout,
     access: Access,
     name: str,
-    blocks: Mapping[str, str],
+    blocks: Mapping[str, str | None],
     message: str,
 ) -> None:
     """Gives each note of the checkout its block of the experiment called name and
-    pushes that"""
+    pushes that; raises ExperimentBlockEdited for one the user wrote in"""
     for path, block in blocks.items():
         page = checkout.path / path
+        text = page.read_text(encoding="utf-8")
+        if found := found_note_block(text, name):
+            first = text.count("\n", 0, found.start("block")) + 1
+            last = first + found["block"].rstrip("\n").count("\n")
+            if any(
+                first <= number <= last
+                for number, _ in await user_lines(setup.wiki, checkout.path, path)
+            ):
+                raise ExperimentBlockEdited(path)
         page.write_text(
-            with_note_block(page.read_text(encoding="utf-8"), name, block),
+            with_note_block(page.read_text(encoding="utf-8", newline=""), name, block),
             encoding="utf-8",
+            newline="",
         )
 
     async def redo(conflict: Conflict) -> str:
+        block = found_note_block(conflict.current, name)
+        before = found_note_block(conflict.before, name)
+        if block and before and block["block"] != before["block"]:
+            raise ExperimentBlockEdited(conflict.path)
         return with_note_block(conflict.current, name, blocks[conflict.path])
 
     await save_checkout(
@@ -227,6 +305,7 @@ async def _save_notes(
         redo,
         page_checks(setup.maths),
         message,
+        asked_for=True,
     )
 
 
@@ -239,6 +318,48 @@ async def _runs(
     if not runs:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No experiment {name}")
     return runs
+
+
+@router.get("")
+async def thread_experiments(
+    thread_id: UUID,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    setup: Annotated[Experiments, Depends(experiments)],
+    before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ShownExperiment]:
+    """The experiments the caller's runs did, oldest first, of the page of the thread's
+    messages before and limit name, with those of a run that is still going"""
+    found = await list_thread_experiments(
+        setup.sessions, claims.user_id, thread_id, before, limit
+    )
+    newest = {shown.experiment.name: shown.experiment.id for shown in found}
+    return [
+        ShownExperiment(
+            run_id=shown.experiment.run_id,
+            name=shown.experiment.name,
+            claim=shown.experiment.hypothesis,
+            prediction=ShownPrediction(
+                metric=shown.experiment.metric_name,
+                operator=shown.experiment.operator,
+                threshold=rendered(shown.experiment.threshold),
+            ),
+            run=None if card is None else card.run,
+            verdict=None if card is None else card.verdict,
+            result={} if card is None else card.result,
+            duration_ms=None if card is None else card.duration_ms,
+            code_path=None
+            if shown.active
+            else f"{EXPERIMENTS}/{shown.experiment.name}",
+        )
+        for shown in found
+        if shown.experiment.run_id is not None
+        and (
+            shown.run is not None
+            or (shown.active and newest[shown.experiment.name] == shown.experiment.id)
+        )
+        for card in [None if shown.run is None else experiment_card(shown.run)]
+    ]
 
 
 @router.get("/{name}")
@@ -395,7 +516,12 @@ async def run_experiment(
                 event="finished",
                 data=experiment_card(run).model_dump(mode="json", by_alias=True),
             )
-    except (WikiFailed, PagesFailedChecks, ExperimentUnrunnable) as error:
+    except (
+        WikiFailed,
+        PagesFailedChecks,
+        ExperimentUnrunnable,
+        ExperimentBlockEdited,
+    ) as error:
         yield ServerSentEvent(event="failed", data={"message": str(error)})
 
 
@@ -408,8 +534,8 @@ async def add_to_note(
     setup: Annotated[Experiments, Depends(experiments)],
 ) -> ExperimentView:
     """Files the run of the caller's experiment into the note, in place of its earlier
-    result there; 404 when either is missing, 422 for a path that holds no notes, 503
-    when their wiki can't be reached"""
+    result there; 404 when either is missing, 409 when they changed the result there,
+    422 for a path that holds no notes, 503 when their wiki can't be reached"""
     runs = await _runs(setup, claims, name)
     run = next((run for run in runs if f"run_{run.id}" == added.run), None)
     if run is None:
@@ -429,6 +555,52 @@ async def add_to_note(
                 f"Add experiment {name} to {added.note}",
             )
             edited = await _edited(setup.wiki, checkout, runs[0])
+    except ExperimentBlockEdited as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     except (WikiFailed, PagesFailedChecks) as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
     return ExperimentView(runs=[experiment_card(run) for run in runs], edited=edited)
+
+
+@router.delete("/{name}/note")
+async def undo_add_to_note(
+    name: Name,
+    run: Annotated[str, Query(pattern=RUN_PATTERN)],
+    note: Annotated[NotePath, Query()],
+    claims: Annotated[Claims, Depends(verified_claims)],
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
+    setup: Annotated[Experiments, Depends(experiments)],
+) -> ExperimentView:
+    """Puts back the result the note showed before run was first added, or takes run's
+    out, and does nothing when the note doesn't show run; the errors are add_to_note's"""
+    runs = await _runs(setup, claims, name)
+    try:
+        async with _users_wiki(
+            setup, claims, credentials.credentials, str(uuid4())
+        ) as (checkout, access):
+            page = checkout.path / note
+            block = (
+                found_note_block(page.read_text(encoding="utf-8"), name)
+                if page.is_file()
+                else None
+            )
+            if block and shown_run(block["block"]) == run:
+                before = await page_before(setup.wiki, checkout, note, f"> {run} · ")
+                earlier = before and found_note_block(before, name)
+                await _save_notes(
+                    setup,
+                    checkout,
+                    access,
+                    name,
+                    {note: earlier["block"] if earlier else None},
+                    f"Undo adding experiment {name} to {note}",
+                )
+            edited = await _edited(setup.wiki, checkout, runs[0])
+    except ExperimentBlockEdited as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except (WikiFailed, PagesFailedChecks) as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+    return ExperimentView(
+        runs=[experiment_card(logged) for logged in runs],
+        edited=edited,
+    )
