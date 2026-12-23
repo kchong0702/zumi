@@ -149,7 +149,7 @@ sequenceDiagram
 
 **In progress** lists what `GET /api/deep-research` answers, so it is right after a restart, and the app keeps no copy. The agent plans in a run the app didn't start, whose events the socket doesn't carry, so the page asks for the list again every 5 seconds.
 
-**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so.
+**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so. When the research ended with it, such as after a model error, it leaves the list and the page says that it stopped. A decision names the plan it is on, so one made on an outdated list fails instead of starting a plan the user hasn't seen.
 
 **Cancel** shows only once the research has started, because the channel service can stop only a run that came through it.
 

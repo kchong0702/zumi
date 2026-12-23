@@ -151,6 +151,7 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
           <button
             type="button"
             className={button.primary}
+            disabled={!connected}
             onClick={() => {
               cancelResearch(threadId, runId);
               setStop("stopping");

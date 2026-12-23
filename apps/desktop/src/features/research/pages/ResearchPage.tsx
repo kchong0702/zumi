@@ -8,7 +8,7 @@ import styles from "./ResearchPage.module.css";
 
 export default function ResearchPage() {
   const { t } = useTranslation();
-  const { starting, listed, isError, refetch } = useDeepResearch();
+  const { starting, listed, stopped, isError, refetch } = useDeepResearch();
   return (
     <main className={styles.page}>
       <div className={styles.column}>
@@ -28,6 +28,11 @@ export default function ResearchPage() {
               {t("common.retry")}
             </button>
           </div>
+        )}
+        {stopped && (
+          <p role="alert" className={styles.error}>
+            {t("research.stopped")}
+          </p>
         )}
         {starting.length + listed.length > 0 && (
           <section className={styles.progress}>
