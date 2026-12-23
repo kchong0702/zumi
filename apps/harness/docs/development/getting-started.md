@@ -9,6 +9,8 @@
 
 `docker-compose.yaml` runs the harness under the `apps` profile, and the root `docker-compose.yaml` includes it. Build the image with `pnpm exec nx run harness:build`.
 
+The one-shot `harness-migrate` service runs `alembic upgrade head` in the same image once Postgres is healthy. `harness` starts only after it exits successfully, so `docker compose --profile apps up` applies new migrations before every start.
+
 ## Migrations
 
 To change a table, edit it in `src/infrastructure/persistence/tables.py`, then run `uv run alembic revision --autogenerate -m "<what changed>"` in `apps/harness` and check the new file in `migrations/versions/`. `uv run alembic check` says whether the tables and the migrations still match. Alembic manages only the tables in that module's `metadata`; LangGraph creates its own.
