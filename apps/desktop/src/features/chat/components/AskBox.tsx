@@ -17,11 +17,13 @@ import ModeSelect from "./ModeSelect";
 export default function AskBox({
   variant,
   subject,
+  openNote,
   onSent,
   children,
 }: {
   variant: "home" | "chat" | "note";
   subject?: string;
+  openNote?: string;
   onSent?: () => void;
   children?: ReactNode;
 }) {
@@ -36,7 +38,7 @@ export default function AskBox({
     event.preventDefault();
     if (unsendable) return;
     send.mutate(
-      { text: text.trim(), mode, subject },
+      { text: text.trim(), mode, subject, openNote },
       {
         onSuccess: () => {
           setText("");

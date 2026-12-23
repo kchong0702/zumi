@@ -75,6 +75,7 @@ export default function NotePage() {
               key={subject}
               variant="note"
               subject={subject}
+              openNote={path}
               onSent={() => setChatOpen(true)}
             >
               <button
@@ -94,6 +95,7 @@ export default function NotePage() {
           <SubjectChat
             key={subject}
             subject={subject}
+            openNote={path}
             onClose={() => setChatOpen(false)}
           />
         </NoteContext>
