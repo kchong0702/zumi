@@ -102,8 +102,6 @@ pub enum When {
 }
 
 impl When {
-    /// The first run later than `after`, none when there is none left. A time a clock change skips
-    /// runs that much later, and a time it repeats runs the first time only.
     #[must_use]
     pub fn next_run(&self, timezone: &TimeZone, after: Timestamp) -> Option<Timestamp> {
         let today = after.to_zoned_datetime(timezone.clone()).date();
