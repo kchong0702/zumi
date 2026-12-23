@@ -8,11 +8,9 @@ use crate::authorization::{
     Authorization, AuthorizationError, Loopback, Redemption, focus_window, open_page,
 };
 
-/// The authorization whose consent page the webview is asking the Zumi API for.
 #[derive(Default)]
 pub struct Connecting(Mutex<Option<Authorization>>);
 
-/// What the Zumi API needs to make a provider's consent page.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsentRequest {
@@ -21,7 +19,6 @@ pub struct ConsentRequest {
     state: String,
 }
 
-/// Starts connecting an account, before its consent page is known.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Tauri passes a command its state by value"
@@ -44,7 +41,6 @@ pub fn start_connection(
     Ok(request)
 }
 
-/// Opens the consent page of the connection with this `state` and waits for its code.
 #[tauri::command]
 pub async fn finish_connection(
     app: AppHandle,
@@ -68,8 +64,6 @@ pub async fn finish_connection(
     Ok(redemption)
 }
 
-/// Stops connecting an account; with a `state`, only when that connection still waits for its
-/// consent page.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Tauri passes a command its state by value"

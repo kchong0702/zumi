@@ -5,7 +5,6 @@ use url::Url;
 
 use super::AuthorizationError;
 
-/// What a server needs to redeem the code the browser came back with.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Redemption {
@@ -14,7 +13,6 @@ pub struct Redemption {
     pub redirect_uri: String,
 }
 
-/// One trip through the system browser, from its page to its callback.
 pub struct Authorization {
     pub(super) state: CsrfToken,
     pub(super) challenge: PkceCodeChallenge,
@@ -24,19 +22,16 @@ pub struct Authorization {
 }
 
 impl Authorization {
-    /// The state the callback has to bring back.
     #[must_use]
     pub fn state(&self) -> &CsrfToken {
         &self.state
     }
 
-    /// The PKCE challenge for the page's address.
     #[must_use]
     pub fn challenge(&self) -> &PkceCodeChallenge {
         &self.challenge
     }
 
-    /// The loopback address the browser comes back to.
     #[must_use]
     pub fn redirect_uri(&self) -> &str {
         &self.redirect_uri

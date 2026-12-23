@@ -15,7 +15,6 @@ use super::{Authorization, AuthorizationError, Redemption};
 const CALLBACK_TIMEOUT: Duration = Duration::from_mins(5);
 const RETURN_PAGE: &str = include_str!("return_to_zumi.html");
 
-/// Listens on 127.0.0.1 for the browser to come back, for one authorization at a time.
 #[derive(Default)]
 pub struct Loopback {
     listening_port: Mutex<Option<u16>>,
@@ -36,7 +35,6 @@ impl Loopback {
         }
     }
 
-    /// Starts an authorization that comes back to `path`, and cancels the one that waits.
     pub fn start(&self, path: &str) -> Result<Authorization, AuthorizationError> {
         let (sender, callback) = oneshot::channel();
         let mut sender = Some(sender);
@@ -66,8 +64,6 @@ impl Loopback {
         })
     }
 
-    /// Waits up to five minutes for the callback and takes its code, refusing one that this
-    /// authorization did not start.
     pub async fn finish(
         &self,
         mut authorization: Authorization,
@@ -80,7 +76,6 @@ impl Loopback {
         authorization.redeem(&callback.map_err(|_| AuthorizationError::Cancelled)?)
     }
 
-    /// Stops waiting for the browser.
     pub fn cancel(&self) {
         self.listen_on(None);
     }

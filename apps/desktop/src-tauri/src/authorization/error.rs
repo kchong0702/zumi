@@ -1,6 +1,5 @@
 use serde::{Serialize, Serializer};
 
-/// Why an authorization in the system browser gave no code.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthorizationError {
     #[error("the authorization was cancelled")]
