@@ -19,6 +19,7 @@ humantime-serde = "1"
 keycloak-auth = { path = "../../lib/keycloak-auth" }
 percent-encoding = "2"
 rand = "0.9"
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 rmcp = { version = "3.13", features = ["server", "macros", "transport-streamable-http-server"] }
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }

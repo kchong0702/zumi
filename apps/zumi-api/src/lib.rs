@@ -2,6 +2,7 @@ mod auth;
 pub mod background;
 pub mod config;
 mod history;
+mod learner;
 mod mcp;
 mod rerank;
 mod router;

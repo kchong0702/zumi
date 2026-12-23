@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea, and keeps the raw files of the sources runs read. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and records their quick check answers, and keeps the raw files of the sources runs read. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -11,23 +11,27 @@ flowchart LR
   harness -- "POST /api/wiki-tokens" --> wiki
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
+  app -- "GET /api/wiki/notes, /api/wiki/files, app token" --> wiki
+  app -- "GET /api/topics, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
     history[history]
     mcp[mcp] --> search[search]
     mcp -- "run check" --> auth
     wiki[wiki] -- "caller and run check" --> auth
+    wiki -- "a note's sources" --> history
+    learner[learner] --> history
     sources[sources] -- "caller and run check" --> auth
   end
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /learner/topics, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
-  wiki -- "admin API: repos, accounts, tokens" --> gitea[(Gitea: one private repo per user)]
+  wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
   sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
   auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
@@ -51,10 +55,11 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                             |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                          |
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness         |
+| `learner`       | The topic level and quick check answer routes, sent to the harness through `history`                                   |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                          |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                   |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                   |
-| `wiki`          | Runs' tokens for their user's wiki, the accounts and repos behind them, and the calls to Gitea                         |
+| `wiki`          | Runs' tokens for their user's wiki, its notes and files for the app, and the calls to Gitea                            |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                               |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness           |
 
@@ -78,6 +83,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
 | Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust        |
 | Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
+| Citations                | `regex`, for the citation markers and embeds in a note                                                                                | `pulldown-cmark`, which knows neither form and would only find the text around them                       |
 | Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                    |
 
 ## Chat history
@@ -117,6 +123,27 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 502    | `harness_unavailable`                         | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
 | 502    | `research_not_loaded`                         | The same failures on `GET /api/deep-research`, with a message about the user's research             |
 | 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
+
+## Topics and quick checks
+
+What the user knows is the harness's learner model. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
+
+| Route                                 | Body                      | Harness route                             |
+| ------------------------------------- | ------------------------- | ----------------------------------------- |
+| `GET /api/topics`                     | none                      | `GET /learner/topics`                     |
+| `POST /api/quizzes/{quiz_id}/answers` | `[{"question","choice"}]` | `POST /learner/quizzes/{quiz_id}/answers` |
+
+- **Topics.** Every topic the user has a level in: `[{"topic","level"}]`, where `level` is `new`, `claimed`, `known` or `fading`. The wiki doesn't record which topic a note is about, so the app shows the level of the topic named like the note's title or file name, ignoring case, and `new` without one.
+- **Quick check answers.** Records an answer given outside a run, such as on the note page, and answers `[{"question","right","reason"}]`. `question` and `choice` count from 1. A right answer can change the topic's level.
+
+Errors are those of [chat history](#chat-history), with these besides:
+
+| Status | `code`                 | When                                              |
+| ------ | ---------------------- | ------------------------------------------------- |
+| 404    | `not_found`            | An unknown quiz or another user's                 |
+| 409    | `already_answered`     | The user already answered the quiz                |
+| 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
+| 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
 
 ## Sign-in and run tokens
 
@@ -229,6 +256,46 @@ sequenceDiagram
     C->>G: the wiki accounts and each one's tokens
     C->>G: delete each token older than a day
   end
+```
+
+## Notes
+
+The app reads the user's wiki through the service, which reads Gitea as the admin on every call and keeps no copy. The repo is always the one named after the id in the caller's token, so no request can name another user's.
+
+| Route                        | Answers                                                         |
+| ---------------------------- | --------------------------------------------------------------- |
+| `GET /api/wiki/notes`        | Every note, newest first, without its text                      |
+| `GET /api/wiki/notes/{path}` | One note: its markdown, citations, sources and visuals          |
+| `GET /api/wiki/files/{path}` | A file's bytes, such as a visual's, with Gitea's `Content-Type` |
+
+- **Paths.** `{path}` is a path from the wiki's root, such as `k8s/pods.md`, percent-encoded. It must be exactly the path of a regular file on `main` outside hidden folders, so `..`, a symlink or a hidden file is 404. A note is a markdown file outside `sources/`, `media/` and `experiments/`.
+- **The list.** `[{"path","subject","title","updatedAt","sourceCount"}]`. `subject` is the note's top folder, null at the root; grouping by it gives the subject tree, and the first notes are the recent ones. `title` is the note's first `# ` heading, or its file name. `updatedAt` is the file's last commit, and `sourceCount` counts the sources it cites. A user with no wiki yet gets `[]`.
+- **A note.** The same fields, and:
+  - `content`: the markdown as saved.
+  - `citations`: `[{"marker","sourceId","quote","machineRead"}]`, one per marker such as `[src_13e0c4b317d6:2-3]`. `quote` is the cited lines of the snapshot in the wiki's `sources/`, null when the wiki lacks them. `machineRead` says that a model read one of those lines from a picture.
+  - `sources`: what the harness's ledger says of the cited sources in the order they are first cited, then of the images shown (see [the harness's `GET /sources`](../../../harness/docs/architecture/overview.md#the-ledger)). `fileId` opens the saved file at `GET /api/sources/{fileId}`, and is null when none was kept. A source the user's runs never read is left out.
+  - `visuals`: `[{"target","path","sourceId"}]`, one per `![[target]]` embed whose file is in the wiki. `path` opens it at `GET /api/wiki/files/{path}`, and `sourceId` names an online image's entry in `sources`.
+
+| Status | `code`                    | When                                                   |
+| ------ | ------------------------- | ------------------------------------------------------ |
+| 404    | `not_found`               | No such note or file in the user's wiki                |
+| 502    | `note_sources_not_loaded` | The exchange or the harness failed on a note's sources |
+| 502    | `wiki_unavailable`        | Gitea can't be reached or refuses                      |
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant P as Zumi API wiki
+  participant G as Gitea
+  participant K as Keycloak
+  participant H as Harness
+  A->>P: GET /api/wiki/notes/k8s/pods.md, app token
+  P->>G: the files in the caller's repo
+  P->>G: the note, then the snapshots it cites
+  P->>K: exchange the app token for the harness
+  P->>H: GET /sources?id=src_...&id=img_...
+  H-->>P: the user's own reads of them
+  P-->>A: markdown, citations with quotes, sources, visuals
 ```
 
 ## Source files

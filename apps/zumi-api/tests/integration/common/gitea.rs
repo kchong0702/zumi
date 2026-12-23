@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -7,7 +7,10 @@ use std::{
 use axum::{
     Json, Router,
     extract::{Path, Query, Request, State},
-    http::{StatusCode, header::AUTHORIZATION},
+    http::{
+        StatusCode,
+        header::{AUTHORIZATION, CONTENT_TYPE},
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -19,6 +22,12 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use super::{GITEA_ADMIN, GITEA_PASSWORD};
+
+struct File {
+    mode: &'static str,
+    content: String,
+    committed: &'static str,
+}
 
 struct Token {
     owner: String,
@@ -32,6 +41,7 @@ struct Kept {
     users: HashMap<String, Value>,
     collaborators: HashSet<(String, String)>,
     tokens: HashMap<String, Token>,
+    files: HashMap<String, BTreeMap<String, File>>,
 }
 
 #[derive(Default)]
@@ -201,6 +211,69 @@ async fn delete_token(
     }
 }
 
+async fn tree(
+    State(gitea): State<Arc<FakeGitea>>,
+    Path(repo): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let kept = gitea.kept.lock().unwrap();
+
+    let Some(files) = kept.files.get(&repo) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if files.is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let shown = 2 * query["page"].parse::<usize>().unwrap();
+
+    let entries: Vec<Value> = files
+        .iter()
+        .skip(shown - 2)
+        .take(2)
+        .map(|(path, file)| json!({ "path": path, "mode": file.mode }))
+        .collect();
+
+    Json(json!({ "tree": entries, "truncated": shown < files.len() })).into_response()
+}
+
+async fn file_contents(
+    State(gitea): State<Arc<FakeGitea>>,
+    Path(repo): Path<String>,
+    Json(asked): Json<Value>,
+) -> Response {
+    let paths = asked["files"].as_array().unwrap();
+    let kept = gitea.kept.lock().unwrap();
+
+    let found: Vec<Value> = paths
+        .iter()
+        .take(30)
+        .map(|path| match kept.files[&repo].get(path.as_str().unwrap()) {
+            Some(file) => json!({
+                "path": path,
+                "content": BASE64_STANDARD.encode(&file.content),
+                "last_committer_date": file.committed,
+            }),
+            None => Value::Null,
+        })
+        .collect();
+
+    Json(found).into_response()
+}
+
+async fn media(
+    State(gitea): State<Arc<FakeGitea>>,
+    Path((repo, path)): Path<(String, String)>,
+) -> Response {
+    let kept = gitea.kept.lock().unwrap();
+
+    match kept.files[&repo].get(&path) {
+        Some(file) => ([(CONTENT_TYPE, "image/svg+xml")], file.content.clone()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 impl FakeGitea {
     pub async fn start() -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -217,6 +290,12 @@ impl FakeGitea {
                 "/api/v1/repos/zumi-admin/{repo}/collaborators/{user}",
                 get(collaborates).put(add_collaborator),
             )
+            .route("/api/v1/repos/zumi-admin/{repo}/git/trees/main", get(tree))
+            .route(
+                "/api/v1/repos/zumi-admin/{repo}/file-contents",
+                post(file_contents),
+            )
+            .route("/api/v1/repos/zumi-admin/{repo}/media/{*path}", get(media))
             .route(
                 "/api/v1/users/{user}/tokens",
                 get(list_tokens).post(create_token),
@@ -236,6 +315,39 @@ impl FakeGitea {
         *until = until.and_then(|left| left.checked_sub(1));
 
         down
+    }
+
+    pub fn open(&self, user: Uuid) {
+        let mut kept = self.kept.lock().unwrap();
+        kept.files.entry(user.to_string()).or_default();
+    }
+
+    pub fn commit_as(
+        &self,
+        user: Uuid,
+        path: &str,
+        content: &str,
+        committed: &'static str,
+        mode: &'static str,
+    ) {
+        self.kept
+            .lock()
+            .unwrap()
+            .files
+            .entry(user.to_string())
+            .or_default()
+            .insert(
+                path.to_owned(),
+                File {
+                    mode,
+                    content: content.to_owned(),
+                    committed,
+                },
+            );
+    }
+
+    pub fn commit(&self, user: Uuid, path: &str, content: &str, committed: &'static str) {
+        self.commit_as(user, path, content, committed, "100644");
     }
 
     pub fn repos(&self) -> Vec<Value> {

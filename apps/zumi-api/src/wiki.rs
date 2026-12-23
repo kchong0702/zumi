@@ -1,5 +1,6 @@
 mod error;
 mod gitea;
+mod notes;
 
 use std::{sync::Arc, time::Duration};
 
@@ -7,7 +8,7 @@ use anyhow::{Context, ensure};
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
-    routing::post,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use crate::{
     auth::{Auth, Harness},
     config::{Config, GiteaServer},
+    history::History,
     state::AppState,
 };
 
@@ -40,14 +42,21 @@ struct WikiToken {
 #[derive(Clone)]
 pub(crate) struct Wiki {
     auth: Auth,
+    history: History,
     gitea: Arc<Gitea>,
     token_ttl: Duration,
 }
 
 impl Wiki {
-    pub(crate) fn new(auth: Auth, http: reqwest::Client, config: GiteaServer) -> Self {
+    pub(crate) fn new(
+        auth: Auth,
+        history: History,
+        http: reqwest::Client,
+        config: GiteaServer,
+    ) -> Self {
         Self {
             auth,
+            history,
             token_ttl: config.token_ttl,
             gitea: Arc::new(Gitea::new(http, config)),
         }
@@ -108,5 +117,9 @@ async fn wiki_token(
 }
 
 pub(crate) fn router() -> Router<AppState> {
-    Router::new().route("/api/wiki-tokens", post(wiki_token))
+    Router::new()
+        .route("/api/wiki-tokens", post(wiki_token))
+        .route("/api/wiki/notes", get(notes::notes))
+        .route("/api/wiki/notes/{*path}", get(notes::note))
+        .route("/api/wiki/files/{*path}", get(notes::file))
 }

@@ -1,0 +1,173 @@
+use std::{sync::Arc, time::Duration};
+
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+use zumi_api::schema::Schema;
+
+use crate::common::{self, FakeHarness, FakeKeycloak};
+
+const ME: Uuid = Uuid::from_u128(1);
+const QUIZ: Uuid = Uuid::from_u128(30);
+
+struct Env {
+    keycloak: Arc<FakeKeycloak>,
+    harness: Arc<FakeHarness>,
+    address: String,
+}
+
+impl Env {
+    async fn start() -> Self {
+        let keycloak = FakeKeycloak::start().await;
+        let harness = FakeHarness::start(Vec::new(), Vec::new()).await;
+
+        let config = common::config(
+            &keycloak,
+            &harness.url,
+            common::search("http://127.0.0.1:9"),
+        );
+
+        let unused = Schema::connect(
+            "postgresql://localhost/unused".parse().unwrap(),
+            "zumi_api",
+            Duration::from_secs(1),
+        );
+
+        let router = common::router(config, unused.pool()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        Self {
+            keycloak,
+            harness,
+            address,
+        }
+    }
+
+    fn harness_answers(&self, status: StatusCode, body: &'static str) {
+        *self.harness.answer.lock().unwrap() = Some((status, body));
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut request = reqwest::Client::new()
+            .request(method, format!("http://{}{path}", self.address))
+            .bearer_auth(self.keycloak.app_token(ME, |_| {}));
+
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+
+        let response = request.send().await.unwrap();
+
+        (response.status(), response.json().await.unwrap())
+    }
+
+    async fn answer(&self, quiz: &str, answers: Value) -> (StatusCode, Value) {
+        self.send(
+            Method::POST,
+            &format!("/api/quizzes/{quiz}/answers"),
+            Some(answers),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn lists_how_well_the_user_knows_each_topic() {
+    let env = Env::start().await;
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "topic": "Pods", "level": "fading", "repeat": null, "explained": false }]"#,
+    );
+
+    let (status, topics) = env.send(Method::GET, "/api/topics", None).await;
+
+    assert_eq!(status, StatusCode::OK, "{topics}");
+    assert_eq!(topics, json!([{ "topic": "Pods", "level": "fading" }]));
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/learner/topics");
+    assert_eq!(
+        (&requests[0].claims["aud"], &requests[0].claims["sub"]),
+        (&json!("zumi-harness"), &json!(ME.to_string())),
+    );
+}
+
+#[tokio::test]
+async fn records_an_answer_to_a_quick_check_as_the_user() {
+    let env = Env::start().await;
+    let marks = r#"[{ "question": 1, "right": true, "reason": "Right." }]"#;
+    env.harness_answers(StatusCode::OK, marks);
+
+    let (status, answered) = env
+        .answer(&QUIZ.to_string(), json!([{ "question": 1, "choice": 2 }]))
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    assert_eq!(answered, serde_json::from_str::<Value>(marks).unwrap());
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, format!("/learner/quizzes/{QUIZ}/answers"));
+    assert_eq!(
+        requests[0].body,
+        Some(json!([{ "question": 1, "choice": 2 }]))
+    );
+    assert_eq!(requests[0].claims["sub"], ME.to_string());
+}
+
+#[tokio::test]
+async fn refuses_an_answer_it_cannot_record() {
+    let env = Env::start().await;
+    let quiz = QUIZ.to_string();
+    let answers = json!([{ "question": 1, "choice": 1 }]);
+
+    let no_quiz = env.answer("..%2F..%2Fpreferences", answers.clone()).await;
+    let no_choice = env.answer(&quiz, json!([{ "question": 1 }])).await;
+
+    assert!(env.harness.requests().is_empty());
+
+    assert_eq!(no_quiz.0, StatusCode::NOT_FOUND);
+    assert_eq!(no_choice.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    for (harness, expected, code) in [
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND, "not_found"),
+        (
+            StatusCode::CONFLICT,
+            StatusCode::CONFLICT,
+            "already_answered",
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
+            "answers_not_recorded",
+        ),
+    ] {
+        env.harness_answers(harness, "{}");
+
+        let (status, answer) = env.answer(&quiz, answers.clone()).await;
+
+        assert_eq!((status, &answer["code"]), (expected, &json!(code)));
+    }
+}
+
+#[tokio::test]
+async fn answers_502_for_topics_when_the_harness_fails() {
+    let env = Env::start().await;
+    env.harness_answers(StatusCode::INTERNAL_SERVER_ERROR, "Traceback");
+
+    let (status, answer) = env.send(Method::GET, "/api/topics", None).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(answer["code"], "topics_not_loaded");
+}
