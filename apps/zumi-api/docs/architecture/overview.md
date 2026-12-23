@@ -12,6 +12,7 @@ flowchart LR
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
   app -- "GET /api/wiki/notes, /api/wiki/files, app token" --> wiki
+  app -- "GET /api/experiments, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
@@ -21,13 +22,14 @@ flowchart LR
     wiki[wiki] -- "caller and run check" --> auth
     wiki -- "a note's sources" --> history
     learner[learner] --> history
+    experiments[experiments] --> history
     sources[sources] -- "caller and run check" --> auth
   end
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /experiments, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -56,6 +58,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                          |
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness         |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `history`                                    |
+| `experiments`   | The experiment list, add to note and undo routes, sent to the harness through `history`                                |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                          |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                   |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                   |
@@ -147,6 +150,30 @@ Errors are those of [chat history](#chat-history), with these besides:
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
 | 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
+
+## Experiments
+
+The harness runs the experiments and changes the wiki's notes. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
+
+| Route                                 | Query or body                 | Harness route                     |
+| ------------------------------------- | ----------------------------- | --------------------------------- |
+| `GET /api/experiments`                | `threadId`, `before`, `limit` | `GET /experiments`                |
+| `POST /api/experiments/{name}/note`   | `{"run","note"}`              | `POST /experiments/{name}/note`   |
+| `DELETE /api/experiments/{name}/note` | `run`, `note`                 | `DELETE /experiments/{name}/note` |
+
+- **Experiments.** Each time the research agent ran an experiment in the runs that belong to one page of a chat's messages, which `before` and `limit` name as for the [messages](#chat-history), oldest first: `[{"runId","name","claim","prediction":{"metric","operator","threshold"},"run","verdict","result","durationMs","codePath"}]`. `runId` is the run whose reply it belongs under. `verdict` is `supported`, `refuted` or `failed`, and null with `run` and `durationMs` while the experiment goes on. `result` maps each metric to its value as text. `codePath` is the code's folder in the wiki, null until the run ends, since its save puts the code there. Which notes show a result is in [the notes' list](#notes).
+- **Add to note.** Puts the result `run` in the note at `note`, a path from the wiki's root, in place of the experiment's earlier result there. Other notes stay as they are. Sending it again changes nothing.
+- **Undo.** Takes the result `run` out of the note at `note` and keeps everything else there. When the note showed an earlier result of the experiment before, that one comes back. When the note doesn't show `run`, nothing changes.
+- **Both changes** answer `{"edited"}`, true while the code differs from what ran last because the user changed it, and may take up to `[harness] answer_timeout`, since the harness clones and pushes the user's wiki. A name with anything but small letters, digits and `-` is 404 before the harness is called, because it goes in the harness's path.
+
+Errors are those of [chat history](#chat-history), with these besides:
+
+| Status | `code`                   | When                                                            |
+| ------ | ------------------------ | --------------------------------------------------------------- |
+| 404    | `not_found`              | An unknown experiment, result or note, or another user's        |
+| 409    | `result_edited`          | The user changed the result in the note, so nothing was changed |
+| 502    | `experiments_not_loaded` | The exchange or the harness failed on the experiments           |
+| 502    | `note_not_changed`       | The exchange, the harness or the wiki failed on the change      |
 
 ## Sign-in and run tokens
 
@@ -272,7 +299,7 @@ The app reads the user's wiki through the service, which reads Gitea as the admi
 | `GET /api/wiki/files/{path}` | A file's bytes, such as a visual's, with Gitea's `Content-Type` |
 
 - **Paths.** `{path}` is a path from the wiki's root, such as `k8s/pods.md`, percent-encoded. It must be exactly the path of a regular file on `main` outside hidden folders, so `..`, a symlink or a hidden file is 404. A note is a markdown file outside `sources/`, `media/` and `experiments/`.
-- **The list.** `[{"path","subject","title","updatedAt","sourceCount"}]`. `subject` is the note's top folder, null at the root; grouping by it gives the subject tree, and the first notes are the recent ones. `title` is the note's first `# ` heading, or its file name. `updatedAt` is the file's last commit, and `sourceCount` counts the sources it cites. A user with no wiki yet gets `[]`.
+- **The list.** `[{"path","subject","title","updatedAt","sourceCount","experiments":[{"name","run"}]}]`. `subject` is the note's top folder, null at the root; grouping by it gives the subject tree, and the first notes are the recent ones. `title` is the note's first `# ` heading, or its file name. `updatedAt` is the file's last commit, and `sourceCount` counts the sources it cites. `experiments` are the results the user added to the note, read from the marker lines around each, so they are right after a rename or an edit in Obsidian too. A user with no wiki yet gets `[]`.
 - **A note.** The same fields, and:
   - `content`: the markdown as saved.
   - `citations`: `[{"marker","sourceId","quote","machineRead"}]`, one per marker such as `[src_13e0c4b317d6:2-3]`. `quote` is the cited lines of the snapshot in the wiki's `sources/`, null when the wiki lacks them. `machineRead` says that a model read one of those lines from a picture.

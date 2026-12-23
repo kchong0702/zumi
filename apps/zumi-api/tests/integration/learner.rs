@@ -11,14 +11,14 @@ const ME: Uuid = Uuid::from_u128(1);
 const QUIZ: Uuid = Uuid::from_u128(30);
 const THREAD: Uuid = Uuid::from_u128(10);
 
-struct Env {
+pub struct Env {
     keycloak: Arc<FakeKeycloak>,
-    harness: Arc<FakeHarness>,
+    pub harness: Arc<FakeHarness>,
     address: String,
 }
 
 impl Env {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let keycloak = FakeKeycloak::start().await;
         let harness = FakeHarness::start(Vec::new(), Vec::new()).await;
 
@@ -46,11 +46,16 @@ impl Env {
         }
     }
 
-    fn harness_answers(&self, status: StatusCode, body: &'static str) {
+    pub fn harness_answers(&self, status: StatusCode, body: &'static str) {
         *self.harness.answer.lock().unwrap() = Some((status, body));
     }
 
-    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let mut request = reqwest::Client::new()
             .request(method, format!("http://{}{path}", self.address))
             .bearer_auth(self.keycloak.app_token(ME, |_| {}));

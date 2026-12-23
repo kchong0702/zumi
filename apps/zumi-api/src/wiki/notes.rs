@@ -27,6 +27,19 @@ static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|/)(img_[0-9a-f]{12})\.[a-z0-9]+$").expect("a valid pattern")
 });
 
+static EXPERIMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<!-- experiment ([a-z0-9][a-z0-9-]*) -->").expect("a valid pattern")
+});
+
+static SHOWN_RUN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^> (run_[0-9]+) · ").expect("a valid pattern"));
+
+#[derive(PartialEq, Serialize)]
+struct AddedExperiment {
+    name: String,
+    run: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ListedNote {
@@ -36,6 +49,7 @@ pub(super) struct ListedNote {
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     source_count: usize,
+    experiments: Vec<AddedExperiment>,
 }
 
 #[derive(PartialEq, Serialize)]
@@ -108,6 +122,19 @@ fn cited(content: &str) -> Vec<String> {
     )
 }
 
+fn added_experiments(content: &str) -> Vec<AddedExperiment> {
+    unique(EXPERIMENT.captures_iter(content).filter_map(|found| {
+        let name = &found[1];
+        let (_, rest) = content.split_once(&found[0])?;
+        let (block, _) = rest.split_once(&format!("<!-- /experiment {name} -->"))?;
+
+        Some(AddedExperiment {
+            name: name.to_owned(),
+            run: SHOWN_RUN.captures(block)?[1].to_owned(),
+        })
+    }))
+}
+
 fn listed(page: &Page) -> ListedNote {
     let (folder, file) = page
         .path
@@ -129,6 +156,7 @@ fn listed(page: &Page) -> ListedNote {
             .to_owned(),
         updated_at: page.updated_at,
         source_count: cited(&page.content).len(),
+        experiments: added_experiments(&page.content),
         path: page.path.clone(),
     }
 }
