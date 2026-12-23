@@ -40,6 +40,79 @@
       text: The transcript you paste into the chat
     - kind: writes
       text: Nothing
+- id: gmail
+  kind: mcp
+  name: Gmail
+  description: Lets Zumi search and read your mail when you ask about it.
+  category: Email
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://gmailmcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/gmail.readonly
+    tools:
+      - search_threads
+      - get_thread
+      - get_message
+      - list_labels
+  permissions:
+    - kind: reads
+      text: Your mail and labels in Gmail
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
+- id: google-calendar
+  kind: mcp
+  name: Google Calendar
+  description: Lets Zumi look up your calendars and events when you ask about them.
+  category: Planning
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://calendarmcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/calendar.calendarlist.readonly
+      - https://www.googleapis.com/auth/calendar.events.readonly
+    tools:
+      - list_calendars
+      - list_events
+      - search_events
+      - get_event
+  permissions:
+    - kind: reads
+      text: Your list of calendars and their events
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
+- id: google-drive
+  kind: mcp
+  name: Google Drive
+  description: Lets Zumi find and read your files when you ask about them.
+  category: Files
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://drivemcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/drive.readonly
+    tools:
+      - search_files
+      - list_recent_files
+      - get_file_metadata
+      - read_file_content
+  permissions:
+    - kind: reads
+      text: The names, details and text of your files in Drive
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
 - id: web-research
   kind: skill
   name: Web research

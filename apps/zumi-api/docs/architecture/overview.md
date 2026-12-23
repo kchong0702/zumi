@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, and lists the skills the user can install and gives their runs the ones they did. Settings, usage, memory edits and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Settings, usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
   app -- "GET /api/wiki/notes, /api/wiki/files, GET, PUT /api/experiments/{name}/files, app token" --> wiki
   app -- "GET /api/experiments, /api/experiments/{name}, POST /api/experiments/{name}/runs, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
   app -- "GET /api/schedules, PATCH, DELETE /api/schedules/{id}, app token" --> schedules
-  app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, app token" --> marketplace
+  app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, POST /api/marketplace/{id}/authorization, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
@@ -25,7 +25,9 @@ flowchart LR
     wiki -- "a note's sources" --> history
     learner[learner] --> history
     mcp -- "schedule tools" --> schedules[schedules]
-    mcp -- "the user's skills" --> marketplace[marketplace]
+    mcp -- "the user's skills and connected items" --> marketplace[marketplace]
+    mcp -- "a fresh access token" --> connections[connections]
+    marketplace -- "connect, disconnect" --> connections
     schedules -- "start a due run, how it ended" --> history
     schedules -- "the user's app token" --> auth
     experiments[experiments] --> history
@@ -42,10 +44,13 @@ flowchart LR
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
   sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
-  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, schedules, schedule_runs, marketplace_installs)]
+  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, schedules, schedule_runs, marketplace_installs, connected_accounts)]
   mcp --> schema
   schedules --> schema
   marketplace --> schema
+  connections --> schema
+  connections -- "redeem the code, refresh, revoke" --> google[Google OAuth]
+  mcp -- "MCP, the user's Google token" --> googlemcp[Gmail, Calendar and Drive MCP servers]
 ```
 
 ## Modules
@@ -62,6 +67,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                                       |
 | `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                     |
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                                         |
+| `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                               |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                               |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                            |
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness                           |
@@ -73,7 +79,9 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
 | `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
-| `marketplace`   | The catalog of skills users can install, what each user installed, and the skills their runs get                                         |
+| `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
+| `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                    |
+| `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                          |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                             |
 
 ## Libraries
@@ -83,7 +91,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | HTTP server              | `axum` 0.8                                                                                                                            | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                             |
 | Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                     |
 | Keycloak grants          | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose       |
-| Offline tokens           | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                             |
+| Stored tokens            | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                             |
 | Session tokens           | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                            |
 | HTTP client              | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                           |
 | Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app     |
@@ -98,6 +106,8 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later  |
 | Citations                | `regex`, for the citation markers and embeds in a note                                                                                | `pulldown-cmark`, which knows neither form and would only find the text around them                        |
 | Catalog file             | `yaml_serde` 0.10, the YAML organisation's fork of `serde_yaml`, which `rmcp` also uses                                               | `serde_yaml`, no longer maintained; `serde-saphyr`, a second YAML parser beside `rmcp`'s                   |
+| Connecting accounts      | A typed form post per grant with `reqwest`, in the provider's adapter                                                                 | `oauth2`, which would still leave naming the account, revoking and each provider's own parameters to us    |
+| Users' MCP servers       | `rmcp`'s client over its `reqwest` 0.13, with `rustls` on `ring` as its other TLS clients                                             | Its default TLS, which adds `aws-lc-rs` and its C build                                                    |
 | Next runs                | `jiff` with its own copy of the timezone database, `jiff-sqlx` for the columns                                                        | `chrono-tz`, which leaves a time a clock change skips or repeats to us                                     |
 | Due jobs                 | A loop that leases rows with `FOR UPDATE SKIP LOCKED`                                                                                 | `apalis` with `apalis-postgres`, which keeps a second copy of each job's next time in its own queue tables |
 | Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                     |
@@ -238,10 +248,10 @@ The `auth` module is the token vault: it keeps each user's Keycloak offline toke
 | `POST /api/run-tokens`     | The harness, with its own client-credentials token, `{runId, userId}` | Answers a run token, `{accessToken, expiresIn, scope}`                                                            |
 | `DELETE /api/runs/{runId}` | The harness, with its own client-credentials token                    | Ends the run, 204, also when it already ended                                                                     |
 
-- **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse schedule`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-mcp`. It refuses a sign-in whose granted scope lacks `offline_access` or a scope in `[runs] scopes` with 401 `invalid_grant`, and checks the app token with `keycloak-auth` to learn the user. A sign-in it refuses after Keycloak issued the offline token, for any reason after the code is redeemed, such as a missing scope, a refused `openid app` refresh or a database failure, revokes that token at Keycloak's revocation endpoint; a failed revocation is logged.
+- **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse schedule connections`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-mcp`. It refuses a sign-in whose granted scope lacks `offline_access` or a scope in `[runs] scopes` with 401 `invalid_grant`, and checks the app token with `keycloak-auth` to learn the user. A sign-in it refuses after Keycloak issued the offline token, for any reason after the code is redeemed, such as a missing scope, a refused `openid app` refresh or a database failure, revokes that token at Keycloak's revocation endpoint; a failed revocation is logged.
 - **Offline tokens.** One per user in `offline_tokens`, encrypted with AES-256-GCM under `[sign_in] offline_token_encryption_key` (32 bytes in base64, a secret), with a random 12-byte nonce per row and the user's id as associated data, so a row can't be moved to another user. A new sign-in replaces the row and revokes the old token at Keycloak's revocation endpoint; a failed revocation is logged and the sign-in goes on. An offline token that can't be decrypted, such as after the key changes, counts as none: the app is asked to sign in again and run tokens are refused. Each offline token's own `exp` is 30 days after Keycloak issued it, and every refresh hands back a new one with the full grant, so after each refresh the service stores the new one, only if the row still holds the token it refreshed with, so a sign-in in between wins. A failure to store it is logged and the refreshed token is still returned.
 - **App sessions.** The session token is 32 random bytes in base64url, kept by the app in the OS keychain. `app_sessions` holds only its SHA-256 hash, one row per sign-in, and refuses it once it has gone unused for `[sign_in] session_idle` (30 days). Each refresh sets `last_used_at` and pushes `expires_at` to `session_idle` after it, so an app in use never signs in again and one left unused that long does. `/ws` and `/api` keep checking Keycloak app tokens, never session tokens.
-- **Runs.** The harness records a run when it starts one with the caller's token, exchanged for `zumi-api`. Every run gets the scopes in `[runs] scopes`, `search browse schedule`. The harness decides which tools it offers. The run id is the harness's run id, a UUID.
+- **Runs.** The harness records a run when it starts one with the caller's token, exchanged for `zumi-api`. Every run gets the scopes in `[runs] scopes`, `search browse schedule connections`. The harness decides which tools it offers. The run id is the harness's run id, a UUID.
 - **Run tokens.** The harness asks with its own client-credentials token, checked as a service account whose `client_id` is `[runs] client_id` (`zumi-harness`), and names the run and the user it runs for, as the harness recorded the run. A run that isn't that user's is refused like an unknown run, so a harness run whose id another user registered here never gets that user's token. The service refreshes the run's user's offline token with `scope=openid <run scopes>`, so Keycloak issues the token: the user as `sub`, audience `zumi-mcp`, only the run's scopes, 5 minutes. Each request is also the revocation check: a disabled user, or one whose access to `zumi-app` was removed, gets `agent_access_ended`. A run that ended, or started more than `[runs] max_age` (24 hours) ago, gets no more tokens.
 
 Errors are JSON `{"code","message"}` with a fixed message. A missing or invalid caller token gets the `keycloak-auth` extractor's 401, as for chat history.
@@ -266,7 +276,7 @@ sequenceDiagram
   participant P as Zumi API auth
   participant H as Harness (zumi-harness)
   participant B as Zumi API MCP server
-  A->>K: system browser: zumi-app, PKCE, scope openid offline_access app search browse schedule
+  A->>K: system browser: zumi-app, PKCE, scope openid offline_access app search browse schedule connections
   K-->>A: code
   A->>P: POST /api/auth/session {code, codeVerifier, redirectUri}
   P->>K: redeem the code with the zumi-app secret
@@ -282,9 +292,9 @@ sequenceDiagram
   P-->>H: 204
   H->>K: client credentials as zumi-harness
   H->>P: POST /api/run-tokens {runId, userId}, Bearer harness token
-  P->>K: refresh the user's offline token with scope=openid search browse schedule
+  P->>K: refresh the user's offline token with scope=openid search browse schedule connections
   alt the user can still act
-    K-->>P: run token aud=zumi-mcp, scope search browse schedule, sub=user, 5 minutes
+    K-->>P: run token aud=zumi-mcp, scope search browse schedule connections, sub=user, 5 minutes
     P-->>H: accessToken, expiresIn, scope
     H->>B: tools/call web_search, Bearer run token, Run-Id
     B->>B: check the token (aud zumi-mcp), the run is the user's and open, search is in scope
@@ -438,12 +448,18 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 
 - **Tokens.** Every request needs a run token from `/api/run-tokens`: a Keycloak token for the audience `zumi-mcp`, issued to a user, who is the caller. The app's token, for `zumi-api`, is refused. A request without a valid run token gets the `keycloak-auth` extractor's 401, the same as `/api`'s first 401 row, before MCP sees it; the harness then gets a fresh run token and retries once.
 - **Runs.** Every request also needs a `Run-Id` header naming a run in `runs` that belongs to the token's user, has not ended and started less than `[runs] max_age` ago. Otherwise the MCP server answers 403 before MCP sees it: `{"code":"forbidden"}` for a missing, malformed, unknown or another user's run, `{"code":"run_ended"}` for an ended or too-old one. While Postgres can't be reached the MCP server can't check the run, and answers 503 `{"code":"unavailable"}`.
-- **Scopes.** Each MCP tool needs a scope in the run token's `scope` claim: `web_search` needs `search`, and the four schedule tools need `schedule`. A call without it is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
+- **Scopes.** Each MCP tool needs a scope in the run token's `scope` claim: `web_search` needs `search`, the four schedule tools need `schedule`, and the tools of the user's connected items need `connections`. `tools/list` holds only the tools the run's token may call. A call without the scope is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
 - **Hosts.** The MCP server answers only the `Host` values in `[mcp] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. Until approval cards exist (#20), the harness offers only the tools marked read-only, and Zumi the schedule tools too, since the user can see and undo what those do on the Schedule page.
-- **Names.** The MCP server's own tools, such as `web_search`, have no prefix. When the MCP server re-serves a user's installed MCP servers (#22), each of their tools is named `<server>__<tool>`, by the server's catalog id, so one server can't shadow another's tool or the MCP server's own.
+- **Names.** The MCP server's own tools, such as `web_search`, have no prefix. The tools of a user's connected items are named by the item's catalog id, such as `gmail_search_threads` and `google_calendar_list_events`. The service doesn't start with a catalog in which two of those names are the same.
 - **Errors.** A call the MCP server can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The MCP server could not run the tool. Try again." when the call carries no verified user or the result can't be encoded. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
 - **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
+
+### Connected items
+
+A run with the `connections` scope also gets the tools of the MCP servers its user connected (see [Connected accounts](#connected-accounts)). Every run has the scope. The MCP server offers the tools the catalog lists for the item and the user approved, and no other tool of the server, and marks them read-only because our catalog says so, whatever the server says. Their descriptions and input schemas come from the server; they are the same for every user, so the MCP server keeps them for `[connections] tools_max_age` (1 hour) and a run's start asks no server. A server that fails or takes longer than `[connections] timeout` (10s) leaves out only its own tools.
+
+For a call the MCP server is an MCP client of the item's server, with `rmcp`, and sends the user's access token for it, never the run token. It opens with MCP's `initialize` at version 2025-11-25, since Google's servers refuse `initialize` at the newer one that `rmcp` asks for by default. When the server refuses the token, the MCP server refreshes it once and tries again. The answer goes back as text, cut at `[connections] max_result_chars` (50,000) characters, with the provider's id as `structuredContent.provider`. It is mail and files other people wrote, so it is never kept in `tool_results`, and a repeated call asks again. An item that isn't connected or needs a reconnect answers an error that says so and names the Skills & MCP page.
 
 ### Skills
 
@@ -573,18 +589,19 @@ Pausing clears the next run and stops a start that waits for another try. A new 
 
 ## Skills & MCP
 
-The app's Skills & MCP page lists what Zumi can use, and installs or removes a skill for the user. `catalog.yaml` lists the items in the order the page shows them, and `catalog/skills/<id>/` holds each skill's files. The Docker image has both, at the path in `[marketplace] catalog`. An item is one of:
+The app's Skills & MCP page lists what Zumi can use, installs or removes a skill, and connects or disconnects an account. `catalog.yaml` lists the items in the order the page shows them, and `catalog/skills/<id>/` holds each skill's files. The Docker image has both, at the path in `[marketplace] catalog`. An item is one of:
 
 - **A built-in.** What Zumi can already do, such as quizzes, marked `built_in: true`. It is always on, is never stored for a user and has no files here.
+- **An MCP server.** Its address, the provider whose account it needs, the OAuth scopes it needs and the exact tools Zumi may use. All of them only read; tools that write wait for approval cards (#53).
 - **A skill.** Instructions only, in a `SKILL.md` with the front matter of the [Agent Skills](https://agentskills.io) format. Its `digest` pins its files.
 
-The service reads the catalog when it starts, and doesn't start when it is malformed: an unknown key or kind, an id used twice, an empty field, a skill whose folder is missing or whose front matter has another name, or a digest that doesn't match the files. The digest is the SHA-256 of one line per file, sorted by path, each `sha256:<the file's SHA-256>`, two spaces and the path. After changing a skill, raise its `version`, start the service or run the tests, and copy the digest the error gives into the catalog.
+The service reads the catalog when it starts, and doesn't start when it is malformed: an unknown key or kind, an id used twice, an empty field, a provider without an adapter, a server not on https, a skill whose folder is missing or whose front matter has another name, or a digest that doesn't match the files. The digest is the SHA-256 of one line per file, sorted by path, each `sha256:<the file's SHA-256>`, two spaces and the path. After changing a skill, raise its `version`, start the service or run the tests, and copy the digest the error gives into the catalog.
 
-| Route                          | Does                                                                                                        |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `GET /api/marketplace`         | The catalog's items, each with the user's `status`: `built_in`, `available`, `active` or `update_available` |
-| `PUT /api/marketplace/{id}`    | Installs or updates the item at the `version` the user approved, and answers it                             |
-| `DELETE /api/marketplace/{id}` | Removes the item and answers it, also when it wasn't installed                                              |
+| Route                          | Does                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/marketplace`         | The catalog's items, each with the user's `status`: `built_in`, `available`, `active`, `update_available`, `reconnect_needed` or `not_set_up` |
+| `PUT /api/marketplace/{id}`    | Installs or updates the item at the `version` the user approved, connects it when the body has an `authorization`, and answers it             |
+| `DELETE /api/marketplace/{id}` | Removes or disconnects the item and answers it, also when it wasn't installed                                                                 |
 
 A `version` that is no longer the catalog's answers 409 `{"code":"item_changed"}`, so nobody approves permissions they didn't see. Installing or removing a built-in answers 409 `{"code":"built_in"}`, an unknown item 404 `{"code":"not_found"}`, any other bad body 422 `{"code":"invalid_request"}`, and a Postgres that can't be reached 503 `{"code":"marketplace_unavailable"}`.
 
@@ -606,6 +623,40 @@ sequenceDiagram
   H->>H: refuse a file that doesn't match its digest
 ```
 
+### Connected accounts
+
+Gmail, Google Calendar and Google Drive are MCP servers Google runs, which need the user's Google account. `connections` keeps one account per user and provider, shared by the provider's items.
+
+What differs between providers is behind the `Provider` trait in `src/connections.rs`: its id and name, whether this Zumi has its client, the consent page's URL, redeeming a code, which also names the account, refreshing and revoking. `src/connections/google.rs` is the first adapter. Storing, refreshing, the routes and the MCP server know only the trait. To add a provider, write its adapter file, add it to `providers()` with its client's settings, and add its items to `catalog.yaml`.
+
+```mermaid
+sequenceDiagram
+  participant A as Tauri app
+  participant P as Zumi API
+  participant B as System browser
+  participant G as Provider
+  A->>A: listen on a loopback port, make the PKCE verifier and state
+  A->>P: POST /api/marketplace/gmail/authorization {redirectUri, codeChallenge, state}
+  P-->>A: {url}: the consent page, with the item's scopes and those of the connected ones
+  A->>B: open the url
+  B->>G: the user picks the account and allows it
+  G-->>A: http://127.0.0.1:<port>?code&state
+  A->>P: PUT /api/marketplace/gmail {version, authorization: {code, codeVerifier, redirectUri}}
+  P->>G: redeem the code
+  G-->>P: access and refresh token, scopes, account
+  P->>P: check the scopes and the account, encrypt, store
+  P-->>A: the item, active
+```
+
+- **The code can't link someone else.** Google sends it to a loopback port, so only the app that opened the page gets it, and the app redeems it with its own user's token. A consent link sent to another person connects nothing. The service takes only `http://127.0.0.1:<port>` as the redirect address, with no path, and passes it on unchanged.
+- **Scopes.** The page asks for the item's scopes and those of the provider's items the user already connected, since the new tokens replace the old ones. When the user leaves one unticked, or the code is refused, nothing is stored and the answer is 422 `access_not_granted`.
+- **One account.** Connecting an item with another account than the provider's other items use answers 409 `other_account`.
+- **Updates.** An update sends only the `version`. When the new version needs scopes the saved access lacks, it is installed and the item is `reconnect_needed`. A new version's added tools are offered only after the update.
+- **Tokens.** Both are encrypted together with AES-256-GCM under `[sign_in] offline_token_encryption_key`, with the user and provider as associated data, so a row can't be moved to another of either. An access token with less than a minute left is refreshed while its row is locked, so calls at the same time refresh it once.
+- **Reconnecting.** When the provider refuses the refresh, or the tokens can't be decrypted, the account is marked and its items are `reconnect_needed` until the user connects one again. A provider that can't be reached marks nothing.
+- **Disconnecting.** Disconnecting the provider's last item deletes the account's row, then revokes its refresh token. The row goes even when the provider can't be reached, which is logged. Access that another item, or another user of this Zumi with the same account, still uses is never revoked, because revoking at Google ends every token of the account.
+- **Errors.** A provider with no client id and secret answers 409 `not_set_up`, and one that fails or doesn't answer 502 `provider_unavailable`.
+
 ## Observability
 
 The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request has a span, and one with a W3C `traceparent` header joins the caller's trace.
@@ -616,7 +667,7 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`, then `connected_accounts`.
 
 | Table                  | Columns                                                                                                                                               | Holds                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |

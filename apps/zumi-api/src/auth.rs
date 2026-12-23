@@ -2,10 +2,6 @@ mod error;
 
 use std::{sync::Arc, time::Duration};
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, Payload},
-};
 use axum::{
     Json, Router,
     extract::{
@@ -23,7 +19,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{config, state::AppState};
+use crate::{config, state::AppState, vault::Vault};
 
 pub(crate) use error::Error;
 
@@ -93,7 +89,7 @@ struct Broker {
     endpoint: String,
     client_id: String,
     client_secret: SecretString,
-    cipher: Aes256Gcm,
+    vault: Vault,
     app_scope: String,
     session_idle: Duration,
     runs: config::Runs,
@@ -157,38 +153,8 @@ impl Broker {
         Ok(())
     }
 
-    fn seal(&self, user: Uuid, offline_token: &str) -> Result<(Vec<u8>, [u8; 12]), Error> {
-        let nonce: [u8; 12] = rand::random();
-
-        let ciphertext = self
-            .cipher
-            .encrypt(
-                &Nonce::from(nonce),
-                Payload {
-                    msg: offline_token.as_bytes(),
-                    aad: user.as_bytes(),
-                },
-            )
-            .map_err(|_| Error::Seal)?;
-
-        Ok((ciphertext, nonce))
-    }
-
     fn open(&self, user: Uuid, ciphertext: &[u8], nonce: &[u8]) -> Option<String> {
-        let opened = <[u8; 12]>::try_from(nonce)
-            .ok()
-            .and_then(|nonce| {
-                self.cipher
-                    .decrypt(
-                        &Nonce::from(nonce),
-                        Payload {
-                            msg: ciphertext,
-                            aad: user.as_bytes(),
-                        },
-                    )
-                    .ok()
-            })
-            .and_then(|plain| String::from_utf8(plain).ok());
+        let opened = self.vault.open(user.as_bytes(), ciphertext, nonce);
 
         if opened.is_none() {
             tracing::error!(%user, "an offline token could not be decrypted");
@@ -230,6 +196,7 @@ impl Auth {
         pool: PgPool,
         http: reqwest::Client,
         endpoint: String,
+        vault: Vault,
         sign_in: config::SignIn,
         runs: config::Runs,
     ) -> Self {
@@ -241,7 +208,7 @@ impl Auth {
                 endpoint,
                 client_id: sign_in.client_id,
                 client_secret: sign_in.client_secret,
-                cipher: Aes256Gcm::new(&sign_in.offline_token_encryption_key.0.into()),
+                vault,
                 app_scope: sign_in.app_scope,
                 session_idle: sign_in.session_idle,
                 runs,
@@ -262,7 +229,7 @@ impl Auth {
             return;
         };
 
-        let Ok((ciphertext, nonce)) = self.broker.seal(user, refreshed) else {
+        let Ok((ciphertext, nonce)) = self.broker.vault.seal(user.as_bytes(), refreshed) else {
             tracing::error!(%user, "a refreshed offline token could not be encrypted");
             return;
         };
@@ -380,7 +347,7 @@ async fn keep_sign_in(
         .map_err(Error::AppToken)?
         .id;
 
-    let (ciphertext, nonce) = broker.seal(user, offline_token)?;
+    let (ciphertext, nonce) = broker.vault.seal(user.as_bytes(), offline_token)?;
     let session_token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
     let mut transaction = auth.pool.begin().await?;
 

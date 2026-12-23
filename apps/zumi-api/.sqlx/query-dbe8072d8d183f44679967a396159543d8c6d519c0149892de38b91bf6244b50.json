@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT tokens, nonce, expires_at > now() + interval '1 minute' AS \"fresh!\",\n                    reconnect_needed\n                FROM connected_accounts\n                WHERE user_id = $1 AND provider = $2 FOR UPDATE\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tokens",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "connected_accounts",
+            "name": "tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "nonce",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "connected_accounts",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "fresh!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "reconnect_needed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "connected_accounts",
+            "name": "reconnect_needed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "dbe8072d8d183f44679967a396159543d8c6d519c0149892de38b91bf6244b50"
+}

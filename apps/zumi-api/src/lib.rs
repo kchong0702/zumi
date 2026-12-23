@@ -1,6 +1,7 @@
 mod auth;
 pub mod background;
 pub mod config;
+mod connections;
 mod experiments;
 mod history;
 mod learner;
@@ -14,8 +15,11 @@ mod search;
 pub mod server;
 mod sources;
 mod state;
+mod tls;
+mod vault;
 mod wiki;
 
+pub use connections::{Authorization, Consent, Grant, Linked, Provider, ProviderError, providers};
 pub use marketplace::{CatalogError, Problem, SkillError};
 pub use mcp::{RUN_ID, TOOL_CALL_ID};
 pub use wiki::delete_old_wiki_tokens;

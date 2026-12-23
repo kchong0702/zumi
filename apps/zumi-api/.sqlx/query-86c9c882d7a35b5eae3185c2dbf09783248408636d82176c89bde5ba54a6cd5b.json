@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT item_id, version FROM marketplace_installs WHERE user_id = $1",
+  "query": "SELECT item_id, version, tools FROM marketplace_installs WHERE user_id = $1",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "version"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "tools",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "marketplace_installs",
+            "name": "tools"
+          }
+        }
       }
     ],
     "parameters": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "a1e5102eb820c1ae75dd6df7600a9de4820eeb085e4064470778e3a65ee3e9b1"
+  "hash": "86c9c882d7a35b5eae3185c2dbf09783248408636d82176c89bde5ba54a6cd5b"
 }

@@ -2,6 +2,7 @@ mod common;
 
 mod auth;
 mod background;
+mod connections;
 mod experiments;
 mod history;
 mod learner;
