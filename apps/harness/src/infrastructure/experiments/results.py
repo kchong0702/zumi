@@ -91,4 +91,6 @@ def with_note_block(text: str, name: str, block: str | None) -> str:
         return text[: found.start("block")] + block + text[found.end("block") :]
     if block is None:
         return text
-    return f"{text.rstrip()}\n\n{block}" if text.strip() else block
+    if not text.strip():
+        return block
+    return f"{text}{'' if text.endswith('\n') else '\n'}\n{block}"

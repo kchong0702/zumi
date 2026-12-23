@@ -51,6 +51,7 @@ from src.infrastructure.experiments import (
     rendered,
     shown_run,
     with_note_block,
+    write_code,
 )
 from src.infrastructure.sources import MEDIA, SOURCES
 from src.infrastructure.wiki import (
@@ -273,7 +274,8 @@ async def _save_notes(
     message: str,
 ) -> None:
     """Gives each note of the checkout its block of the experiment called name and
-    pushes that; raises ExperimentBlockEdited for one the user wrote in"""
+    pushes that, then raises ExperimentBlockEdited for one the user wrote in, left as is"""
+    edited = []
     for path, block in blocks.items():
         page = checkout.path / path
         text = page.read_text(encoding="utf-8")
@@ -284,7 +286,8 @@ async def _save_notes(
                 first <= number <= last
                 for number, _ in await user_lines(setup.wiki, checkout.path, path)
             ):
-                raise ExperimentBlockEdited(path)
+                edited.append(path)
+                continue
         page.write_text(
             with_note_block(page.read_text(encoding="utf-8", newline=""), name, block),
             encoding="utf-8",
@@ -298,15 +301,18 @@ async def _save_notes(
             raise ExperimentBlockEdited(conflict.path)
         return with_note_block(conflict.current, name, blocks[conflict.path])
 
-    await save_checkout(
-        checkout,
-        setup.wiki,
-        access,
-        redo,
-        page_checks(setup.maths),
-        message,
-        asked_for=True,
-    )
+    if len(edited) < len(blocks):
+        await save_checkout(
+            checkout,
+            setup.wiki,
+            access,
+            redo,
+            page_checks(setup.maths),
+            message,
+            asked_for=True,
+        )
+    if edited:
+        raise ExperimentBlockEdited(edited[0])
 
 
 async def _runs(
@@ -546,6 +552,8 @@ async def add_to_note(
         ) as (checkout, access):
             if not (checkout.path / added.note).is_file():
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"No note {added.note}")
+            if not (checkout.path / EXPERIMENTS / name).exists():
+                write_code(checkout.path, name, run.experiment.files)
             await _save_notes(
                 setup,
                 checkout,
