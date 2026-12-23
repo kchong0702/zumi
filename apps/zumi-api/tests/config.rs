@@ -130,6 +130,11 @@ const BAD_CONFIGS: &[BadConfig] = &[
         "database.schema_name",
     ),
     (
+        "a blank database url",
+        ("ZUMI_API_DATABASE__URL", "\" \""),
+        "must not be empty for key \"database.url\"",
+    ),
+    (
         "a zero timeout",
         ("ZUMI_API_APP__REQUEST_TIMEOUT", "0s"),
         "app.request_timeout",
