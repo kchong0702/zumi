@@ -2,10 +2,9 @@ import { MutationObserver } from "@tanstack/react-query";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { fetch } from "@tauri-apps/plugin-http";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  messagesQueryOptions,
-  sendMessageMutationOptions,
-} from "@/features/chat/queries/chat";
+import { sendMessageMutationOptions } from "@/features/chat/queries/chat";
+import { experimentsQueryOptions } from "@/features/chat/queries/experiments";
+import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { useChatStore } from "@/features/chat/state/chatStore";
 import { queryClient } from "@/shared/api/queryClient";
 
@@ -75,6 +74,26 @@ test("a chat's history is read from its thread", async () => {
 
   expect(fetch).toHaveBeenLastCalledWith(
     expect.stringContaining("/api/threads/one/messages?"),
+    expect.anything(),
+  );
+});
+
+test("a chat's experiments are asked for with each loaded page of messages", async () => {
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    Response.json([String(url).includes("before") ? "older" : "newest"]),
+  );
+  queryClient.setQueryData(messagesQueryOptions("general").queryKey, {
+    pages: [[], []],
+    pageParams: [null, "2026-12-26T01:00:00Z"],
+  });
+
+  expect(
+    await queryClient.fetchQuery(experimentsQueryOptions("general")),
+  ).toEqual(["newest", "older"]);
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "/api/experiments?threadId=general&limit=50&before=2026-12-26T01%3A00%3A00Z",
+    ),
     expect.anything(),
   );
 });
