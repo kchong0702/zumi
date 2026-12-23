@@ -13,7 +13,6 @@ use super::{AccessToken, AuthError, Authorization, zumi_api};
 const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(5);
 const SIGNED_IN_PAGE: &str = include_str!("signed_in.html");
 
-/// Signs the user in and keeps their session between runs of the app.
 #[derive(Default)]
 pub struct Auth {
     http: reqwest::Client,

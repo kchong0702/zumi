@@ -1,6 +1,5 @@
 use serde::{Serialize, Serializer};
 
-/// Why signing in, renewing the session or signing out failed.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error("the sign-in was cancelled")]

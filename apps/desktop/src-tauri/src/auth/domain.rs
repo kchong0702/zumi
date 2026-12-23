@@ -10,7 +10,6 @@ use super::AuthError;
 const CLIENT_ID: &str = "zumi-app";
 const SCOPES: [&str; 5] = ["openid", "offline_access", "app", "search", "browse"];
 
-/// A token for the Zumi API and the socket, and the seconds it lasts.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessToken {
@@ -18,7 +17,6 @@ pub struct AccessToken {
     expires_in: u64,
 }
 
-/// What the Zumi API needs to open a session.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Redemption {
@@ -27,7 +25,6 @@ pub struct Redemption {
     pub redirect_uri: String,
 }
 
-/// One sign-in through the system browser, from its page to its callback.
 pub struct Authorization {
     url: Url,
     state: CsrfToken,
@@ -36,7 +33,6 @@ pub struct Authorization {
 }
 
 impl Authorization {
-    /// Starts a sign-in whose callback comes to `port` on 127.0.0.1.
     pub fn new(port: u16) -> Result<Self, AuthError> {
         let redirect_uri = format!("http://127.0.0.1:{port}/callback");
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
@@ -60,13 +56,11 @@ impl Authorization {
         })
     }
 
-    /// The page the browser opens.
     #[must_use]
     pub fn url(&self) -> &Url {
         &self.url
     }
 
-    /// Takes the code from the callback, refusing one that this sign-in did not start.
     pub fn redeem(self, callback: &str) -> Result<Redemption, AuthError> {
         let callback = Url::parse(callback)?;
 
