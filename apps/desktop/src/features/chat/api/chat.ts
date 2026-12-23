@@ -14,8 +14,11 @@ export interface Message {
 
 export const PAGE_SIZE = 50;
 
-export const openGeneralThread = () =>
-  http.post<Thread>("/api/threads", { kind: "general" });
+export const openThread = (subject?: string) =>
+  http.post<Thread>(
+    "/api/threads",
+    subject === undefined ? { kind: "general" } : { kind: "note", subject },
+  );
 
 export function fetchMessages(
   threadId: string,

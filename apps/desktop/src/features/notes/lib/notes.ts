@@ -6,11 +6,14 @@ export const wikiPath = (path: string) =>
 
 export const noteLink = (path: string) => `/notes/${wikiPath(path)}`;
 
-export const citedSources = (citations: Citation[]) => [
+export const citedSources = (citations: Pick<Citation, "sourceId">[]) => [
   ...new Set(citations.map(({ sourceId }) => sourceId)),
 ];
 
-export const sourceTitle = ({ title, address }: Source) =>
+export const sourceTitle = ({
+  title,
+  address,
+}: Pick<Source, "title" | "address">) =>
   title ?? (isWebAddress(address) ? address : null);
 
 export function levelOf(

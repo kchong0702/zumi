@@ -1,17 +1,24 @@
 import { Check, LoaderCircle } from "lucide-react";
+import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import type en from "@/i18n/locales/en.json";
-import Markdown from "@/shared/components/Markdown";
 import type { Run } from "../state/chatStore";
 import Bubble from "./Bubble";
 import styles from "./RunReply.module.css";
 
 const AGENTS = new Map<string, keyof typeof en.chat.agents>([
   ["zumi", "zumi"],
+  ["sothoth", "researchAgent"],
   ["research-agent", "researchAgent"],
 ]);
 
-export default function RunReply({ run }: { run: Run }) {
+export default function RunReply({
+  run,
+  Answer,
+}: {
+  run: Run;
+  Answer: ComponentType<{ children: string }>;
+}) {
   const { t, i18n } = useTranslation();
   const running = run.state.status === "running";
   return (
@@ -44,7 +51,7 @@ export default function RunReply({ run }: { run: Run }) {
               at={part.startedAt}
               meta={<span>{t(`chat.agents.${agent}`)}</span>}
             >
-              <Markdown>{part.text}</Markdown>
+              <Answer>{part.text}</Answer>
             </Bubble>
           )
         );

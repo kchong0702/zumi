@@ -16,10 +16,10 @@ src/
   app/            the router, the providers and the shell around every page
   features/
     auth/         sign-in, sign-out and the guard on signed-in pages
-    chat/         the chat page, the ask box, the socket and the run store
+    chat/         the chat page, the conversation every chat shows, the ask box, the socket and the run store
     home/         the first page
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
-    notes/        the note page, the list of notes by subject and the recent ones
+    notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
   i18n/           every text the user reads, in locales/en.json
   shared/
@@ -72,11 +72,13 @@ sequenceDiagram
 
 ## Chat
 
-The app talks to two services. The Zumi API opens the user's general chat and holds its history. The channel service's `/ws` carries live runs: each message the user sends starts one run, whose id is the message's id.
+The app talks to two services. The Zumi API opens the user's chats and holds their history. The channel service's `/ws` carries live runs: each message the user sends starts one run, whose id is the message's id.
+
+There is one general chat and one chat per subject of the user's notes. `Conversation`, `AskBox` and the hooks take an optional `subject`: without one they are the general chat. Each chat is its own thread, `POST /api/threads` with `{"kind": "general"}` or `{"kind": "note", "subject": "Kubernetes"}`, and a live run knows its thread, so it shows only in its own chat.
 
 ```mermaid
 flowchart LR
-  page["ChatPage and AskBox"] --> hooks["hooks/useChat.ts"]
+  page["Conversation and AskBox"] --> hooks["hooks/useChat.ts"]
   hooks --> queries["queries/chat.ts: the thread and its history"]
   hooks --> store["state/chatStore.ts: live runs"]
   queries --> http["shared/api/http.ts, Tauri's HTTP plugin"]
@@ -178,6 +180,10 @@ flowchart LR
 **Levels** belong to topics, so a note takes the level of the topic named like its title or its file, and is new without one.
 
 **Citations** are numbered by source, in the order the note first cites them, and the sources list under the note has the same numbers. A quote, source or file the API couldn't find shows as missing in its place. A claim the agent wrapped in `==[outdated] …==`, because its source has changed, is highlighted as outdated.
+
+**The subject's chat** opens on the right of a note, from the bar under it, and stays open from note to note. The subject is the first folder of the note's path, so a note outside any folder has no chat. When the page is narrow, the chat covers the note. Its answers go through `NoteBody`, with the same rules as notes. An answer ends with a list of the sources it cites, which `lib/citedAnswer.ts` takes off and puts behind the numbers. The list has no quotes, so a citation shows its quote only when the open note cites the same lines.
+
+The research agent is told the subject, not which note is open.
 
 **An open note** reloads every 30 seconds, as the list does, so it changes on screen when research rewrites it.
 

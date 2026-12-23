@@ -4,7 +4,7 @@ import { visit } from "unist-util-visit";
 import type { ListedNote } from "../api/notes";
 import { noteLink } from "./notes";
 
-const CITATION = /\[src_[0-9a-f]{12}:\d+(?:-\d+)?\]/g;
+export const CITATION = /\[src_[0-9a-f]{12}:\d+(?:-\d+)?\]/g;
 const EMBED = /!\[\[([^[\]|#]+)[^[\]]*\]\]/g;
 const NOTE_LINK = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g;
 const CALLOUT = /^\[!([\w-]+)\][+-]?[ \t]*/;
