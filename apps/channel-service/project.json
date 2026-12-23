@@ -20,6 +20,17 @@
         "cwd": "apps/channel-service"
       }
     },
+    "prepare": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo sqlx migrate run --database-url \"$CHANNEL_SERVICE_DATABASE__URL?options=-csearch_path%3Dchannel\"",
+          "cargo sqlx prepare --database-url \"$CHANNEL_SERVICE_DATABASE__URL?options=-csearch_path%3Dchannel\""
+        ],
+        "parallel": false,
+        "cwd": "apps/channel-service"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo"],
@@ -44,7 +55,7 @@
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
       "options": {
-        "command": "cargo test -p channel-service",
+        "command": "DATABASE_URL=${DATABASE_URL:-$CHANNEL_SERVICE_DATABASE__URL} cargo test -p channel-service",
         "cwd": "apps/channel-service"
       }
     },
