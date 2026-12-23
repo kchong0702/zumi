@@ -1,0 +1,42 @@
+.page {
+  height: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 32px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.head {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  font-size: 30px;
+  letter-spacing: -0.025em;
+}
+
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.list {
+  margin-bottom: auto;
+  padding: 24px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.older,
+.empty {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--t3);
+}

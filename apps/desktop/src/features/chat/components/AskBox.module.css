@@ -1,0 +1,84 @@
+.box {
+  position: relative;
+  display: flex;
+}
+
+.input {
+  width: 100%;
+  max-height: 200px;
+  resize: none;
+  outline: 0;
+  field-sizing: content;
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.input::placeholder {
+  color: var(--t3);
+}
+
+.input:focus-visible {
+  border-color: var(--acc);
+}
+
+.controls {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.home {
+  position: relative;
+  max-width: 672px;
+  margin: 28px auto 0;
+}
+
+.home .input {
+  padding: 16px 230px 16px 20px;
+  border: 1px solid rgba(var(--inv), 0.09);
+  border-radius: 16px;
+  background: rgba(var(--cardr), 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(var(--inv), 0.06),
+    0 12px 40px -14px rgba(79, 70, 229, 0.28);
+}
+
+.home .controls {
+  bottom: 10px;
+}
+
+.chat {
+  padding-top: 12px;
+}
+
+.chat .input {
+  padding: 12px 190px 12px 16px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.chat .controls {
+  bottom: 5px;
+}
+
+.ask {
+  min-height: 34px;
+  padding: 8px 16px;
+  border-radius: 12px;
+}
+
+.send {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+.error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--err);
+}

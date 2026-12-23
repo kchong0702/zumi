@@ -2,7 +2,9 @@
   "common": {
     "loading": "Loading…",
     "retry": "Try again",
-    "close": "Close"
+    "close": "Close",
+    "cancel": "Cancel",
+    "save": "Save"
   },
   "theme": {
     "light": "Light theme",
@@ -72,9 +74,93 @@
       "afternoon": "Good afternoon",
       "evening": "Good evening"
     },
-    "generalChat": "General chat"
+    "generalChat": "General chat",
+    "ask": "Ask",
+    "askLabel": "Ask Zumi",
+    "askPlaceholder": "Ask anything, plan your day, add a task, or research a topic..."
   },
   "chat": {
-    "notReady": "Chat isn't ready yet."
+    "title": "Chat",
+    "conversation": "Conversation",
+    "empty": "Ask Zumi anything to start.",
+    "loadFailed": "Your chat couldn't be loaded.",
+    "olderFailed": "Older messages couldn't be loaded.",
+    "openFailed": "Zumi can't be reached. Check your connection and try again.",
+    "messageLabel": "Message Zumi",
+    "messagePlaceholder": "Message Zumi...",
+    "send": "Send message",
+    "stop": "Stop",
+    "working": "Zumi is working…",
+    "connecting": "Connecting…",
+    "reconnecting": "Connection lost. Reconnecting…",
+    "resuming": "Picking up where Zumi left off…",
+    "sending": "Sending…",
+    "queued": "Queued",
+    "edit": "Edit",
+    "editLabel": "Edit your message",
+    "delete": "Delete",
+    "sendNow": "Send now",
+    "alreadyStarted": "Zumi had already started on this message, so it wasn't changed.",
+    "stopped": "Stopped.",
+    "joined": "Added to the reply Zumi was already working on.",
+    "waiting": "Zumi needs your OK to go on, and this app can't ask for it yet.",
+    "agents": {
+      "zumi": "Zumi",
+      "researchAgent": "Research agent"
+    },
+    "mode": "Mode",
+    "modes": {
+      "normal": {
+        "name": "Normal",
+        "description": "Zumi answers, or asks the research agent"
+      },
+      "research": {
+        "name": "Research",
+        "description": "Research agent picks quick or deep"
+      },
+      "deep_research": {
+        "name": "Deep research",
+        "description": "Research agent plans, then waits for your OK"
+      }
+    },
+    "failures": {
+      "not_sent": "Your message couldn't be sent. Try again.",
+      "lost": "Something went wrong, and the rest of this reply couldn't be shown.",
+      "too_long": "Zumi stopped, because this was taking too many steps. Try asking for less at once.",
+      "timeout": "Zumi took too long to answer. Send your message again.",
+      "failed": "Something went wrong. Send your message again."
+    },
+    "steps": {
+      "ask_research_agent": "Asking the research agent",
+      "start_async_task": "Starting the research",
+      "check_async_task": "Checking on the research",
+      "update_async_task": "Updating the research",
+      "cancel_async_task": "Stopping the research",
+      "list_async_tasks": "Checking on the research",
+      "web_search": "Searching the web",
+      "fetch_source": "Reading a page",
+      "search_source": "Looking through a page",
+      "search_wiki": "Searching your notes",
+      "reuse_source": "Going back to an earlier source",
+      "find_images": "Looking for pictures",
+      "save_image": "Saving a picture",
+      "draw_diagram": "Drawing a diagram",
+      "render_diagram": "Drawing a diagram",
+      "draw_plot": "Drawing a chart",
+      "animate_maths": "Making an animation",
+      "write_quiz": "Writing a quiz",
+      "mark_quiz": "Marking your quiz",
+      "plan_note": "Planning a note",
+      "write_section": "Writing a note",
+      "write_file": "Writing a note",
+      "edit_file": "Editing a note",
+      "read_file": "Reading a note",
+      "write_research_plan": "Planning the research",
+      "declare_experiment": "Planning an experiment",
+      "run_experiment": "Running an experiment",
+      "check_lean_proof": "Checking a proof",
+      "task": "Looking into one part",
+      "other": "Working on it"
+    }
   }
 }
