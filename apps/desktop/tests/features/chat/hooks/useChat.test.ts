@@ -10,6 +10,7 @@ const message = (runId: string, role: Message["role"]): Message => ({
   runId,
   role,
   content: "",
+  scheduled: false,
   createdAt: "2026-12-23T09:00:00Z",
 });
 
