@@ -21,6 +21,7 @@ export const noteQueryOptions = (path: string) =>
     queryKey: ["note", path],
     queryFn: ({ signal }) => fetchNote(path, signal),
     refetchOnWindowFocus: "always",
+    refetchInterval: 30_000,
   });
 
 export const topicsQueryOptions = queryOptions({

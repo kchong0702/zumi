@@ -169,7 +169,7 @@ The research agent writes notes into the user's wiki, a folder per subject. The 
 ```mermaid
 flowchart LR
   content["A note's markdown"] --> math["remark-math"]
-  math --> syntax["lib/noteSyntax.ts: citations, embeds, note links, callouts, video parts"]
+  math --> syntax["lib/noteSyntax.ts: citations, outdated claims, embeds, note links, callouts, video parts"]
   syntax --> skip["react-markdown, raw HTML dropped"]
   skip --> katex["rehype-katex"]
   katex --> parts["CitationButton, Picture, Diagram, VideoPart"]
@@ -177,7 +177,9 @@ flowchart LR
 
 **Levels** belong to topics, so a note takes the level of the topic named like its title or its file, and is new without one.
 
-**Citations** are numbered by source, in the order the note first cites them, and the sources list under the note has the same numbers. A quote, source or file the API couldn't find shows as missing in its place.
+**Citations** are numbered by source, in the order the note first cites them, and the sources list under the note has the same numbers. A quote, source or file the API couldn't find shows as missing in its place. A claim the agent wrapped in `==[outdated] …==`, because its source has changed, is highlighted as outdated.
+
+**An open note** reloads every 30 seconds, as the list does, so it changes on screen when research rewrites it.
 
 **Notes hold text and files from the web, so nothing in them is trusted:**
 

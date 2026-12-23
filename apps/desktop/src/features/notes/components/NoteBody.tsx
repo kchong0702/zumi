@@ -13,6 +13,7 @@ import { noteSyntax } from "../lib/noteSyntax";
 import CitationButton from "./CitationButton";
 import Diagram from "./Diagram";
 import styles from "./NoteBody.module.css";
+import OutdatedClaim from "./OutdatedClaim";
 import Picture from "./Picture";
 import VideoPart from "./VideoPart";
 
@@ -34,6 +35,7 @@ const components: Options["components"] = {
     ) : (
       <code>{children}</code>
     ),
+  mark: ({ children }) => <OutdatedClaim>{children}</OutdatedClaim>,
   picture: ({ children }) => <Picture target={String(children)} />,
   video: ({ src }) =>
     typeof src === "string" ? <VideoPart src={src} /> : null,
