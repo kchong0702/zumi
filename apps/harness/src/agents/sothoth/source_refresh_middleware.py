@@ -20,7 +20,7 @@ from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.core.config import SourceRefreshSettings, WikiSettings
 from src.features.sources.repository import (
     count_refresh_tokens,
