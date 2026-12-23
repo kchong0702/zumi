@@ -23,7 +23,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p channel-servi
 
 - `lint`: `cargo clippy -p channel-service --all-targets -- -D warnings`, with the workspace's `clippy::pedantic` lints.
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
-- `test`: `cargo test -p channel-service`.
+- `test`: `cargo test -p channel-service`, on the database in `CHANNEL_SERVICE_DATABASE__URL` unless `DATABASE_URL` names another.
 
 Tests need no Keycloak or harness. They sign tokens with RSA keys of their own and serve the realm's discovery document, keys and token endpoint from a fake Keycloak, and script a fake harness. Both are axum servers on `127.0.0.1:0`, in `tests/integration/common/`. The tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment, creates a database per test, named `_sqlx_test_*`, and drops the previous run's databases when the next run starts.
 
