@@ -183,7 +183,7 @@ flowchart LR
 
 **The subject's chat** opens on the right of a note, from the bar under it, and stays open from note to note. The subject is the first folder of the note's path, so a note outside any folder has no chat. When the page is narrow, the chat covers the note. Its answers go through `NoteBody`, with the same rules as notes. An answer ends with a list of the sources it cites, which `lib/citedAnswer.ts` takes off and puts behind the numbers. The list has no quotes, so a citation shows its quote only when the open note cites the same lines.
 
-The research agent is told the subject, not which note is open.
+The research agent is told the subject, not which note is open. Its quizzes and check questions arrive as tool results, which the app doesn't show yet, so an answer can mention a question the user can't see (#101).
 
 **An open note** reloads every 30 seconds, as the list does, so it changes on screen when research rewrites it.
 

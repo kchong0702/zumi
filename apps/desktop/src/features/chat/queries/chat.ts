@@ -33,6 +33,6 @@ export const sendMessageMutationOptions = mutationOptions({
     { client },
   ) => {
     const thread = await client.ensureQueryData(threadQueryOptions(subject));
-    sendMessage(thread.id, text, mode);
+    sendMessage(thread.id, text, subject === undefined ? mode : "normal");
   },
 });

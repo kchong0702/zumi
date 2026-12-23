@@ -36,11 +36,7 @@ export default function AskBox({
     event.preventDefault();
     if (unsendable) return;
     send.mutate(
-      {
-        text: text.trim(),
-        mode: subject === undefined ? mode : "normal",
-        subject,
-      },
+      { text: text.trim(), mode, subject },
       {
         onSuccess: () => {
           setText("");
@@ -86,7 +82,7 @@ export default function AskBox({
           {subject === undefined ? (
             <ModeSelect side={home ? "bottom" : "top"} />
           ) : (
-            children
+            !text && children
           )}
           {home ? (
             <button

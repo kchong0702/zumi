@@ -120,12 +120,25 @@ export function noteSyntax({ notes }: { notes: ListedNote[] }) {
 
     findAndReplace(tree, [
       [
-        CITATION,
-        (marker: string) => ({
-          type: "emphasis",
-          data: { hName: "cite" },
-          children: [{ type: "text", value: marker }],
-        }),
+        new RegExp(`${CITATION.source}[.,;:!?)]*`, "g"),
+        (cited: string) => {
+          const end = cited.indexOf("]") + 1;
+          return {
+            type: "emphasis",
+            data: {
+              hName: "span",
+              hProperties: { style: "white-space: nowrap" },
+            },
+            children: [
+              {
+                type: "emphasis",
+                data: { hName: "cite" },
+                children: [{ type: "text", value: cited.slice(0, end) }],
+              },
+              { type: "text", value: cited.slice(end) },
+            ],
+          };
+        },
       ],
       [
         EMBED,

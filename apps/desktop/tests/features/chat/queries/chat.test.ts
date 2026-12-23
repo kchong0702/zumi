@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/plugin-http");
 const ask = (text: string, subject?: string) =>
   new MutationObserver(queryClient, sendMessageMutationOptions).mutate({
     text,
-    mode: "normal",
+    mode: "deep_research",
     subject,
   });
 
@@ -38,25 +38,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("each subject has its own chat, apart from the general one", async () => {
+test("each subject has its own chat, apart from the general one and its mode", async () => {
   await ask("Plan my day");
   await ask("What is a pod?", "Kubernetes");
   await ask("What is a sync wave?", "ArgoCD");
   await ask("And a node?", "Kubernetes");
 
   expect(useChatStore.getState().runs).toMatchObject([
-    { text: "Plan my day", threadId: "general" },
+    {
+      text: "Plan my day",
+      threadId: "general",
+      mode: "deep_research",
+    },
     {
       text: "What is a pod?",
       threadId: "note Kubernetes",
+      mode: "normal",
     },
     {
       text: "What is a sync wave?",
       threadId: "note ArgoCD",
+      mode: "normal",
     },
     {
       text: "And a node?",
       threadId: "note Kubernetes",
+      mode: "normal",
     },
   ]);
 });
