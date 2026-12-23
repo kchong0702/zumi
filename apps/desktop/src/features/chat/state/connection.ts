@@ -67,13 +67,10 @@ export function followUnanswered(threadId: string, messages: Message[]) {
   const answered = new Set(
     messages.filter(({ role }) => role === "assistant").map((m) => m.runId),
   );
-  const unanswered = messages
-    .slice(
-      messages.findLastIndex(
-        ({ role, runId }) => role === "user" && answered.has(runId),
-      ) + 1,
-    )
-    .filter(({ role, runId }) => role === "user" && !findRun(runId));
+  const unanswered = messages.filter(
+    ({ role, runId }) =>
+      role === "user" && !answered.has(runId) && !findRun(runId),
+  );
   useChatStore.getState().add(
     unanswered.map(({ runId, content, createdAt }) => ({
       id: runId,
@@ -87,11 +84,16 @@ export function followUnanswered(threadId: string, messages: Message[]) {
   for (const { runId } of unanswered) resume({ id: runId, lastEventId: 0 });
 }
 
-export const cancelRun = (runId: string) => send({ type: "cancel", runId });
+function act(type: "cancel" | "delete" | "send_now", runId: string) {
+  useChatStore.getState().act(runId);
+  send({ type, runId });
+}
 
-export const deleteQueued = (runId: string) => send({ type: "delete", runId });
+export const cancelRun = (runId: string) => act("cancel", runId);
 
-export const sendNow = (runId: string) => send({ type: "send_now", runId });
+export const deleteQueued = (runId: string) => act("delete", runId);
+
+export const sendNow = (runId: string) => act("send_now", runId);
 
 export function editQueued(runId: string, text: string) {
   useChatStore.getState().edit(runId, text);

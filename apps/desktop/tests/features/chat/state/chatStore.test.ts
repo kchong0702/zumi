@@ -8,7 +8,7 @@ type EventBody = AgentEvent extends infer E
     : never
   : never;
 
-const { add, edit, receive, reset } = useChatStore.getState();
+const { act, add, edit, receive, reset } = useChatStore.getState();
 
 const run = () => useChatStore.getState().runs[0];
 
@@ -119,7 +119,28 @@ test("an edit that came too late is taken back", () => {
 
   receive({ type: "error", runId: "run-1", code: "not_queued" });
 
-  expect(run()).toMatchObject({ text: "Hello", tooLate: true });
+  expect(run()).toMatchObject({ text: "Hello", notice: "too_late" });
+});
+
+test("an edit that went through stays when a later button press comes too late", () => {
+  relay({ type: "CUSTOM", name: "run_queued" });
+  edit("run-1", "Hello again");
+  act("run-1");
+
+  receive({ type: "error", runId: "run-1", code: "not_queued" });
+
+  expect(run()?.text).toBe("Hello again");
+});
+
+test("a button press that fails leaves the reply going", () => {
+  relay({ type: "RUN_STARTED" });
+
+  receive({ type: "error", runId: "run-1", code: "harness_error" });
+
+  expect(run()).toMatchObject({
+    state: { status: "running" },
+    notice: "not_done",
+  });
 });
 
 test("a message the service refuses is shown as not sent", () => {

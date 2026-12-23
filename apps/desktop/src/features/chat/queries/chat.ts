@@ -23,6 +23,7 @@ export const messagesQueryOptions = (threadId: string) =>
       page.length === PAGE_SIZE ? page[0]?.createdAt : undefined,
     gcTime: Infinity,
     refetchOnWindowFocus: "always",
+    refetchInterval: 30_000,
   });
 
 export const sendMessageMutationOptions = mutationOptions({

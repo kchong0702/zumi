@@ -65,7 +65,7 @@ export default function UserMessage({ run }: { run: Run }) {
       meta={
         <>
           {run.state.status === "sending" && t("chat.sending")}
-          {run.tooLate && t("chat.alreadyStarted")}
+          {run.notice && t(`chat.notices.${run.notice}`)}
           {queued && (
             <>
               <span className={styles.chip}>{t("chat.queued")}</span>
