@@ -13,7 +13,6 @@ struct Page {
     highlights: Vec<String>,
 }
 
-/// Where Exa is, its key, and how much highlight text it returns for each result.
 #[derive(Deserialize)]
 struct Answer {
     results: Vec<Page>,

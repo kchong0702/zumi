@@ -13,7 +13,6 @@ struct Page {
     content: String,
 }
 
-/// Where Tavily is and its key.
 #[derive(Deserialize)]
 struct Answer {
     results: Vec<Page>,

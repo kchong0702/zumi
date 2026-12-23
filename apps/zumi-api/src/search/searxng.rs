@@ -11,7 +11,6 @@ struct Page {
     content: String,
 }
 
-/// Where the self-hosted `SearXNG` is.
 #[derive(Deserialize)]
 struct Answer {
     results: Vec<Page>,
