@@ -56,7 +56,6 @@ enum Flow {
     Dropped(Error),
 }
 
-/// Starts, replaces and stops the relay of every run in this process, one Tokio task each.
 pub struct Relays {
     running: Mutex<HashMap<RunId, RelayHandle>>,
     generations: AtomicU64,
@@ -104,8 +103,6 @@ impl Relays {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Closes every socket, stops every relay and waits for them to record where they got to; the
-    /// harness keeps running the runs.
     pub(crate) fn track<F: Future<Output = ()>>(
         &self,
         task: F,
