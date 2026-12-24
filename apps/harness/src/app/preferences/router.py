@@ -6,8 +6,10 @@ from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
+from src.agents.zumi.approval_choices import get_approval_mode, set_approval_mode
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
+from src.features.approvals.enums import ApprovalMode
 from src.features.runs.enums import Delivery
 
 router = APIRouter(prefix="/preferences")
@@ -26,11 +28,18 @@ class Preferences(BaseModel):
     """What a message the user sends while a run holds its thread does: waits for the
     run to end, or joins the run before its next model call"""
 
+    approvals: ApprovalMode = ApprovalMode.auto
+    """When Zumi asks the user before it changes something: when it matters, or
+    always"""
+
 
 async def get_preferences(store: BaseStore, user_id: UUID) -> Preferences:
     """The user's preferences, with the default for each they never set"""
     item = await store.aget(("users", str(user_id), "preferences"), "follow_up")
-    return Preferences() if item is None else Preferences(follow_up=item.value["value"])
+    return Preferences(
+        follow_up=Delivery.queue if item is None else item.value["value"],
+        approvals=await get_approval_mode(store, user_id),
+    )
 
 
 @router.get("")
@@ -47,11 +56,14 @@ async def set_preferences(
     request: Request,
     claims: Annotated[Claims, Depends(verified_claims)],
 ) -> Preferences:
-    """Saves the caller's preferences, which apply to the messages they send from now
-    on"""
-    await request.app.state.learner_store.aput(
-        ("users", str(claims.user_id), "preferences"),
-        "follow_up",
-        {"value": preferences.follow_up},
-    )
-    return preferences
+    """Saves the preferences given, which apply from now on, and returns them all"""
+    store = request.app.state.learner_store
+    if "follow_up" in preferences.model_fields_set:
+        await store.aput(
+            ("users", str(claims.user_id), "preferences"),
+            "follow_up",
+            {"value": preferences.follow_up},
+        )
+    if "approvals" in preferences.model_fields_set:
+        await set_approval_mode(store, claims.user_id, preferences.approvals)
+    return await get_preferences(store, claims.user_id)

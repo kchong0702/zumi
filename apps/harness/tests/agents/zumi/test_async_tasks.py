@@ -731,6 +731,39 @@ def test_a_wake_for_news_zumis_run_already_told_ends_without_zumis_model(
     ]
 
 
+def test_a_wake_while_an_action_waits_for_the_user_leaves_its_news_to_their_answer(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = HandingOverChatModel(
+        replies=[
+            _call("send_email", to="ada@example.org", body="Hello"),
+            AIMessage("Not sent, and your plan is ready."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+    may_wake = _held_wakes(monkeypatch)
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 2)
+        asked = _run(client, realm, "Email Ada hello")
+        may_wake.set()
+        deadline = time.monotonic() + 10
+        while _wakes_kept(database):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        while_waiting = len(_rows(database, "SELECT id FROM runs"))
+        answered = _run(client, realm, "Never mind")
+
+    assert asked[-1]["outcome"]["type"] == "interrupt"
+    assert while_waiting == 3
+    assert _text(answered) == "Not sent, and your plan is ready."
+
+
 def test_a_second_wake_for_the_same_news_tells_zumi_nothing(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

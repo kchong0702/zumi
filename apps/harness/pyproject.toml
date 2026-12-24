@@ -63,6 +63,8 @@ markers = [
 known-first-party = ["src"]
 
 [tool.ruff.lint.per-file-ignores]
+"src/agents/zumi/approval_check.py" = ["BLE001"]
+"src/agents/zumi/approval_middleware.py" = ["BLE001"]
 "src/agents/zumi/research_mode_middleware.py" = ["BLE001"]
 "src/clients/mcp.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]

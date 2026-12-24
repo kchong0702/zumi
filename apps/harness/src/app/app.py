@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from src.app import agui
+from src.app.approvals import router as approvals_router
 from src.app.container import Container
 from src.app.experiments import router as experiments_router
 from src.app.learner import router as learner_router
@@ -75,11 +76,13 @@ def create_app(container: Container | None = None) -> FastAPI:
         kind: served for served in container.agents() for kind in served.thread_kinds
     }
     app.state.runner = container.runner()
+    app.state.approvals = settings.approvals
     app.state.learner = settings.learner
     app.state.quiz = settings.quiz
     app.state.mark_model = container.sothoth.mark_model
     app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
+    app.include_router(approvals_router)
     app.include_router(learner_router)
     app.include_router(preferences_router)
     app.include_router(sources_router)

@@ -128,6 +128,7 @@ async def test_reading_an_ended_run_gives_its_later_events_and_stops(
     first = await _append(sessions, run_id, "first")
     await _append(sessions, run_id, "second")
     await _append(sessions, run_id, "sources_cited")
+    await _append(sessions, run_id, "action_ran")
     with database.begin() as connection:
         connection.execute(text("UPDATE runs SET status = 'finished'"))
 

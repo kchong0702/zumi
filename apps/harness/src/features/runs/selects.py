@@ -1,9 +1,23 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, func, literal_column, select, true
+from ag_ui.core import EventType
+from sqlalchemy import ColumnElement, exists, func, literal_column, or_, select, true
 
-from src.features.runs.models import Message
+from src.features.runs.constants import ACTIVE_STATUSES, RUN_QUEUED
+from src.features.runs.models import Message, Run, RunEvent
+
+COUNTS_AS_LATEST = or_(
+    Run.started_at.is_not(None),
+    Run.status.in_(ACTIVE_STATUSES),
+    ~exists().where(
+        RunEvent.run_id == Run.id,
+        RunEvent.type == EventType.CUSTOM,
+        RunEvent.event["name"].astext == RUN_QUEUED,
+    ),
+)
+"""Whether a run can be its thread's latest: it was never queued, or it left the
+queue and started or waits to start"""
 
 
 def page_start(

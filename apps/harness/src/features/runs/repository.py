@@ -35,8 +35,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import SYSTEM_ACTOR
+from src.features.approvals.enums import ApprovalStatus
+from src.features.approvals.errors import ApprovalNotWaiting
+from src.features.approvals.repository import (
+    list_latest_approvals,
+    list_waiting_approvals,
+)
 from src.features.runs import models
-from src.features.runs.constants import ACTIVE_STATUSES, OPEN_STATUSES, RUN_QUEUED
+from src.features.runs.constants import ACTIVE_STATUSES, OPEN_STATUSES
 from src.features.runs.enums import (
     Delivery,
     MessageRole,
@@ -56,6 +62,7 @@ from src.features.runs.schemas import (
     ThreadRead,
     ToolUsage,
 )
+from src.features.runs.selects import COUNTS_AS_LATEST
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, WakePayload
@@ -72,18 +79,6 @@ class Heartbeat(BaseModel):
     cancel_requested: frozenset[str]
     """The owner's running runs someone asked to cancel"""
 
-
-_COUNTS_AS_LATEST = or_(
-    models.Run.started_at.is_not(None),
-    models.Run.status.in_(ACTIVE_STATUSES),
-    ~exists().where(
-        models.RunEvent.run_id == models.Run.id,
-        models.RunEvent.type == EventType.CUSTOM,
-        models.RunEvent.event["name"].astext == RUN_QUEUED,
-    ),
-)
-"""Whether a run can be its thread's latest: it was never queued, or it left the
-queue and started or waits to start"""
 
 _THREAD_READ = (
     models.Thread.id,
@@ -233,7 +228,7 @@ async def get_latest_run(
                 .where(
                     models.Run.thread_id == thread_id,
                     models.Run.error_code.is_distinct_from(RunErrorCode.invalid_resume),
-                    _COUNTS_AS_LATEST,
+                    COUNTS_AS_LATEST,
                 )
                 .order_by(models.Run.created_at.desc())
                 .limit(1)
@@ -267,7 +262,7 @@ async def list_deep_research_progress(
         .where(
             models.Run.thread_id == models.Thread.id,
             models.Run.error_code.is_distinct_from(RunErrorCode.invalid_resume),
-            _COUNTS_AS_LATEST,
+            COUNTS_AS_LATEST,
         )
         .order_by(models.Run.created_at.desc())
         .limit(1)
@@ -280,7 +275,7 @@ async def list_deep_research_progress(
         .where(
             models.Message.thread_id == models.Thread.id,
             models.Message.role == MessageRole.user,
-            _COUNTS_AS_LATEST,
+            COUNTS_AS_LATEST,
         )
         .order_by(models.Message.created_at.desc())
         .limit(1)
@@ -419,18 +414,30 @@ async def create_run(
     announced: RunStartedPayload | None = None,
     queued: CustomEvent | None = None,
     delivery: Delivery = Delivery.queue,
+    approval_expires_after: timedelta | None = None,
 ) -> RunStatus:
     """Records client_id's turn as a run with status, registering or pending, with its
     first event, its user text, if any, and announced, when given, in the outbox; with
     queued, as queued for delivery behind the thread's active or queued runs, with
-    queued as its second event, when the thread has any. Returns the status it
-    recorded; raises RunExists for a known run id and ThreadBusy for a busy thread or,
-    without queued, for a turn with user text on a thread with queued runs"""
+    queued as its second event, when the thread has any. With approval_expires_after,
+    for an agent whose actions wait for the user that long, a due job or a wake finds a
+    thread with a waiting one busy, and an answer goes before the queued runs. Returns
+    the status it recorded; raises RunExists for a known run id, ApprovalNotWaiting for
+    an answer to an action that doesn't wait and ThreadBusy for a busy thread
+    or, without queued, for a turn with user text on a thread it must wait on"""
+    props = turn.forwarded_props or {}
     try:
         async with sessions.begin() as session:
+            scheduled = props.get("source") == "schedule"
             if queued is not None:
                 await _lock_thread(session, thread)
-                if not await session.scalar(
+                if not (
+                    scheduled
+                    and approval_expires_after is not None
+                    and await list_waiting_approvals(
+                        session, thread, approval_expires_after
+                    )
+                ) and not await session.scalar(
                     select(
                         exists().where(
                             models.Run.thread_id == thread,
@@ -439,11 +446,16 @@ async def create_run(
                     )
                 ):
                     queued = None
-            elif user_text is not None and await session.scalar(
-                select(
-                    exists().where(
-                        models.Run.thread_id == thread,
-                        models.Run.status == RunStatus.queued,
+            elif (
+                user_text is not None
+                and not turn.resume
+                and not props.get("approval")
+                and await session.scalar(
+                    select(
+                        exists().where(
+                            models.Run.thread_id == thread,
+                            models.Run.status == RunStatus.queued,
+                        )
                     )
                 )
             ):
@@ -459,6 +471,19 @@ async def create_run(
                     delivery=delivery,
                 )
             )
+            if (
+                queued is None
+                and approval_expires_after is not None
+                and (turn.resume or scheduled or announced is not None)
+            ):
+                waiting = await list_waiting_approvals(
+                    session, thread, approval_expires_after, turn.run_id
+                )
+                for answer in turn.resume or []:
+                    if answer.interrupt_id not in waiting:
+                        raise ApprovalNotWaiting(answer.interrupt_id)
+                if waiting and not turn.resume:
+                    raise ThreadBusy(None, None)
             if announced is not None:
                 await create_outbox_messages(session, [announced])
             if user_text is not None:
@@ -541,6 +566,42 @@ async def _start_next_queued(
     )
     if started is not None:
         await event_stream.signal(session, RunSignal.pending, started)
+
+
+async def update_expired_threads(
+    sessions: async_sessionmaker[AsyncSession],
+    event_stream: RunEventStream,
+    expires_after: timedelta,
+) -> None:
+    """Starts the next queued run of each thread that no run holds and whose last asked
+    action expired"""
+    async with sessions.begin() as session:
+        for thread_id in await session.scalars(
+            select(models.Run.thread_id)
+            .where(models.Run.status == RunStatus.queued)
+            .distinct()
+            .order_by(models.Run.thread_id)
+        ):
+            await _lock_thread(session, thread_id)
+            latest = {
+                approval.status
+                for approval in await list_latest_approvals(
+                    session, thread_id, expires_after
+                )
+            }
+            if (
+                ApprovalStatus.expired in latest
+                and ApprovalStatus.waiting not in latest
+                and not await session.scalar(
+                    select(
+                        exists().where(
+                            models.Run.thread_id == thread_id,
+                            models.Run.status.in_(ACTIVE_STATUSES),
+                        )
+                    )
+                )
+            ):
+                await _start_next_queued(session, event_stream, thread_id)
 
 
 async def update_steered_runs(
