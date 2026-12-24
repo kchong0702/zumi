@@ -234,9 +234,15 @@ test.each([
   { args: undefined },
 ])("a card this version doesn't know says to update: %o", (changes) => {
   const approval = approvalOf();
-  Object.assign(approval.card.createSurface.components?.[0], changes);
+  Object.assign(approval.card?.createSurface.components?.[0] ?? {}, changes);
 
   expect(render(approval)).toContain("Update the app to see it.");
+});
+
+test("a card the backend left out says to update", () => {
+  expect(render({ ...approvalOf(), card: null })).toContain(
+    "Update the app to see it.",
+  );
 });
 
 const click = (name: string) =>

@@ -20,7 +20,7 @@ export default function ApprovalSurface({ approval }: { approval: Approval }) {
         if (decision.success) decideApproval(threadId, id, decision.data);
       },
     );
-    const errors = processor.processMessagesWithErrors([card]);
+    const errors = processor.processMessagesWithErrors(card ? [card] : []);
     const surface = processor.getSurface(id);
     const root = surface?.componentsModel.get("root");
     const known = root && cardCatalog.components.has(root.type);
@@ -31,6 +31,7 @@ export default function ApprovalSurface({ approval }: { approval: Approval }) {
   });
 
   useLayoutEffect(() => {
+    if (!card) return;
     const { components = [], dataModel: value } = card.createSurface;
     processor.processMessagesWithErrors([
       { version: "1.0", updateDataModel: { surfaceId: id, value } },

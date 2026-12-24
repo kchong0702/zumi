@@ -2,6 +2,7 @@ import { createComponentImplementation } from "@a2ui/react";
 import { Catalog } from "@a2ui/web_core";
 import { CommonSchemas } from "@a2ui/web_core/v1_0";
 import { z } from "zod";
+import { CARD_CATALOG_ID } from "../api/approvals";
 import ApprovalCard from "../components/ApprovalCard";
 
 const { Action, DynamicString, DynamicValue } = CommonSchemas;
@@ -58,4 +59,9 @@ const approvalCard = createComponentImplementation(
   },
 );
 
-export const cardCatalog = new Catalog("zumi-cards", "1.0", [approvalCard], []);
+export const cardCatalog = new Catalog(
+  CARD_CATALOG_ID,
+  "1.0",
+  [approvalCard],
+  [],
+);

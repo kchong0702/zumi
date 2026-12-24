@@ -106,6 +106,29 @@ test.each<[string, Approval["status"][], string | undefined]>([
   },
 );
 
+test("a yes answers no card the user couldn't see", async () => {
+  queryClient.setQueryData(approvalsQueryOptions("general").queryKey, [
+    { ...approvalOf(), card: null },
+  ]);
+  await ask("yes");
+
+  expect(useChatStore.getState().runs[0]?.waitingFor).toBeUndefined();
+});
+
+test("approvals are asked for with the cards the app can draw", async () => {
+  await queryClient.fetchQuery(approvalsQueryOptions("general"));
+
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/api/approvals?threadId=general&limit=50"),
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        "A2UI-Renderer-Capabilities":
+          '{"1.0":{"supportedCatalogIds":["zumi-cards"]}}',
+      }),
+    }),
+  );
+});
+
 test.each([
   ["approvals", () => queryClient.fetchQuery(approvalsQueryOptions("general"))],
   [
