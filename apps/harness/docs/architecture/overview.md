@@ -235,6 +235,38 @@ Known limits:
 - An action a run was allowed to take is recorded as `allowed` even when that run then fails before the tool runs. The user's next message turns the call down, and they ask again.
 - A yes that names no action, such as one typed while two wait, replaces them, and Zumi asks what it was for.
 
+**The card.** `GET /approvals` takes the `before` and `limit` of `GET /threads/<id>/messages` and gives the actions that belong to that page of messages: those of the runs that started in its time and of the answers that followed them. It gives each as a card in [A2UI](https://a2ui.org) 1.0, an open format for UI an agent sends to an app. `approval_card` (`src/app/approvals/card.py`) builds its `createSurface` message with the types of `a2ui-core`:
+
+- **The component** is `ApprovalCard`, from the catalog `zumi-cards`. The app owns the catalog, so it decides how the card looks and what its buttons say. No model chooses or writes a card.
+- **The data model** holds what the card shows: `tool`, `args`, `target`, `reason`, `question` and `status`. The component only points at them, since A2UI would read an argument named `@path` or `@call` inside the component as one of its own.
+- **The buttons** are A2UI actions, and only a waiting card has them: `allow`, `always_allow` where the tool can be always allowed, `edit`, and `deny`. Before `edit`, the client writes all the arguments, with the user's changes, to `/edited` in the data model, which the action then carries. A question of the account's provider has `choose` with the choice for each of its choices instead. The harness checks an answer as in the table above.
+
+The guardrail knows nothing of cards, and a client that isn't the app can draw the same message its own way. A shortened card:
+
+```json
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "<approval id>",
+    "catalogId": "zumi-cards",
+    "components": [
+      {
+        "id": "root",
+        "component": "ApprovalCard",
+        "tool": { "@path": "/tool" },
+        "args": { "@path": "/args" },
+        "allow": { "event": { "name": "allow", "context": {} } },
+        "deny": { "event": { "name": "deny", "context": {} } }
+      }
+    ],
+    "dataModel": {
+      "tool": "gmail_send_message",
+      "args": { "to": ["ali@example.com"], "subject": "Late" }
+    }
+  }
+}
+```
+
 `tests/agents/zumi/test_approvals.py` runs each of these on a real graph, database and MCP server.
 
 ### Run tokens
@@ -642,7 +674,7 @@ sequenceDiagram
 | `POST /runs/<id>/send-now`                | Moves one of the caller's queued runs to the front of its thread's queue and cancels the thread's running run; 202, or 409 once it left the queue                                                                                                                                                                                                                             |
 | `GET /preferences`                        | The caller's preferences: `{"followUp","approvals"}`, `queue` and `auto` until they set them                                                                                                                                                                                                                                                                                  |
 | `PUT /preferences`                        | Takes `followUp`, `queue` or `steer`, `approvals`, `ask`, `auto` or `always_approve`, or both, and saves what it is given for the caller's later messages, also while a run is going; 422 for any other value                                                                                                                                                                 |
-| `GET /approvals?thread_id=<id>`           | The actions Zumi asked the caller about in the thread, or ran without asking, oldest first, of the page of messages that `before` and `limit` name as for the messages: `[{"id","runId","threadId","tool","args","target","reason","question","canAlwaysAllow","status"}]`; 404 for another's thread (see [Approvals](#approvals))                                            |
+| `GET /approvals?thread_id=<id>`           | The actions Zumi asked the caller about in the thread, or ran without asking, oldest first, of the page of messages that `before` and `limit` name as for the messages: `[{"id","runId","threadId","status","card"}]`, where `card` is an A2UI message; 404 for another's thread (see [Approvals](#approvals))                                                                |
 | `GET /approvals/always-allowed`           | The names of the tools the caller always allows                                                                                                                                                                                                                                                                                                                               |
 | `DELETE /approvals/always-allowed/{tool}` | Asks the caller about the tool again, and answers those they still always allow                                                                                                                                                                                                                                                                                               |
 | `GET /sources?id=...`                     | What the ledger says of the caller's own reads of these sources and images, for the note page (see [The ledger](#the-ledger))                                                                                                                                                                                                                                                 |

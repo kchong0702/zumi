@@ -13,11 +13,11 @@ from src.agents.zumi.approval_choices import (
     stop_always_allowing,
 )
 from src.agents.zumi.approval_policy import POLICY
+from src.app.approvals.card import approval_card
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.repository import list_approvals
-from src.features.approvals.schemas import ApprovalQuestion
 from src.features.runs.repository import get_thread
 
 router = APIRouter(prefix="/approvals")
@@ -41,29 +41,11 @@ class ShownApproval(BaseModel):
     thread_id: UUID
     """The chat it is in"""
 
-    tool: str
-    """The tool called, such as gmail_send_message"""
-
-    args: dict[str, JsonValue]
-    """What it is called with, as the user edited it when they did"""
-
-    target: dict[str, JsonValue] | None
-    """What the call changes, deletes or sends as it was before, named like the tool's
-    arguments; none when they say it all"""
-
-    reason: str | None
-    """What to know about the call, in one sentence to the user; none when it wasn't
-    checked"""
-
-    question: ApprovalQuestion | None
-    """What the account's provider, such as Google, asked the user about the call; its
-    choices are then the answers"""
-
-    can_always_allow: bool
-    """Whether the user may allow every later call too"""
-
     status: ApprovalStatus
     """Whether it waits for the user, or how it was settled"""
+
+    card: dict[str, JsonValue]
+    """The A2UI message that shows it"""
 
 
 @router.get("")
@@ -85,11 +67,16 @@ async def thread_approvals(
     )
     return [
         ShownApproval(
-            **approval.model_dump(exclude={"tool_call_id", "expires_at"}),
+            id=approval.id,
+            run_id=approval.run_id,
             thread_id=thread_id,
-            can_always_allow=not asks_all
-            and approval.question is None
-            and POLICY.can_always_allow(approval.tool),
+            status=approval.status,
+            card=approval_card(
+                approval,
+                not asks_all
+                and approval.question is None
+                and POLICY.can_always_allow(approval.tool),
+            ),
         )
         for approval in await list_approvals(
             sessions,
