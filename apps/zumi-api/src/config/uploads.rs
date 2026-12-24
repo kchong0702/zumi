@@ -6,4 +6,6 @@ use validator::Validate;
 pub struct Uploads {
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_bytes: usize,
+    #[validate(range(min = 1, message = "must be positive"))]
+    pub max_picture_bytes: usize,
 }
