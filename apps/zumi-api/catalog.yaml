@@ -43,39 +43,52 @@
 - id: gmail
   kind: mcp
   name: Gmail
-  description: Lets Zumi search and read your mail, and write drafts and emails you ask for.
+  description: Lets Zumi search and read your mail, and write, send and forward emails you ask for.
   category: Email
-  version: "1.1"
+  version: "1.2"
   publisher: Google
   server:
     url: https://gmailmcp.googleapis.com/mcp/v1
     provider: google
     scopes:
-      - https://www.googleapis.com/auth/gmail.readonly
-      - https://www.googleapis.com/auth/gmail.compose
+      - https://www.googleapis.com/auth/gmail.modify
     tools:
       - search_threads
       - get_thread
       - get_message
       - list_labels
+      - list_drafts
+      - get_draft
     writes:
       - name: send_message
+        description: Sends a new email from the user's Gmail account, or a reply when replyToMessageId names the message it answers.
         arguments: [to, cc, bcc, subject, body, replyToMessageId]
+        markdown: body
       - name: create_draft
+        description: Saves a new draft email in the user's Gmail account, or a draft reply when replyToMessageId names the message it answers.
         arguments: [to, cc, bcc, subject, body, replyToMessageId]
+        markdown: body
+      - name: send_draft
+        tool: send_message
+        description: Sends a draft that is already in the user's Gmail account, exactly as it is saved. list_drafts gives its draftId.
+        arguments: [draftId]
+      - name: forward
+        description: Forwards the email messageId, with its attachments, from the user's Gmail account. forwardText is what the user says above it.
+        arguments: [messageId, to, cc, bcc, forwardText]
+        markdown: forwardText
   permissions:
     - kind: reads
-      text: Your mail and labels in Gmail
+      text: Your mail, drafts and labels in Gmail
     - kind: writes
-      text: Drafts, and emails it sends after you allow them
+      text: Drafts, and emails it sends or forwards after you allow them. Google's permission also covers sorting and binning mail, which Zumi never does
     - kind: keys
       text: Access to your Google account, kept encrypted until you disconnect
 - id: google-calendar
   kind: mcp
   name: Google Calendar
-  description: Lets Zumi look up your calendars and events, and add events you ask for.
+  description: Lets Zumi look up your calendars and events, and add, change and delete events you ask for.
   category: Planning
-  version: "1.1"
+  version: "1.2"
   publisher: Google
   server:
     url: https://calendarmcp.googleapis.com/mcp/v1
@@ -101,11 +114,28 @@
           - description
           - attendees
           - addGoogleMeetUrl
+          - calendarId
+      - name: update_event
+        arguments:
+          - eventId
+          - calendarId
+          - summary
+          - startTime
+          - endTime
+          - allDay
+          - timeZone
+          - location
+          - description
+          - addedAttendees
+          - removedAttendeeEmails
+          - addGoogleMeetUrl
+      - name: delete_event
+        arguments: [eventId, calendarId]
   permissions:
     - kind: reads
       text: Your list of calendars and their events
     - kind: writes
-      text: New events, with invites it sends after you allow them
+      text: New and changed events. It asks before it deletes one, or does anything other people can see
     - kind: keys
       text: Access to your Google account, kept encrypted until you disconnect
 - id: google-drive

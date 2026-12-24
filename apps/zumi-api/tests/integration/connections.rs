@@ -330,7 +330,7 @@ async fn an_account_is_connected_and_used(
     assert!(said(&found).0.ends_with("found lunch"), "{found}");
     assert_eq!(
         found["result"]["structuredContent"],
-        json!({ "provider": provider })
+        json!({ "provider": provider, "data": { "ids": [1] } })
     );
 }
 
@@ -1119,6 +1119,58 @@ async fn a_tool_the_catalog_lists_as_writing_is_offered_as_one_with_only_the_arg
         ("Zumi can't use draft_id here. Leave it out.", true)
     );
     assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_renamed_write_sends_its_markdown_formatted(_: PgPoolOptions, options: PgConnectOptions) {
+    let mut api = Api::start(options).await;
+    let url = format!("{}/mcp/modern", api.accounts.url);
+
+    api.catalog(&[server("mail", "1.0", &url, "google", "mail").replace(
+        "tools: [search]",
+        "tools: [search]\n    writes: [{ name: note, tool: post, description: Posts a note., \
+         arguments: [to, text], markdown: text }]",
+    )]);
+
+    api.restart().await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    let tools = api.tools(ME, "openid connections").await;
+
+    api.call(
+        "mail_note",
+        "one",
+        json!({ "to": "ana@example.com", "text": "Hi **Ana**" }),
+        None,
+    )
+    .await;
+
+    let raw = api
+        .call("mail_note", "two", json!({ "htmlBody": "<b>Hi</b>" }), None)
+        .await;
+
+    let note = tools
+        .iter()
+        .find(|tool| tool["name"] == "mail_note")
+        .unwrap();
+
+    assert_eq!(note["description"], "Posts a note.");
+    assert_eq!(
+        note["inputSchema"]["properties"]["text"]["description"],
+        "The message, in Markdown."
+    );
+    assert_eq!(
+        said(&raw),
+        ("Zumi can't use htmlBody here. Leave it out.", true)
+    );
+
+    let posted = api.posted();
+
+    assert_eq!(posted.len(), 1);
+    assert_eq!(
+        posted[0],
+        json!({ "to": "ana@example.com", "htmlBody": "<p>Hi <strong>Ana</strong></p>\n" })
+    );
 }
 
 #[sqlx::test(migrations = false)]

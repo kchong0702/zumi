@@ -38,7 +38,7 @@ struct Approval {
     thread_id: Uuid,
     tool: String,
     args: Map<String, Value>,
-    details: Option<String>,
+    target: Option<Map<String, Value>>,
     question: Option<Question>,
     can_always_allow: bool,
     status: Status,

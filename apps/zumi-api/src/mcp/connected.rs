@@ -31,14 +31,17 @@ use super::{
         Call, Response, create_call, delete_call, get_call, update_answered_call,
         update_asked_call, update_finished_call,
     },
+    markdown::html,
     question::Pending,
 };
 use crate::{
     config,
     connections::{self, Connections},
-    marketplace::{self, Connected, Marketplace, Offered},
+    marketplace::{self, Connected, Marketplace, Offered, Write},
     tls,
 };
+
+const HTML_BODY: &str = "htmlBody";
 
 type Listed = Arc<Vec<Tool>>;
 
@@ -122,14 +125,33 @@ fn writes(tool: &Tool) -> bool {
         .is_some_and(|annotations| annotations.read_only_hint == Some(false))
 }
 
-fn narrowed(schema: &JsonObject, arguments: &[String]) -> JsonObject {
+fn narrowed(schema: &JsonObject, write: &Write) -> JsonObject {
     let mut schema = schema.clone();
 
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-        properties.retain(|name, _| arguments.contains(name));
+        properties.retain(|name, _| write.arguments.contains(name));
+
+        if let Some(markdown) = &write.markdown {
+            properties.insert(
+                markdown.clone(),
+                json!({ "type": "string", "description": "The message, in Markdown." }),
+            );
+        }
     }
 
     schema
+}
+
+fn formatted(mut arguments: JsonObject, write: Option<&Write>) -> JsonObject {
+    if let Some(name) = write.and_then(|write| write.markdown.as_ref())
+        && let Some(Value::String(markdown)) = arguments.get(name)
+    {
+        let html = html(markdown);
+        arguments.remove(name);
+        arguments.insert(HTML_BODY.to_owned(), html.into());
+    }
+
+    arguments
 }
 
 fn asked(provider: &str, pending: &Pending) -> CallToolResult {
@@ -291,10 +313,15 @@ impl ConnectedTools {
                     Some(
                         Tool::new(
                             exposed.clone(),
-                            tool.description.clone().unwrap_or_default(),
+                            offered
+                                .write
+                                .as_ref()
+                                .and_then(|write| write.description.clone().map(Into::into))
+                                .or_else(|| tool.description.clone())
+                                .unwrap_or_default(),
                             offered.write.as_ref().map_or_else(
                                 || Arc::clone(&tool.input_schema),
-                                |write| Arc::new(narrowed(&tool.input_schema, &write.arguments)),
+                                |write| Arc::new(narrowed(&tool.input_schema, write)),
                             ),
                         )
                         .with_annotations(
@@ -351,7 +378,7 @@ impl ConnectedTools {
         answered: Option<(&Pending, &str)>,
     ) -> Result<CallToolResult, sqlx::Error> {
         let mut request = CallToolRequestParams::new(tool.name.clone());
-        request.arguments = Some(call.arguments.clone());
+        request.arguments = Some(formatted(call.arguments.clone(), tool.write.as_ref()));
 
         if let Some((pending, choice)) = answered {
             request.input_responses = Some(pending.answered(choice));
@@ -365,8 +392,16 @@ impl ConnectedTools {
             })
             .await;
 
-        let (text, is_error) = match answer {
-            Ok(CallToolResponse::Complete(result)) => (readable(&result), result.is_error),
+        let (text, data, is_error) = match answer {
+            Ok(CallToolResponse::Complete(result)) => {
+                let text = readable(&result);
+
+                let data = result
+                    .structured_content
+                    .or_else(|| serde_json::from_str(&text).ok());
+
+                (text, data, result.is_error)
+            }
             Ok(CallToolResponse::InputRequired(input)) => {
                 let result = if answered.is_some() {
                     problem(format!(
@@ -399,7 +434,7 @@ impl ConnectedTools {
             Err(Failure::Ask(ServiceError::McpError(error)))
                 if tool.write.is_none() || NOT_RUN.contains(&error.code) =>
             {
-                (error.message.into_owned(), Some(true))
+                (error.message.into_owned(), None, Some(true))
             }
             Err(error) => {
                 tracing::warn!(
@@ -430,7 +465,12 @@ impl ConnectedTools {
 
         let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
         result.is_error = is_error;
-        result.structured_content = Some(json!({ "provider": server.provider }));
+
+        result.structured_content = Some(if tool.write.is_some() {
+            json!({ "provider": server.provider })
+        } else {
+            json!({ "provider": server.provider, "data": data })
+        });
 
         let kept = if tool.write.is_some() {
             update_finished_call(&self.pool, call, &result).await
