@@ -216,6 +216,10 @@ async fn answers_a_waiting_action_with_the_users_decision_and_relays_what_follow
             json!({ "type": "edit", "args": { "to": "ali@example.com" } }),
         ),
         (json!({ "type": "deny" }), json!({ "type": "reject" })),
+        (
+            json!({ "type": "choose", "choice": "ALLOW_ONCE" }),
+            json!({ "type": "choose", "choice": "ALLOW_ONCE" }),
+        ),
     ] {
         let run_id = Uuid::new_v4();
 

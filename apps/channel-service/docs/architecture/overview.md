@@ -127,12 +127,13 @@ The run is relayed, recorded, resumed, cancelled and refused like a message's ru
 
 Zumi stops before it does something that matters, such as sending an email, and waits for the user. The app gets the waiting action from the Zumi API's `GET /api/approvals` and sends the user's answer with its `threadId` and its `id` as `interruptId`. The service resumes the thread with it, as with a plan:
 
-| `decision`                     | Payload                            | Then                                                         |
-| ------------------------------ | ---------------------------------- | ------------------------------------------------------------ |
-| `{"type":"allow"}`             | `{"type":"approve"}`               | The action runs                                              |
-| `{"type":"always_allow"}`      | `{"type":"approve","always":true}` | The action runs, and later ones of its kind no longer ask    |
-| `{"type":"edit","args":{...}}` | `{"type":"edit","args":{...}}`     | The action runs with these arguments instead                 |
-| `{"type":"deny"}`              | `{"type":"reject"}`                | The action doesn't run, and Zumi hears that the user said no |
+| `decision`                     | Payload                            | Then                                                                         |
+| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------- |
+| `{"type":"allow"}`             | `{"type":"approve"}`               | The action runs                                                              |
+| `{"type":"always_allow"}`      | `{"type":"approve","always":true}` | The action runs, and later ones of its kind no longer ask                    |
+| `{"type":"edit","args":{...}}` | `{"type":"edit","args":{...}}`     | The action runs with these arguments instead                                 |
+| `{"type":"deny"}`              | `{"type":"reject"}`                | The action doesn't run, and Zumi hears that the user said no                 |
+| `{"type":"choose","choice"}`   | `{"type":"choose","choice"}`       | The account's provider, such as Google, gets this answer to its own question |
 
 An answer to an action that no longer waits is `run_in_progress`, the harness's 409, with the harness's message.
 

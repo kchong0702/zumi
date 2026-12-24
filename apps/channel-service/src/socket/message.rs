@@ -109,7 +109,8 @@ impl ClientMessage {
                     interruptId and a decision: start, edit with a change, or discard."
                     .to_owned(),
                 "decide_approval" => "decide_approval needs a UUID id and threadId, an \
-                    interruptId and a decision: allow, always_allow, edit with args, or deny."
+                    interruptId and a decision: allow, always_allow, edit with args, deny, or \
+                    choose with a choice."
                     .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "cancel" | "edit" | "delete" | "send_now" => {

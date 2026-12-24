@@ -39,6 +39,7 @@ pub(crate) enum ApprovalDecision {
     AlwaysAllow,
     Edit { args: Map<String, Value> },
     Deny,
+    Choose { choice: String },
 }
 
 pub(crate) enum Input {
@@ -267,6 +268,9 @@ impl Harness {
                     ApprovalDecision::AlwaysAllow => json!({ "type": "approve", "always": true }),
                     ApprovalDecision::Edit { args } => json!({ "type": "edit", "args": args }),
                     ApprovalDecision::Deny => json!({ "type": "reject" }),
+                    ApprovalDecision::Choose { choice } => {
+                        json!({ "type": "choose", "choice": choice })
+                    }
                 };
 
                 body["resume"] = resume(interrupt_id, &payload);
