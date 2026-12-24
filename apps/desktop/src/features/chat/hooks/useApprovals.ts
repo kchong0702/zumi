@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { createContext, useEffect } from "react";
 import type { Approval } from "../api/approvals";
 import { approvalsQueryOptions } from "../queries/approvals";
 import { isBusy, useChatStore, type Run } from "../state/chatStore";
@@ -19,7 +19,9 @@ export function useApprovals(threadId: string | undefined, runs: Run[]) {
   });
 }
 
-export function useApprovalActions({ id, threadId }: Approval) {
+export const ApprovalState = createContext({ busy: true, failed: false });
+
+export function useApprovalState({ id, threadId }: Approval) {
   const connected = useChatStore((state) => state.connection === "connected");
   const busy = useChatStore((state) => isBusy(state.runs, threadId));
   const decided = useChatStore((state) =>

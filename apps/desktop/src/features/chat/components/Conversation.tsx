@@ -2,7 +2,7 @@ import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import StateMessage from "@/shared/components/StateMessage";
-import ApprovalCard from "./ApprovalCard";
+import ApprovalSurface from "./ApprovalSurface";
 import AskBox from "./AskBox";
 import Bubble from "./Bubble";
 import ExperimentCard from "./ExperimentCard";
@@ -43,10 +43,10 @@ export default function Conversation({
     retry,
   } = useConversation(subject);
   const setSentinel = useOlderMessages(history);
-  const scroller = useSteadyScroll({ entries, history });
+  const [scroller, setScroller] = useSteadyScroll();
 
   useEffect(() => {
-    if (sending) scroller.current?.scrollTo({ top: 0 });
+    if (sending) scroller?.scrollTo({ top: 0 });
   }, [scroller, sending]);
 
   if (error && !history.data)
@@ -65,7 +65,7 @@ export default function Conversation({
     <>
       {children}
       <div
-        ref={scroller}
+        ref={setScroller}
         className={styles.scroller}
         role="log"
         aria-label={t("chat.conversation")}
@@ -109,7 +109,10 @@ export default function Conversation({
             ) : entry.kind === "quiz" ? (
               <QuizCard key={entry.quiz.id} quiz={entry.quiz} />
             ) : entry.kind === "approval" ? (
-              <ApprovalCard key={entry.approval.id} approval={entry.approval} />
+              <ApprovalSurface
+                key={entry.approval.id}
+                approval={entry.approval}
+              />
             ) : entry.message.scheduled ? (
               <ScheduledMessage
                 key={entry.message.id}
