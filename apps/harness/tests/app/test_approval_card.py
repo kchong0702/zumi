@@ -1,7 +1,12 @@
+from typing import Annotated
+
 import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 from pydantic import JsonValue
 
 from src.app.approvals.card import approval_card
+from src.app.approvals.router import draws_cards
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.schemas import Approval, ApprovalChoice, ApprovalQuestion
 
@@ -105,3 +110,38 @@ def test_the_providers_question_has_only_its_own_choices():
 )
 def test_a_settled_action_has_no_buttons(status: ApprovalStatus):
     assert _root(approval_card(_approval(status=status), True)) == BOUND
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "answer"),
+    [
+        (None, (200, False)),
+        ("{}", (200, False)),
+        ('{"0.9":{"supportedCatalogIds":["zumi-cards"]}}', (200, False)),
+        ('{"1.0":{"supportedCatalogIds":["other"]}}', (200, False)),
+        ('{"1.0":{"supportedCatalogIds":["other","zumi-cards"]}}', (200, True)),
+        (
+            '{"0.9":{"old":1},"1.0":{"supportedCatalogIds":["zumi-cards"]}}',
+            (200, True),
+        ),
+        ("zumi-cards", (422, None)),
+    ],
+)
+def test_a_client_gets_cards_only_when_it_names_their_catalog(
+    capabilities: str | None, answer: tuple[int, bool | None]
+):
+    app = FastAPI()
+
+    @app.get("/")
+    def read(cards: Annotated[bool, Depends(draws_cards)]) -> bool:
+        """Whether the client gets cards"""
+        return cards
+
+    response = TestClient(app).get(
+        "/",
+        headers={"A2UI-Renderer-Capabilities": capabilities} if capabilities else {},
+    )
+
+    assert (response.status_code, response.json() if response.is_success else None) == (
+        answer
+    )
