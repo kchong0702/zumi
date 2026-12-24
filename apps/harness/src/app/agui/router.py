@@ -48,6 +48,7 @@ from src.app.schemas import Claims
 from src.core.config import EvalsSettings
 from src.features.approvals.errors import ApprovalNotWaiting
 from src.features.approvals.repository import list_waiting_approvals
+from src.features.approvals.schemas import ApprovalChoice
 from src.features.runs.enums import Delivery, RunStatus, ThreadKind
 from src.features.runs.errors import RunExists, RunNotQueued, ThreadBusy
 from src.features.runs.repository import (
@@ -203,8 +204,20 @@ class Deny(BaseModel):
     """The user says no"""
 
 
-_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
-    Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
+class Choose(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["choose"]
+    """The user answers what the account's provider asked them"""
+
+    choice: str
+    """The value of the provider's choice they picked"""
+
+
+_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny | Choose] = TypeAdapter(
+    Annotated[Allow | AllowEdited | Deny | Choose, Field(discriminator="type")]
 )
 """How a user answers an action that waits for them"""
 
@@ -229,6 +242,14 @@ def database(request: Request) -> async_sessionmaker[AsyncSession]:
 def runner(request: Request) -> Runner:
     """What works on agents' runs in this process"""
     return request.app.state.runner
+
+
+def _chosen(choice: ApprovalChoice) -> dict[str, str]:
+    """The answer the graph takes for the provider's choice the user picked"""
+    return {
+        "type": "reject" if choice.kind == "deny" else "approve",
+        "choice": choice.value,
+    }
 
 
 def _no_longer_waits() -> dict[str, str | None]:
@@ -346,14 +367,22 @@ async def answers(
         )
         if shown is None:
             return Answers(resume=[])
+        yes = (
+            ApproveDecision(type="approve")
+            if shown.question is None
+            else next(
+                (
+                    _chosen(choice)
+                    for choice in shown.question.choices
+                    if choice.kind == "once"
+                ),
+                None,
+            )
+        )
+        if yes is None:
+            return Answers(resume=[])
         return Answers(
-            resume=[
-                ResumeEntry(
-                    interrupt_id=shown.id,
-                    status="resolved",
-                    payload=ApproveDecision(type="approve"),
-                )
-            ]
+            resume=[ResumeEntry(interrupt_id=shown.id, status="resolved", payload=yes)]
         )
     resume: list[ResumeEntry] = []
     always: set[str] = set()
@@ -365,6 +394,22 @@ async def answers(
             answer = _APPROVAL_ANSWER.validate_python(entry.payload)
         except ValidationError as error:
             raise RequestValidationError(error.errors()) from error
+        if isinstance(answer, Choose) or shown.question is not None:
+            picked = next(
+                (
+                    choice
+                    for choice in (shown.question.choices if shown.question else ())
+                    if isinstance(answer, Choose) and choice.value == answer.choice
+                ),
+                None,
+            )
+            if picked is None:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    f"{shown.tool} doesn't wait for that answer",
+                )
+            resume.append(entry.model_copy(update={"payload": _chosen(picked)}))
+            continue
         if isinstance(answer, Allow) and answer.always:
             if not action(shown.tool).can_always_allow:
                 raise HTTPException(

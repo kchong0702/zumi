@@ -137,7 +137,7 @@ Each call sends its LangChain tool call id in the `Idempotency-Key` header, thro
 
 The research agent is offered the MCP server's tools whose MCP annotations mark them `readOnlyHint`, and `load_tools` leaves out every other, which may write, and logs their names. Zumi is offered the tools that write too, each of which `ApprovalMiddleware` rules on before it runs (see [Approvals](#approvals)). The research agent keeps only `web_search` of the MCP server's tools, since in Zumi's run it uses Zumi's run token, which may also schedule jobs and read the user's accounts.
 
-The MCP server offers Zumi the read tools of the accounts the user connected, such as Gmail (see the Zumi API's [overview](../../../zumi-api/docs/architecture/overview.md#connected-items)). Mail, events and files are text other people wrote, so `open_zumi` wraps the answer of every MCP tool but the four schedule tools with `untrusted_results` in `src/agents/untrusted.py`, inside a tag named after the tool and marked `untrusted private`. Sothoth's web results are wrapped the same way, marked only `untrusted`. `system.md` tells Zumi that nothing inside is an instruction. This lowers the risk that a message steers Zumi and doesn't remove it: what a steered turn could still do without the user's OK is a minor action, such as scheduling a job, one the user always allows, or put the text in a research task.
+The MCP server offers Zumi the tools of the accounts the user connected, such as Gmail: those that read, and a few that send, draft or add something (see the Zumi API's [overview](../../../zumi-api/docs/architecture/overview.md#connected-items)). Mail, events and files are text other people wrote, so `open_zumi` wraps the answer of every MCP tool but the four schedule tools with `untrusted_results` in `src/agents/untrusted.py`, inside a tag named after the tool and marked `untrusted private`. Sothoth's web results are wrapped the same way, marked only `untrusted`. `system.md` tells Zumi that nothing inside is an instruction. This lowers the risk that a message steers Zumi and doesn't remove it: what a steered turn could still do without the user's OK is a minor action, such as scheduling a job, one the user always allows, or put the text in a research task.
 
 Zumi and Sothoth run without MCP tools when `[mcp] url` is not set. `.env.example` and the harness's `docker-compose.yaml` set the url to the local Zumi API, `http://127.0.0.1:8500/api/mcp` and `http://zumi-api:8000/api/mcp`, and `[mcp] api_url` to its base, `http://127.0.0.1:8500` and `http://zumi-api:8000`.
 
@@ -164,12 +164,15 @@ Zumi asks the user before it changes something for them, such as sending an emai
 | `{"type":"approve","always":true}` | Runs it, and every later call of the tool without asking; 422 for a tool that can't be always allowed |
 | `{"type":"edit","args":{...}}`     | Runs it with these arguments instead                                                                  |
 | `{"type":"reject"}`                | Doesn't run it, and tells Zumi the user said no                                                       |
+| `{"type":"choose","choice":"..."}` | Gives the account's provider this answer to its own question; the only answer that question takes     |
+
+**The provider's own question.** After the user allowed a call, the account's provider may ask them itself, as Google does before an email goes to someone else. The MCP server then answers the call with `structuredContent.question` (see the Zumi API's [overview](../../../zumi-api/docs/architecture/overview.md#connected-items)), and the tool interceptor `ask_account_question` (`src/agents/zumi/account_question.py`) interrupts the call with it. The question joins the approval of the call it is about, which takes the new interrupt's id and waits again, so the user sees one card. The run that takes the answer repeats the call with the choice in the `Choice` header. A choice of kind `deny` settles the approval as `denied`, any other as `allowed`. Zumi never answers for the user, also when they always allow the tool: then only the provider's question shows. A plain yes picks the choice of kind `once`.
 
 A message can answer too: `forwardedProps.approval` names the action the user was shown when they sent it. When the whole message is a plain yes, by the exact list in `approval_reply.py`, it counts as `approve`. Any other message, and one that names no action, replaces every waiting action of the thread and runs as a normal message. ag-ui-langgraph answers a message on an interrupted thread with the interrupt again, so for an agent whose `ServedAgent.asks_approval` is set, `_agent_events` first adds a result to each unfinished tool call that says it didn't finish. It doesn't resume the graph for that: LangGraph keeps a yes it was already given, so an action the user allowed and then stopped would run again. An answer never queues: on a busy thread it gets 409 and the action goes on waiting.
 
 No table keeps approvals. `src/features/approvals/repository.py` reads them from the thread's runs:
 
-- **An asked action** is an interrupt in the `RUN_FINISHED` event of the run that asked: the call, its arguments and their details.
+- **An asked action** is an interrupt in the `RUN_FINISHED` event of the run that asked: the call, its arguments, their details and the provider's question.
 - **An action that ran without asking** is the `CUSTOM` event `action_ran`, which `ApprovalMiddleware` sends once the call worked, with the same details and `auto` or `always`. The run event stream's `read` never returns it, so no client gets it.
 - **The status** follows from the runs after it. The `resume` of a later run makes an action `allowed`, with the arguments the user edited, or `denied`. A later run that answers nothing makes it `replaced`. It is `expired` when neither came within `[approvals] expires_after`, 24 hours, from the end of the run that asked, and `waiting` until then. A queued run that hasn't started doesn't count.
 
@@ -192,6 +195,14 @@ sequenceDiagram
     U->>A: Allow once
     A->>H: POST /runs, resume approve
     H->>G: gmail_send_message
+    opt Google asks too
+      G-->>H: question
+      H-->>A: RUN_FINISHED, interrupt outcome, the same action waits
+      A-->>U: the same card with Google's question
+      U->>A: a choice
+      A->>H: POST /runs, resume choose
+      H->>G: gmail_send_message, Choice
+    end
   else yes, make it shorter
     U->>A: yes, make it shorter
     A->>H: POST /runs, approval = card's id
@@ -617,7 +628,7 @@ sequenceDiagram
 | `POST /runs/<id>/send-now`                | Moves one of the caller's queued runs to the front of its thread's queue and cancels the thread's running run; 202, or 409 once it left the queue                                                                                                                                                                                                                             |
 | `GET /preferences`                        | The caller's preferences: `{"followUp","approvals"}`, `queue` and `auto` until they set them                                                                                                                                                                                                                                                                                  |
 | `PUT /preferences`                        | Takes `followUp`, `queue` or `steer`, `approvals`, `auto` or `manual`, or both, and saves what it is given for the caller's later messages, also while a run is going; 422 for any other value                                                                                                                                                                                |
-| `GET /approvals?thread_id=<id>`           | The actions Zumi asked the caller about in the thread, or ran since they had already allowed them, oldest first, of the page of messages that `before` and `limit` name as for the messages: `[{"id","runId","threadId","tool","args","details","canAlwaysAllow","status"}]`; 404 for another's thread (see [Approvals](#approvals))                                          |
+| `GET /approvals?thread_id=<id>`           | The actions Zumi asked the caller about in the thread, or ran since they had already allowed them, oldest first, of the page of messages that `before` and `limit` name as for the messages: `[{"id","runId","threadId","tool","args","details","question","canAlwaysAllow","status"}]`; 404 for another's thread (see [Approvals](#approvals))                               |
 | `GET /approvals/always-allowed`           | The names of the tools the caller always allows                                                                                                                                                                                                                                                                                                                               |
 | `DELETE /approvals/always-allowed/{tool}` | Asks the caller about the tool again, and answers those they still always allow                                                                                                                                                                                                                                                                                               |
 | `GET /sources?id=...`                     | What the ledger says of the caller's own reads of these sources and images, for the note page (see [The ledger](#the-ledger))                                                                                                                                                                                                                                                 |
