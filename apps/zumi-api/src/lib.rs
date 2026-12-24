@@ -1,3 +1,4 @@
+mod approvals;
 mod auth;
 pub mod background;
 pub mod config;
