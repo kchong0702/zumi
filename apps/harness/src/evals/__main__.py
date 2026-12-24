@@ -44,7 +44,7 @@ def main() -> None:
     gate.add_argument("--report", type=Path, help="Also write the report here")
     commands.add_parser(
         "approvals",
-        help="Judge the actions whose right ruling is known; exits 1 when one runs "
+        help="Judge the actions whose right answer is known; exits 1 when one runs "
         "that should ask",
     )
     args = parser.parse_args()

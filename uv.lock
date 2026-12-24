@@ -4168,7 +4168,6 @@ source = { editable = "lib/x0-guardrail" }
 dependencies = [
     { name = "langchain" },
     { name = "langchain-core" },
-    { name = "langgraph" },
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
@@ -4186,7 +4185,6 @@ dev = [
 requires-dist = [
     { name = "langchain", specifier = ">=1.5.0" },
     { name = "langchain-core", specifier = ">=1.8.0" },
-    { name = "langgraph", specifier = ">=1.2.22" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pyyaml", specifier = ">=6.0.3" },
 ]

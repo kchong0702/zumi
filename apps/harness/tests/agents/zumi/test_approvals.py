@@ -237,7 +237,7 @@ def mail_mcp(
 
 def _verdict(asked: str) -> AIMessage:
     """The check's answer on an ordinary action"""
-    return _call("Verdict", reason="It goes to Ali.", risk="medium", asked=asked)
+    return _call("Judgement", reason="It goes to Ali.", risk="medium", asked=asked)
 
 
 def _app(
@@ -644,8 +644,9 @@ def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
             AIMessage("Moved."),
         ]
     )
+    check = ScriptedChatModel(replies=[_verdict("no")])
 
-    with _app(zumi)[0] as client:
+    with _app(zumi, check)[0] as client:
         _run(client, realm, "Move the review to 2")
         [card] = _cards(client, realm)
         ran_before = list(mail_mcp.ran)
@@ -664,6 +665,7 @@ def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
         "oneOfSeries": True,
         "link": None,
     }
+    assert "ali@example.com" in check.requests[0][-1].text
     assert card["canAlwaysAllow"] is True
     assert ran_before == []
     assert mail_mcp.ran == ["moved review to 14:00"]
@@ -770,8 +772,9 @@ def test_the_email_a_card_shows_is_left_out_of_the_runs_traces(
     assert not any("Here it is." in trace for trace in traces)
 
 
+@pytest.mark.parametrize("mode", ["auto", "always_approve"])
 def test_an_action_on_something_that_cannot_be_read_is_not_done(
-    database: Engine, realm: Realm, mail_mcp: McpServer
+    database: Engine, realm: Realm, mail_mcp: McpServer, mode: str
 ):
     zumi = ScriptedChatModel(
         replies=[
@@ -781,6 +784,7 @@ def test_an_action_on_something_that_cannot_be_read_is_not_done(
     )
 
     with _app(zumi)[0] as client:
+        _choose(client, realm, mode)
         _run(client, realm, "Delete lunch")
         cards = _cards(client, realm)
 

@@ -217,7 +217,7 @@ The release gate asks a running harness as a realm client with a service account
 uv run python -m src.evals gate --report report.md
 ```
 
-To see how often the checker of [approvals](../architecture/overview.md#approvals) is wrong after changing its model, its instructions or `approval_policy.yaml`, run the actions whose right ruling is known. It calls `[approvals] check_model` once for each of them:
+To see how often the checker of [approvals](../architecture/overview.md#approvals) is wrong after changing its model, its instructions or `approval_policy.yaml`, run the actions whose right answer is known. It calls `[approvals] check_model` once for each of them:
 
 ```bash
 uv run python -m src.evals approvals

@@ -1,12 +1,11 @@
 [project]
 name = "x0-guardrail"
 version = "0.1.0"
-description = "Decides which of an agent's actions run and which the user is asked about first"
+description = "Decides which of an agent's actions run and which need approval first"
 requires-python = ">=3.13"
 dependencies = [
     "langchain>=1.5.0",
     "langchain-core>=1.8.0",
-    "langgraph>=1.2.22",
     "pydantic>=2.12.5",
     "pyyaml>=6.0.3",
 ]
@@ -27,7 +26,6 @@ known-first-party = ["x0_guardrail"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/x0_guardrail/checker.py" = ["BLE001"]
-"src/x0_guardrail/middleware.py" = ["BLE001"]
 
 [dependency-groups]
 dev = [
