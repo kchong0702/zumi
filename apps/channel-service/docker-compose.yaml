@@ -27,6 +27,7 @@ services:
   channel-service:
     <<: *channel-service
     restart: always
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy

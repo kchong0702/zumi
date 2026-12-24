@@ -13,6 +13,7 @@ clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["toml", "env"] }
 humantime-serde = "1"
+hyper-util = { version = "0.1", features = ["http1", "server", "service", "tokio"] }
 keycloak-auth = { path = "../../lib/keycloak-auth" }
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
@@ -31,4 +32,5 @@ validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["toml", "env", "test"] }
+tokio = { version = "1", features = ["io-util", "sync"] }
 tower = { version = "0.5", features = ["util"] }

@@ -39,19 +39,19 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 ## Libraries
 
-| Need              | Library                                                  | Also considered                                                                                      |
-| ----------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| HTTP and sockets  | `axum` 0.8 with `ws`                                     | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
-| Token check       | `keycloak-auth` (on `axum-keycloak-auth`)                | Already the workspace's crate for this                                                               |
-| HTTP client       | `reqwest` 0.12                                           | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
-| SSE               | `sse-stream`                                             | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
-| Reconnect backoff | Computed in `relay`, jitter from `fastrand`              | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
-| Postgres          | `sqlx` 0.9, runtime queries                              | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
-| Migrations        | `sqlx::migrate!`, reversible, embedded                   | `refinery`, which has no down migrations                                                             |
-| Commands          | `clap`                                                   | Reading `std::env::args` by hand                                                                     |
-| Config            | `figment` with `dotenvy`, checked with `validator`       | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
-| Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`          | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
-| Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp` |                                                                                                      |
+| Need              | Library                                                                                                 | Also considered                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| HTTP and sockets  | `axum` 0.8 with `ws`, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
+| Token check       | `keycloak-auth` (on `axum-keycloak-auth`)                                                               | Already the workspace's crate for this                                                               |
+| HTTP client       | `reqwest` 0.12                                                                                          | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
+| SSE               | `sse-stream`                                                                                            | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
+| Reconnect backoff | Computed in `relay`, jitter from `fastrand`                                                             | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
+| Postgres          | `sqlx` 0.9, runtime queries                                                                             | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
+| Migrations        | `sqlx::migrate!`, reversible, embedded                                                                  | `refinery`, which has no down migrations                                                             |
+| Commands          | `clap`                                                                                                  | Reading `std::env::args` by hand                                                                     |
+| Config            | `figment` with `dotenvy`, checked with `validator`                                                      | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
+| Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`                                                         | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
+| Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`                                                |                                                                                                      |
 
 ## Tokens
 
@@ -164,7 +164,7 @@ A run whose end no relay sees, because the app left before it ended and never re
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish. Then it cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `shutdown_timeout` again for the relays to finish their last writes. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs.
+On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish, then cancels the ones still open. Next it cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `shutdown_timeout` again for the relays to finish their last writes and cancels any that haven't. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `shutdown_timeout`.
 
 ## Settings
 

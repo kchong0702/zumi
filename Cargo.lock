@@ -275,6 +275,7 @@ dependencies = [
  "dotenvy",
  "figment",
  "humantime-serde",
+ "hyper-util",
  "keycloak-auth",
  "opentelemetry",
  "opentelemetry-otlp",
