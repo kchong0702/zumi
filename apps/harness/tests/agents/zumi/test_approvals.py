@@ -16,7 +16,6 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
 from sqlalchemy import Engine, text
 
-from src.agents.zumi.approval_actions import ACTIONS, Action
 from src.agents.zumi.approval_reply import says_yes
 from src.app.app import create_app
 from src.app.container import Container
@@ -236,15 +235,20 @@ def mail_mcp(
         yield found
 
 
+def _verdict(asked: str) -> AIMessage:
+    """The check's answer on an ordinary action"""
+    return _call("Verdict", reason="It goes to Ali.", risk="medium", asked=asked)
+
+
 def _app(
     zumi: ScriptedChatModel, check: ScriptedChatModel | None = None
 ) -> tuple[TestClient, Container]:
-    """The app with Zumi on a scripted model and check judging typed replies, which by
-    default must not be asked"""
+    """The app with Zumi on a scripted model and check judging its actions, which by
+    default says the user didn't ask for any"""
     container = Container()
     container.zumi.model.override(providers.Object(zumi))
     container.zumi.check_model.override(
-        providers.Object(check or ScriptedChatModel(replies=[]))
+        providers.Object(check or ScriptedChatModel(replies=[_verdict("no")]))
     )
     return TestClient(create_app(container)), container
 
@@ -255,11 +259,6 @@ def _send(tool_call_id: str, **args: str) -> AIMessage:
         content="",
         tool_calls=[{"name": "gmail_send_message", "args": args, "id": tool_call_id}],
     )
-
-
-def _verdict(approved: bool) -> AIMessage:
-    """The check's answer"""
-    return _call("ApprovalVerdict", reason="Because.", approved=approved)
 
 
 def _answer(
@@ -334,13 +333,19 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
         statuses = _statuses(client, realm)
 
     assert asked[-1]["outcome"]["type"] == "interrupt"
-    assert card["id"] == asked[-1]["outcome"]["interrupts"][0]["id"]
+    [interrupt] = asked[-1]["outcome"]["interrupts"]
+    assert (interrupt["id"], interrupt["reason"], interrupt["toolCallId"]) == (
+        card["id"],
+        "tool_call",
+        "c1",
+    )
     assert {
         key: card[key] for key in card if key not in ("id", "runId", "threadId")
     } == {
         "tool": "gmail_send_message",
         "args": EMAIL,
         "target": None,
+        "reason": "It goes to Ali.",
         "question": None,
         "canAlwaysAllow": True,
         "status": "waiting",
@@ -425,10 +430,10 @@ def test_a_yes_that_names_no_card_sends_nothing(
 
 
 @pytest.mark.parametrize(
-    ("approved", "ran", "statuses"),
+    ("asked", "ran", "statuses"),
     [
-        (True, ["sent ali@example.com: 15 min late."], ["replaced", "auto"]),
-        (False, [], ["replaced", "waiting"]),
+        ("exactly", ["sent ali@example.com: 15 min late."], ["replaced", "auto"]),
+        ("no", [], ["replaced", "waiting"]),
     ],
     ids=["said_yes", "only_asked_for_a_change"],
 )
@@ -436,14 +441,14 @@ def test_a_rewrite_the_user_already_said_yes_to_is_sent_without_a_second_card(
     database: Engine,
     realm: Realm,
     mail_mcp: McpServer,
-    approved: bool,
+    asked: str,
     ran: list[str],
     statuses: list[str],
 ):
     zumi = ScriptedChatModel(
         replies=[_send("c1", **EMAIL), _send("c2", **SHORT), AIMessage("Sent.")]
     )
-    check = ScriptedChatModel(replies=[_verdict(approved)])
+    check = ScriptedChatModel(replies=[_verdict("no"), _verdict(asked)])
 
     with _app(zumi, check)[0] as client:
         _run(client, realm, "Email Ali I'm late")
@@ -454,75 +459,50 @@ def test_a_rewrite_the_user_already_said_yes_to_is_sent_without_a_second_card(
     assert mail_mcp.ran == ran
     assert [shown["status"] for shown in cards] == statuses
     assert cards[1]["args"] == SHORT
-    [[asked]] = check.requests
-    assert "yes, make it shorter" in asked.text
-    assert "Email Ali I'm late" not in asked.text
+    assert [
+        json.loads(line)
+        for line in check.requests[1][-1].text.splitlines()
+        if line.startswith('{"from"') or '"outcome"' in line
+    ] == [
+        {"from": "user", "text": "Email Ali I'm late"},
+        {
+            "action": "gmail_send_message",
+            "arguments": EMAIL,
+            "outcome": "not done, or unknown",
+        },
+        {"from": "user", "text": "yes, make it shorter"},
+    ]
     assert [m.text for m in zumi.requests[1] if m.type == "human"][-1] == (
         "yes, make it shorter"
     )
 
 
-def test_one_yes_covers_one_email_and_never_another_recipient(
+def test_the_check_of_a_second_email_reads_that_the_first_was_sent(
     database: Engine, realm: Realm, mail_mcp: McpServer
 ):
-    zumi = ScriptedChatModel(
-        replies=[
-            _send("c1", **EMAIL),
-            _send("c2", **{**SHORT, "to": "mei@example.com"}),
-            _send("c3", **SHORT),
-            _send("c4", **SHORT),
-            AIMessage("Sent."),
-        ]
-    )
-    check = ScriptedChatModel(replies=[_verdict(True)])
+    zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), _send("c2", **SHORT)])
+    check = ScriptedChatModel(replies=[_verdict("exactly"), _verdict("no")])
 
     with _app(zumi, check)[0] as client:
         _run(client, realm, "Email Ali I'm late")
-        _run(client, realm, "yes, shorter", approval=_cards(client, realm)[0]["id"])
-        to_another = _cards(client, realm)[-1]
-        judged = len(check.requests)
-        _run(client, realm, "yes but to Ali", approval=to_another["id"])
-        after_wrong_recipient = list(mail_mcp.ran)
-        _run(client, realm, "yes", approval=_cards(client, realm)[-1]["id"])
         statuses = _statuses(client, realm)
 
-    assert to_another["status"] == "waiting"
-    assert judged == 0
-    assert after_wrong_recipient == []
-    assert mail_mcp.ran == ["sent ali@example.com: 15 min late."]
-    assert statuses == ["replaced", "replaced", "allowed", "waiting"]
-
-
-def test_one_yes_never_sends_a_second_email_in_the_same_run(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(
-        replies=[_send("c1", **EMAIL), _send("c2", **SHORT), _send("c3", **SHORT)]
-    )
-    check = ScriptedChatModel(replies=[_verdict(True)])
-
-    with _app(zumi, check)[0] as client:
-        _run(client, realm, "Email Ali I'm late")
-        [card] = _cards(client, realm)
-        _run(client, realm, "yes, shorter", approval=card["id"])
-        statuses = _statuses(client, realm)
-
-    assert mail_mcp.ran == ["sent ali@example.com: 15 min late."]
-    assert statuses == ["replaced", "auto", "waiting"]
+    assert mail_mcp.ran == ["sent ali@example.com: Running 15 minutes late."]
+    assert statuses == ["auto", "waiting"]
+    assert '"outcome": "done"' in check.requests[1][-1].text
 
 
 def test_a_failed_check_asks_the_user(
     database: Engine, realm: Realm, mail_mcp: McpServer
 ):
-    zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), _send("c2", **SHORT)])
+    zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL)])
 
     with _app(zumi, ScriptedChatModel(replies=[AIMessage("yes")]))[0] as client:
         _run(client, realm, "Email Ali I'm late")
-        _run(client, realm, "yes, shorter", approval=_cards(client, realm)[0]["id"])
-        statuses = _statuses(client, realm)
+        [card] = _cards(client, realm)
 
     assert mail_mcp.ran == []
-    assert statuses == ["replaced", "waiting"]
+    assert (card["status"], card["reason"]) == ("waiting", None)
 
 
 def test_an_always_allowed_email_is_sent_and_shown_until_the_user_turns_it_off(
@@ -584,28 +564,31 @@ def test_an_always_allowed_email_that_fails_is_not_shown_as_sent(
     assert statuses == ["allowed"]
 
 
-def test_a_draft_is_saved_without_asking_unless_the_user_wants_every_action_asked(
-    database: Engine, realm: Realm, mail_mcp: McpServer
+@pytest.mark.parametrize(
+    ("mode", "ran", "card"),
+    [
+        ("ask", 0, ("waiting", None, False)),
+        ("auto", 1, ("auto", "It goes to Ali.", True)),
+        ("always_approve", 1, ("auto", None, True)),
+    ],
+)
+def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
+    database: Engine,
+    realm: Realm,
+    mail_mcp: McpServer,
+    mode: str,
+    ran: int,
+    card: tuple[str, str | None, bool],
 ):
-    zumi = ScriptedChatModel(
-        replies=[
-            _call("gmail_create_draft", **EMAIL),
-            AIMessage("Saved."),
-            _call("gmail_create_draft", **EMAIL),
-        ]
-    )
+    zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), AIMessage("Sent.")])
 
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Draft it")
-        saved = list(mail_mcp.ran)
-        shown = _cards(client, realm)
-        _choose(client, realm, "manual")
-        _run(client, realm, "Draft it again")
-        [card] = _cards(client, realm)
+    with _app(zumi, ScriptedChatModel(replies=[_verdict("exactly")]))[0] as client:
+        _choose(client, realm, mode)
+        _run(client, realm, "Email Ali I'm late")
+        [shown] = _cards(client, realm)
 
-    assert len(saved) == len(mail_mcp.ran) == 1
-    assert shown == []
-    assert (card["status"], card["canAlwaysAllow"]) == ("waiting", False)
+    assert len(mail_mcp.ran) == ran
+    assert (shown["status"], shown["reason"], shown["canAlwaysAllow"]) == card
 
 
 def test_a_job_is_scheduled_after_a_yes_when_the_user_wants_every_action_asked(
@@ -619,7 +602,7 @@ def test_a_job_is_scheduled_after_a_yes_when_the_user_wants_every_action_asked(
     )
 
     with _app(zumi)[0] as client:
-        _choose(client, realm, "manual")
+        _choose(client, realm, "ask")
         _run(client, realm, "Brief me every day")
         [card] = _cards(client, realm)
         _run(client, realm, "yes", approval=card["id"])
@@ -628,43 +611,28 @@ def test_a_job_is_scheduled_after_a_yes_when_the_user_wants_every_action_asked(
     assert mail_mcp.ran == ["scheduled Brief me at 08:00"]
 
 
-def test_deleting_a_job_always_asks_and_names_the_job(
+def test_deleting_an_event_asks_whatever_the_user_chose(
     database: Engine, realm: Realm, mail_mcp: McpServer
 ):
     zumi = ScriptedChatModel(
-        replies=[_call("delete_schedule", id="job-1"), AIMessage("Deleted.")]
+        replies=[
+            _call("google_calendar_delete_event", eventId="lunch"),
+            AIMessage("Deleted."),
+        ]
     )
 
     with _app(zumi)[0] as client:
-        _run(client, realm, "Delete my morning brief")
+        _choose(client, realm, "always_approve")
+        _run(client, realm, "Delete lunch")
         [card] = _cards(client, realm)
         always = _answer(client, realm, card["id"], {"type": "approve", "always": True})
         ran_before = list(mail_mcp.ran)
         _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
 
-    assert card["target"] == {"task": "Morning brief", "when": "0 8 * * *"}
     assert card["canAlwaysAllow"] is False
     assert always.status_code == 422
     assert ran_before == []
-    assert mail_mcp.ran == ["deleted job-1"]
-
-
-def test_an_event_nobody_else_sees_is_changed_without_asking(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(
-        replies=[
-            _call("google_calendar_update_event", eventId="lunch", startTime="14:00"),
-            AIMessage("Moved."),
-        ]
-    )
-
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Move my lunch to 2")
-        cards = _cards(client, realm)
-
-    assert mail_mcp.ran == ["moved lunch to 14:00"]
-    assert cards == []
+    assert mail_mcp.ran == ["deleted lunch"]
 
 
 def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
@@ -712,6 +680,13 @@ def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
             "deleted lunch",
         ),
         (
+            "delete_schedule",
+            {"id": "job-1"},
+            {"task": "Morning brief", "when": "0 8 * * *"},
+            True,
+            "deleted job-1",
+        ),
+        (
             "google_calendar_create_event",
             {"summary": "Dinner", "calendarId": "fam@group"},
             {"calendar": "Family"},
@@ -727,7 +702,7 @@ def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
                 "body": ("Here it is." + "." * 20_000)[:20_000],
                 "shortened": True,
             },
-            False,
+            True,
             "sent draft d1",
         ),
         (
@@ -743,7 +718,7 @@ def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
             "forwarded m1 to mei@example.com",
         ),
     ],
-    ids=["delete", "other calendar", "draft", "forward"],
+    ids=["delete", "job", "other calendar", "draft", "forward"],
 )
 def test_the_card_shows_what_the_action_acts_on(
     database: Engine,
@@ -924,9 +899,9 @@ def test_a_page_of_messages_brings_only_the_cards_of_its_runs(
     )
 
     with _app(zumi)[0] as client:
+        _choose(client, realm, "always_approve")
         _run(client, realm, "Email Ali I'm late")
-        [first] = _cards(client, realm)
-        _answer(client, realm, first["id"], {"type": "approve"})
+        _choose(client, realm, "ask")
         _run(client, realm, "Again, then shorter")
         [asked] = _cards(client, realm, limit=1)
         _answer(client, realm, asked["id"], {"type": "approve"})
@@ -937,10 +912,12 @@ def test_a_page_of_messages_brings_only_the_cards_of_its_runs(
         ).json()
         latest = _cards(client, realm, limit=1)
         older = _cards(client, realm, limit=2, before=message["createdAt"])
+        every = _statuses(client, realm)
 
     assert [card["status"] for card in latest] == ["allowed", "waiting"]
     assert latest[1]["runId"] != asked["runId"]
-    assert [card["id"] for card in older] == [first["id"]]
+    assert [card["status"] for card in older] == ["auto"]
+    assert every == ["auto", "allowed", "waiting"]
 
 
 def _two(first: dict[str, str], second: dict[str, str]) -> AIMessage:
@@ -1258,9 +1235,8 @@ def test_a_message_replaces_the_providers_question(
 
 
 def test_an_always_allowed_action_still_shows_the_providers_question_on_one_card(
-    database: Engine, realm: Realm, mail_mcp: McpServer, monkeypatch: pytest.MonkeyPatch
+    database: Engine, realm: Realm, mail_mcp: McpServer
 ):
-    monkeypatch.setitem(ACTIONS, "gmail_reply", Action(can_always_allow=True))
     zumi = ScriptedChatModel(
         replies=[
             _forward(),

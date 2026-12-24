@@ -38,7 +38,7 @@ Zumi takes the same body on your `general` thread from `POST /threads`, with `"f
 
 Research is quick or deep (see [research limits](../architecture/overview.md#research-limits)). In `normal` mode Zumi picks: deep research when you ask for it or the question has several separate parts or needs many sources, quick research otherwise. `research` mode is always quick and `deep_research` mode always deep. `[quick_research]` in `config.toml` caps one quick question's searches (`max_searches`, 3), page reads (`max_page_reads`, 5) and seconds (`max_s`, 120); `[deep_research] max_s` (1800) caps one deep research job, `max_subagents` (5) the researchers it gives its sub-questions to, one each, and `subagent_max_searches` (10) and `subagent_max_page_reads` (15) each researcher's searches and page reads. `[spend] daily_usd` (5.0) caps what one user's research may spend in a UTC day, checked while research runs too, priced per model by `[spend.prices]`, which must name every model `[models]` offers. The prices there are placeholders; set them to your providers' prices. A quick answer that stopped at a limit comes after the `CUSTOM` event `research_stopped_at_limit`; send the same question again in `deep_research` mode to keep going.
 
-Zumi asks before it changes something for you, such as sending an email (see [approvals](../architecture/overview.md#approvals)): the run ends with an `interrupt` outcome, and `GET /approvals?thread_id=<id>` lists the action with its `id`, and with the `question` of the account's provider when that asks too. Answer it by posting a run with `resume`, or send a message with `forwardedProps` `{"approval": <id>}`. `[approvals] expires_after` (`PT24H`) is how long it waits, and `check_family` and `check_model` (`glm` `glm-5.3`) name the small model that judges whether a reply such as "yes, make it shorter" already said yes. Without the gateway that check fails, and Zumi asks again.
+Zumi may ask before it changes something for you, such as sending an email (see [approvals](../architecture/overview.md#approvals)): the run ends with an `interrupt` outcome, and `GET /approvals?thread_id=<id>` lists the action with its `id`, and with the `question` of the account's provider when that asks too. Answer it by posting a run with `resume`, or send a message with `forwardedProps` `{"approval": <id>}`. `[approvals] expires_after` (`PT24H`) is how long it waits, and `check_family` and `check_model` (`glm` `glm-5.3`) name the model that checks each action. Without the gateway that check fails, and Zumi asks about every action. `PUT /preferences` with `{"approvals": "ask"}` or `"always_approve"` turns the check off.
 
 In `deep_research` mode Zumi starts deep research in the background and answers at once. Its plan waits for you: `GET /deep-research` lists your deep research that waits or runs, with each one's `threadId` and `runId`. Start, edit, change or discard the plan with LangChain's decision as the resume payload, for the listed `interruptId`. `[deep_research] max_rounds` (3 by default) caps its rounds, and `[deep_research] max_plan_refusals` (3) the plans the research agent may propose that fail their checks before the research ends with no plan, as an error with code `plan_refused`. A research run with your wiki writes its report into the plan's note; one without it writes no note:
 
@@ -215,6 +215,12 @@ The release gate asks a running harness as a realm client with a service account
 
 ```bash
 uv run python -m src.evals gate --report report.md
+```
+
+To see how often the checker of [approvals](../architecture/overview.md#approvals) is wrong after changing its model, its instructions or `approval_policy.yaml`, run the actions whose right ruling is known. It calls `[approvals] check_model` once for each of them:
+
+```bash
+uv run python -m src.evals approvals
 ```
 
 ### Eval workflows

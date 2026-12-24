@@ -36,8 +36,8 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
-from src.agents.zumi.approval_actions import action
 from src.agents.zumi.approval_choices import always_allow
+from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.approval_reply import says_yes
 from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
@@ -411,7 +411,7 @@ async def answers(
             resume.append(entry.model_copy(update={"payload": _chosen(picked)}))
             continue
         if isinstance(answer, Allow) and answer.always:
-            if not action(shown.tool).can_always_allow:
+            if not POLICY.can_always_allow(shown.tool):
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     f"{shown.tool} asks every time",

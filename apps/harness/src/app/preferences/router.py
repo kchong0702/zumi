@@ -5,11 +5,11 @@ from fastapi import APIRouter, Depends, Request
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
+from x0_guardrail import Mode
 
 from src.agents.zumi.approval_choices import get_approval_mode, set_approval_mode
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
-from src.features.approvals.enums import ApprovalMode
 from src.features.runs.enums import Delivery
 
 router = APIRouter(prefix="/preferences")
@@ -28,9 +28,8 @@ class Preferences(BaseModel):
     """What a message the user sends while a run holds its thread does: waits for the
     run to end, or joins the run before its next model call"""
 
-    approvals: ApprovalMode = ApprovalMode.auto
-    """When Zumi asks the user before it changes something: when it matters, or
-    always"""
+    approvals: Mode = Mode.auto
+    """When Zumi asks the user before it changes something"""
 
 
 async def get_preferences(store: BaseStore, user_id: UUID) -> Preferences:
