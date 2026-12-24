@@ -142,6 +142,10 @@ max_video_parts = 5
 upload_max_bytes = 20000000
 upload_max_pages = 300
 
+[pictures]
+max_bytes = 3000000
+max_shown = 10
+
 [visuals]
 render_timeout_s = 300
 max_bytes = 20000000
