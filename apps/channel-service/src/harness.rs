@@ -4,7 +4,7 @@ use futures_util::StreamExt;
 use keycloak_auth::AccessToken;
 use reqwest::{RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, value::RawValue};
+use serde_json::{Map, Value, json, value::RawValue};
 use sse_stream::SseStream;
 use uuid::Uuid;
 
@@ -32,16 +32,30 @@ pub(crate) enum PlanDecision {
     Discard,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum ApprovalDecision {
+    Allow,
+    AlwaysAllow,
+    Edit { args: Map<String, Value> },
+    Deny,
+}
+
 pub(crate) enum Input {
     Message {
         mode: Mode,
         open_note: Option<String>,
         timezone: Option<String>,
+        approval: Option<String>,
         text: String,
     },
     PlanDecision {
         interrupt_id: String,
         decision: PlanDecision,
+    },
+    ApprovalDecision {
+        interrupt_id: String,
+        decision: ApprovalDecision,
     },
 }
 
@@ -170,6 +184,10 @@ async fn send(request: RequestBuilder) -> Result<Response, Error> {
     Err(Error::Refused { status, message })
 }
 
+fn resume(interrupt_id: &str, payload: &Value) -> Value {
+    json!([{ "interruptId": interrupt_id, "status": "resolved", "payload": payload }])
+}
+
 pub(crate) struct Harness {
     http: reqwest::Client,
     url: String,
@@ -214,6 +232,7 @@ impl Harness {
                 mode,
                 open_note,
                 timezone,
+                approval,
                 text,
             } => {
                 body["messages"] = json!([{ "id": run.id, "role": "user", "content": text }]);
@@ -222,6 +241,7 @@ impl Harness {
                     "mode": mode,
                     "open_note": open_note,
                     "timezone": timezone,
+                    "approval": approval,
                 });
             }
             Input::PlanDecision {
@@ -236,9 +256,20 @@ impl Harness {
                     PlanDecision::Discard => json!({ "type": "reject" }),
                 };
 
-                body["resume"] = json!([
-                    { "interruptId": interrupt_id, "status": "resolved", "payload": payload }
-                ]);
+                body["resume"] = resume(interrupt_id, &payload);
+            }
+            Input::ApprovalDecision {
+                interrupt_id,
+                decision,
+            } => {
+                let payload = match decision {
+                    ApprovalDecision::Allow => json!({ "type": "approve" }),
+                    ApprovalDecision::AlwaysAllow => json!({ "type": "approve", "always": true }),
+                    ApprovalDecision::Edit { args } => json!({ "type": "edit", "args": args }),
+                    ApprovalDecision::Deny => json!({ "type": "reject" }),
+                };
+
+                body["resume"] = resume(interrupt_id, &payload);
             }
         }
 

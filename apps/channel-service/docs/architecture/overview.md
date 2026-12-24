@@ -71,16 +71,17 @@ Before each call to the harness, the relay exchanges the user's app token with `
 
 From the app:
 
-| Message                                                                                | Does                                                                                                                                                                        |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote","timezone"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
-| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`        | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
-| `{"type":"resume","runId","lastEventId"}`                                              | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
-| `{"type":"cancel","runId"}`                                                            | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
-| `{"type":"edit","runId","text"}`                                                       | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
-| `{"type":"delete","runId"}`                                                            | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
-| `{"type":"send_now","runId"}`                                                          | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
-| `{"type":"auth","token"}`                                                              | Replaces the socket's token                                                                                                                                                 |
+| Message                                                                                              | Does                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote","timezone","interruptId"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                      | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
+| `{"type":"decide_approval","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                  | Answers an action that waits for the user on the thread, as a run with `runId` = `id`. See [answering an action](#answering-an-action)                                      |
+| `{"type":"resume","runId","lastEventId"}`                                                            | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
+| `{"type":"cancel","runId"}`                                                                          | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
+| `{"type":"edit","runId","text"}`                                                                     | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
+| `{"type":"delete","runId"}`                                                                          | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
+| `{"type":"send_now","runId"}`                                                                        | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
+| `{"type":"auth","token"}`                                                                            | Replaces the socket's token                                                                                                                                                 |
 
 To the app:
 
@@ -106,6 +107,7 @@ Every socket of a user gets every event of that user's runs, within one process.
 - **`mode`** is `normal` (the default), `research` or `deep_research`. The harness gets it in `forwardedProps`. It counts only in the general chat.
 - **`openNote`**, optional, is the path of the note the user has open beside a subject's chat, such as `Kubernetes/Pods.md`. The harness gets it in `forwardedProps` as `open_note`. It counts only in a subject's chat.
 - **`timezone`**, optional, is the IANA name of the timezone the user is in, such as `Europe/Paris`. The harness gets it in `forwardedProps`. It tells Zumi the user's time when they schedule a job.
+- **`interruptId`**, optional, is the action that waits for the user and that the app shows them as they send the message. The harness gets it in `forwardedProps` as `approval`. A plain yes then allows the action, and any other message turns it down.
 
 The thread, the mode, the open note and the timezone aren't recorded: only posting the run needs them.
 
@@ -120,6 +122,19 @@ Deep research writes a plan and waits for the user. The app gets the waiting pla
 | `{"type":"discard"}`              | `{"type":"reject"}`                     | The run ends without any research                                                                                                   |
 
 The run is relayed, recorded, resumed, cancelled and refused like a message's run, and its id is reused in the same way. A decision on a thread where no plan waits ends with `RUN_ERROR` and code `invalid_resume`.
+
+### Answering an action
+
+Zumi stops before it does something that matters, such as sending an email, and waits for the user. The app gets the waiting action from the Zumi API's `GET /api/approvals` and sends the user's answer with its `threadId` and its `id` as `interruptId`. The service resumes the thread with it, as with a plan:
+
+| `decision`                     | Payload                            | Then                                                         |
+| ------------------------------ | ---------------------------------- | ------------------------------------------------------------ |
+| `{"type":"allow"}`             | `{"type":"approve"}`               | The action runs                                              |
+| `{"type":"always_allow"}`      | `{"type":"approve","always":true}` | The action runs, and later ones of its kind no longer ask    |
+| `{"type":"edit","args":{...}}` | `{"type":"edit","args":{...}}`     | The action runs with these arguments instead                 |
+| `{"type":"deny"}`              | `{"type":"reject"}`                | The action doesn't run, and Zumi hears that the user said no |
+
+An answer to an action that no longer waits is `run_in_progress`, the harness's 409, with the harness's message.
 
 ### Reusing a message id
 
@@ -137,7 +152,7 @@ A reused id follows its recorded run, whatever `threadId` and `mode` the message
 
 `Relays` keeps one relay task per run in the process, in a map from `RunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode", "open_note", "timezone"}`, and `state`, `tools` and `context` are empty; for a decision on a plan `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode", "open_note", "timezone", "approval"}`, and `state`, `tools` and `context` are empty; for a decision on a plan or an action `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
