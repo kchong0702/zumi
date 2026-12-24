@@ -1,5 +1,8 @@
+use std::process::ExitCode;
+
 use anyhow::Context;
 use clap::Parser;
+use tracing::error;
 use zumi_api::{config::Config, server, telemetry::Telemetry};
 
 #[derive(Parser)]
@@ -7,7 +10,7 @@ use zumi_api::{config::Config, server, telemetry::Telemetry};
 struct Cli {}
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
     Cli::parse();
     if let Err(error) = dotenvy::from_path(".env")
         && !error.not_found()
@@ -16,7 +19,13 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = Config::load()?;
     let telemetry = Telemetry::init(&config.app, &config.observability)?;
-    let result = server::serve(config).await;
+    let code = match server::serve(config).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            error!("{error:#}");
+            ExitCode::FAILURE
+        }
+    };
     telemetry.shutdown();
-    result
+    Ok(code)
 }

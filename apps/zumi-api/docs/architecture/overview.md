@@ -48,7 +48,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 | Need            | Library                                                                                                                               | Also considered                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| HTTP server     | `axum` 0.8                                                                                                                            | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                            |
+| HTTP server     | `axum` 0.8, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown                                         | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                            |
 | Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                    |
 | Keycloak grants | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose      |
 | Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                            |
@@ -277,6 +277,10 @@ The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and
 The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the site APIs, `site`.
 
 The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA__API_KEY`, `ZUMI_API_SEARCH__TAVILY__API_KEY` and `ZUMI_API_SEARCH__BRAVE__API_KEY`; the harness holds none.
+
+## Stopping
+
+On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish, then cancels the ones still open. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `shutdown_timeout`.
 
 ## Postgres
 
