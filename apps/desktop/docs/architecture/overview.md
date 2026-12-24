@@ -139,6 +139,22 @@ sequenceDiagram
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
+**Files** go with a message, in every mode and every chat.
+
+- **Attaching.** The paperclip in `AskBox` picks files, and `useAttachments` sends each to `POST /api/uploads` at once. The message can be sent when every file is up. A file over 20 MB, a file past the tenth or one Zumi can't read says so in the box and has to be removed first. The Zumi API decides what can be read: PDFs, web pages, code and text.
+- **In the message.** The answer's `sha256` goes at the end of the text, one line per file, as `[slides.pdf](asset:<sha256>)`. The research agent reads the file by that reference. `lib/attachments.ts` writes these lines and reads them back, so the chat shows file names under the message, also from history. An answer that lists such a file as a source says "your file" instead of the reference. Editing a queued message changes only its text and keeps its files.
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant P as Zumi API
+  participant C as Channel service
+  A->>P: POST /api/uploads, the file, app token
+  P-->>A: {sha256}
+  A->>C: message, "Sum this up" and [slides.pdf](asset:sha256)
+  Note over P: the research agent reads the file from here
+```
+
 **Approvals** are what Zumi stops to ask before it changes something, such as sending an email. They come from `GET /api/approvals?threadId=<id>`, one page for each page of messages the chat has loaded (`fetchLoadedPages` in `queries/messages.ts`), so scrolling up brings older cards with their messages and one that waits is on the newest page. They load again whenever a run starts, ends or is answered, so a card is the same after a restart and on another device. They also load every 30 seconds, for what a scheduled job asks.
 
 - **A2UI draws the card.** Each approval's `card` is a message in [A2UI](https://a2ui.org) 1.0 that names a component and holds its data. `ApprovalSurface` hands it to A2UI's `MessageProcessor` and `A2uiSurface`, and `lib/cardCatalog.tsx`, the catalog `zumi-cards`, draws `ApprovalCard` for it. How the card looks and what it says stay in the app; a new kind of card needs a new entry in the catalog. A card that changes is updated in place, so what the user typed stays. The app names the catalogs it can draw in the `A2UI-Renderer-Capabilities` header of the request, and gets `card: null` for a card of another. Such a card, or one it can't read, says to update the app, and a typed "yes" doesn't answer a `null` one.

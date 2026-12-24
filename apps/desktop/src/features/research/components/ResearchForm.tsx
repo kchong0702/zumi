@@ -2,7 +2,12 @@ import { ArrowRight } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { MAX_TEXT_LENGTH, useChatStore, useSendMessage } from "@/features/chat";
+import {
+  MAX_TEXT_LENGTH,
+  useChatStore,
+  useSendMessage,
+  withFileNames,
+} from "@/features/chat";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import styles from "./ResearchForm.module.css";
@@ -91,7 +96,9 @@ export default function ResearchForm() {
       )}
       {latest?.state.status === "failed" && (
         <p role="alert" className={styles.error}>
-          {t("research.startFailed", { question: latest.text })}
+          {t("research.startFailed", {
+            question: withFileNames(latest.text),
+          })}
         </p>
       )}
     </form>
