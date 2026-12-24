@@ -141,8 +141,11 @@ History holds only the text of messages, so an answer from an earlier session sh
 
 **Files** go with a message, in every mode and every chat.
 
-- **Attaching.** The paperclip in `AskBox` picks files, and `useAttachments` sends each to `POST /api/uploads` at once. The message can be sent when every file is up. A file over 20 MB, a file past the tenth or one Zumi can't read says so in the box and has to be removed first. The Zumi API decides what can be read: PDFs, web pages, code and text.
-- **In the message.** The answer's `sha256` goes at the end of the text, one line per file, as `[slides.pdf](asset:<sha256>)`. The research agent reads the file by that reference. `lib/attachments.ts` writes these lines and reads them back, so the chat shows file names under the message, also from history. An answer that lists such a file as a source says "your file" instead of the reference. Editing a queued message changes only its text and keeps its files.
+- **Attaching.** The paperclip in `AskBox` picks files, files dropped anywhere on the window go to the box on the page (`useFileDrop`), and so do files and screenshots pasted into it. Text copied from Word or a web page often brings a picture of itself; it is pasted as text. `useAttachments` sends each file to `POST /api/uploads` at once. The message can be sent when every file is up. A file over 20 MB, a file past the tenth or one Zumi can't read says so in the box and has to be removed first. The Zumi API decides what can be read: pictures, PDFs, Word documents, web pages, code and text.
+- **Drops.** `dragDropEnabled` is off in `tauri.conf.json`, so the page gets drops itself. `useStayOnDrop` keeps the window from opening a file that is dropped where nothing takes it.
+- **Pictures.** `lib/readyPicture.ts` redraws a picture that is over 1 MB, wider or higher than 2000 pixels, or of a kind the models don't take, such as HEIC or a moving GIF, as a JPEG of at most 2000 pixels a side. One the window can't open is refused.
+- **In the message.** The answer's `sha256` goes at the end of the text, one line per file, as `[slides.pdf](asset:<sha256>)`, or `![photo.png](asset:<sha256>)` when the answer's `mediaType` is a picture. The research agent reads a file by that reference, and Zumi and the research agent look at a picture. `lib/attachments.ts` writes these lines and reads them back, so the chat shows the files under the message, also from history. An answer that lists such a file as a source says "your file" instead of the reference. Editing a queued message changes only its text and keeps its files.
+- **Afterwards.** `SentFile` shows a picture from `GET /api/uploads/<sha256>/content` and asks with `HEAD` whether another file is still there. Its bin deletes the file with `DELETE /api/uploads/<sha256>`, after asking; every message with that file then shows it as deleted. Removing a file from the box before sending only takes it off the message.
 
 ```mermaid
 sequenceDiagram
@@ -150,7 +153,7 @@ sequenceDiagram
   participant P as Zumi API
   participant C as Channel service
   A->>P: POST /api/uploads, the file, app token
-  P-->>A: {sha256}
+  P-->>A: {sha256, mediaType}
   A->>C: message, "Sum this up" and [slides.pdf](asset:sha256)
   Note over P: the research agent reads the file from here
 ```

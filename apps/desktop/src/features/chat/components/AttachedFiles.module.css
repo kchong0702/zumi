@@ -30,6 +30,53 @@
   flex-shrink: 0;
 }
 
+.sentFile {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.picture {
+  max-width: 240px;
+  max-height: 240px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+}
+
+.deleted {
+  color: var(--t3);
+}
+
+.deleted .name {
+  text-decoration: line-through;
+}
+
+.confirm {
+  max-width: 420px;
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.confirm span {
+  flex: 1 1 100%;
+}
+
+.error {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--err);
+}
+
 .name {
   overflow: hidden;
   text-overflow: ellipsis;

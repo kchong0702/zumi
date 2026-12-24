@@ -1,7 +1,8 @@
-export type Attachment = { name: string; sha256: string };
+export type Attachment = { name: string; sha256: string; picture: boolean };
 
-const ATTACHMENT = /\[([^\]\n]*)\]\(asset:([0-9a-f]{64})\)/g;
-const ATTACHED = /(?:^|\n\n)((?:\[[^\]\n]*\]\(asset:[0-9a-f]{64}\)(?:\n|$))+)$/;
+const ATTACHMENT = /(!?)\[([^\]\n]*)\]\(asset:([0-9a-f]{64})\)/g;
+const ATTACHED =
+  /(?:^|\n\n)((?:!?\[[^\]\n]*\]\(asset:[0-9a-f]{64}\)(?:\n|$))+)$/;
 
 export const attachmentName = (fileName: string) =>
   fileName
@@ -13,7 +14,10 @@ export const withAttachments = (text: string, attachments: Attachment[]) =>
   [
     text,
     attachments
-      .map(({ name, sha256 }) => `[${name}](asset:${sha256})`)
+      .map(
+        ({ name, sha256, picture }) =>
+          `${picture ? "!" : ""}[${name}](asset:${sha256})`,
+      )
       .join("\n"),
   ]
     .filter(Boolean)
@@ -24,10 +28,14 @@ export function splitAttachments(content: string) {
   return {
     text: attached ? content.slice(0, attached.index) : content,
     attachments: [...(attached?.[1] ?? "").matchAll(ATTACHMENT)].map(
-      ([, name = "", sha256 = ""]): Attachment => ({ name, sha256 }),
+      ([, mark, name = "", sha256 = ""]): Attachment => ({
+        name,
+        sha256,
+        picture: mark === "!",
+      }),
     ),
   };
 }
 
 export const withFileNames = (content: string) =>
-  content.replace(ATTACHMENT, "$1");
+  content.replace(ATTACHMENT, "$2");
