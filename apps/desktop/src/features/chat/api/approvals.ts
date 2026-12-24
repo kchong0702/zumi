@@ -1,7 +1,10 @@
+import type { RendererCapabilities } from "@a2ui/web_core";
 import type { AgentToRendererMessage } from "@a2ui/web_core/v1_0";
 import { z } from "zod";
 import { http } from "@/shared/api/http";
 import { pageQuery } from "./chat";
+
+export const CARD_CATALOG_ID = "zumi-cards";
 
 export type ApprovalMode = "ask" | "auto" | "always_approve";
 
@@ -24,7 +27,7 @@ export interface Approval {
   runId: string;
   threadId: string;
   status: ApprovalStatus;
-  card: Extract<AgentToRendererMessage, { createSurface: unknown }>;
+  card: Extract<AgentToRendererMessage, { createSurface: unknown }> | null;
 }
 
 export const approvalDecision = z.discriminatedUnion("type", [
@@ -45,6 +48,11 @@ export const fetchApprovals = (
   http.get<Approval[]>(
     `/api/approvals?threadId=${threadId}&${pageQuery(before)}`,
     signal,
+    {
+      "A2UI-Renderer-Capabilities": JSON.stringify({
+        "1.0": { supportedCatalogIds: [CARD_CATALOG_ID] },
+      } satisfies RendererCapabilities),
+    },
   );
 
 export const fetchPreferences = (signal: AbortSignal) =>
