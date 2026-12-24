@@ -12,7 +12,7 @@ export interface Citation {
 
 export interface Source {
   id: string;
-  kind: "page" | "pdf" | "transcript" | "code" | "snippet" | "image";
+  kind: "page" | "pdf" | "word" | "transcript" | "code" | "snippet" | "image";
   title: string | null;
   address: string;
   author: string | null;

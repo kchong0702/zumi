@@ -1,7 +1,8 @@
 import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import type { Visual } from "../api/notes";
-import { useFile, useFileElement } from "../hooks/useNotes";
+import { useFileElement } from "@/shared/lib/useFileElement";
+import { useFile } from "../hooks/useNotes";
 import { NoteContext } from "../lib/noteContext";
 import styles from "./Picture.module.css";
 

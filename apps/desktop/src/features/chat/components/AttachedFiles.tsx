@@ -1,4 +1,4 @@
-import { CircleAlert, FileText, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, FileText, Image, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
 import type { AttachedFile } from "../hooks/useAttachments";
@@ -14,10 +14,12 @@ export default function AttachedFiles({
   const { t } = useTranslation();
   return (
     <ul className={styles.files} aria-label={t("chat.attachments.label")}>
-      {files.map(({ id, name, sha256, problem }) => (
+      {files.map(({ id, name, sha256, picture, problem }) => (
         <li key={id} className={cn(styles.file, problem && styles.failed)}>
           {problem && <CircleAlert size={14} />}
-          {!problem && sha256 && <FileText size={14} />}
+          {!problem &&
+            sha256 &&
+            (picture ? <Image size={14} /> : <FileText size={14} />)}
           {!problem && !sha256 && (
             <LoaderCircle size={14} className={styles.spinner} />
           )}

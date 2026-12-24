@@ -9,6 +9,7 @@ import { ResearchPage } from "@/features/research";
 import { SchedulePage } from "@/features/schedule";
 import { useApplyTheme } from "@/shared/theme/useApplyTheme";
 import AppShell from "./shell/AppShell";
+import { useStayOnDrop } from "./useStayOnDrop";
 
 const router = createBrowserRouter([
   { path: "/sign-in", element: <SignInPage /> },
@@ -33,6 +34,7 @@ const router = createBrowserRouter([
 
 function App() {
   useApplyTheme();
+  useStayOnDrop();
 
   return <RouterProvider router={router} />;
 }

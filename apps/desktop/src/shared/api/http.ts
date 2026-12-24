@@ -49,7 +49,7 @@ export const http = {
     (
       await request(path, { method: "POST", body: JSON.stringify(body) })
     ).json() as Promise<T>,
-  upload: async <T>(path: string, file: File) =>
+  upload: async <T>(path: string, file: Blob) =>
     (
       await request(path, {
         method: "POST",
@@ -72,8 +72,8 @@ export const http = {
   },
   delete: async <T>(path: string) =>
     (await request(path, { method: "DELETE" })).json() as Promise<T>,
-  file: async (path: string, signal: AbortSignal) => {
-    const response = await request(path, { signal });
+  file: async (path: string, signal: AbortSignal, method = "GET") => {
+    const response = await request(path, { method, signal });
     return new Blob([await response.arrayBuffer()], {
       type: response.headers.get("Content-Type") ?? "",
     });
