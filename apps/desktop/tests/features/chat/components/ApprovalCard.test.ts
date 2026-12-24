@@ -19,6 +19,7 @@ const email: Approval = {
     replyToMessageId: "m-1",
   },
   target: null,
+  reason: null,
   question: null,
   canAlwaysAllow: true,
   status: "waiting",
@@ -46,7 +47,17 @@ test("a waiting email shows everything it would send and what the user can answe
   expect(buttons(html)).toEqual(["Allow once", "Always allow", "Edit", "Deny"]);
 });
 
-test("deleting a job names the job and can't be always allowed", () => {
+test("a card says what to know about the action, until it is turned down", () => {
+  const reason = "It also goes to Mei, whom you didn't name.";
+
+  expect(show({ reason })).toContain("It also goes to Mei");
+  expect(show({ reason, status: "auto" })).toContain("It also goes to Mei");
+  expect(show({ reason, status: "denied" })).not.toContain(
+    "It also goes to Mei",
+  );
+});
+
+test("an action that asks every time can't be always allowed", () => {
   const html = show({
     tool: "delete_schedule",
     args: { id: "job-1" },
@@ -129,7 +140,7 @@ test("a tool the app has no words for is still shown with all it would do", () =
 });
 
 test.each<[Approval["status"], string, boolean]>([
-  ["auto", "you had already said yes", true],
+  ["auto", "Done without asking", true],
   ["always", "you always allow this", true],
   ["allowed", "You allowed this", true],
   ["denied", "You said no", false],
