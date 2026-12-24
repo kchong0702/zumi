@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tool_idempotency_keys SET response = NULL WHERE user_id = $1 AND tool_call_id = $2 AND response ? 'asked'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c2d8c8fc4fdecb077652755938228cf5ad39c34e1184c53a71145c2c52a3fca9"
+}

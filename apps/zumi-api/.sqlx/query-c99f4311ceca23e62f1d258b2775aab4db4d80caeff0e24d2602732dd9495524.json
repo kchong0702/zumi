@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tool_idempotency_keys WHERE user_id = $1 AND tool_call_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c99f4311ceca23e62f1d258b2775aab4db4d80caeff0e24d2602732dd9495524"
+}

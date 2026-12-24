@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tool_idempotency_keys SET response = jsonb_build_object('finished', $3::jsonb) WHERE user_id = $1 AND tool_call_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3810999a9ba70d52eaea3faa0361c6d933d98719b4e794b955eb7dd257e9996"
+}

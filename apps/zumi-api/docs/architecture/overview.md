@@ -46,7 +46,7 @@ flowchart LR
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
   sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
-  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, schedules, schedule_runs, marketplace_installs, connected_accounts)]
+  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results, tool_idempotency_keys, schedules, schedule_runs, marketplace_installs, connected_accounts)]
   mcp --> schema
   schedules --> schema
   marketplace --> schema
@@ -75,7 +75,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `history`                                                      |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `history`                                  |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                            |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results` and `tool_idempotency_keys`                |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                                     |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                                     |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
@@ -186,7 +186,7 @@ The harness keeps each action Zumi asked the user about. The app answers one thr
 | `GET /api/approvals/always-allowed`           | none                          | `GET /approvals/always-allowed`           |
 | `DELETE /api/approvals/always-allowed/{tool}` | none                          | `DELETE /approvals/always-allowed/{tool}` |
 
-- **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","tool","args","details","canAlwaysAllow","status"}]`. `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking since the user had already allowed it.
+- **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","tool","args","details","question","canAlwaysAllow","status"}]`. `question` is what the account's provider asks itself, or null (see [Connected items](#connected-items)). `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking since the user had already allowed it.
 - **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before the harness is called.
 
 Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when either list can't be loaded and 502 `always_allowed_not_changed` when a tool can't be turned off.
@@ -467,16 +467,55 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 - **Runs.** Every request also needs a `Run-Id` header naming a run in `runs` that belongs to the token's user, has not ended and started less than `[runs] max_age` ago. Otherwise the MCP server answers 403 before MCP sees it: `{"code":"forbidden"}` for a missing, malformed, unknown or another user's run, `{"code":"run_ended"}` for an ended or too-old one. While Postgres can't be reached the MCP server can't check the run, and answers 503 `{"code":"unavailable"}`.
 - **Scopes.** Each MCP tool needs a scope in the run token's `scope` claim: `web_search` needs `search`, the four schedule tools need `schedule`, and the tools of the user's connected items need `connections`. `tools/list` holds only the tools the run's token may call. A call without the scope is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
 - **Hosts.** The MCP server answers only the `Host` values in `[mcp] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
-- **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. Until approval cards exist (#20), the harness offers only the tools marked read-only, and Zumi the schedule tools too, since the user can see and undo what those do on the Schedule page.
+- **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers only the tools marked read-only, and Zumi the others too, each of which it asks the user about first when it matters (see the harness's [approvals](../../../harness/docs/architecture/overview.md#approvals)).
 - **Names.** The MCP server's own tools, such as `web_search`, have no prefix. The tools of a user's connected items are named by the item's catalog id, such as `gmail_search_threads` and `google_calendar_list_events`. The service doesn't start with a catalog in which two of those names, or one of them and one of the MCP server's own, are the same.
 - **Errors.** A call the MCP server can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The MCP server could not run the tool. Try again." when the call carries no verified user or the result can't be encoded. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
 - **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
 
 ### Connected items
 
-A run with the `connections` scope also gets the tools of the MCP servers its user connected (see [Connected accounts](#connected-accounts)). Every run has the scope. The MCP server offers the tools the catalog lists for the item and the user approved, and no other tool of the server, and marks them read-only because our catalog lists only tools that read. A listed tool that its server marks as not read-only is neither offered nor called. Their descriptions and input schemas come from the server; they are the same for every user, so the MCP server keeps them in memory for `[connections] tools_max_age` (1 hour) and asks a server again only at the first `tools/list` or call after that or after a restart. The harness lists the MCP server's tools when a run starts and again on each successful tool call, so a listing must be quick. When a server fails or takes longer than `[connections] timeout` (10s), the MCP server offers the tools it kept, if any, leaves out only that server's otherwise, and doesn't ask it again for that user for `[connections] tools_retry_after` (1 minute). So after a restart, an item whose server is down or that needs a reconnect offers no tools, and Zumi says it can't use the account right now.
+A run with the `connections` scope also gets the tools of the MCP servers its user connected (see [Connected accounts](#connected-accounts)). Every run has the scope. The MCP server offers the tools the catalog lists for the item and the user approved, and no other tool of the server. It marks those under `tools` read-only, and one of them that its server marks as not read-only is neither offered nor called. Those under `writes` change something, and it marks them so. An entry's `arguments` names all the arguments the MCP server offers and takes for the tool, and it refuses a call with any other. Each of them must show on the user's approval card for what it does. So Gmail's `draftId`, with which the server sends that draft and ignores every other argument, its `htmlBody`, which could say something else than the text on the card, and Calendar's old `attendeeEmails`, which would invite people without the card's guest list, are left out, and so is whatever a server adds later. Their descriptions and input schemas come from the server; they are the same for every user, so the MCP server keeps them in memory for `[connections] tools_max_age` (1 hour) and asks a server again only at the first `tools/list` or call after that or after a restart. The harness lists the MCP server's tools when a run starts and again on each successful tool call, so a listing must be quick. When a server fails or takes longer than `[connections] timeout` (10s), the MCP server offers the tools it kept, if any, leaves out only that server's otherwise, and doesn't ask it again for that user for `[connections] tools_retry_after` (1 minute). So after a restart, an item whose server is down or that needs a reconnect offers no tools, and Zumi says it can't use the account right now.
 
-For a call the MCP server is an MCP client of the item's server, with `rmcp`, and sends the user's access token for it, never the run token. It opens with MCP's `initialize` at version 2025-11-25, since Google's servers refuse `initialize` at the newer one that `rmcp` asks for by default. When the server refuses the token with 401, the MCP server refreshes it once and tries again. A server that refuses the request answers the model "Gmail refused the request.", and one that fails or is too slow "Gmail didn't answer. Try again later." Neither the refusal's body nor a server's error text is logged: the log filter leaves out `rmcp`'s transport worker, which would log it. The answer goes back as text, cut at `[connections] max_result_chars` (50,000) characters, with the provider's id as `structuredContent.provider`. It is mail and files other people wrote, so it is never kept in `tool_results`, and a repeated call asks again. An item that isn't connected or needs a reconnect answers an error that says so and names the Skills & MCP page.
+For a call the MCP server is an MCP client of the item's server, with `rmcp`, and sends the user's access token for it, never the run token. It opens with `server/discover` at MCP version 2026-07-28, and with `initialize` at 2025-11-25 at a server that doesn't know it. It says that it can show a form, since Google refuses to send an email without that. When the server refuses the token with 401, the MCP server refreshes it once and tries again. A server that refuses the request answers the model "Gmail refused the request.", and one that fails or is too slow "Gmail didn't answer. Try again later." Neither the refusal's body nor a server's error text is logged: the log filter leaves out `rmcp`'s transport worker, which would log it. The answer goes back as text, cut at `[connections] max_result_chars` (50,000) characters, with the provider's id as `structuredContent.provider`. What a read returns is mail and files other people wrote, so it is never kept, and a repeated call asks again. An item that isn't connected or needs a reconnect answers an error that says so and names the Skills & MCP page.
+
+**A server's own question.** Google asks the user itself before an email goes to someone else or an event invites people, and a company account may ask before a read too (Google's [guide](https://developers.google.com/workspace/guides/mcp-elicitation)). It answers the call with MCP's `input_required`: a form with one list of choices, and a `requestState`. The MCP server never picks a choice. It answers the harness with `structuredContent.question`, `{"provider","title","message","choices": [{"value","label","kind"}]}`, where `kind` is `once`, `always` or `deny`, and keeps the `requestState` to itself. The harness asks the user and repeats the call with the picked value in the `Choice` header, which no model writes. The MCP server takes it only when it is one of the question's choices, and sends the same call again with the answer and the `requestState`. Any other kind of question fails the call, and so does a second question after the user answered: an answer is only ever given to the question the user saw.
+
+**Writes run once.** The table `tool_idempotency_keys` holds a row for each write, and for each read that waits for an answer, keyed by the user and the `Idempotency-Key`. A call without that header is refused, and so is one whose key already has a row for another tool or other arguments: it is not sent, and the model is told to call the tool again.
+
+| Column         | Holds                                                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user_id`      | The caller's `sub`                                                                                                                                                    |
+| `tool_call_id` | The `Idempotency-Key` the call came with                                                                                                                              |
+| `tool`         | The tool's name                                                                                                                                                       |
+| `arguments`    | The call's arguments, as JSON                                                                                                                                         |
+| `response`     | `{"asked": ...}`, the server's question and its `requestState`, or `{"finished": ...}`, what a write answered the model; empty while a call was sent and not answered |
+| `created_at`   | When it was first called                                                                                                                                              |
+
+The row is there before the write is sent. A repeated call gets the question or the result the row holds. With an empty `response`, an earlier call was sent and its answer never came, so the MCP server doesn't send it again and says that the action may or may not have been done and that the user should check. It says the same of an answer that leaves this open: a timeout, a server error or one it can't read. A call the server refused with an HTTP 4xx, or that never reached it, deletes its row, so it can be tried again. The user's next write or question deletes their rows older than 7 days, which is as long as Google keeps a question open.
+
+```mermaid
+sequenceDiagram
+  participant U as user, in the app
+  participant H as Zumi harness
+  participant P as Zumi API MCP server
+  participant D as tool_idempotency_keys
+  participant G as Google's MCP server
+  U->>H: Allow once, on Zumi's card
+  H->>P: tools/call gmail_send_message, Idempotency-Key
+  P->>D: new row
+  P->>G: tools/call send_message
+  G-->>P: input_required: question, requestState
+  P->>D: response: asked
+  P-->>H: structuredContent.question
+  H-->>U: the same card, with Google's question and choices
+  U->>H: a choice
+  H->>P: the same call, Choice header
+  P->>D: is it one of the choices? response emptied
+  P->>G: the same call, answer, requestState
+  G-->>P: sent, or declined
+  P->>D: response: finished
+  P-->>H: result
+```
 
 ### Skills
 
@@ -499,7 +538,7 @@ The harness sends each call's LangChain tool call id in the `Idempotency-Key` HT
 
 A failing `tool_results` never fails a call. When the lookup fails, such as when the table is missing, the tool runs as if nothing were stored, and when the result can't be stored, it is logged and returned anyway. A Postgres that can't be reached at all stops the call earlier, at the run check. A rerun then searches again rather than failing. `[database] acquire_timeout` (2s) bounds each wait for a connection, so a down Postgres adds at most two waits to a call.
 
-Search has no side effects, but its result is stored too, so a rerun gets the same sources. A rerun of a tool that writes must not write twice even when nothing was stored. `create_schedule` makes the job's id from the run id and the tool call id, so a rerun finds the job it made, and changing or deleting a job twice leaves it as once. A tool whose effect is outside, such as sending an email, records it in an outbox in that transaction, or passes the tool call id to the provider as its idempotency key. Nothing deletes old rows yet; a rerun comes within the harness's `[runs] resume_within_s`, so rows older than that can be dropped.
+Search has no side effects, but its result is stored too, so a rerun gets the same sources. A rerun of a tool that writes must not write twice even when nothing was stored. `create_schedule` makes the job's id from the run id and the tool call id, so a rerun finds the job it made, and changing or deleting a job twice leaves it as once. A connected item's tool that writes, such as sending an email, runs once (see [Connected items](#connected-items)). Nothing deletes old rows yet; a rerun comes within the harness's `[runs] resume_within_s`, so rows older than that can be dropped.
 
 ```mermaid
 sequenceDiagram
@@ -609,7 +648,7 @@ Pausing clears the next run and stops a start that waits for another try. A new 
 The app's Skills & MCP page lists what Zumi can use, installs or removes a skill, and connects or disconnects an account. `catalog.yaml` lists the items in the order the page shows them, and `catalog/skills/<id>/` holds each skill's files. The Docker image has both, at the path in `[marketplace] catalog`. An item is one of:
 
 - **A built-in.** What Zumi can already do, such as quizzes, marked `built_in: true`. It is always on, is never stored for a user and has no files here.
-- **An MCP server.** Its address, the provider whose account it needs, the OAuth scopes it needs and the exact tools Zumi may use. All of them only read; tools that write wait for approval cards (#53).
+- **An MCP server.** Its address, the provider whose account it needs, the OAuth scopes it needs and the exact tools Zumi may use: under `tools` those that only read, and under `writes` those that change something, each with the `arguments` it is offered with.
 - **A skill.** Instructions only, in a `SKILL.md` with the front matter of the [Agent Skills](https://agentskills.io) format. Its `digest` pins its files.
 
 The service reads the catalog when it starts, and doesn't start when it is malformed: an unknown key or kind, an id used twice, an empty field, a provider without an adapter, a server not on https, a tool named like another item's or one of the MCP server's own, a skill whose folder is missing or whose front matter has another name, or a digest that doesn't match the files. The digest is the SHA-256 of one line per file, sorted by path, each `sha256:<the file's SHA-256>`, two spaces and the path. After changing a skill, raise its `version`, start the service or run the tests, and copy the digest the error gives into the catalog.
@@ -685,16 +724,17 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`, then `connected_accounts`.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`, then `connected_accounts`, then `tool_idempotency_keys` (see [Connected items](#connected-items)).
 
-| Table                  | Columns                                                                                                                                                    | Holds                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `offline_tokens`       | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                                                                                       | Each user's offline token, encrypted                                           |
-| `app_sessions`         | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at`                                                          | One row per app sign-in                                                        |
-| `runs`                 | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                                                                             | Each run that may get run tokens, and when it ended                            |
-| `schedules`            | `id` (key), `user_id`, `task`, `timing` (JSON), `timezone`, `enabled`, `next_run_at`, `version`, `created_at`                                              | Each scheduled job and when it runs next                                       |
-| `schedule_runs`        | `id` (key, the harness's run id), `schedule_id` (deleted with its job), `status`, `attempts`, `run_after` (when a start is tried again), `created_at`      | Each time a job ran, one row per time                                          |
-| `marketplace_installs` | `id` (key), `user_id`, `kind`, `item_id` (unique per user), `version`, `digest`, `files` (JSON), `tools`, `approved_at`                                    | Each item a user installed or connected, with the files or tools they approved |
-| `connected_accounts`   | `user_id` and `provider` (key), `account`, `scopes`, `tokens`, `nonce`, `expires_at` (none when the provider doesn't say), `reconnect_needed`, `linked_at` | The account a user connected at each provider, its tokens encrypted            |
+| Table                   | Columns                                                                                                                                                    | Holds                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `offline_tokens`        | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                                                                                       | Each user's offline token, encrypted                                            |
+| `app_sessions`          | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at`                                                          | One row per app sign-in                                                         |
+| `runs`                  | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                                                                             | Each run that may get run tokens, and when it ended                             |
+| `schedules`             | `id` (key), `user_id`, `task`, `timing` (JSON), `timezone`, `enabled`, `next_run_at`, `version`, `created_at`                                              | Each scheduled job and when it runs next                                        |
+| `schedule_runs`         | `id` (key, the harness's run id), `schedule_id` (deleted with its job), `status`, `attempts`, `run_after` (when a start is tried again), `created_at`      | Each time a job ran, one row per time                                           |
+| `marketplace_installs`  | `id` (key), `user_id`, `kind`, `item_id` (unique per user), `version`, `digest`, `files` (JSON), `tools`, `approved_at`                                    | Each item a user installed or connected, with the files or tools they approved  |
+| `connected_accounts`    | `user_id` and `provider` (key), `account`, `scopes`, `tokens`, `nonce`, `expires_at` (none when the provider doesn't say), `reconnect_needed`, `linked_at` | The account a user connected at each provider, its tokens encrypted             |
+| `tool_idempotency_keys` | `user_id` and `tool_call_id` (key), `tool`, `arguments` (JSON), `response` (JSON), `created_at`                                                            | Each call of a connected item's tool that writes or waits for the user's answer |
 
 Nothing deletes expired sessions or old runs yet.
