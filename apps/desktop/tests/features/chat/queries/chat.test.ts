@@ -13,6 +13,7 @@ import { experimentsQueryOptions } from "@/features/chat/queries/experiments";
 import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { useChatStore } from "@/features/chat/state/chatStore";
 import { queryClient } from "@/shared/api/queryClient";
+import { approvalOf } from "../approval";
 
 vi.mock("@tauri-apps/plugin-http");
 
@@ -94,16 +95,8 @@ test.each<[string, Approval["status"][], string | undefined]>([
     queryClient.setQueryData(
       approvalsQueryOptions("general").queryKey,
       statuses.map((status, index) => ({
+        ...approvalOf({ status }),
         id: `approval-${index}`,
-        runId: "run-1",
-        threadId: "general",
-        tool: "gmail_send_message",
-        args: {},
-        target: null,
-        reason: null,
-        question: null,
-        canAlwaysAllow: true,
-        status,
       })),
     );
 
@@ -139,18 +132,7 @@ test.each([
 
 test("a yes sent while Zumi is still working answers no card", async () => {
   queryClient.setQueryData(approvalsQueryOptions("general").queryKey, [
-    {
-      id: "approval-1",
-      runId: "run-1",
-      threadId: "general",
-      tool: "gmail_send_message",
-      args: {},
-      target: null,
-      reason: null,
-      question: null,
-      canAlwaysAllow: true,
-      status: "waiting",
-    },
+    approvalOf(),
   ]);
   await ask("yes");
   await ask("yes");

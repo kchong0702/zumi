@@ -1,3 +1,5 @@
+import type { AgentToRendererMessage } from "@a2ui/web_core/v1_0";
+import { z } from "zod";
 import { http } from "@/shared/api/http";
 import { pageQuery } from "./chat";
 
@@ -8,39 +10,32 @@ export interface Preferences {
   approvals: ApprovalMode;
 }
 
-export interface ApprovalQuestion {
-  provider: string;
-  title: string;
-  message: string;
-  choices: { value: string; label: string; kind: "once" | "always" | "deny" }[];
-}
+export type ApprovalStatus =
+  | "waiting"
+  | "allowed"
+  | "auto"
+  | "always"
+  | "denied"
+  | "replaced"
+  | "expired";
 
 export interface Approval {
   id: string;
   runId: string;
   threadId: string;
-  tool: string;
-  args: Record<string, unknown>;
-  target: Record<string, unknown> | null;
-  reason: string | null;
-  question: ApprovalQuestion | null;
-  canAlwaysAllow: boolean;
-  status:
-    | "waiting"
-    | "allowed"
-    | "auto"
-    | "always"
-    | "denied"
-    | "replaced"
-    | "expired";
+  status: ApprovalStatus;
+  card: Extract<AgentToRendererMessage, { createSurface: unknown }>;
 }
 
-export type ApprovalDecision =
-  | { type: "allow" }
-  | { type: "always_allow" }
-  | { type: "edit"; args: Record<string, unknown> }
-  | { type: "deny" }
-  | { type: "choose"; choice: string };
+export const approvalDecision = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("allow") }),
+  z.object({ type: z.literal("always_allow") }),
+  z.object({ type: z.literal("edit"), args: z.record(z.unknown()) }),
+  z.object({ type: z.literal("deny") }),
+  z.object({ type: z.literal("choose"), choice: z.string() }),
+]);
+
+export type ApprovalDecision = z.infer<typeof approvalDecision>;
 
 export const fetchApprovals = (
   threadId: string,
