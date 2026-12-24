@@ -8,6 +8,13 @@ export interface Preferences {
   approvals: ApprovalMode;
 }
 
+export interface ApprovalQuestion {
+  provider: string;
+  title: string;
+  message: string;
+  choices: { value: string; label: string; kind: "once" | "always" | "deny" }[];
+}
+
 export interface Approval {
   id: string;
   runId: string;
@@ -15,6 +22,7 @@ export interface Approval {
   tool: string;
   args: Record<string, unknown>;
   details: string | null;
+  question: ApprovalQuestion | null;
   canAlwaysAllow: boolean;
   status:
     | "waiting"
@@ -30,7 +38,8 @@ export type ApprovalDecision =
   | { type: "allow" }
   | { type: "always_allow" }
   | { type: "edit"; args: Record<string, unknown> }
-  | { type: "deny" };
+  | { type: "deny" }
+  | { type: "choose"; choice: string };
 
 export const fetchApprovals = (
   threadId: string,

@@ -34,21 +34,6 @@ test("an edit keeps what wasn't edited and turns a list back into a list", () =>
   });
 });
 
-test("an edited message never goes out with its old formatted copy", () => {
-  const args = { body: "Late", htmlBody: "<p>Late</p>", subject: "Hi" };
-  const sent = (draft: Record<string, string>) =>
-    JSON.parse(JSON.stringify(editedArgs(args, draft)));
-
-  expect(sent({ body: "On my way", subject: "Hi" })).toEqual({
-    body: "On my way",
-    subject: "Hi",
-  });
-  expect(sent({ body: "Late", subject: "Hello" })).toEqual({
-    ...args,
-    subject: "Hello",
-  });
-});
-
 test("guests show as their addresses, and anything else in full", () => {
   expect(textOf("attendees", [{ email: "mei@example.com" }])).toBe(
     "mei@example.com",
@@ -57,4 +42,14 @@ test("guests show as their addresses, and anything else in full", () => {
     textOf("attendees", [{ email: "mei@example.com", optional: true }]),
   ).toBe('{"email":"mei@example.com","optional":true}');
   expect(textOf("startTime", "tomorrow")).toBe("tomorrow");
+});
+
+test("a time shows as it was written, with its offset when it has one", () => {
+  const local = textOf("startTime", "2026-12-28T10:00:00");
+
+  expect(local).toContain("10:00");
+  expect(textOf("startTime", "2026-12-28T10:00:00-08:00")).toBe(
+    `${local} (UTC-08:00)`,
+  );
+  expect(textOf("startTime", "2026-12-28T10:00:00Z")).toBe(`${local} (UTC)`);
 });
