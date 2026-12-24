@@ -59,6 +59,15 @@ test("the general chat shows no subject's messages", () => {
   expect(html).not.toMatch(/What is a pod|sync wave|Ask about/);
 });
 
+test("a message from history shows the names of its files", () => {
+  seed("general", `Sum this up\n\n[slides.pdf](asset:${"a".repeat(64)})`);
+
+  const html = show();
+
+  expect(html).toMatch(/Sum this up.*Attached files.*slides\.pdf/);
+  expect(html).not.toContain("asset:");
+});
+
 test("a job's message is shown as from the schedule", () => {
   queryClient.setQueryData(messagesQueryOptions("general").queryKey, {
     pages: [[said("Send me a brief", true)]],

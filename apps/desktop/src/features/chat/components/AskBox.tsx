@@ -1,5 +1,6 @@
-import { Send, Sparkles } from "lucide-react";
+import { Paperclip, Send, Sparkles } from "lucide-react";
 import {
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -9,10 +10,13 @@ import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
+import { useAttachments } from "../hooks/useAttachments";
 import { useSendMessage } from "../hooks/useChat";
+import { withAttachments } from "../lib/attachments";
 import { useChatStore } from "../state/chatStore";
 import ApprovalModeSelect from "./ApprovalModeSelect";
 import styles from "./AskBox.module.css";
+import AttachedFiles from "./AttachedFiles";
 import ModeSelect from "./ModeSelect";
 
 export default function AskBox({
@@ -31,19 +35,30 @@ export default function AskBox({
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const mode = useChatStore((state) => state.mode);
+  const { files, attachments, attach, remove, clear } = useAttachments();
+  const picker = useRef<HTMLInputElement>(null);
   const send = useSendMessage();
   const home = variant === "home";
   const menuSide = home ? "bottom" : "top";
-  const unsendable = !text.trim() || send.isPending;
+  const unsendable =
+    (!text.trim() && !attachments.length) ||
+    attachments.length < files.length ||
+    send.isPending;
 
   const submit = (event: FormEvent | KeyboardEvent) => {
     event.preventDefault();
     if (unsendable) return;
     send.mutate(
-      { text: text.trim(), mode, subject, openNote },
+      {
+        text: withAttachments(text.trim(), attachments),
+        mode,
+        subject,
+        openNote,
+      },
       {
         onSuccess: () => {
           setText("");
+          clear();
           onSent?.();
         },
       },
@@ -59,6 +74,11 @@ export default function AskBox({
       onSubmit={submit}
     >
       <div className={styles.box}>
+        {files.length > 0 && (
+          <div className={styles.files}>
+            <AttachedFiles files={files} onRemove={remove} />
+          </div>
+        )}
         <textarea
           rows={1}
           autoFocus={variant === "chat" && subject !== undefined}
@@ -86,6 +106,25 @@ export default function AskBox({
           }}
         />
         <div className={styles.controls}>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              attach([...(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className={styles.attach}
+            aria-label={t("chat.attachments.attach")}
+            title={t("chat.attachments.attach")}
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip size={16} />
+          </button>
           {subject === undefined ? (
             <>
               <ApprovalModeSelect side={menuSide} />
@@ -93,7 +132,7 @@ export default function AskBox({
               <ModeSelect side={menuSide} />
             </>
           ) : (
-            !text && children
+            !text && !files.length && children
           )}
           {home ? (
             <button

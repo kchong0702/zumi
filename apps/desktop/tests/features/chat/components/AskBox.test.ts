@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fetch } from "@tauri-apps/plugin-http";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import AskBox from "@/features/chat/components/AskBox";
+import { threadQueryOptions } from "@/features/chat/queries/chat";
+import { useChatStore } from "@/features/chat/state/chatStore";
+import { queryClient } from "@/shared/api/queryClient";
+import { sessionQueryOptions } from "@/shared/api/session";
+import "@/i18n";
+
+vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn() }));
+
+const SHA256 = "a".repeat(64);
+let page: HTMLElement;
+let root: Root;
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  queryClient.setQueryData(sessionQueryOptions.queryKey, {
+    accessToken: "token",
+    expiresAt: Date.now() + 300_000,
+  });
+  queryClient.setQueryData(threadQueryOptions().queryKey, { id: "general" });
+  page = document.createElement("div");
+  document.body.append(page);
+  root = createRoot(page);
+  await act(async () =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(AskBox, { variant: "chat" }),
+      ),
+    ),
+  );
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  queryClient.clear();
+  useChatStore.setState(useChatStore.getInitialState());
+  vi.mocked(fetch).mockReset();
+});
+
+const pick = (...files: File[]) =>
+  act(async () => {
+    const input = page.querySelector<HTMLInputElement>("input[type=file]");
+    if (!input) return;
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    Object.defineProperty(input, "value", { value: "", writable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+const button = (name: string) =>
+  page.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+
+test("a picked file is uploaded and goes with the message", async () => {
+  let answer: (response: Response) => void = () => {};
+  vi.mocked(fetch).mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const slides = new File(["%PDF-"], "slides.pdf", { type: "application/pdf" });
+
+  await pick(slides);
+  expect(button("Send message")?.disabled).toBe(true);
+  await act(async () => answer(Response.json({ sha256: SHA256 })));
+  await act(async () => button("Send message")?.click());
+
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/api/uploads"),
+    expect.objectContaining({
+      method: "POST",
+      body: slides,
+      headers: expect.objectContaining({ "Content-Type": "application/pdf" }),
+    }),
+  );
+  expect(useChatStore.getState().runs[0]?.text).toBe(
+    `[slides.pdf](asset:${SHA256})`,
+  );
+  expect(page.textContent).not.toContain("slides.pdf");
+});
+
+test("a file Zumi can't read says so and holds the message until it is removed", async () => {
+  vi.mocked(fetch).mockResolvedValue(
+    Response.json({ code: "unsupported_file" }, { status: 415 }),
+  );
+
+  await pick(new File(["x"], "photo.png"));
+  expect(page.textContent).toContain("Zumi can't read this kind of file.");
+  expect(button("Send message")?.disabled).toBe(true);
+  await act(async () => button("Remove photo.png")?.click());
+
+  expect(page.textContent).not.toContain("photo.png");
+});
+
+test("a file that is too big, or one too many, is never uploaded", async () => {
+  vi.mocked(fetch).mockResolvedValue(Response.json({ sha256: SHA256 }));
+  const big = new File([], "big.pdf");
+  Object.defineProperty(big, "size", { value: 20_000_001 });
+
+  await pick(
+    big,
+    ...Array.from(
+      { length: 10 },
+      (_, index) => new File(["x"], `${index}.txt`),
+    ),
+  );
+
+  expect(page.textContent).toContain("This file is over 20 MB.");
+  expect(page.textContent).toContain("A message can have up to 10 files.");
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/api/uploads")),
+  ).toHaveLength(9);
+});
