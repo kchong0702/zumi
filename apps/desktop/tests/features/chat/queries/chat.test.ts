@@ -100,6 +100,7 @@ test.each<[string, Approval["status"][], string | undefined]>([
         tool: "gmail_send_message",
         args: {},
         target: null,
+        reason: null,
         question: null,
         canAlwaysAllow: true,
         status,
@@ -145,6 +146,7 @@ test("a yes sent while Zumi is still working answers no card", async () => {
       tool: "gmail_send_message",
       args: {},
       target: null,
+      reason: null,
       question: null,
       canAlwaysAllow: true,
       status: "waiting",
@@ -159,19 +161,19 @@ test("a yes sent while Zumi is still working answers no card", async () => {
 });
 
 test("when to ask is saved on its own and shown as saved", async () => {
-  const saved = { followUp: "queue", approvals: "manual" };
+  const saved = { followUp: "queue", approvals: "always_approve" };
   vi.mocked(fetch).mockResolvedValue(Response.json(saved));
 
   await new MutationObserver(
     queryClient,
     saveApprovalModeMutationOptions,
-  ).mutate("manual");
+  ).mutate("always_approve");
 
   expect(fetch).toHaveBeenCalledWith(
     expect.stringContaining("/api/preferences"),
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ approvals: "manual" }),
+      body: JSON.stringify({ approvals: "always_approve" }),
     }),
   );
   expect(queryClient.getQueryData(preferencesQueryOptions.queryKey)).toEqual(

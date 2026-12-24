@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Hand, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Hand, ShieldCheck, ShieldOff, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalMode } from "../api/approvals";
 import {
@@ -10,8 +10,9 @@ import styles from "./ApprovalModeSelect.module.css";
 import MenuSelect from "./MenuSelect";
 
 const ICONS: Record<ApprovalMode, LucideIcon> = {
+  ask: Hand,
   auto: ShieldCheck,
-  manual: Hand,
+  always_approve: ShieldOff,
 };
 
 const MODES = Object.keys(ICONS) as ApprovalMode[];
