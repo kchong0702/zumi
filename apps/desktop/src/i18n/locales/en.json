@@ -151,12 +151,11 @@
     },
     "stopped": "Stopped.",
     "joined": "Added to the reply Zumi was already working on.",
-    "waiting": "Zumi needs your OK to go on, and this app can't ask for it yet.",
     "agents": {
       "zumi": "Zumi",
       "researchAgent": "Research agent"
     },
-    "mode": "Mode",
+    "mode": "How should Zumi answer?",
     "modes": {
       "normal": {
         "name": "Normal",
@@ -170,6 +169,89 @@
         "name": "Deep research",
         "description": "Research agent plans, then waits for your OK"
       }
+    },
+    "approval": {
+      "mode": "When should Zumi ask you first?",
+      "modes": {
+        "auto": {
+          "name": "Ask when it matters",
+          "description": "Small things just happen. Sending or deleting waits for your OK."
+        },
+        "manual": {
+          "name": "Always ask",
+          "description": "Every change waits for your OK."
+        }
+      },
+      "actions": {
+        "gmail_send_message": {
+          "question": "Send this email?",
+          "name": "Email"
+        },
+        "gmail_create_draft": {
+          "question": "Save this draft?",
+          "name": "Email draft"
+        },
+        "google_calendar_create_event": {
+          "question": "Add this event?",
+          "name": "New event"
+        },
+        "google_calendar_update_event": {
+          "question": "Change this event?",
+          "name": "Event change"
+        },
+        "google_calendar_delete_event": {
+          "question": "Delete this event?",
+          "name": "Delete an event"
+        },
+        "create_schedule": {
+          "question": "Schedule this job?",
+          "name": "New job"
+        },
+        "update_schedule": {
+          "question": "Change this job?",
+          "name": "Job change"
+        },
+        "delete_schedule": {
+          "question": "Delete this job?",
+          "name": "Delete a job"
+        },
+        "other": {
+          "question": "Let Zumi do “{{tool}}”?",
+          "name": "“{{tool}}”"
+        }
+      },
+      "status": {
+        "waiting": "Needs your OK",
+        "allowed": "You allowed this",
+        "auto": "Done without asking, because you had already said yes",
+        "always": "Done without asking, because you always allow this",
+        "denied": "You said no",
+        "replaced": "Not done, because you sent a new message",
+        "expired": "Not done, because it waited too long"
+      },
+      "fields": {
+        "to": "To",
+        "cc": "Cc",
+        "bcc": "Bcc",
+        "subject": "Subject",
+        "body": "Message",
+        "htmlBody": "Message",
+        "summary": "Title",
+        "startTime": "Starts",
+        "endTime": "Ends",
+        "timeZone": "Time zone",
+        "location": "Where",
+        "attendees": "Guests",
+        "description": "Details",
+        "when": "When",
+        "timezone": "Time zone"
+      },
+      "allow": "Allow once",
+      "alwaysAllow": "Always allow",
+      "allowEdited": "Allow with changes",
+      "deny": "Deny",
+      "loadFailed": "What needs your OK couldn't be loaded.",
+      "modeFailed": "That wasn't saved. Try again."
     },
     "failures": {
       "not_sent": "Your message couldn't be sent. Try again.",
@@ -242,6 +324,9 @@
       "render_diagram": "Drawing a diagram",
       "draw_plot": "Drawing a chart",
       "animate_maths": "Making an animation",
+      "gmail_send_message": "Sending an email",
+      "gmail_create_draft": "Saving a draft",
+      "google_calendar_create_event": "Adding an event",
       "write_quiz": "Writing a quiz",
       "mark_quiz": "Marking your quiz",
       "plan_note": "Planning a note",
@@ -583,6 +668,15 @@
       "browser": "Your browser couldn't be opened.",
       "not_https": "The page for connecting {{name}} isn't secure, so Zumi didn't open it.",
       "failed": "That didn't work. Try again."
+    },
+    "alwaysAllowed": {
+      "title": "Zumi does these without asking",
+      "loadFailed": "What Zumi may do without asking couldn't be loaded.",
+      "stop": "Ask me again",
+      "actions": {
+        "gmail_send_message": "Send emails",
+        "google_calendar_create_event": "Add events with guests"
+      }
     }
   }
 }

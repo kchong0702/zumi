@@ -1,0 +1,89 @@
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--t3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.trigger:hover,
+.trigger[data-state="open"] {
+  background: var(--fill2);
+  color: var(--t1);
+}
+
+.chevron {
+  opacity: 0.6;
+}
+
+.menu {
+  z-index: 10;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+}
+
+.heading {
+  padding: 6px 10px 8px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  outline: 0;
+  cursor: pointer;
+}
+
+.option[data-highlighted] {
+  background: var(--fill2);
+}
+
+.option:focus-visible {
+  outline: 0;
+}
+
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--t2);
+}
+
+.text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.description {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t3);
+}
+
+.tick {
+  align-self: center;
+  display: flex;
+  color: var(--t1);
+}

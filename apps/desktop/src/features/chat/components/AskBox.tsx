@@ -11,6 +11,7 @@ import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useSendMessage } from "../hooks/useChat";
 import { useChatStore } from "../state/chatStore";
+import ApprovalModeSelect from "./ApprovalModeSelect";
 import styles from "./AskBox.module.css";
 import ModeSelect from "./ModeSelect";
 
@@ -32,6 +33,7 @@ export default function AskBox({
   const mode = useChatStore((state) => state.mode);
   const send = useSendMessage();
   const home = variant === "home";
+  const menuSide = home ? "bottom" : "top";
   const unsendable = !text.trim() || send.isPending;
 
   const submit = (event: FormEvent | KeyboardEvent) => {
@@ -50,7 +52,10 @@ export default function AskBox({
 
   return (
     <form
-      className={cn(styles[variant], subject !== undefined && styles.subject)}
+      className={cn(
+        styles[variant],
+        subject === undefined ? styles.zumi : styles.subject,
+      )}
       onSubmit={submit}
     >
       <div className={styles.box}>
@@ -82,7 +87,11 @@ export default function AskBox({
         />
         <div className={styles.controls}>
           {subject === undefined ? (
-            <ModeSelect side={home ? "bottom" : "top"} />
+            <>
+              <ApprovalModeSelect side={menuSide} />
+              <span className={styles.gap} />
+              <ModeSelect side={menuSide} />
+            </>
           ) : (
             !text && children
           )}

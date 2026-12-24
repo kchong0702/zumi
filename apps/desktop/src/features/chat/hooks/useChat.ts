@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../api/chat";
+import type { Approval } from "../api/approvals";
 import type { Experiment } from "../api/experiments";
 import type { Quiz } from "../api/quizzes";
 import {
@@ -16,6 +17,7 @@ import { reloadExperiments } from "../queries/experiments";
 import { messagesQueryOptions } from "../queries/messages";
 import { useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
+import { useApprovals } from "./useApprovals";
 import { useExperiments } from "./useExperiments";
 import { useQuizzes } from "./useQuizzes";
 
@@ -23,7 +25,8 @@ export type Entry =
   | { kind: "message"; message: Message }
   | { kind: "run"; run: Run }
   | { kind: "experiment"; experiment: Experiment }
-  | { kind: "quiz"; quiz: Quiz };
+  | { kind: "quiz"; quiz: Quiz }
+  | { kind: "approval"; approval: Approval };
 
 export function conversationOf(
   threadId: string | undefined,
@@ -31,6 +34,7 @@ export function conversationOf(
   allRuns: Run[],
   experiments: Experiment[],
   quizzes: Quiz[],
+  approvals: Approval[],
 ) {
   const runs = allRuns.filter((run) => run.threadId === threadId);
   const byRun = new Map<string, Entry[]>();
@@ -48,8 +52,15 @@ export function conversationOf(
     byRun.get(experiment.runId)?.push({ kind: "experiment", experiment });
   for (const quiz of quizzes)
     byRun.get(quiz.runId)?.push({ kind: "quiz", quiz });
+  const unplaced: Entry[] = [];
+  for (const approval of approvals) {
+    const entry: Entry = { kind: "approval", approval };
+    const entries = byRun.get(approval.runId);
+    if (entries) entries.push(entry);
+    else if (approval.status === "waiting") unplaced.push(entry);
+  }
   return {
-    entries: [...byRun.values()].flat(),
+    entries: [...byRun.values(), unplaced].flat(),
     running: runs.find(({ state }) => state.status === "running"),
     sending: runs.some(({ state }) => state.status === "sending"),
   };
@@ -74,6 +85,10 @@ export function useConversation(subject?: string) {
   const runs = useChatStore((state) => state.runs);
   const experiments = useExperiments(threadId, runs);
   const quizzes = useQuizzes(threadId, runs);
+  const approvals = useApprovals(
+    subject === undefined ? threadId : undefined,
+    runs,
+  );
   const newest = history.data?.pages[0];
   const conversation = useMemo(
     () =>
@@ -83,8 +98,16 @@ export function useConversation(subject?: string) {
         runs,
         experiments.data ?? [],
         quizzes.data ?? [],
+        approvals.data ?? [],
       ),
-    [history.data, experiments.data, quizzes.data, runs, threadId],
+    [
+      history.data,
+      experiments.data,
+      quizzes.data,
+      approvals.data,
+      runs,
+      threadId,
+    ],
   );
 
   useEffect(() => {
@@ -95,6 +118,7 @@ export function useConversation(subject?: string) {
 
   useEffect(() => {
     if (!loaded || loaded.length === 1) return;
+    void queryClient.invalidateQueries({ queryKey: ["approvals"] });
     void reloadExperiments(queryClient);
   }, [loaded, queryClient]);
 
@@ -103,6 +127,7 @@ export function useConversation(subject?: string) {
     history,
     experiments,
     quizzes,
+    approvals,
     error: thread.error ?? history.error,
     retry: () => void (thread.error ? thread : history).refetch(),
   };

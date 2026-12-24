@@ -2,6 +2,12 @@ import { MutationObserver } from "@tanstack/react-query";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { fetch } from "@tauri-apps/plugin-http";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Approval } from "@/features/chat/api/approvals";
+import {
+  approvalsQueryOptions,
+  preferencesQueryOptions,
+  saveApprovalModeMutationOptions,
+} from "@/features/chat/queries/approvals";
 import { sendMessageMutationOptions } from "@/features/chat/queries/chat";
 import { experimentsQueryOptions } from "@/features/chat/queries/experiments";
 import { messagesQueryOptions } from "@/features/chat/queries/messages";
@@ -78,7 +84,40 @@ test("a chat's history is read from its thread", async () => {
   );
 });
 
-test("a chat's experiments are asked for with each loaded page of messages", async () => {
+test.each<[string, Approval["status"][], string | undefined]>([
+  ["the one card", ["replaced", "waiting"], "approval-1"],
+  ["no card when none waits", ["allowed"], undefined],
+  ["no card when two wait", ["waiting", "waiting"], undefined],
+])(
+  "a message names %s that waits for the user",
+  async (_, statuses, waitingFor) => {
+    queryClient.setQueryData(
+      approvalsQueryOptions("general").queryKey,
+      statuses.map((status, index) => ({
+        id: `approval-${index}`,
+        runId: "run-1",
+        threadId: "general",
+        tool: "gmail_send_message",
+        args: {},
+        details: null,
+        canAlwaysAllow: true,
+        status,
+      })),
+    );
+
+    await ask("yes");
+
+    expect(useChatStore.getState().runs[0]?.waitingFor).toBe(waitingFor);
+  },
+);
+
+test.each([
+  ["approvals", () => queryClient.fetchQuery(approvalsQueryOptions("general"))],
+  [
+    "experiments",
+    () => queryClient.fetchQuery(experimentsQueryOptions("general")),
+  ],
+])("%s are asked for with each loaded page of messages", async (path, load) => {
   vi.mocked(fetch).mockImplementation(async (url) =>
     Response.json([String(url).includes("before") ? "older" : "newest"]),
   );
@@ -87,13 +126,53 @@ test("a chat's experiments are asked for with each loaded page of messages", asy
     pageParams: [null, "2026-12-26T01:00:00Z"],
   });
 
-  expect(
-    await queryClient.fetchQuery(experimentsQueryOptions("general")),
-  ).toEqual(["newest", "older"]);
+  expect(await load()).toEqual(["newest", "older"]);
   expect(fetch).toHaveBeenCalledWith(
     expect.stringContaining(
-      "/api/experiments?threadId=general&limit=50&before=2026-12-26T01%3A00%3A00Z",
+      `/api/${path}?threadId=general&limit=50&before=2026-12-26T01%3A00%3A00Z`,
     ),
     expect.anything(),
+  );
+});
+
+test("a yes sent while Zumi is still working answers no card", async () => {
+  queryClient.setQueryData(approvalsQueryOptions("general").queryKey, [
+    {
+      id: "approval-1",
+      runId: "run-1",
+      threadId: "general",
+      tool: "gmail_send_message",
+      args: {},
+      details: null,
+      canAlwaysAllow: true,
+      status: "waiting",
+    },
+  ]);
+  await ask("yes");
+  await ask("yes");
+
+  expect(
+    useChatStore.getState().runs.map(({ waitingFor }) => waitingFor),
+  ).toEqual(["approval-1", undefined]);
+});
+
+test("when to ask is saved on its own and shown as saved", async () => {
+  const saved = { followUp: "queue", approvals: "manual" };
+  vi.mocked(fetch).mockResolvedValue(Response.json(saved));
+
+  await new MutationObserver(
+    queryClient,
+    saveApprovalModeMutationOptions,
+  ).mutate("manual");
+
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/api/preferences"),
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ approvals: "manual" }),
+    }),
+  );
+  expect(queryClient.getQueryData(preferencesQueryOptions.queryKey)).toEqual(
+    saved,
   );
 });

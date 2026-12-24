@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test } from "vitest";
 import type { MarketplaceItem } from "@/features/marketplace/api/marketplace";
 import MarketplacePage from "@/features/marketplace/pages/MarketplacePage";
+import { alwaysAllowedQueryOptions } from "@/features/marketplace/queries/alwaysAllowed";
 import { itemsQueryOptions } from "@/features/marketplace/queries/marketplace";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
@@ -80,4 +81,20 @@ test("what an item without a button is gets said", () => {
   expect(show([{ ...server, status: "not_set_up" }])).toContain(
     "This isn't set up on this Zumi yet.".replace("'", "&#x27;"),
   );
+});
+
+test("what Zumi does without asking is listed only when there is something", () => {
+  const title = "Zumi does these without asking";
+  expect(show([skill])).not.toContain(title);
+
+  queryClient.setQueryData(alwaysAllowedQueryOptions.queryKey, [
+    "gmail_send_message",
+    "notion_add_page",
+  ]);
+  const html = show([skill]);
+
+  expect(html).toContain(title);
+  expect(html).toContain("Send emails");
+  expect(html).toContain("notion add page");
+  expect(html.match(/Ask me again/g)).toHaveLength(2);
 });
