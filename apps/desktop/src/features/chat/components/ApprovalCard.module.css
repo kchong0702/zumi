@@ -75,7 +75,32 @@
   font-size: 13px;
   line-height: 1.6;
   color: var(--t1);
+}
+
+.plain {
   white-space: pre-wrap;
+}
+
+.before {
+  display: block;
+  color: var(--t3);
+}
+
+.quoted {
+  margin-top: 14px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line2);
+}
+
+.note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t3);
+}
+
+.link {
+  color: var(--acc);
 }
 
 .edit {
