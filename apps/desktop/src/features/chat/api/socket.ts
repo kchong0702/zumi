@@ -7,6 +7,8 @@ import {
 } from "@/shared/api/session";
 import { CHANNEL_SERVICE_URL } from "@/shared/config";
 
+import type { ApprovalDecision } from "./approvals";
+
 export type Mode = "normal" | "research" | "deep_research";
 
 export type PlanDecision =
@@ -23,6 +25,14 @@ export type AppMessage =
       mode: Mode;
       openNote?: string;
       timezone: string;
+      interruptId?: string;
+    }
+  | {
+      type: "decide_approval";
+      id: string;
+      threadId: string;
+      interruptId: string;
+      decision: ApprovalDecision;
     }
   | {
       type: "decide_plan";

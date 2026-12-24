@@ -1,0 +1,38 @@
+.title {
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.row {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.failure {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--red);
+}

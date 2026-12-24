@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import StateMessage from "@/shared/components/StateMessage";
 import { KINDS, type MarketplaceItem } from "../api/marketplace";
+import AlwaysAllowed from "../components/AlwaysAllowed";
 import ItemCard from "../components/ItemCard";
 import { itemsQueryOptions } from "../queries/marketplace";
 import styles from "./MarketplacePage.module.css";
@@ -107,6 +108,7 @@ export default function MarketplacePage() {
           <StateMessage role="status">{t("common.loading")}</StateMessage>
         )}
         {data && <Items items={data} />}
+        <AlwaysAllowed />
       </div>
     </main>
   );

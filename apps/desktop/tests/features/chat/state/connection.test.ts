@@ -4,6 +4,7 @@ import { useChatStore } from "@/features/chat/state/chatStore";
 import {
   cancelResearch,
   connect,
+  decideApproval,
   decidePlan,
   followUnanswered,
   sendMessage,
@@ -211,4 +212,25 @@ test("research started before the app restarted can be stopped, and says so when
   expect(useChatStore.getState().runs).toMatchObject([
     { id: "run-1", state: { status: "running" }, notice: "not_done" },
   ]);
+});
+
+test("an answer to an action names it, and so does a message sent while it waits", async () => {
+  const socket = await ready(1);
+  decideApproval("thread-1", "approval-1", {
+    type: "edit",
+    args: { to: "ali@example.com" },
+  });
+  expect(socket.received.at(-1)).toMatchObject({
+    type: "decide_approval",
+    threadId: "thread-1",
+    interruptId: "approval-1",
+    decision: { type: "edit", args: { to: "ali@example.com" } },
+  });
+
+  sendMessage("thread-1", "yes", "normal", undefined, "approval-1");
+  expect(socket.received.at(-1)).toMatchObject({
+    type: "message",
+    text: "yes",
+    interruptId: "approval-1",
+  });
 });

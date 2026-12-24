@@ -27,6 +27,7 @@ export default function RunReply({
         if (part.kind === "step") {
           const next = run.parts[index + 1];
           if (next?.kind === "step" && next.name === part.name) return null;
+          if (run.state.status === "waiting" && !part.done) return null;
           const key = `chat.steps.${part.name}`;
           return (
             <p key={part.id} className={styles.step}>
@@ -56,9 +57,7 @@ export default function RunReply({
           )
         );
       })}
-      {(run.state.status === "stopped" ||
-        run.state.status === "joined" ||
-        run.state.status === "waiting") && (
+      {(run.state.status === "stopped" || run.state.status === "joined") && (
         <p className={styles.note}>{t(`chat.${run.state.status}`)}</p>
       )}
       {run.state.status === "failed" && (
