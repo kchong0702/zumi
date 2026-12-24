@@ -43,6 +43,7 @@ const approval = (runId: string): Approval => ({
   tool: "gmail_send_message",
   args: {},
   details: null,
+  question: null,
   canAlwaysAllow: true,
   status: "waiting",
 });
