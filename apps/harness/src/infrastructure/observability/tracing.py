@@ -13,7 +13,10 @@ from src.infrastructure.observability.otlp import (
     build_resource,
     parse_headers,
 )
-from src.infrastructure.observability.private_answers import without_private_answers
+from src.infrastructure.observability.private_answers import (
+    clean_errors,
+    without_private_answers,
+)
 
 
 class _PrivateSpanProcessor(BatchSpanProcessor):
@@ -21,6 +24,7 @@ class _PrivateSpanProcessor(BatchSpanProcessor):
     def on_end(self, span: ReadableSpan) -> None:
         """Exports the span without what the user's connected accounts answered"""
         span._attributes = without_private_answers(dict(span.attributes or {}))
+        clean_errors(span)
         super().on_end(span)
 
 

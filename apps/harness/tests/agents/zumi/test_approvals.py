@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock
@@ -5,6 +6,7 @@ from uuid import UUID, uuid4
 
 import anyio
 import httpx
+import mlflow
 import pytest
 from dependency_injector import providers
 from fastapi.testclient import TestClient
@@ -56,6 +58,47 @@ QUESTION = {
         {"value": "DENY_ONCE", "label": "Don't allow", "kind": "deny"},
     ],
 }
+LUNCH = {
+    "id": "lunch",
+    "summary": "Lunch",
+    "start": {"dateTime": "2026-12-28T12:00:00+08:00", "timeZone": "Asia/Singapore"},
+    "end": {"dateTime": "2026-12-28T13:00:00+08:00"},
+}
+EVENTS = {
+    "lunch": LUNCH,
+    "review": {
+        **LUNCH,
+        "id": "review",
+        "summary": "Review",
+        "recurringEventId": "reviews",
+        "attendees": [
+            {"email": "me@example.com", "self": True},
+            {"email": "ali@example.com"},
+        ],
+    },
+}
+MESSAGES = {
+    "m1": {
+        "id": "m1",
+        "sender": "me@example.com",
+        "toRecipients": ["ali@example.com"],
+        "subject": "Invoice",
+        "plaintextBody": "Please pay.",
+        "attachments": [{"id": "a1", "filename": "invoice.pdf"}],
+        "viewUrl": "https://mail.google.com/m1",
+    }
+}
+DRAFTS = {
+    "d1": {
+        "id": "d1",
+        "messageId": "m2",
+        "sender": "me@example.com",
+        "toRecipients": ["ali@example.com"],
+        "subject": "Report",
+        "plaintextBody": "Here it is." + "." * 20_000,
+        "viewUrl": "https://mail.google.com/d1",
+    }
+}
 JOBS = (
     "id: job-1\ntask: Morning brief\nwhen: 0 8 * * *\n\n"
     "id: job-2\ntask: Weekly review\nwhen: 0 9 * * 1"
@@ -87,7 +130,7 @@ def mail_mcp(
         return "Sent."
 
     @server.tool(annotations=writes)
-    async def gmail_forward(to: str, context: Context) -> CallToolResult:
+    async def gmail_reply(to: str, context: Context) -> CallToolResult:
         """Forwards an email once the user answered the provider"""
         headers = context.request_context.request.headers
         choice = headers.get("choice")
@@ -108,7 +151,70 @@ def mail_mcp(
         found.ran.append(f"drafted {to}: {body}")
         return "Saved."
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    reads = ToolAnnotations(readOnlyHint=True)
+
+    def account_data(data: dict[str, object] | None) -> CallToolResult:
+        """The account's answer, as the MCP server gives it"""
+        if data is None:
+            return CallToolResult(
+                content=[TextContent(type="text", text="Not found.")], isError=True
+            )
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(data))],
+            structuredContent={"provider": "google", "data": data},
+        )
+
+    @server.tool(annotations=reads)
+    def google_calendar_get_event(eventId: str) -> CallToolResult:
+        """Reads an event"""
+        return account_data(EVENTS.get(eventId))
+
+    @server.tool(annotations=reads)
+    def google_calendar_list_calendars(pageSize: int = 100) -> CallToolResult:
+        """Lists the calendars"""
+        return account_data({"calendars": [{"id": "fam@group", "summary": "Family"}]})
+
+    @server.tool(annotations=reads)
+    def gmail_get_draft(draftId: str) -> CallToolResult:
+        """Reads a draft"""
+        return account_data(DRAFTS.get(draftId))
+
+    @server.tool(annotations=reads)
+    def gmail_get_message(messageId: str) -> CallToolResult:
+        """Reads an email"""
+        return account_data(MESSAGES.get(messageId))
+
+    @server.tool(annotations=writes)
+    def gmail_send_draft(draftId: str) -> str:
+        """Sends a draft"""
+        found.ran.append(f"sent draft {draftId}")
+        return "Sent."
+
+    @server.tool(annotations=writes)
+    def gmail_forward(messageId: str, to: list[str]) -> str:
+        """Forwards an email"""
+        found.ran.append(f"forwarded {messageId} to {to[0]}")
+        return "Forwarded."
+
+    @server.tool(annotations=writes)
+    def google_calendar_create_event(summary: str, calendarId: str) -> str:
+        """Adds an event"""
+        found.ran.append(f"added {summary} to {calendarId}")
+        return "Added."
+
+    @server.tool(annotations=writes)
+    def google_calendar_update_event(eventId: str, startTime: str) -> str:
+        """Changes an event"""
+        found.ran.append(f"moved {eventId} to {startTime}")
+        return "Changed."
+
+    @server.tool(annotations=writes)
+    def google_calendar_delete_event(eventId: str) -> str:
+        """Deletes an event"""
+        found.ran.append(f"deleted {eventId}")
+        return "Deleted."
+
+    @server.tool(annotations=reads)
     def list_schedules() -> str:
         """Lists the user's jobs"""
         return JOBS
@@ -234,7 +340,7 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
     } == {
         "tool": "gmail_send_message",
         "args": EMAIL,
-        "details": None,
+        "target": None,
         "question": None,
         "canAlwaysAllow": True,
         "status": "waiting",
@@ -536,11 +642,180 @@ def test_deleting_a_job_always_asks_and_names_the_job(
         ran_before = list(mail_mcp.ran)
         _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
 
-    assert card["details"] == "Morning brief\n0 8 * * *"
+    assert card["target"] == {"task": "Morning brief", "when": "0 8 * * *"}
     assert card["canAlwaysAllow"] is False
     assert always.status_code == 422
     assert ran_before == []
     assert mail_mcp.ran == ["deleted job-1"]
+
+
+def test_an_event_nobody_else_sees_is_changed_without_asking(
+    database: Engine, realm: Realm, mail_mcp: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("google_calendar_update_event", eventId="lunch", startTime="14:00"),
+            AIMessage("Moved."),
+        ]
+    )
+
+    with _app(zumi)[0] as client:
+        _run(client, realm, "Move my lunch to 2")
+        cards = _cards(client, realm)
+
+    assert mail_mcp.ran == ["moved lunch to 14:00"]
+    assert cards == []
+
+
+def test_an_event_with_guests_is_changed_once_the_user_saw_it_as_it_was(
+    database: Engine, realm: Realm, mail_mcp: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("google_calendar_update_event", eventId="review", startTime="14:00"),
+            AIMessage("Moved."),
+        ]
+    )
+
+    with _app(zumi)[0] as client:
+        _run(client, realm, "Move the review to 2")
+        [card] = _cards(client, realm)
+        ran_before = list(mail_mcp.ran)
+        _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+
+    assert card["target"] == {
+        "summary": "Review",
+        "startTime": "2026-12-28T12:00:00+08:00",
+        "endTime": "2026-12-28T13:00:00+08:00",
+        "allDay": False,
+        "timeZone": "Asia/Singapore",
+        "location": None,
+        "description": None,
+        "attendees": ["ali@example.com"],
+        "recurrenceData": None,
+        "oneOfSeries": True,
+        "link": None,
+    }
+    assert card["canAlwaysAllow"] is True
+    assert ran_before == []
+    assert mail_mcp.ran == ["moved review to 14:00"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "shown", "always", "ran"),
+    [
+        (
+            "google_calendar_delete_event",
+            {"eventId": "lunch"},
+            {"summary": "Lunch"},
+            False,
+            "deleted lunch",
+        ),
+        (
+            "google_calendar_create_event",
+            {"summary": "Dinner", "calendarId": "fam@group"},
+            {"calendar": "Family"},
+            True,
+            "added Dinner to fam@group",
+        ),
+        (
+            "gmail_send_draft",
+            {"draftId": "d1"},
+            {
+                "to": ["ali@example.com"],
+                "subject": "Report",
+                "body": ("Here it is." + "." * 20_000)[:20_000],
+                "shortened": True,
+            },
+            False,
+            "sent draft d1",
+        ),
+        (
+            "gmail_forward",
+            {"messageId": "m1", "to": ["mei@example.com"]},
+            {
+                "subject": "Invoice",
+                "body": "Please pay.",
+                "attachments": ["invoice.pdf"],
+                "shortened": False,
+            },
+            True,
+            "forwarded m1 to mei@example.com",
+        ),
+    ],
+    ids=["delete", "other calendar", "draft", "forward"],
+)
+def test_the_card_shows_what_the_action_acts_on(
+    database: Engine,
+    realm: Realm,
+    mail_mcp: McpServer,
+    tool: str,
+    args: dict[str, object],
+    shown: dict[str, object],
+    always: bool,
+    ran: str,
+):
+    zumi = ScriptedChatModel(replies=[_call(tool, **args), AIMessage("Done.")])
+
+    with _app(zumi)[0] as client:
+        _run(client, realm, "Do it")
+        [card] = _cards(client, realm)
+        ran_before = list(mail_mcp.ran)
+        _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+
+    assert {key: card["target"][key] for key in shown} == shown
+    assert card["canAlwaysAllow"] is always
+    assert ran_before == []
+    assert mail_mcp.ran == [ran]
+
+
+def test_the_email_a_card_shows_is_left_out_of_the_runs_traces(
+    database: Engine, realm: Realm, mail_mcp: McpServer, mlflow_experiment: str
+):
+    asked = str(uuid4())
+    zumi = ScriptedChatModel(
+        replies=[_call("gmail_send_draft", draftId="d1"), AIMessage("Sent.")]
+    )
+
+    with _app(zumi)[0] as client:
+        _run(client, realm, "Send my draft", asked)
+        [card] = _cards(client, realm)
+        events = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+
+    mlflow.flush_trace_async_logging()
+    traces = [
+        trace.to_json()
+        for run_id in (asked, events[0]["runId"])
+        for trace in mlflow.search_traces(
+            filter_string=f"trace.client_request_id = '{run_id}'", return_type="list"
+        )
+    ]
+    assert card["target"]["body"].startswith("Here it is.")
+    assert len(traces) == 2
+    assert not any("Here it is." in trace for trace in traces)
+
+
+def test_an_action_on_something_that_cannot_be_read_is_not_done(
+    database: Engine, realm: Realm, mail_mcp: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("google_calendar_delete_event", eventId="gone"),
+            AIMessage("It's not there."),
+        ]
+    )
+
+    with _app(zumi)[0] as client:
+        _run(client, realm, "Delete lunch")
+        cards = _cards(client, realm)
+
+    assert cards == []
+    assert mail_mcp.ran == []
+    assert zumi.requests[-1][-1].text == (
+        "This wasn't done, since what it acts on couldn't be read: "
+        "<google_calendar_get_event untrusted private>\nNot found.\n"
+        "</google_calendar_get_event>"
+    )
 
 
 def test_two_actions_at_once_are_answered_one_by_one(
@@ -874,7 +1149,7 @@ def test_the_approval_settings_name_a_model_the_app_offers():
 
 def _forward(to: str = "ali@example.com") -> AIMessage:
     """Zumi's call to a tool whose provider asks the user its own question"""
-    return _call("gmail_forward", to=to)
+    return _call("gmail_reply", to=to)
 
 
 @pytest.mark.parametrize(
@@ -985,7 +1260,7 @@ def test_a_message_replaces_the_providers_question(
 def test_an_always_allowed_action_still_shows_the_providers_question_on_one_card(
     database: Engine, realm: Realm, mail_mcp: McpServer, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setitem(ACTIONS, "gmail_forward", Action(can_always_allow=True))
+    monkeypatch.setitem(ACTIONS, "gmail_reply", Action(can_always_allow=True))
     zumi = ScriptedChatModel(
         replies=[
             _forward(),
