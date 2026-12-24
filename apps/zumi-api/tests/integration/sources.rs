@@ -12,23 +12,23 @@ use zumi_api::{config::Sources, schema::Schema};
 
 use crate::common::{self, FakeBucket, FakeKeycloak};
 
-const ME: Uuid = Uuid::from_u128(1);
-const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
-const MY_RUN: Uuid = Uuid::from_u128(21);
-const THEIR_RUN: Uuid = Uuid::from_u128(22);
-const ENDED_RUN: Uuid = Uuid::from_u128(23);
+pub const ME: Uuid = Uuid::from_u128(1);
+pub const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
+pub const MY_RUN: Uuid = Uuid::from_u128(21);
+pub const THEIR_RUN: Uuid = Uuid::from_u128(22);
+pub const ENDED_RUN: Uuid = Uuid::from_u128(23);
 const PAGE: &str = "<p>Pods run containers.</p>";
 const PAGE_HASH: &str = "f51dccf858a36af391a44bbdcc92d16f85a7ba6814c725d3cb484c29ef44890f";
 
-struct Api {
-    keycloak: Arc<FakeKeycloak>,
-    bucket: Arc<FakeBucket>,
-    address: String,
-    client: Client,
+pub struct Api {
+    pub keycloak: Arc<FakeKeycloak>,
+    pub bucket: Arc<FakeBucket>,
+    pub address: String,
+    pub client: Client,
 }
 
 impl Api {
-    async fn start(options: PgConnectOptions, edit: impl FnOnce(&mut Sources)) -> Self {
+    pub async fn start(options: PgConnectOptions, edit: impl FnOnce(&mut Sources)) -> Self {
         let keycloak = FakeKeycloak::start().await;
         let bucket = FakeBucket::start().await;
         let schema = Schema::connect(options.clone(), "zumi_api", Duration::from_secs(5));
@@ -70,7 +70,7 @@ impl Api {
         }
     }
 
-    fn keep(&self, caller: &str, hash: &str, run: Uuid, user: Uuid) -> RequestBuilder {
+    pub fn keep(&self, caller: &str, hash: &str, run: Uuid, user: Uuid) -> RequestBuilder {
         self.client
             .put(format!("http://{}/api/sources/{hash}", self.address))
             .bearer_auth(caller)
@@ -88,7 +88,7 @@ impl Api {
     }
 }
 
-async fn answer(request: RequestBuilder) -> (StatusCode, Value) {
+pub async fn answer(request: RequestBuilder) -> (StatusCode, Value) {
     let response = request.send().await.unwrap();
 
     (response.status(), response.json().await.unwrap())

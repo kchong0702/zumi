@@ -14,6 +14,7 @@ use axum::{
     http::request::Parts,
     middleware::{self, Next},
     response::Response,
+    routing::get,
 };
 use keycloak_auth::{Keycloak, User};
 use rmcp::{
@@ -40,7 +41,7 @@ use sqlx::{PgPool, types::Json};
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
+use crate::{auth, config, schedules::Schedules, search::Search, state::AppState, uploads};
 
 pub(crate) use connected::ConnectedTools;
 
@@ -425,5 +426,6 @@ pub(crate) fn router(
 
     Ok(Router::new()
         .route_service("/api/mcp", service)
+        .route("/api/uploads/{hash}", get(uploads::read_upload))
         .route_layer(middleware::from_fn_with_state(gate, authenticated)))
 }

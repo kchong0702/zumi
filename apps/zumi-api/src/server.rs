@@ -29,6 +29,7 @@ pub fn build(
     let mcp = config.mcp.clone();
     let run_max_age = config.runs.max_age;
     let max_source_bytes = config.sources.max_bytes;
+    let max_upload_bytes = config.uploads.max_bytes;
 
     let state = AppState::new(config, pool, providers, background)?;
 
@@ -37,7 +38,7 @@ pub fn build(
 
     let mcp = mcp::router(&state, mcp, run_max_age, tasks.clone())?;
 
-    Ok(router(state, mcp, max_source_bytes))
+    Ok(router(state, mcp, max_source_bytes, max_upload_bytes))
 }
 
 fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
