@@ -30,7 +30,7 @@ struct Choice {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Question {
+pub(super) struct Question {
     provider: String,
     title: String,
     message: String,

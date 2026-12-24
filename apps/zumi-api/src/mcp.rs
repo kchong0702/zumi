@@ -43,7 +43,6 @@ use uuid::Uuid;
 use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
 
 pub(crate) use connected::ConnectedTools;
-pub(crate) use question::Question;
 
 use error::{Error, Refusal};
 
