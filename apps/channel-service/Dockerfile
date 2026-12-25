@@ -17,14 +17,14 @@ FROM channel-service-chef AS channel-service-build
 
 COPY --from=channel-service-planner /src/recipe.json recipe.json
 
-RUN cargo chef cook --release --package channel-service --recipe-path recipe.json
+RUN cargo chef cook --release --locked --package channel-service --recipe-path recipe.json
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
 COPY lib/keycloak-auth lib/keycloak-auth
 COPY lib/telemetry lib/telemetry
 
-RUN cargo build --release --package channel-service --bin channel-service
+RUN cargo build --release --locked --package channel-service --bin channel-service
 
 FROM gcr.io/distroless/cc-debian13:nonroot AS channel-service
 
