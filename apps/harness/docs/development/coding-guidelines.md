@@ -72,9 +72,10 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 - Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `types.py` for the pydantic types, `repository.py` for the queries and `errors.py` when it has its own exceptions.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
-- Keep `src/db/` to what every feature shares: the engine, the ORM `Base` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
+- Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Read and write the tables through an `AsyncSession`, with queries on the models. Use `EnumText` for a column that holds an enum.
 - Leave primary keys, foreign keys and unique constraints unnamed: `Base`'s naming convention names them. Give a check only its own part, such as `subject`, which becomes `ck_threads_subject`.
+- Give every table `AuditMixin`, which records when and by whom a row was created and last changed. `created_by` and `updated_by` are only for that audit: a column with a meaning of its own, such as who wrote an experiment, gets its own name. An `on_conflict_do_update` sets `updated_at` and `updated_by` itself, since SQLAlchemy only fills them in on an update.
 - In a repository, import the feature's own models as `models`, such as `models.Quiz`, so a table isn't mistaken for a pydantic type. Import another feature's model by name.
 
 ## Prompts

@@ -1,14 +1,15 @@
 from datetime import datetime, timedelta
 
 from pydantic import JsonValue
-from sqlalchemy import Index, func, text
+from sqlalchemy import Index, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
+from src.db.mixins import AuditMixin
 from src.features.jobs.enums import JobKind
 
 
-class ScheduledJob(Base):
+class ScheduledJob(AuditMixin, Base):
     """The harness's own repeating jobs, one row per kind and what it is about, each
     with when it runs next, the gap after each run and its own facts"""
 
@@ -23,4 +24,3 @@ class ScheduledJob(Base):
     state: Mapped[dict[str, JsonValue]] = mapped_column(
         server_default=text("'{}'::jsonb")
     )
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

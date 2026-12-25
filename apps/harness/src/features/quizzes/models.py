@@ -12,10 +12,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
+from src.db.mixins import AuditMixin
 from src.features.quizzes.enums import QuestionFormat, QuizType
 
 
-class Quiz(Base):
+class Quiz(AuditMixin, Base):
     """Each quiz a run wrote for a user, on the topic its result goes to"""
 
     __tablename__ = "quizzes"
@@ -27,10 +28,9 @@ class Quiz(Base):
     )
     topic: Mapped[str]
     type: Mapped[QuizType] = mapped_column(EnumText(QuizType))
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class QuizQuestion(Base):
+class QuizQuestion(AuditMixin, Base):
     """Each question of a quiz, numbered from 1"""
 
     __tablename__ = "quiz_questions"
@@ -50,7 +50,7 @@ class QuizQuestion(Base):
     reference_answer: Mapped[str | None]
 
 
-class QuizOption(Base):
+class QuizOption(AuditMixin, Base):
     """Each option of a multiple-choice question, numbered from 1, exactly one correct"""
 
     __tablename__ = "quiz_options"
@@ -76,7 +76,7 @@ class QuizOption(Base):
     correct: Mapped[bool]
 
 
-class QuizCitation(Base):
+class QuizCitation(AuditMixin, Base):
     """The lines of a source's version that answer each question"""
 
     __tablename__ = "quiz_citations"
@@ -105,7 +105,7 @@ class QuizCitation(Base):
     line_end: Mapped[int]
 
 
-class QuizResponse(Base):
+class QuizResponse(AuditMixin, Base):
     """The user's answer to each question, as marked, once per question"""
 
     __tablename__ = "quiz_responses"

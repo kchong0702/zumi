@@ -17,10 +17,11 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
+from src.db.mixins import AuditMixin
 from src.features.sources.enums import SourceFinder, SourceKind
 
 
-class ResearchSnapshot(Base):
+class ResearchSnapshot(AuditMixin, Base):
     """Each distinct content a run read, stored once: a source's text, a search result's
     text or a saved image, by the id citations name"""
 
@@ -39,10 +40,9 @@ class ResearchSnapshot(Base):
     )
     ocr_lines: Mapped[list[int]] = mapped_column(ARRAY(Integer), server_default="{}")
     file_id: Mapped[str | None]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class ResearchSource(Base):
+class ResearchSource(AuditMixin, Base):
     """Each address a run read, shared by all users: a link without its fragment and
     tracking parameters, or asset: and an upload's SHA-256, with the address as first
     given, without its user and tracking parameters, to download again"""
@@ -52,10 +52,9 @@ class ResearchSource(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     normalized_address: Mapped[str] = mapped_column(unique=True)
     address: Mapped[str]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class ResearchSourceVersion(Base):
+class ResearchSourceVersion(AuditMixin, Base):
     """What a source gave at one time, numbered from 1"""
 
     __tablename__ = "research_source_versions"
@@ -69,7 +68,7 @@ class ResearchSourceVersion(Base):
     fetched_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class ResearchRead(Base):
+class ResearchRead(AuditMixin, Base):
     """Each version of a source a run read, and whether the run cited it"""
 
     __tablename__ = "research_reads"

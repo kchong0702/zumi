@@ -6,10 +6,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db.base import Base, EnumText
+from src.db.mixins import AuditMixin
 from src.features.experiments.enums import Comparison, ExperimentAuthor, Verdict
 
 
-class Experiment(Base):
+class Experiment(AuditMixin, Base):
     """Each experiment declared before it runs: its hypothesis, prediction, metric and
     the code its runs execute, a new row whenever the code changes"""
 
@@ -30,10 +31,9 @@ class Experiment(Base):
     run_id: Mapped[str | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class ExperimentRun(Base):
+class ExperimentRun(AuditMixin, Base):
     """The log of every experiment run: what its code printed, the metrics it wrote and
     its verdict"""
 
@@ -57,7 +57,7 @@ class ExperimentRun(Base):
     """The experiment whose code ran"""
 
 
-class ExperimentNote(Base):
+class ExperimentNote(AuditMixin, Base):
     """The note each experiment the user added to one is in, and the run it shows"""
 
     __tablename__ = "experiment_notes"

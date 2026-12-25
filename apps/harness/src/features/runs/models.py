@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
+from src.db.mixins import AuditMixin
 from src.features.runs.enums import (
     MessageRole,
     RunErrorCode,
@@ -26,7 +27,7 @@ from src.features.runs.enums import (
 )
 
 
-class Thread(Base):
+class Thread(AuditMixin, Base):
     """One conversation of a user, whose kind decides the agent it is with: their
     general chat, a wiki folder's note chat, one deep research job, naming the thread
     that started it, or their source refresh runs"""
@@ -53,10 +54,9 @@ class Thread(Base):
     kind: Mapped[ThreadKind] = mapped_column(EnumText(ThreadKind))
     subject: Mapped[str | None]
     parent_thread_id: Mapped[UUID | None] = mapped_column(ForeignKey("threads.id"))
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class Run(Base):
+class Run(AuditMixin, Base):
     """Each run of an agent on a thread, with the turn it ran"""
 
     __tablename__ = "runs"
@@ -88,7 +88,6 @@ class Run(Base):
     error_code: Mapped[RunErrorCode | None] = mapped_column(EnumText(RunErrorCode))
     error: Mapped[str | None]
     input: Mapped[dict[str, JsonValue]]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     first_token_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     cancel_requested_at: Mapped[datetime | None]
@@ -96,7 +95,7 @@ class Run(Base):
     started_at: Mapped[datetime | None]
 
 
-class RunOwner(Base):
+class RunOwner(AuditMixin, Base):
     """The process running each running run, while it runs it, and when it last marked
     the run alive"""
 
@@ -110,7 +109,7 @@ class RunOwner(Base):
     heartbeat_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class RunEvent(Base):
+class RunEvent(AuditMixin, Base):
     """Every AG-UI event a run sent, in order"""
 
     __tablename__ = "run_events"
@@ -121,10 +120,9 @@ class RunEvent(Base):
     agent: Mapped[str]
     type: Mapped[str] = mapped_column(Computed("event->>'type'", persisted=True))
     event: Mapped[dict[str, JsonValue]]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class Message(Base):
+class Message(AuditMixin, Base):
     """The transcript: each run's user text and the agent's final answer"""
 
     __tablename__ = "messages"
@@ -143,10 +141,9 @@ class Message(Base):
     run_id: Mapped[str]
     role: Mapped[MessageRole] = mapped_column(EnumText(MessageRole))
     content: Mapped[str]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class OutboxMessage(Base):
+class OutboxMessage(AuditMixin, Base):
     """Each NATS message a committed change announces, written in the change's
     transaction and deleted once JetStream acknowledges it"""
 
@@ -155,10 +152,9 @@ class OutboxMessage(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     subject: Mapped[Subject] = mapped_column(EnumText(Subject))
     message: Mapped[dict[str, JsonValue]]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class RunModelUsage(Base):
+class RunModelUsage(AuditMixin, Base):
     """Tokens each agent of a run spent on each model"""
 
     __tablename__ = "run_model_usage"
@@ -180,7 +176,7 @@ class RunModelUsage(Base):
     cache_write_input_tokens: Mapped[int]
 
 
-class RunToolUsage(Base):
+class RunToolUsage(AuditMixin, Base):
     """How often each agent of a run called each tool, how often it failed and how long
     it took"""
 
