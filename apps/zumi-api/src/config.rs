@@ -2,6 +2,7 @@ mod app;
 mod database;
 mod harness;
 mod mcp;
+mod rerank;
 mod runs;
 mod search;
 mod sign_in;
@@ -19,8 +20,9 @@ pub use app::{App, Environment};
 pub use database::Database;
 pub use harness::Harness;
 pub use mcp::Mcp;
+pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
-pub use search::{Brave, Exa, Provider, PublicSites, Rerank, RerankApi, Search, Searxng, Tavily};
+pub use search::{Brave, Exa, Provider, PublicSites, Search, Searxng, Tavily};
 pub use sign_in::{SignIn, TokenKey};
 
 #[derive(Deserialize, Validate)]
@@ -40,6 +42,8 @@ pub struct Config {
     pub mcp: Mcp,
     #[validate(nested)]
     pub search: Search,
+    #[validate(nested)]
+    pub rerank: Rerank,
     #[validate(nested)]
     pub sign_in: SignIn,
     #[validate(nested)]
@@ -141,23 +145,23 @@ mod tests {
         ),
         (
             "a rerank depth below the most results",
-            ("ZUMI_API_SEARCH__RERANK__DEPTH", "9"),
-            "rerank.depth must be from max_results to max_provider_results",
+            ("ZUMI_API_SEARCH__RERANK_DEPTH", "9"),
+            "rerank_depth must be from max_results to max_provider_results",
         ),
         (
             "a rerank depth above the most a provider returns",
-            ("ZUMI_API_SEARCH__RERANK__DEPTH", "21"),
-            "rerank.depth must be from max_results to max_provider_results",
+            ("ZUMI_API_SEARCH__RERANK_DEPTH", "21"),
+            "rerank_depth must be from max_results to max_provider_results",
         ),
         (
             "a cohere reranker without a model",
-            ("ZUMI_API_SEARCH__RERANK__API", "cohere"),
+            ("ZUMI_API_RERANK__API", "cohere"),
             "model must be set for the cohere api",
         ),
         (
             "a zero rerank timeout",
-            ("ZUMI_API_SEARCH__RERANK__TIMEOUT", "0s"),
-            "search.rerank.timeout",
+            ("ZUMI_API_RERANK__TIMEOUT", "0s"),
+            "rerank.timeout",
         ),
         (
             "a default above the most results",
@@ -239,7 +243,7 @@ mod tests {
             assert_eq!(config.search.tavily.api_key.expose_secret(), "");
             assert_eq!(config.search.brave.api_key.expose_secret(), "");
             assert_eq!(config.search.searxng.url, "");
-            assert_eq!(config.search.rerank.url, "");
+            assert_eq!(config.rerank.url, "");
             assert_eq!(config.search.default_results, 5);
             assert_eq!(config.mcp.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
 

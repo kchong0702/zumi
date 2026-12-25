@@ -11,16 +11,16 @@ The Zumi API needs Keycloak to sign users in and to check, exchange and issue to
 
 ### Reranker
 
-Search results are reranked only while `[search.rerank] url` is set (see [reranking](../architecture/overview.md#reranking)). To rerank with Novita's hosted `bge-reranker-v2-m3`, set these in `apps/zumi-api/.env`:
+Search results are reranked only while `[rerank] url` is set (see [reranking](../architecture/overview.md#reranking)). To rerank with Novita's hosted `bge-reranker-v2-m3`, set these in `apps/zumi-api/.env`:
 
 ```bash
-ZUMI_API_SEARCH__RERANK__URL=https://api.novita.ai/v3/openai
-ZUMI_API_SEARCH__RERANK__API=cohere
-ZUMI_API_SEARCH__RERANK__MODEL=baai/bge-reranker-v2-m3
-ZUMI_API_SEARCH__RERANK__API_KEY=...
+ZUMI_API_RERANK__URL=https://api.novita.ai/v3/openai
+ZUMI_API_RERANK__API=cohere
+ZUMI_API_RERANK__MODEL=baai/bge-reranker-v2-m3
+ZUMI_API_RERANK__API_KEY=...
 ```
 
-To rerank locally instead, start the reranker from the repository root, then set `ZUMI_API_SEARCH__RERANK__URL=http://localhost:8787` (`RERANKER_HOST_PORT`) in `apps/zumi-api/.env`:
+To rerank locally instead, start the reranker from the repository root, then set `ZUMI_API_RERANK__URL=http://localhost:8787` (`RERANKER_HOST_PORT`) in `apps/zumi-api/.env`:
 
 ```bash
 docker compose --profile rerank up -d reranker
@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer $RUN_TOKEN" -H "Run-Id: $RUN_ID" -H 'Accept: appl
 
 `docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `ZUMI_API_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`ZUMI_API_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the `zumi-api` and `zumi-app` client secrets from `apps/zumi-api/.env`, which must match the root `KEYCLOAK_API_CLIENT_SECRET` and `KEYCLOAK_APP_CLIENT_SECRET`, and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8500` (`API_HOST_PORT`). The image is built with cargo-chef and runs on distroless `cc` as `nonroot`, like the channel service's. Build it with `pnpm exec nx run zumi-api:build`. Both Rust Dockerfiles copy every workspace member, since Cargo won't load the workspace without them.
 
-It adds `zumi-api` to `[mcp] allowed_hosts`, so the harness can reach the MCP server at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[mcp] allowed_hosts` must include the host name in the harness's `[mcp] url`. The MCP server answers any other host with 403, and the harness then runs without MCP tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__TOKEN_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_SEARCH__RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
+It adds `zumi-api` to `[mcp] allowed_hosts`, so the harness can reach the MCP server at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[mcp] allowed_hosts` must include the host name in the harness's `[mcp] url`. The MCP server answers any other host with 403, and the harness then runs without MCP tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__TOKEN_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
 
 The service calls the harness at `API_HARNESS_URL`, `http://harness:8000` by default. This repository's compose project doesn't run the harness yet, so set `API_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
 

@@ -67,50 +67,15 @@ pub struct PublicSites {
     pub stack_exchange_url: String,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RerankApi {
-    Tei,
-    Cohere,
-}
-
-fn validate_rerank(rerank: &Rerank) -> Result<(), ValidationError> {
-    if matches!(rerank.api, RerankApi::Cohere) && rerank.model.is_empty() {
-        return Err(ValidationError::new("model")
-            .with_message("model must be set for the cohere API".into()));
-    }
-
-    Ok(())
-}
-
-#[derive(Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-#[validate(schema(function = "validate_rerank"))]
-pub struct Rerank {
-    #[serde(default)]
-    pub url: String,
-    pub api: RerankApi,
-    #[serde(default)]
-    pub model: String,
-    #[serde(default)]
-    pub api_key: SecretString,
-    pub depth: u8,
-    #[validate(range(min = 1, message = "must be positive"))]
-    pub max_chars: usize,
-    #[serde(with = "humantime_serde")]
-    #[validate(custom(function = "validate_positive"))]
-    pub timeout: Duration,
-}
-
 fn validate_search(search: &Search) -> Result<(), ValidationError> {
     if !(1..=search.max_results).contains(&search.default_results) {
         return Err(ValidationError::new("default_results")
             .with_message("default_results must be from 1 to max_results".into()));
     }
 
-    if !(search.max_results..=search.max_provider_results).contains(&search.rerank.depth) {
-        return Err(ValidationError::new("depth")
-            .with_message("rerank.depth must be from max_results to max_provider_results".into()));
+    if !(search.max_results..=search.max_provider_results).contains(&search.rerank_depth) {
+        return Err(ValidationError::new("rerank_depth")
+            .with_message("rerank_depth must be from max_results to max_provider_results".into()));
     }
 
     Ok(())
@@ -134,11 +99,10 @@ pub struct Search {
     pub searxng: Searxng,
     #[validate(nested)]
     pub public_sites: PublicSites,
-    #[validate(nested)]
-    pub rerank: Rerank,
     pub default_results: u8,
     pub max_results: u8,
     pub max_provider_results: u8,
+    pub rerank_depth: u8,
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_text_chars: usize,
     #[serde(with = "humantime_serde")]
