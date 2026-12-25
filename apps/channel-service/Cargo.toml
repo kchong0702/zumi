@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+async-nats = { version = "0.53", default-features = false, features = ["jetstream", "nkeys", "ring"] }
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"

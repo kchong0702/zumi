@@ -32,6 +32,12 @@ idle_timeout = "45s"
 max_event_bytes = 1048576
 cancel_timeout = "10s"
 
+[nats]
+url = ""
+credentials = ""
+runs_started_stream = "runs_started"
+retry_every = "5s"
+
 [relay]
 reconnect_initial = "1s"
 reconnect_max = "30s"

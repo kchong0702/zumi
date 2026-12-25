@@ -34,6 +34,7 @@ use crate::{
     harness::{EventId, Input, PlanDecision, RunAction},
     relay::{Begin, Relays},
     runs::{Run, RunId, RunStatus, Runs, Source},
+    started_runs::StartedRuns,
     users::{Membership, Users},
 };
 
@@ -50,6 +51,7 @@ pub(crate) struct Sockets {
     pub(crate) users: Arc<Users>,
     pub(crate) relays: Arc<Relays>,
     pub(crate) runs: Runs,
+    pub(crate) started_runs: Arc<StartedRuns>,
     pub(crate) unauthenticated: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
 }
@@ -430,6 +432,10 @@ async fn serve(sockets: Arc<Sockets>, mut socket: WebSocket, auth: Auth) {
     let (user_id, expires_at) = (user.id, user.expires_at);
     let (control, controls) = mpsc::channel(sockets.config.send_buffer.get());
     let (membership, events) = sockets.users.join(user);
+
+    let started_runs = Arc::clone(&sockets.started_runs);
+    let following = async move { started_runs.follow(user_id).await };
+    tokio::spawn(sockets.relays.track(following));
 
     let peer = Peer {
         sockets,

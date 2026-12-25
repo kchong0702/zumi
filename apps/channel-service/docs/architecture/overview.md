@@ -1,6 +1,6 @@
 # Channel service architecture
 
-Zumi's apps send messages and follow runs through the channel service. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, carries the user's decisions on deep research plans to it, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
+Zumi's apps send messages and follow runs through the channel service. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, carries the user's decisions on deep research plans to it, and relays every AG-UI event of a user's runs to every socket that user has open. It also relays the replies Zumi starts on its own, such as when background research ends, which it hears of from NATS. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -9,10 +9,14 @@ flowchart LR
     socket[socket] --> users[Users: one hub per user]
     socket --> relays[Relays: one task per run]
     relays --> users
+    started[StartedRuns: runs Zumi started on its own] --> relays
+    socket -- "a socket opens" --> started
   end
   socket -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
   relays -- "token exchange, aud zumi-harness" --> keycloak
   relays -- "RunAgentInput, SSE events" --> harness[Zumi harness]
+  harness -- "runs.started" --> nats[[NATS JetStream]]
+  nats -- "every message to every process" --> started
   relays --> runs[(channel schema: agent_runs)]
 ```
 
@@ -20,38 +24,40 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves             |
-| `lib.rs`        | The module list, nothing else                                                                                  |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
-| `router`        | The routes, `/health` and `/ws`                                                                                |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks           |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                               |
-| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
-| `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes  |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                |
-| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                         |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                  |
+| Module          | Holds                                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves                    |
+| `lib.rs`        | The module list, nothing else                                                                                         |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                          |
+| `router`        | The routes, `/health` and `/ws`                                                                                       |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                  |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                      |
+| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events            |
+| `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus`        |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes         |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                       |
+| `started_runs`  | `StartedRuns`, which reads `runs.started` from NATS and has `Relays` follow each run while its user has a socket open |
+| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                         |
 
 `Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `Source`, such as a WhatsApp channel or a schedule, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
 ## Libraries
 
-| Need                     | Library                                            | Also considered                                                                                      |
-| ------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| HTTP and sockets         | `axum` 0.8 with `ws`                               | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
-| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)          | Already the workspace's crate for this                                                               |
-| HTTP client              | `reqwest` 0.12                                     | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
-| SSE                      | `sse-stream`                                       | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
-| Reconnect backoff        | Computed in `relay`, jitter from `fastrand`        | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
-| Postgres                 | `sqlx` 0.9, queries checked by the compiler        | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
-| Migrations               | `sqlx::migrate!`, reversible, embedded             | `refinery`, which has no down migrations                                                             |
-| Commands                 | `clap`                                             | Reading `std::env::args` by hand                                                                     |
-| Config                   | `figment` with `dotenvy`, checked with `validator` | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
-| Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`    | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
-| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)       | Already the workspace's crate for this                                                               |
+| Need                     | Library                                                | Also considered                                                                                                                        |
+| ------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP and sockets         | `axum` 0.8 with `ws`                                   | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                                                      |
+| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)              | Already the workspace's crate for this                                                                                                 |
+| HTTP client              | `reqwest` 0.12                                         | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                                                       |
+| SSE                      | `sse-stream`                                           | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own                                           |
+| Reconnect backoff        | Computed in `relay`, jitter from `fastrand`            | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)                                       |
+| NATS                     | `async-nats` 0.53 with `jetstream`, `nkeys` and `ring` | The `nats` crate, which NATS deprecated for `async-nats`; NATS's plain subscriptions, which keep no message for a process that is down |
+| Postgres                 | `sqlx` 0.9, queries checked by the compiler            | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate                                   |
+| Migrations               | `sqlx::migrate!`, reversible, embedded                 | `refinery`, which has no down migrations                                                                                               |
+| Commands                 | `clap`                                                 | Reading `std::env::args` by hand                                                                                                       |
+| Config                   | `figment` with `dotenvy`, checked with `validator`     | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                                                 |
+| Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`        | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                                                     |
+| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)           | Already the workspace's crate for this                                                                                                 |
 
 ## Tokens
 
@@ -85,13 +91,13 @@ From the app:
 
 To the app:
 
-| Message                                                                | When                                                                  |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `{"type":"ready"}`                                                     | The socket is authenticated                                           |
-| `{"type":"event","runId","eventId","event":{...}}`                     | Every AG-UI event of the user's runs; `eventId` is the harness's id   |
-| `{"type":"status","runId","state":"reconnecting","attempt","retryAt"}` | The harness stream dropped; the next try is at `retryAt`              |
-| `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
-| `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
+| Message                                                                | When                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"ready"}`                                                     | The socket is authenticated                                                                                                                                                                                     |
+| `{"type":"event","runId","eventId","event":{...}}`                     | Every AG-UI event of the user's runs, exactly as the harness sent it; `eventId` is the harness's id. `RUN_STARTED` carries the run's `threadId`, which is how the app knows the thread of a run it didn't start |
+| `{"type":"status","runId","state":"reconnecting","attempt","retryAt"}` | The harness stream dropped; the next try is at `retryAt`                                                                                                                                                        |
+| `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                                                                                                                                                             |
+| `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request                                                                                                                                           |
 
 Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when it refused the request with one, the name of its HTTP status when it refused without one (such as `Not Found`), a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
 
@@ -182,6 +188,43 @@ sequenceDiagram
   C->>H: GET /runs/{id}/events, Last-Event-ID
 ```
 
+## Runs Zumi starts on its own
+
+When a background job ends, the harness starts a run on Zumi's thread to tell the user, so no app asked for that run's events. The harness announces it on the NATS subject `runs.started` as `{"runId","userId"}`, whose schema is `lib/nats/runs.started.schema.json`, and `StartedRuns` follows it with an ordinary relay of an `app` run: `GET /runs/<runId>/events` from the first event, with the user's own exchanged token, to every socket of the user.
+
+- **Every process reads every message.** Each one makes an ordered consumer of its own on the stream `[nats] runs_started_stream`, which starts at the oldest message the stream keeps. JetStream drops the consumer when the process goes away, and `async-nats` makes it again after a disconnect and goes on after the last message it read.
+- **No socket open.** The process keeps each run's id, user and expiry in memory, and follows the user's kept runs each time one of their sockets opens. So a reply that starts while the app is closed, or while the service restarts, still arrives live. An app that leaves before the run ends gets it again from its first event when it comes back, and drops the events it has.
+- **Runs that ended.** Before it follows a run, the service looks it up in `agent_runs`, and forgets it when it ended. It also forgets a run once its message is older than the stream keeps, 24 hours, which it reads from the stream's own settings. A run that ended while no process relayed it has no recorded end, so the app gets all of its events at once, up to `RUN_FINISHED`.
+- **Duplicates.** A message may arrive more than once. A run that is kept isn't kept twice, one that is being relayed isn't relayed again, and one that ended is in `agent_runs`.
+- **Failures.** The harness creates the stream. While NATS can't be reached or the stream isn't there yet, the service logs it, tries again every `[nats] retry_every` (5 s) and serves its sockets as usual. A message that can't be read is logged and skipped. Without a `[nats] url` the service reads nothing.
+
+Two processes that both hold a socket of the user both follow the run, each for its own sockets, and the last to lease it in `agent_runs` keeps its row. An app that opens in the middle of such a reply, while the process already relays it, shows it once it has ended, from the history. Only the harness may publish to `runs.started`, because the service takes the `userId` as it is. The harness still checks the run against that user's own token, so a wrong `userId` never shows a user someone else's run. Sending these replies to WhatsApp comes with WhatsApp (#25).
+
+```mermaid
+sequenceDiagram
+  participant H as harness
+  participant N as NATS JetStream
+  participant C as channel service
+  participant P as Postgres
+  participant A as app
+  H->>N: runs.started {runId, userId}
+  N->>C: to every process
+  C->>C: keep the run for as long as the stream does
+  alt the user has a socket open here
+    C->>P: did the run end?
+    C->>H: GET /runs/{runId}/events, Last-Event-ID 0
+    H-->>C: RUN_STARTED {threadId} to RUN_FINISHED
+    C->>P: record the run's end
+    C-->>A: every event, to every socket of the user
+  else the app is closed
+    A->>C: opens a socket
+    C->>P: did the run end?
+    C->>H: GET /runs/{runId}/events, Last-Event-ID 0
+    H-->>C: events
+    C-->>A: events
+  end
+```
+
 ## What Postgres keeps
 
 The service's tables live in the `channel` schema (`[database] schema_name`), created by the migrations embedded from `migrations/`. Every connection sets `search_path` to the schema, so the queries name tables without it, and sqlx keeps its versions in `channel._sqlx_migrations`.
@@ -197,7 +240,7 @@ The service's tables live in the `channel` schema (`[database] schema_name`), cr
 | `owner`, `heartbeat_at`                  | The process relaying the run, and when it last leased or recorded the run                                                                                                                                     |
 | `created_at`, `active_at`, `finished_at` | When the run was recorded, last relayed an event, and ended                                                                                                                                                   |
 
-`agent_runs` is indexed on `(user_id, created_at)` and, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner, and a relay that follows an existing run leases it first by setting `owner` and `heartbeat_at`. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing, the relay stops without sending the event, and the other process relays the run. A write to a row that doesn't exist, because recording the run failed, counts as held. When the lease itself fails, the relay sends `internal` and stops, and the app can `resume`. `heartbeat_at` moves only when the relay leases the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
+`agent_runs` is indexed on `(user_id, created_at)` and, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner, and a relay that follows an existing run leases it first by setting `owner` and `heartbeat_at`, adding the row when there is none, as for a run Zumi started on its own. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing. The relay of an `app` run goes on, because its process still holds sockets of the user, and leaves the row to the other process. Any other relay stops without sending the event, so a message to WhatsApp goes out once. A write to a row that doesn't exist, because recording the run failed, counts as held. When the lease itself fails, the relay sends `internal` and stops, and the app can `resume`. `heartbeat_at` moves only when the relay leases the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
 
 A relay writes `last_event_id` and `active_at` at most once every `[relay] persist_interval` (1 s), and once more when it stops. It records the run's end, with its status and the terminal event's id, before it sends that event, so an app that closes its socket on `RUN_FINISHED` can't cut the write short. A failed write is logged and the relay goes on, since `resume` uses the app's own `lastEventId`.
 
@@ -205,12 +248,14 @@ A run whose end no relay sees, because the app left before it ended and never re
 
 ## Observability
 
-The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request except `/ws` has a span, since that one would last as long as the socket. A request with a W3C `traceparent` header joins the caller's trace. Each relay is a `relay run` span, and cancelling, editing, deleting or sending a run now is a `run action` span. Every call to the harness carries that span's `traceparent`, so a run and everything it calls are in the trace of the message that sent it.
+The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request except `/ws` has a span, since that one would last as long as the socket. A request with a W3C `traceparent` header joins the caller's trace. Each relay is a `relay run` span, and cancelling, editing, deleting or sending a run now is a `run action` span. Every call to the harness carries that span's `traceparent`, so a run and everything it calls are in the trace of the message that sent it. A run followed as its `runs.started` message arrives has a `run started` span, which starts a trace of its own.
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. Next the service cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops every relay, then waits up to `shutdown_timeout` for the relays to finish their last writes and cancels any that haven't. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. Next the service cancels the shared shutdown token, which closes every socket with 1001, including those still waiting for their auth message, and stops the NATS reader and every relay, then waits up to `shutdown_timeout` for the relays to finish their last writes and cancels any that haven't. `Relays` refuses new relays once shutdown has begun. The harness keeps running the runs. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
 
 ## Settings
 
 `config.toml` holds every URL, limit and timeout. Environment variables with the `CHANNEL_SERVICE_` prefix override it, and `__` separates the section from the key, such as `CHANNEL_SERVICE_APP__PORT` or `CHANNEL_SERVICE_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. It also sets `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS` to the shipped origins plus `http://localhost:1420`, the Tauri dev server, which `config.toml` leaves out. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.
+
+`[nats]` holds `url`, `credentials`, the path to a `.creds` file such as a Synadia Cloud user's, `runs_started_stream`, which must be the harness's name for the stream, and `retry_every`. An empty `url` or `credentials` counts as not set. A `url` must have the scheme `nats`, `tls`, `ws` or `wss`; the build leaves out `async-nats`'s WebSocket support, so use `nats` or `tls`.

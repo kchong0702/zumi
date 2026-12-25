@@ -113,10 +113,15 @@ impl Runs {
         Ok(())
     }
 
-    pub(crate) async fn lease(&self, id: RunId, owner: Uuid) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lease(&self, run: &Run, owner: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query!(
-            "UPDATE agent_runs SET owner = $2, heartbeat_at = now() WHERE id = $1",
-            id as _,
+            "INSERT INTO agent_runs (id, user_id, source, status, owner, heartbeat_at)
+            VALUES ($1, $2, $3, $4, $5, now())
+            ON CONFLICT (id) DO UPDATE SET owner = $5, heartbeat_at = now()",
+            run.id as _,
+            run.user_id,
+            run.source as _,
+            RunStatus::Running as _,
             owner
         )
         .execute(&self.pool)

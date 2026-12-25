@@ -13,7 +13,8 @@ use tower_http::timeout::TimeoutLayer;
 use tracing::info;
 
 use crate::{
-    config::Config, relay::Relays, router::router, runs::Runs, socket::Sockets, users::Users,
+    config::Config, relay::Relays, router::router, runs::Runs, socket::Sockets,
+    started_runs::StartedRuns, users::Users,
 };
 
 pub fn build(config: Config, runs: Runs) -> anyhow::Result<(Router, Arc<Relays>)> {
@@ -21,6 +22,7 @@ pub fn build(config: Config, runs: Runs) -> anyhow::Result<(Router, Arc<Relays>)
         app,
         auth,
         harness,
+        nats,
         relay,
         websocket,
         ..
@@ -48,6 +50,15 @@ pub fn build(config: Config, runs: Runs) -> anyhow::Result<(Router, Arc<Relays>)
         shutdown.clone(),
     ));
 
+    let started_runs = Arc::new(StartedRuns::new(
+        runs.clone(),
+        Arc::clone(&users),
+        Arc::clone(&relays),
+    ));
+
+    let reading = Arc::clone(&started_runs).keep_reading(nats, shutdown.clone());
+    tokio::spawn(relays.track(reading));
+
     let sockets = Sockets {
         unauthenticated: Arc::new(Semaphore::new(websocket.max_unauthenticated.get())),
         config: websocket,
@@ -56,6 +67,7 @@ pub fn build(config: Config, runs: Runs) -> anyhow::Result<(Router, Arc<Relays>)
         users,
         relays: Arc::clone(&relays),
         runs,
+        started_runs,
         shutdown,
     };
 
