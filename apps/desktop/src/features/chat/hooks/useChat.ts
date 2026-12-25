@@ -43,7 +43,11 @@ export function useConversation() {
     ...messagesQueryOptions(threadId ?? ""),
     enabled: threadId !== undefined,
   });
-  const runs = useChatStore((state) => state.runs);
+  const allRuns = useChatStore((state) => state.runs);
+  const runs = useMemo(
+    () => allRuns.filter((run) => run.threadId === threadId),
+    [allRuns, threadId],
+  );
   const newest = history.data?.pages[0];
   const entries = useMemo(
     () => mergeEntries([...(history.data?.pages ?? [])].reverse().flat(), runs),

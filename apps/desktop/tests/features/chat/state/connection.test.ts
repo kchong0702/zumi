@@ -2,7 +2,9 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useChatStore } from "@/features/chat/state/chatStore";
 import {
+  cancelResearch,
   connect,
+  decidePlan,
   followUnanswered,
   sendMessage,
 } from "@/features/chat/state/connection";
@@ -142,5 +144,50 @@ test("every message left without a reply is followed from its start", async () =
   expect(socket.received.slice(1)).toEqual([
     { type: "resume", runId: "skipped", lastEventId: 0 },
     { type: "resume", runId: "new", lastEventId: 0 },
+  ]);
+});
+
+test("a decision on a plan is sent again until its run starts, then followed", async () => {
+  decidePlan("research-1", "plan-1", { type: "edit", change: "Add backups" });
+
+  const first = await ready(1);
+  const sent = first.received.at(-1);
+  expect(sent).toEqual({
+    type: "decide_plan",
+    id: expect.any(String),
+    threadId: "research-1",
+    interruptId: "plan-1",
+    decision: { type: "edit", change: "Add backups" },
+  });
+  first.drop();
+  const second = await ready(2);
+  expect(second.received.slice(1)).toEqual([sent]);
+  second.say({
+    type: "event",
+    runId: sent?.id,
+    eventId: 3,
+    event: {
+      type: "RUN_STARTED",
+      timestamp: 0,
+      metadata: { agent: "sothoth" },
+    },
+  });
+  second.drop();
+  const third = await ready(3);
+
+  expect(third.received.slice(1)).toEqual([
+    { type: "resume", runId: sent?.id, lastEventId: 3 },
+  ]);
+});
+
+test("research started before the app restarted can be stopped, and says so when it can't", async () => {
+  const socket = await ready(1);
+
+  cancelResearch("research-1", "run-1");
+  expect(socket.received.at(-1)).toEqual({ type: "cancel", runId: "run-1" });
+  socket.say({ type: "error", runId: "run-1", code: "harness_error" });
+
+  expect(useChatStore.getState().runs).toMatchObject([
+    { id: "run-1", state: { status: "running" }, notice: "not_done" },
   ]);
 });

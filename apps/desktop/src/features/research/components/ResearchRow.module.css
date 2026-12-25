@@ -1,0 +1,149 @@
+.row {
+  padding: 12px 0;
+  border-top: 1px solid rgba(var(--inv), 0.06);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.badge {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(var(--accr), 0.14);
+  color: var(--acc);
+}
+
+.spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.ring {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--line2);
+  stroke-width: 2.5;
+  transform: rotate(-90deg);
+}
+
+.arc {
+  stroke: var(--acc2);
+  stroke-linecap: round;
+}
+
+.text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.question {
+  font-size: 14px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.status {
+  color: var(--acc);
+}
+
+.actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.steps {
+  margin: 10px 0 0 40px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.open,
+.answered,
+.not_found {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border: 1px solid var(--line3);
+  border-radius: 50%;
+}
+
+.answered {
+  border-color: var(--grn);
+  background: var(--grn);
+}
+
+.not_found {
+  background: var(--line3);
+}
+
+.stepStatus {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.confirm {
+  margin: 10px 0 0 40px;
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.confirm span {
+  flex: 1 1 200px;
+}
+
+.error {
+  margin: 8px 0 0 40px;
+  font-size: 12px;
+  color: var(--err);
+}
