@@ -39,18 +39,18 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 ## Libraries
 
-| Need                     | Library                                                                                                 | Also considered                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| HTTP and sockets         | `axum` 0.8 with `ws`, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
-| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                               | Already the workspace's crate for this                                                               |
-| HTTP client              | `reqwest` 0.12                                                                                          | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
-| SSE                      | `sse-stream`                                                                                            | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
-| Reconnect backoff        | Computed in `relay`, jitter from `fastrand`                                                             | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
-| Postgres                 | `sqlx` 0.9, runtime queries                                                                             | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
-| Migrations               | `sqlx::migrate!`, reversible, embedded                                                                  | `refinery`, which has no down migrations                                                             |
-| Config                   | `figment` with `dotenvy`, checked with `validator`                                                      | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
-| Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`                                                         | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
-| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                            | Already the workspace's crate for this                                                               |
+| Need                     | Library                                            | Also considered                                                                                      |
+| ------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| HTTP and sockets         | `axum` 0.8 with `ws`                               | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
+| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)          | Already the workspace's crate for this                                                               |
+| HTTP client              | `reqwest` 0.12                                     | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
+| SSE                      | `sse-stream`                                       | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
+| Reconnect backoff        | Computed in `relay`, jitter from `fastrand`        | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
+| Postgres                 | `sqlx` 0.9, runtime queries                        | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
+| Migrations               | `sqlx::migrate!`, reversible, embedded             | `refinery`, which has no down migrations                                                             |
+| Config                   | `figment` with `dotenvy`, checked with `validator` | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
+| Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`    | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
+| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)       | Already the workspace's crate for this                                                               |
 
 ## Tokens
 

@@ -236,7 +236,6 @@ dependencies = [
  "dotenvy",
  "figment",
  "humantime-serde",
- "hyper-util",
  "keycloak-auth",
  "secrecy",
  "serde",
@@ -2310,6 +2309,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]
