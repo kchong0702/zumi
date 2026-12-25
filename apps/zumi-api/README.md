@@ -4,7 +4,7 @@ The Zumi API is the app's backend for everything that isn't a live run. It is wr
 
 - [Architecture](docs/architecture/overview.md): the routes, errors, sign-in and run tokens, MCP hub and schema.
 - [Getting started](docs/development/getting-started.md): locally, in Docker Compose and checks.
-- [Coding guidelines](../channel-service/docs/development/coding-guidelines.md): the Rust guidelines it shares with the channel service.
+- [Coding guidelines](docs/development/coding-guidelines.md): how the Rust code is written.
 
 ```bash
 pnpm exec nx run zumi-api:dev
