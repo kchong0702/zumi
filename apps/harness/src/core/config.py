@@ -187,10 +187,6 @@ class DatabaseSettings(BaseModel):
     pool_size: int = Field(default=5, gt=0)
     """Connections each pool keeps open"""
 
-    upkeep_pool_size: int = Field(default=2, gt=0)
-    """Connections the engine that marks runs alive, sweeps, relays the outbox and
-    hands runs over keeps open"""
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(

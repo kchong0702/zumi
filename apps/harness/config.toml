@@ -26,4 +26,3 @@ hide_outputs = false
 url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
-upkeep_pool_size = 2

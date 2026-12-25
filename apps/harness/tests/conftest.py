@@ -541,7 +541,7 @@ def run_id(database: Engine) -> str:
 async def sessions(database: Engine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     """The app's sessions on the test's schema"""
     settings = get_settings()
-    engine = create_async_engine(settings.database, 2)
+    engine = create_async_engine(settings.database)
     yield async_sessionmaker(engine)
     await engine.dispose()
 

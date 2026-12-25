@@ -60,7 +60,7 @@ def do_run_migrations(connection: Connection) -> None:
 async def run_async_migrations() -> None:
     """Create the harness's engine, whose search path is its schema, and associate
     a connection with the context"""
-    connectable = create_engine(settings, settings.pool_size)
+    connectable = create_engine(settings)
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
