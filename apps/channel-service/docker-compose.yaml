@@ -1,0 +1,28 @@
+x-channel-service: &channel-service
+  image: channel-service:${TAG:-dev}
+  profiles: ["apps"]
+  build:
+    context: ../..
+    dockerfile: apps/channel-service/Dockerfile
+    target: channel-service
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    CHANNEL_SERVICE_DATABASE__URL: postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
+    CHANNEL_SERVICE_AUTH__URL: http://keycloak:8080
+    CHANNEL_SERVICE_HARNESS__URL: ${CHANNEL_HARNESS_URL:-http://harness:8000}
+    CHANNEL_SERVICE_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
+
+services:
+  channel-service:
+    <<: *channel-service
+    restart: always
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CHANNEL_HOST_PORT:-8400}:8000"

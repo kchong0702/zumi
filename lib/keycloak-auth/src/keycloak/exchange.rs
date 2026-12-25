@@ -1,4 +1,5 @@
 use reqwest::StatusCode;
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 use crate::{AccessToken, ExchangeError, Keycloak, User};
@@ -28,7 +29,7 @@ impl Keycloak {
             .post(&self.token_endpoint)
             .form(&[
                 ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
+                ("client_secret", self.client_secret.expose_secret()),
                 ("grant_type", TOKEN_EXCHANGE),
                 ("subject_token", user.token.as_str()),
                 ("subject_token_type", ACCESS_TOKEN_TYPE),

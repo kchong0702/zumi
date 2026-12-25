@@ -15,7 +15,7 @@
     "dev": "nx run-many -t dev",
     "migrate": "nx run-many -t migrate",
     "build": "nx run-many -t build",
-    "start": "pnpm run bootstrap:env && docker compose --profile apps up -d --no-build",
+    "start": "pnpm run bootstrap:env && nx run-many -t bootstrap && docker compose --profile apps up -d --no-build",
     "lint": "nx run-many -t lint",
     "test": "nx run-many -t test",
     "format": "oxfmt && nx run-many -t format",

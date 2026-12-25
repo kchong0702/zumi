@@ -1,0 +1,28 @@
+[package]
+name = "channel-service"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+dotenvy = "0.15"
+figment = { version = "0.10", features = ["toml", "env"] }
+humantime-serde = "1"
+keycloak-auth = { path = "../../lib/keycloak-auth" }
+secrecy = { version = "0.10", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+telemetry = { path = "../../lib/telemetry" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower-http = { version = "0.6", features = ["timeout"] }
+tracing = "0.1"
+url = { version = "2", features = ["serde"] }
+validator = { version = "0.21", features = ["derive"] }
+
+[dev-dependencies]
+figment = { version = "0.10", features = ["toml", "env", "test"] }
+tower = { version = "0.5", features = ["util"] }
