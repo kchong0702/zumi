@@ -17,6 +17,7 @@ pub struct Config {
     pub log_level: String,
     pub log_format: LogFormat,
     pub tracing_enabled: bool,
+    pub trace_level: String,
     pub metrics_enabled: bool,
     pub otlp_endpoint: Url,
 }

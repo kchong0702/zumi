@@ -159,7 +159,7 @@ A run whose end no relay sees, because the app left before it ended and never re
 
 ## Observability
 
-The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request except `/ws` has a span, since that one would last as long as the socket. A request with a W3C `traceparent` header joins the caller's trace. Each relay is a `relay run` span.
+The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request except `/ws` has a span, since that one would last as long as the socket. A request with a W3C `traceparent` header joins the caller's trace. Each relay is a `relay run` span.
 
 ## Stopping
 

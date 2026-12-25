@@ -45,6 +45,9 @@ mod tests {
     fn refuses_a_level_that_is_not_a_filter() {
         let error = Error::from(filter("info=loud", &[]).unwrap_err());
 
-        assert_eq!(error.to_string(), "the log level is not a valid filter");
+        assert_eq!(
+            error.to_string(),
+            "`log_level` or `trace_level` is not a valid filter"
+        );
     }
 }

@@ -7,8 +7,6 @@ use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{config::Config, error::Error, logging, metrics, trace};
 
-const SPAN_LEVEL: &str = "info";
-
 pub struct Service<'a> {
     pub version: &'static str,
     pub environment: &'static str,
@@ -45,7 +43,7 @@ impl Telemetry {
             service.disabled_log_targets,
         )?);
 
-        let spans = logging::filter(SPAN_LEVEL, service.disabled_log_targets)?;
+        let spans = logging::filter(&config.trace_level, service.disabled_log_targets)?;
         let spans = tracer.as_ref().map(|provider| {
             tracing_opentelemetry::layer()
                 .with_tracer(provider.tracer(config.service_name.clone()))

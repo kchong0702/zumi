@@ -30,6 +30,7 @@ async fn sends_traces_and_metrics_before_it_stops() {
         log_level: "off".into(),
         log_format: LogFormat::Text,
         tracing_enabled: true,
+        trace_level: "info".into(),
         metrics_enabled: true,
         otlp_endpoint: endpoint.parse().unwrap(),
     };
