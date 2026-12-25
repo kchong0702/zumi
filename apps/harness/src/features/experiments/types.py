@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from src.features.enums import Author
 from src.features.experiments.enums import Comparison, Verdict
+from src.shared.enums import Author
 
 
 class NewExperiment(BaseModel):

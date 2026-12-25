@@ -4,8 +4,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
-from src.features.enums import Author
 from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
+from src.shared.enums import Author
 
 
 class PageNote(BaseModel):

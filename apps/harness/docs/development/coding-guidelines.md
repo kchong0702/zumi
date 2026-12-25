@@ -71,7 +71,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 ## Database
 
 - Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `types.py` for the pydantic types, `repository.py` for the queries and `errors.py` when it has its own exceptions.
-- Put an enum that more than one feature uses, such as `Author`, in `src/features/enums.py`.
+- Put an enum that more than one feature uses, such as `Author`, in `src/shared/enums.py`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
 - Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Record and follow a run's events, and signal other processes about a run, only through the `RunEventStream` protocol in `src/infrastructure/event_streams/run_event_stream/`. What Postgres needs for that, such as its channels and its waiting readers, stays inside `PostgresRunEventStream`. A signal that isn't an event of the run is a `RunSignal`.
