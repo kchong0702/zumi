@@ -3,8 +3,11 @@ use std::{
     time::Duration,
 };
 
+use opentelemetry::{global, trace::TracerProvider};
+use opentelemetry_sdk::{propagation::TraceContextPropagator, trace::SdkTracerProvider};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tracing_subscriber::layer::SubscriberExt;
 use uuid::Uuid;
 use zumi_api::schema::Schema;
 
@@ -136,6 +139,34 @@ impl Env {
         self.send_with(Method::POST, path, body, Some(&format!("Bearer {token}")))
             .await
     }
+}
+
+#[tokio::test]
+async fn passes_the_callers_trace_on_to_the_harness() {
+    global::set_text_map_propagator(TraceContextPropagator::new());
+    let tracer = SdkTracerProvider::builder().build().tracer("test");
+
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(tracer)),
+    )
+    .unwrap();
+
+    let trace = Uuid::new_v4().simple().to_string();
+    let env = Env::start().await;
+
+    reqwest::Client::new()
+        .get(format!("http://{}/api/threads", env.address))
+        .bearer_auth(env.keycloak.app_token(ME, |_| {}))
+        .header("traceparent", format!("00-{trace}-00f067aa0ba902b7-01"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let sent = env.harness.requests()[0].headers["traceparent"].clone();
+
+    assert_eq!(sent.to_str().unwrap().split('-').nth(1), Some(&*trace));
 }
 
 #[tokio::test]

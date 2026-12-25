@@ -50,6 +50,9 @@ yaml_serde = "0.10"
 [dev-dependencies]
 figment = { version = "0.10", features = ["toml", "env", "test"] }
 jsonwebtoken = "9"
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
 tempfile = "3"
+tracing-opentelemetry = "0.34"
 tracing-subscriber = "0.3"
 uuid = { version = "1", features = ["v4"] }
