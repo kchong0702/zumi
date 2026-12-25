@@ -1,3 +1,4 @@
+from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from src.core.config import DatabaseSettings
@@ -10,4 +11,13 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
         settings.url.get_secret_value(),
         pool_size=settings.pool_size,
         connect_args={"options": f"-c search_path={settings.schema_name}"},
+    )
+
+
+def psycopg_url(settings: DatabaseSettings) -> str:
+    """The database URL in the form psycopg itself takes"""
+    return (
+        make_url(settings.url.get_secret_value())
+        .set(drivername="postgresql")
+        .render_as_string(hide_password=False)
     )

@@ -6,7 +6,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from src.core.config import get_settings
-from src.db import Base, create_engine
+from src.db import models  # noqa: F401
+from src.db.base import Base
+from src.db.engine import create_engine
 
 config = context.config
 

@@ -43,8 +43,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.clients.local_e2b import LocalE2B
 
 from src.core.config import NatsSettings, Settings, get_settings
-from src.db import Base
-from src.db import create_engine as create_async_engine
+from src.db import models  # noqa: F401
+from src.db.base import Base
+from src.db.engine import create_engine as create_async_engine
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
 

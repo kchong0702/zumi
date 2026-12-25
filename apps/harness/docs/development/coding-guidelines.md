@@ -70,10 +70,11 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Database
 
-- Define each table as a SQLAlchemy ORM model in `src/db/models.py`, with `Mapped` types. Don't use `Table` objects.
-- Keep `src/db/` to the harness's own tables: the engine, the ORM `Base`, the models and their enums, which the migrations read. Put the queries on them, and what LangGraph keeps in Postgres, in `src/infrastructure/stores/`. `stores` imports from `db`, never the reverse.
+- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `types.py` for the pydantic types, `repository.py` for the queries and `errors.py` when it has its own exceptions.
+- Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
+- Keep `src/db/` to what every feature shares: the engine, the ORM `Base` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Read and write the tables through an `AsyncSession`, with queries on the models. Use `EnumText` for a column that holds an enum.
-- Import the models as `models`, such as `models.Run`, so a table isn't mistaken for a pydantic type.
+- In a repository, import the feature's own models as `models`, such as `models.Quiz`, so a table isn't mistaken for a pydantic type. Import another feature's model by name.
 
 ## Prompts
 
@@ -94,7 +95,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 - A name says exactly what the thing is or does. Rename a misleading name.
 - A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
-- Start the name of each public function in `src/infrastructure/stores/` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `listen_*` for LISTEN, or `lease_*` and `release` for run leases.
+- Start the name of each public function in a feature's `repository.py` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `listen_*` for LISTEN, or `lease_*` and `release` for run leases.
 
 ## Docstrings and comments
 
