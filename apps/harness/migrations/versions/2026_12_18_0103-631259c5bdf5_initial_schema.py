@@ -162,7 +162,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "(kind = 'note') = (subject IS NOT NULL)", name=op.f("ck_threads_subject")
+            "(kind IN ('note', 'background')) = (subject IS NOT NULL)",
+            name=op.f("ck_threads_subject"),
         ),
         sa.ForeignKeyConstraint(
             ["parent_thread_id"],

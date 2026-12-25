@@ -36,9 +36,13 @@ class ThreadKind(StrEnum):
     research = "research"
     """One deep research job of the research agent, a new thread each time"""
 
+    background = "background"
+    """The user's one hidden thread for each work done without them, its subject"""
+
+
+class BackgroundWork(StrEnum):
     source_refresh = "source_refresh"
-    """The user's one hidden thread of the research agent's runs that refresh the
-    sources their notes cite"""
+    """The research agent's runs that refresh the sources the user's notes cite"""
 
 
 class RunErrorCode(StrEnum):

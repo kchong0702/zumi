@@ -30,11 +30,13 @@ from src.features.runs.enums import (
 class Thread(AuditMixin, Base):
     """One conversation of a user, whose kind decides the agent it is with: their
     general chat, a wiki folder's note chat, one deep research job, naming the thread
-    that started it, or their source refresh runs"""
+    that started it, or their runs of one background work"""
 
     __tablename__ = "threads"
     __table_args__ = (
-        CheckConstraint("(kind = 'note') = (subject IS NOT NULL)", name="subject"),
+        CheckConstraint(
+            "(kind IN ('note', 'background')) = (subject IS NOT NULL)", name="subject"
+        ),
         Index(
             "ix_threads_user_id_kind_subject",
             "user_id",

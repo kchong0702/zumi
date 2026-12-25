@@ -31,7 +31,8 @@ class ThreadView(BaseModel):
     """What the conversation is for"""
 
     subject: str | None
-    """The wiki folder a note thread is about, none for other kinds"""
+    """The wiki folder a note thread is about or the work a background thread is for,
+    none for other kinds"""
 
     created_at: datetime
     """When the thread was made"""
