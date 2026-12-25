@@ -35,5 +35,5 @@ pub struct App {
     pub header_timeout: Duration,
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]
-    pub shutdown_timeout: Duration,
+    pub request_timeout: Duration,
 }

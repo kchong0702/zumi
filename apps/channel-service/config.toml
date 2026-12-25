@@ -3,7 +3,7 @@ env = "dev"
 host = "127.0.0.1"
 port = 8400
 header_timeout = "10s"
-shutdown_timeout = "10s"
+request_timeout = "10s"
 
 [observability]
 service_name = "channel-service"
