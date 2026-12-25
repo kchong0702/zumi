@@ -6,7 +6,7 @@ from ag_ui.core import RunAgentInput, RunErrorEvent, RunFinishedEvent
 from pydantic import BaseModel, ConfigDict, JsonValue
 from pydantic.alias_generators import to_camel
 
-from src.infrastructure.persistence.enums import (
+from src.db import (
     Comparison,
     ExperimentAuthor,
     JobKind,

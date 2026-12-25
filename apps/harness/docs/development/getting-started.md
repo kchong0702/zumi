@@ -13,7 +13,7 @@ The one-shot `harness-migrate` service runs `alembic upgrade head` in the same i
 
 ## Migrations
 
-To change a table, edit it in `src/infrastructure/persistence/tables.py`, then run `uv run alembic revision --autogenerate -m "<what changed>"` in `apps/harness` and check the new file in `migrations/versions/`. `uv run alembic check` says whether the tables and the migrations still match. Alembic manages only the tables in that module's `metadata`; LangGraph creates its own.
+To change a table, edit its model in `src/db/models.py`, then run `uv run alembic revision --autogenerate -m "<what changed>"` in `apps/harness` and check the new file in `migrations/versions/`. `uv run alembic check` says whether the models and the migrations still match. Alembic manages only the tables of that module's models; LangGraph creates its own.
 
 The `Migrations` GitHub workflow runs `alembic upgrade head`, `alembic check`, `alembic downgrade base` and `alembic upgrade head` against a fresh Postgres, then the `postgres` tests. To do the same locally without touching the `harness` schema, point `ZUMI_HARNESS_DATABASE__SCHEMA_NAME` at a scratch schema and drop it afterwards.
 

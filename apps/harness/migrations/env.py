@@ -6,14 +6,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from src.core.config import get_settings
-from src.infrastructure.persistence import create_engine, metadata
+from src.db import Base, create_engine
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = metadata
+target_metadata = Base.metadata
 
 settings = get_settings().database
 

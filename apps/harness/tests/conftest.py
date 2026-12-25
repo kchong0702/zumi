@@ -39,14 +39,14 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.util._once import Once
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.clients.local_e2b import LocalE2B
 
 from src.core.config import NatsSettings, Settings, get_settings
+from src.db import Base
+from src.db import create_engine as create_async_engine
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
-from src.infrastructure.persistence import create_engine as create_async_engine
-from src.infrastructure.persistence import metadata
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
@@ -502,7 +502,7 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     )
     with engine.begin() as connection:
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        metadata.create_all(connection)
+        Base.metadata.create_all(connection)
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__URL", DATABASE_URL)
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
@@ -538,11 +538,11 @@ def run_id(database: Engine) -> str:
 
 
 @pytest.fixture
-async def engine(database: Engine) -> AsyncIterator[AsyncEngine]:
-    """The app's engine on the test's schema"""
+async def sessions(database: Engine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """The app's sessions on the test's schema"""
     settings = get_settings()
     engine = create_async_engine(settings.database, 2)
-    yield engine
+    yield async_sessionmaker(engine)
     await engine.dispose()
 
 

@@ -7,10 +7,10 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.core.config import DatabaseSettings
-from src.infrastructure.persistence.enums import RunChannel
+from src.db import RunChannel
 
 
 def _psycopg_url(settings: DatabaseSettings) -> str:
@@ -19,16 +19,6 @@ def _psycopg_url(settings: DatabaseSettings) -> str:
         make_url(settings.url.get_secret_value())
         .set(drivername="postgresql")
         .render_as_string(hide_password=False)
-    )
-
-
-def create_engine(settings: DatabaseSettings, pool_size: int) -> AsyncEngine:
-    """An async SQLAlchemy engine for the harness's own tables, working in its
-    schema and keeping pool_size connections open"""
-    return create_async_engine(
-        settings.url.get_secret_value(),
-        pool_size=pool_size,
-        connect_args={"options": f"-c search_path={settings.schema_name}"},
     )
 
 
