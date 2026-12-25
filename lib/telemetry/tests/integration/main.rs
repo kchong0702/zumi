@@ -1,2 +1,1 @@
-mod logging;
 mod propagation;
