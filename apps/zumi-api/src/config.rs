@@ -22,7 +22,7 @@ pub use harness::Harness;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
-pub use search::{Brave, Exa, Provider, PublicSites, Search, Searxng, Tavily};
+pub use search::{Provider, ProviderSettings, Search, Site};
 pub use sign_in::{SignIn, TokenKey};
 
 #[derive(Deserialize, Validate)]
@@ -73,7 +73,7 @@ mod tests {
     use figment::Jail;
     use secrecy::ExposeSecret;
 
-    use super::{Config, Environment};
+    use super::{Config, Environment, Provider};
 
     const CONFIG: &str = include_str!("../config.toml");
     const ENV_EXAMPLE: &str = include_str!("../.env.example");
@@ -137,6 +137,16 @@ mod tests {
             "no search providers",
             ("ZUMI_API_SEARCH__PRIORITY", "[]"),
             "search.priority: must list at least one provider",
+        ),
+        (
+            "a search provider's url that isn't one",
+            ("ZUMI_API_SEARCH__PROVIDERS__EXA__URL", "exa"),
+            "search.providers[0].url",
+        ),
+        (
+            "a public site's url that isn't one",
+            ("ZUMI_API_SEARCH__PUBLIC_SITES__ARXIV", "arxiv"),
+            "search.public_sites",
         ),
         (
             "an unknown search provider",
@@ -239,10 +249,14 @@ mod tests {
                 &config.sign_in.token_key.0,
                 b"dev-zumi-api-token-key-32-bytes!"
             );
-            assert_eq!(config.search.exa.api_key.expose_secret(), "");
-            assert_eq!(config.search.tavily.api_key.expose_secret(), "");
-            assert_eq!(config.search.brave.api_key.expose_secret(), "");
-            assert_eq!(config.search.searxng.url, "");
+            for provider in [Provider::Exa, Provider::Tavily, Provider::Brave] {
+                assert_eq!(
+                    config.search.providers[&provider].api_key.expose_secret(),
+                    ""
+                );
+            }
+
+            assert_eq!(config.search.providers[&Provider::Searxng].url, "");
             assert_eq!(config.rerank.url, "");
             assert_eq!(config.search.default_results, 5);
             assert_eq!(config.mcp.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
@@ -280,6 +294,29 @@ mod tests {
             };
 
             assert!(error.contains("client_secret"), "{error}");
+
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn refuses_a_priority_provider_that_has_no_settings() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file(
+                "config.toml",
+                &CONFIG.replace(
+                    "[search.providers.tavily]\nurl = \"https://api.tavily.com\"\n",
+                    "",
+                ),
+            )?;
+            set_secrets(jail);
+
+            let Err(error) = load() else {
+                panic!("a config with no Tavily settings loaded");
+            };
+
+            assert!(error.contains("priority lists Tavily"), "{error}");
 
             Ok(())
         });

@@ -38,28 +38,28 @@ default_results = 5
 max_results = 10
 max_provider_results = 20
 rerank_depth = 20
+highlight_chars = 2000
 max_text_chars = 500
 timeout = "4s"
 
-[search.exa]
+[search.providers.exa]
 url = "https://api.exa.ai"
-highlight_chars = 2000
 
-[search.tavily]
+[search.providers.tavily]
 url = "https://api.tavily.com"
 
-[search.brave]
+[search.providers.brave]
 url = "https://api.search.brave.com"
 
-[search.searxng]
+[search.providers.searxng]
 url = ""
 
 [search.public_sites]
-openalex_url = "https://api.openalex.org"
-arxiv_url = "https://export.arxiv.org"
-github_url = "https://api.github.com"
-wikipedia_url = "https://en.wikipedia.org"
-stack_exchange_url = "https://api.stackexchange.com"
+openalex = "https://api.openalex.org"
+arxiv = "https://export.arxiv.org"
+github = "https://api.github.com"
+wikipedia = "https://en.wikipedia.org"
+stack_overflow = "https://api.stackexchange.com"
 
 [rerank]
 url = ""
