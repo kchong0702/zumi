@@ -6,9 +6,8 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 
 1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the `DATABASE_URL` the tests use.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `ZUMI_CHANNEL_DATABASE__URL` and `DATABASE_URL` in `.env`.
-3. Run `pnpm exec nx run channel-service:migrate`. It runs `cargo run -p channel-service migrate`, which creates the `channel` schema when missing and applies the embedded migrations, keeping their versions in `channel._sqlx_migrations`. Run it again after you pull a new migration. `cargo run -p channel-service migrate down` reverts every migration.
-4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
-5. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
+3. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
+4. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
 To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi"}`.
 
@@ -16,15 +15,7 @@ To try the socket without the app, get an app token the way the app does: sign i
 
 `docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `ZUMI_CHANNEL_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`ZUMI_CHANNEL_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the client secret from the root `KEYCLOAK_CHANNEL_CLIENT_SECRET` and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8400` (`CHANNEL_SERVICE_HOST_PORT`). The image is built with cargo-chef, so dependencies stay cached until `Cargo.lock` changes, and runs on distroless `cc` as `nonroot`. Build it with `pnpm exec nx run channel-service:build`.
 
-The one-shot `channel-service-migrate` service runs the same image with `migrate` once Postgres is healthy. `channel-service` starts only after it exits successfully and Keycloak is healthy, so `docker compose --profile apps up` applies new migrations before every start.
-
 The service calls the harness at `CHANNEL_HARNESS_URL`, `http://harness:8000` by default, the name of the harness app's compose service. This repository's compose project doesn't run the harness yet, so set `CHANNEL_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
-
-## Migrations
-
-To change a table, add the next numbered pair to `migrations/`, such as `0002_add_channels.up.sql` and `0002_add_channels.down.sql`. Name tables without a schema: the connection's `search_path` picks it. `sqlx::migrate!` embeds the files in the binary, and `build.rs` rebuilds it when they change, so a rebuilt image carries them.
-
-The `Migrations` GitHub workflow applies the migrations to a fresh Postgres, reverts them and applies them again.
 
 ## Checks
 

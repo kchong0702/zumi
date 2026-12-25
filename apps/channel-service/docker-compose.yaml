@@ -16,14 +16,6 @@ x-channel-service: &channel-service
     ZUMI_CHANNEL_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 
 services:
-  channel-service-migrate:
-    <<: *channel-service
-    command: ["migrate"]
-    restart: "no"
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   channel-service:
     <<: *channel-service
     restart: always
@@ -33,7 +25,5 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-      channel-service-migrate:
-        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${CHANNEL_SERVICE_HOST_PORT:-8400}:8000"

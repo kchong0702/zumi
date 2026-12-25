@@ -20,13 +20,6 @@
         "cwd": "apps/channel-service"
       }
     },
-    "migrate": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "cargo run -p channel-service migrate",
-        "cwd": "apps/channel-service"
-      }
-    },
     "lint": {
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo"],

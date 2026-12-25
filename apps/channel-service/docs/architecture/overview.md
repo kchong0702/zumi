@@ -22,7 +22,7 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 | Module          | Holds                                                                                                          |
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves             |
+| `main.rs`       | The binary: loads the config, then serves                                                                      |
 | `lib.rs`        | The module list, nothing else                                                                                  |
 | `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
 | `router`        | The routes, `/health` and `/ws`                                                                                |
@@ -48,7 +48,6 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | Reconnect backoff | Computed in `relay`, jitter from `fastrand`                                                             | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
 | Postgres          | `sqlx` 0.9, runtime queries                                                                             | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
 | Migrations        | `sqlx::migrate!`, reversible, embedded                                                                  | `refinery`, which has no down migrations                                                             |
-| Commands          | `clap`                                                                                                  | Reading `std::env::args` by hand                                                                     |
 | Config            | `figment` with `dotenvy`, checked with `validator`                                                      | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
 | Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`                                                         | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
 | Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`                                                |                                                                                                      |
