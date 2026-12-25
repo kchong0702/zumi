@@ -28,8 +28,8 @@ RUN cargo build --release --package channel-service --bin channel-service
 
 FROM gcr.io/distroless/cc-debian13:nonroot AS channel-service
 
-ENV ZUMI_CHANNEL_APP__HOST=0.0.0.0 \
-    ZUMI_CHANNEL_APP__PORT=8000
+ENV CHANNEL_SERVICE_APP__HOST=0.0.0.0 \
+    CHANNEL_SERVICE_APP__PORT=8000
 
 WORKDIR /app
 

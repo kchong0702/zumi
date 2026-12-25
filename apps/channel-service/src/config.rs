@@ -42,7 +42,7 @@ impl Config {
     pub fn load() -> anyhow::Result<Self> {
         let config: Self = Figment::new()
             .merge(Toml::file_exact("config.toml"))
-            .merge(Env::prefixed("ZUMI_CHANNEL_").split("__"))
+            .merge(Env::prefixed("CHANNEL_SERVICE_").split("__"))
             .extract()
             .context("failed to load the configuration")?;
         config.validate().context("invalid configuration")?;

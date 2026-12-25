@@ -5,7 +5,7 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 ## Locally
 
 1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the `DATABASE_URL` the tests use.
-2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `ZUMI_CHANNEL_DATABASE__URL` and `DATABASE_URL` in `.env`.
+2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `CHANNEL_SERVICE_DATABASE__URL` and `DATABASE_URL` in `.env`.
 3. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 4. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
@@ -13,7 +13,7 @@ To try the socket without the app, get an app token the way the app does: sign i
 
 ## In Docker Compose
 
-`docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `ZUMI_CHANNEL_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`ZUMI_CHANNEL_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the client secret from the root `KEYCLOAK_CHANNEL_CLIENT_SECRET` and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8400` (`CHANNEL_SERVICE_HOST_PORT`). The image is built with cargo-chef, so dependencies stay cached until `Cargo.lock` changes, and runs on distroless `cc` as `nonroot`. Build it with `pnpm exec nx run channel-service:build`.
+`docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `CHANNEL_SERVICE_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`CHANNEL_SERVICE_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the client secret from `apps/channel-service/.env`, which must match the root `KEYCLOAK_CHANNEL_CLIENT_SECRET`, and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8400` (`CHANNEL_HOST_PORT`). The image is built with cargo-chef, so dependencies stay cached until `Cargo.lock` changes, and runs on distroless `cc` as `nonroot`. Build it with `pnpm exec nx run channel-service:build`.
 
 The service calls the harness at `CHANNEL_HARNESS_URL`, `http://harness:8000` by default, the name of the harness app's compose service. This repository's compose project doesn't run the harness yet, so set `CHANNEL_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
 
