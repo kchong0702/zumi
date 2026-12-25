@@ -37,7 +37,7 @@ async fn sends_traces_and_metrics_before_it_stops() {
     let service = Service {
         version: "1",
         environment: "dev",
-        silenced: &[],
+        disabled_log_targets: &[],
     };
 
     let telemetry = Telemetry::init(&config, &service).unwrap();

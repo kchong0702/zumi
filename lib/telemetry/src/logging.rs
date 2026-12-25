@@ -8,8 +8,8 @@ use tracing_subscriber::{
 
 use crate::config::LogFormat;
 
-pub fn filter(level: &str, silenced: &[&str]) -> Result<EnvFilter, ParseError> {
-    silenced
+pub fn filter(level: &str, disabled_log_targets: &[&str]) -> Result<EnvFilter, ParseError> {
+    disabled_log_targets
         .iter()
         .try_fold(EnvFilter::try_new(level)?, |filter, target| {
             let off: Directive = format!("{target}=off").parse()?;

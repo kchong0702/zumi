@@ -20,7 +20,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         &Service {
             version: env!("CARGO_PKG_VERSION"),
             environment: config.app.env.as_str(),
-            silenced: &[],
+            disabled_log_targets: &[],
         },
     )?;
 

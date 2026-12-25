@@ -12,7 +12,7 @@ const SPAN_LEVEL: &str = "info";
 pub struct Service<'a> {
     pub version: &'static str,
     pub environment: &'static str,
-    pub silenced: &'a [&'a str],
+    pub disabled_log_targets: &'a [&'a str],
 }
 
 pub struct Telemetry {
@@ -40,10 +40,12 @@ impl Telemetry {
             .then(|| metrics::provider(config, resource))
             .transpose()?;
 
-        let logs = logging::layer(config.log_format)
-            .with_filter(logging::filter(&config.log_level, service.silenced)?);
+        let logs = logging::layer(config.log_format).with_filter(logging::filter(
+            &config.log_level,
+            service.disabled_log_targets,
+        )?);
 
-        let spans = logging::filter(SPAN_LEVEL, service.silenced)?;
+        let spans = logging::filter(SPAN_LEVEL, service.disabled_log_targets)?;
         let spans = tracer.as_ref().map(|provider| {
             tracing_opentelemetry::layer()
                 .with_tracer(provider.tracer(config.service_name.clone()))

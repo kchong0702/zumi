@@ -16,14 +16,14 @@ let telemetry = Telemetry::init(
     &Service {
         version: env!("CARGO_PKG_VERSION"),
         environment: config.app.env.as_str(),
-        silenced: &[],
+        disabled_log_targets: &[],
     },
 )?;
 let result = server::serve(config).await;
 telemetry.shutdown();
 ```
 
-- **Logs.** `tracing` events go to stderr as JSON or text, filtered by `log_level`. `silenced` names log targets that stay off whatever the level.
+- **Logs.** `tracing` events go to stderr as JSON or text, filtered by `log_level`. `disabled_log_targets` names the log targets that stay off whatever the level.
 - **Traces.** With `tracing_enabled`, spans at `info` and above go over OTLP HTTP to `<otlp_endpoint>/v1/traces`, whatever the log level.
 - **Metrics.** With `metrics_enabled`, metrics go to `<otlp_endpoint>/v1/metrics` once a minute. `http_metrics()` is the layer that records how long each HTTP request took and how large it was.
 - **One trace across services.** `request_span` makes the span of an incoming request. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.

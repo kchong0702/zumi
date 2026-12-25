@@ -1,7 +1,7 @@
 use telemetry::{Error, filter};
 
 #[test]
-fn silences_a_target_whatever_the_level() {
+fn a_disabled_target_stays_off_whatever_the_level() {
     let filter = filter("trace,noisy=debug", &["noisy"]).unwrap();
 
     assert!(filter.to_string().contains("noisy=off"), "{filter}");
