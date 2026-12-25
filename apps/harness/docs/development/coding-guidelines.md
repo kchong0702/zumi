@@ -8,31 +8,31 @@ Before you build a mechanism, check whether LangChain, LangGraph, deepagents, AG
 
 Examples in this codebase:
 
-| Need                                               | Convention used                                                                                                                                             |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`                                                                                      |
-| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                                                                                        |
-| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                                                                                           |
-| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`                                                                              |
-| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                                                                                                  |
-| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input                                                                                 |
-| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])`                                                                        |
-| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                                                                                                |
-| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                                                                                       |
-| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                                                                                             |
-| Call the MCP server as the run's user              | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection                                                                                |
-| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does                                                                         |
-| Let an agent edit a folder                         | A deepagents `FilesystemBackend` route with `FilesystemPermission` rules, as the wiki                                                                       |
-| Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`                                                                        |
-| Show the client a message only once it is checked  | `ag-ui-langgraph`'s `emit-messages` metadata and `manually_emit_message` event                                                                              |
-| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                                                                                          |
-| Cap how often one tool is called in a run          | LangChain's `ToolCallLimitMiddleware`, as `QuickSearchLimitMiddleware` does                                                                                 |
-| Hand part of an agent's own job to a subagent      | A deepagents `SubAgent` in `build_agent`'s `subagents`, run by `task`, with `response_format` for what it returns, as Sothoth's researcher                  |
-| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                                                                                                |
-| Wire singletons and dependencies                   | `dependency-injector` containers                                                                                                                            |
-| Tell another service of a change once it commits   | An `outbox` row written in the change's transaction, sent through `MessageQueue` with its id as `Nats-Msg-Id`                                               |
-| Hand work to one free process and try it again     | A row in Postgres with `attempts` and `next_attempt_at`, taken with `FOR UPDATE SKIP LOCKED`, and a `RunSignal` sent with that transaction, as `wakes` does |
-| Repeat a job of the harness's own                  | A command in `src/jobs/` that does what is due once, started by a clock outside the harness, with what is due in the feature's own table                    |
+| Need                                               | Convention used                                                                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Offer a tool only after a skill is read            | deepagents `metadata.include_tools` with `SkillsMiddleware(tools=...)`                                                                      |
+| Serve an agent's graph over AG-UI                  | `ag-ui-langgraph`'s `LangGraphAgent`                                                                                                        |
+| Continue a resumed run from a checkpoint           | `ag-ui-langgraph`'s continue mode, with `forwardedProps.nodeName`                                                                           |
+| Keep a conversation across turns                   | A LangGraph checkpoint thread per `threads` row, saved by `AsyncPostgresSaver`                                                              |
+| Use an MCP server's tools                          | `langchain-mcp-adapters`' `load_mcp_tools`                                                                                                  |
+| Pass a client's choice, such as a mode, into a run | AG-UI `forwardedProps`, which `ag-ui-langgraph` puts into the graph's input                                                                 |
+| Answer without the agent's model, in code          | A `before_agent` hook that jumps to the end, with `hook_config(can_jump_to=["end"])`                                                        |
+| Give the model a tool's failure as its result      | LangChain's `ToolErrorMiddleware`, given the tools it covers                                                                                |
+| Summarise a long thread                            | LangChain's `SummarizationMiddleware`                                                                                                       |
+| Register a run with another service as the user    | Keycloak's standard token exchange, as the harness's own client                                                                             |
+| Call the MCP server as the run's user              | A run token from the Zumi API, sent by an `httpx.Auth` on the MCP connection                                                                |
+| Check a local tool against the run token's scope   | A LangChain `AgentMiddleware` with `awrap_tool_call`, as `ToolScopeMiddleware` does                                                         |
+| Let an agent edit a folder                         | A deepagents `FilesystemBackend` route with `FilesystemPermission` rules, as the wiki                                                       |
+| Do something when the agent ends, or send it back  | An `after_agent` hook with `hook_config(can_jump_to=["model"])`, as `WikiMiddleware`                                                        |
+| Show the client a message only once it is checked  | `ag-ui-langgraph`'s `emit-messages` metadata and `manually_emit_message` event                                                              |
+| Count a run's tokens and tool calls                | A LangChain `AsyncCallbackHandler`                                                                                                          |
+| Cap how often one tool is called in a run          | LangChain's `ToolCallLimitMiddleware`, as `QuickSearchLimitMiddleware` does                                                                 |
+| Hand part of an agent's own job to a subagent      | A deepagents `SubAgent` in `build_agent`'s `subagents`, run by `task`, with `response_format` for what it returns, as Sothoth's researcher  |
+| Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                                                                                |
+| Wire singletons and dependencies                   | `dependency-injector` containers                                                                                                            |
+| Tell another service of a change once it commits   | An `outbox` row written in the change's transaction, sent by the relay's `OutboxWorker` through `MessageQueue` with its id as `Nats-Msg-Id` |
+| Hand work to one free process and try it again     | An `outbox` row on a `Subject` of its own, handled by an `OutboxWorker`, and a `RunSignal` sent with that transaction, as `wakes` does      |
+| Repeat a job of the harness's own                  | A command in `src/jobs/` that does what is due once, started by a clock outside the harness, with what is due in the feature's own table    |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
 
@@ -71,7 +71,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 ## Database
 
 - Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries and `errors.py` when it has its own exceptions.
-- Put an enum that more than one feature uses, such as `Author`, in `src/shared/enums.py`.
+- Put an enum that more than one feature uses, such as `Author`, in `src/shared/enums.py`, and what more than one feature shares as a whole, such as the outbox, in a folder of its own in `src/shared/`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
 - Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Record and follow a run's events, and signal other processes about a run, only through the `RunEventStream` protocol in `src/infrastructure/event_streams/run_event_stream/`. What Postgres needs for that, such as its channels and its waiting readers, stays inside `PostgresRunEventStream`. A signal that isn't an event of the run is a `RunSignal`.

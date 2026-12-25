@@ -27,6 +27,15 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("subject", sa.Text(), nullable=False),
         sa.Column("message", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column(
+            "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "next_attempt_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -42,6 +51,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_outbox")),
+    )
+    op.create_index(
+        "ix_outbox_subject_next_attempt_at",
+        "outbox",
+        ["subject", "next_attempt_at"],
+        unique=False,
     )
     op.create_table(
         "research_snapshots",
@@ -289,6 +304,8 @@ def upgrade() -> None:
             "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("owner", sa.Text(), nullable=True),
+        sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -308,6 +325,13 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_runs")),
         sa.UniqueConstraint("id", "thread_id", name=op.f("uq_runs_id")),
+    )
+    op.create_index(
+        "ix_runs_heartbeat_at",
+        "runs",
+        ["heartbeat_at"],
+        unique=False,
+        postgresql_where=sa.text("status = 'running'"),
     )
     op.create_index(
         "ix_runs_pending_created_at",
@@ -572,41 +596,6 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
-        "run_owners",
-        sa.Column("run_id", sa.Text(), nullable=False),
-        sa.Column("owner", sa.Text(), nullable=False),
-        sa.Column(
-            "heartbeat_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(
-            ["run_id"],
-            ["runs.id"],
-            name=op.f("fk_run_owners_run_id_runs"),
-            ondelete="CASCADE",
-        ),
-        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_run_owners")),
-    )
-    op.create_index(
-        "ix_run_owners_heartbeat_at", "run_owners", ["heartbeat_at"], unique=False
-    )
-    op.create_table(
         "run_tool_usage",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=False),
@@ -645,50 +634,6 @@ def upgrade() -> None:
             name=op.f("uq_run_tool_usage_run_id"),
             postgresql_nulls_not_distinct=True,
         ),
-    )
-    op.create_table(
-        "wakes",
-        sa.Column("run_id", sa.Text(), nullable=False),
-        sa.Column("thread_id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
-        ),
-        sa.Column(
-            "next_attempt_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(
-            ["run_id"],
-            ["runs.id"],
-            name=op.f("fk_wakes_run_id_runs"),
-            ondelete="CASCADE",
-        ),
-        sa.ForeignKeyConstraint(
-            ["thread_id"],
-            ["threads.id"],
-            name=op.f("fk_wakes_thread_id_threads"),
-            ondelete="CASCADE",
-        ),
-        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_wakes")),
-    )
-    op.create_index(
-        "ix_wakes_next_attempt_at", "wakes", ["next_attempt_at"], unique=False
     )
     op.create_table(
         "experiment_runs",
@@ -965,11 +910,7 @@ def downgrade() -> None:
     op.drop_table("quiz_questions")
     op.drop_index("ix_experiment_runs_experiment_id", table_name="experiment_runs")
     op.drop_table("experiment_runs")
-    op.drop_index("ix_wakes_next_attempt_at", table_name="wakes")
-    op.drop_table("wakes")
     op.drop_table("run_tool_usage")
-    op.drop_index("ix_run_owners_heartbeat_at", table_name="run_owners")
-    op.drop_table("run_owners")
     op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")
@@ -997,6 +938,11 @@ def downgrade() -> None:
         table_name="runs",
         postgresql_where=sa.text("status = 'pending'"),
     )
+    op.drop_index(
+        "ix_runs_heartbeat_at",
+        table_name="runs",
+        postgresql_where=sa.text("status = 'running'"),
+    )
     op.drop_table("runs")
     op.drop_index(
         "ix_research_source_versions_snapshot_id", table_name="research_source_versions"
@@ -1020,5 +966,6 @@ def downgrade() -> None:
     op.drop_table("threads")
     op.drop_table("research_sources")
     op.drop_table("research_snapshots")
+    op.drop_index("ix_outbox_subject_next_attempt_at", table_name="outbox")
     op.drop_table("outbox")
     # ### end Alembic commands ###

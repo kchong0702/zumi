@@ -68,13 +68,19 @@ class NewSnapshot(BaseModel):
     """The original file in R2, none until the Zumi API keeps it there"""
 
 
-class NewSourceRead(NewSnapshot):
+class SourceRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     run_id: str
     """The run that read the snapshot"""
+
+    source_id: UUID
+    """The source read"""
+
+    version: int
+    """The version of the source read, whose text is the snapshot's"""
 
     address: str
     """The address the source was read from; a source keeps the one first given,
@@ -90,17 +96,44 @@ class NewSourceRead(NewSnapshot):
     read_at: datetime
     """When the run read it"""
 
+    snapshot_id: str
+    """The snapshot's id, src_ and the first 12 hex digits of hash, or an image's,
+    img_ and those digits"""
 
-class SourceRead(NewSourceRead):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
+    hash: str
+    """The SHA-256 of text, or of an image's file, in hex"""
 
-    source_id: UUID
-    """The source read"""
+    kind: SourceKind
+    """What the source is, which says how its text was read"""
 
-    version: int
-    """The version of the source read, whose text is the snapshot's"""
+    title: str | None
+    """The source's title, when it has one"""
+
+    author: str | None
+    """Who made an image, as its library names them, none when it names no one and
+    for every other source"""
+
+    licence: str | None
+    """An image's licence, as its library names it, none when it names none and for
+    every other source"""
+
+    doi: str | None
+    """The DOI its doi.org address or the source itself names, none when neither
+    names one"""
+
+    text: str | None
+    """The snapshot's lines joined by newlines, the first line being 1; none for an
+    image"""
+
+    page_notes: tuple[PageNote, ...] = ()
+    """The snapshot's pages, each with its note, empty when its text fits one page"""
+
+    ocr_lines: tuple[int, ...] = ()
+    """The lines, counted from 1, whose maths a model read from the original's
+    picture"""
+
+    file_id: str | None = None
+    """The original file in R2, none until the Zumi API keeps it there"""
 
 
 class SourceVersion(BaseModel):

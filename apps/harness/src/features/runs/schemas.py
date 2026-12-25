@@ -10,7 +10,6 @@ from src.features.runs.enums import (
     MessageRole,
     RunErrorCode,
     RunStatus,
-    Subject,
     ThreadKind,
 )
 
@@ -232,9 +231,6 @@ class Wake(BaseModel):
     run_id: str
     """The task's run that ended"""
 
-    attempts: int
-    """How many times a process took the wake, this one included"""
-
 
 class RunStarted(BaseModel):
     model_config = ConfigDict(
@@ -250,24 +246,6 @@ class RunStarted(BaseModel):
 
     user_id: UUID
     """The user whose thread the run is on"""
-
-
-class OutboxMessageRead(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    id: int
-    """The row's id, which the message queue drops a message sent again by"""
-
-    subject: Subject
-    """The subject the message is published on"""
-
-    message: str
-    """The message as JSON"""
-
-    created_at: datetime
-    """When the change it announces happened"""
 
 
 class LatestRun(BaseModel):

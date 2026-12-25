@@ -22,7 +22,6 @@ from src.features.runs.enums import (
     MessageRole,
     RunErrorCode,
     RunStatus,
-    Subject,
     ThreadKind,
 )
 
@@ -59,7 +58,8 @@ class Thread(AuditMixin, Base):
 
 
 class Run(AuditMixin, Base):
-    """Each run of an agent on a thread, with the turn it ran"""
+    """Each run of an agent on a thread, with the turn it ran, the process that runs it
+    as owner and when that process last marked it alive"""
 
     __tablename__ = "runs"
     __table_args__ = (
@@ -81,6 +81,11 @@ class Run(AuditMixin, Base):
             postgresql_where=text("status = 'pending'"),
         ),
         Index("ix_runs_thread_id_created_at", "thread_id", "created_at"),
+        Index(
+            "ix_runs_heartbeat_at",
+            "heartbeat_at",
+            postgresql_where=text("status = 'running'"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(primary_key=True)
@@ -95,20 +100,8 @@ class Run(AuditMixin, Base):
     cancel_requested_at: Mapped[datetime | None]
     attempts: Mapped[int] = mapped_column(server_default=text("0"))
     started_at: Mapped[datetime | None]
-
-
-class RunOwner(AuditMixin, Base):
-    """The process running each running run, while it runs it, and when it last marked
-    the run alive"""
-
-    __tablename__ = "run_owners"
-    __table_args__ = (Index("ix_run_owners_heartbeat_at", "heartbeat_at"),)
-
-    run_id: Mapped[str] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
-    )
-    owner: Mapped[str]
-    heartbeat_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    owner: Mapped[str | None]
+    heartbeat_at: Mapped[datetime | None]
 
 
 class RunEvent(AuditMixin, Base):
@@ -143,34 +136,6 @@ class Message(AuditMixin, Base):
     run_id: Mapped[str]
     role: Mapped[MessageRole] = mapped_column(EnumText(MessageRole))
     content: Mapped[str]
-
-
-class OutboxMessage(AuditMixin, Base):
-    """Each message for another service a committed change announces, written in the
-    change's transaction and deleted once the message queue has it"""
-
-    __tablename__ = "outbox"
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    subject: Mapped[Subject] = mapped_column(EnumText(Subject))
-    message: Mapped[dict[str, JsonValue]]
-
-
-class Wake(AuditMixin, Base):
-    """Each ended task run whose news the agent of the thread that started the task is
-    still to be woken for, and when a process may next try"""
-
-    __tablename__ = "wakes"
-    __table_args__ = (Index("ix_wakes_next_attempt_at", "next_attempt_at"),)
-
-    run_id: Mapped[str] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
-    )
-    thread_id: Mapped[UUID] = mapped_column(
-        ForeignKey("threads.id", ondelete="CASCADE")
-    )
-    attempts: Mapped[int] = mapped_column(server_default=text("0"))
-    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class RunModelUsage(AuditMixin, Base):

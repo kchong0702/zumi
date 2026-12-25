@@ -82,15 +82,6 @@ class RunErrorCode(StrEnum):
     tools"""
 
 
-class Subject(StrEnum):
-    runs_started = "runs.started"
-    """A run the harness started itself started, so its events can be streamed"""
-
-    refreshes = "refreshes"
-    """A cited source has a new version, so a refresh run is due for a user citing an
-    older one"""
-
-
 class MessageRole(StrEnum):
     user = "user"
     """The user's text"""
