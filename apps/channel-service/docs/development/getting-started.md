@@ -4,7 +4,7 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the `DATABASE_URL` the tests use.
+1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the database URL, `CHANNEL_SERVICE_DATABASE__URL`.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `CHANNEL_SERVICE_DATABASE__URL` in `.env`.
 3. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 4. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
