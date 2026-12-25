@@ -591,10 +591,13 @@ def test_a_wake_while_zumi_is_busy_waits_for_its_run_without_using_an_attempt(
         ZUMI_MAY_ANSWER.set()
         greeted.result(10)
         _settled(database, 4)
+        deadline = time.monotonic() + 10
+        while _wakes_kept(database):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
 
     assert busy == []
     assert attempts == [1]
-    assert _wakes_kept(database) == 0
     assert [_text(greeted.result())] == ["Hello."]
     assert get_notification_metadata(zumi.requests[1][-1])["data"]["status"] == (
         "waiting"
