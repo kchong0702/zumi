@@ -51,7 +51,7 @@ pnpm exec nx run telemetry:lint
 
 | Path                 | What it holds                                                                    |
 | -------------------- | -------------------------------------------------------------------------------- |
-| `src/lib.rs`         | `Telemetry`, which starts everything and sends what is left when it stops        |
+| `src/telemetry.rs`   | `Telemetry`, which starts everything and sends what is left when it stops        |
 | `src/config.rs`      | `Config`, the crate's settings                                                   |
 | `src/error.rs`       | `Error`, why telemetry could not start                                           |
 | `src/logging.rs`     | The log filter and the JSON or text output                                       |
