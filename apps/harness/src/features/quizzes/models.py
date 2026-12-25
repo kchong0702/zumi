@@ -37,7 +37,7 @@ class QuizQuestion(Base):
     __table_args__ = (
         CheckConstraint(
             "(format = 'free_text') = (reference_answer IS NOT NULL)",
-            name="ck_quiz_questions_reference_answer",
+            name="reference_answer",
         ),
     )
 
@@ -93,7 +93,7 @@ class QuizCitation(Base):
                 "research_source_versions.version",
             ],
         ),
-        CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
+        CheckConstraint("line_end >= line_start", name="lines"),
         Index("ix_quiz_citations_source_id_version", "source_id", "version"),
     )
 
@@ -124,9 +124,7 @@ class QuizResponse(Base):
             ],
             ondelete="CASCADE",
         ),
-        CheckConstraint(
-            "num_nonnulls(option_number, text) = 1", name="ck_quiz_responses_answer"
-        ),
+        CheckConstraint("num_nonnulls(option_number, text) = 1", name="answer"),
     )
 
     quiz_id: Mapped[UUID] = mapped_column(primary_key=True)

@@ -1,13 +1,15 @@
 import asyncio
 from logging.config import fileConfig
+from typing import Literal
 
 from alembic import context
+from alembic.autogenerate.api import AutogenContext
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from src.core.config import get_settings
 from src.db import models  # noqa: F401
-from src.db.base import Base
+from src.db.base import Base, EnumText
 from src.db.engine import create_engine
 
 config = context.config
@@ -25,6 +27,15 @@ def _include_name(name, type_, parent_names) -> bool:
     return type_ != "table" or name in target_metadata.tables
 
 
+def _render_item(
+    type_: str, obj: object, autogen_context: AutogenContext
+) -> str | Literal[False]:
+    """Write an EnumText column as the plain type it stores"""
+    if type_ == "type" and isinstance(obj, EnumText):
+        return "sa.Text()"
+    return False
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode, emitting SQL to the script output"""
     url = settings.url.get_secret_value()
@@ -34,6 +45,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         include_name=_include_name,
+        render_item=_render_item,
         version_table_schema=settings.schema_name,
     )
 
@@ -48,6 +60,7 @@ def do_run_migrations(connection: Connection) -> None:
         connection=connection,
         target_metadata=target_metadata,
         include_name=_include_name,
+        render_item=_render_item,
         version_table_schema=settings.schema_name,
     )
 

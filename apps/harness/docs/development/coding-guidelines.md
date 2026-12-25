@@ -74,6 +74,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
 - Keep `src/db/` to what every feature shares: the engine, the ORM `Base` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Read and write the tables through an `AsyncSession`, with queries on the models. Use `EnumText` for a column that holds an enum.
+- Leave primary keys, foreign keys and unique constraints unnamed: `Base`'s naming convention names them. Give a check only its own part, such as `subject`, which becomes `ck_threads_subject`.
 - In a repository, import the feature's own models as `models`, such as `models.Quiz`, so a table isn't mistaken for a pydantic type. Import another feature's model by name.
 
 ## Prompts

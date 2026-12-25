@@ -33,7 +33,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_outbox")),
     )
     op.create_table(
         "research_snapshots",
@@ -64,7 +64,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_research_snapshots")),
     )
     op.create_table(
         "research_sources",
@@ -77,8 +77,10 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("normalized_address"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_research_sources")),
+        sa.UniqueConstraint(
+            "normalized_address", name=op.f("uq_research_sources_normalized_address")
+        ),
     )
     op.create_table(
         "scheduled_jobs",
@@ -99,7 +101,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.PrimaryKeyConstraint("kind", "subject"),
+        sa.PrimaryKeyConstraint("kind", "subject", name=op.f("pk_scheduled_jobs")),
     )
     op.create_index(
         "ix_scheduled_jobs_next_run_at", "scheduled_jobs", ["next_run_at"], unique=False
@@ -120,13 +122,14 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "(kind = 'note') = (subject IS NOT NULL)", name="ck_threads_subject"
+            "(kind = 'note') = (subject IS NOT NULL)", name=op.f("ck_threads_subject")
         ),
         sa.ForeignKeyConstraint(
             ["parent_thread_id"],
             ["threads.id"],
+            name=op.f("fk_threads_parent_thread_id_threads"),
         ),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_threads")),
     )
     op.create_index(
         "ix_threads_user_id_kind", "threads", ["user_id", "kind"], unique=False
@@ -153,11 +156,17 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["snapshot_id"],
             ["research_snapshots.id"],
+            name=op.f("fk_research_source_versions_snapshot_id_research_snapshots"),
         ),
         sa.ForeignKeyConstraint(
-            ["source_id"], ["research_sources.id"], ondelete="CASCADE"
+            ["source_id"],
+            ["research_sources.id"],
+            name=op.f("fk_research_source_versions_source_id_research_sources"),
+            ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("source_id", "version"),
+        sa.PrimaryKeyConstraint(
+            "source_id", "version", name=op.f("pk_research_source_versions")
+        ),
     )
     op.create_index(
         "ix_research_source_versions_snapshot_id",
@@ -188,11 +197,10 @@ def upgrade() -> None:
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
-            ["thread_id"],
-            ["threads.id"],
+            ["thread_id"], ["threads.id"], name=op.f("fk_runs_thread_id_threads")
         ),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("id", "thread_id", name="uq_runs_id_thread_id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_runs")),
+        sa.UniqueConstraint("id", "thread_id", name=op.f("uq_runs_id")),
     )
     op.create_index(
         "ix_runs_pending_created_at",
@@ -241,8 +249,13 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_experiments_run_id_runs"),
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_experiments")),
     )
     op.create_index(
         "ix_experiments_user_id_name", "experiments", ["user_id", "name"], unique=False
@@ -263,10 +276,10 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["run_id", "thread_id"],
             ["runs.id", "runs.thread_id"],
-            name="fk_messages_run_id_thread_id_runs",
+            name=op.f("fk_messages_run_id_runs"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_messages")),
     )
     op.create_index("ix_messages_run_id", "messages", ["run_id"], unique=False)
     op.create_index(
@@ -288,8 +301,13 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_quizzes_run_id_runs"),
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_quizzes")),
     )
     op.create_table(
         "research_reads",
@@ -307,13 +325,21 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_research_reads_run_id_runs"),
+            ondelete="SET NULL",
+        ),
         sa.ForeignKeyConstraint(
             ["source_id", "version"],
             ["research_source_versions.source_id", "research_source_versions.version"],
+            name=op.f("fk_research_reads_source_id_research_source_versions"),
         ),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("run_id", "source_id", "version"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_research_reads")),
+        sa.UniqueConstraint(
+            "run_id", "source_id", "version", name=op.f("uq_research_reads_run_id")
+        ),
     )
     op.create_index(
         "ix_research_reads_source_id_version",
@@ -339,8 +365,13 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_run_events_run_id_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_events")),
     )
     op.create_index(
         "ix_run_events_run_id_id", "run_events", ["run_id", "id"], unique=False
@@ -357,10 +388,20 @@ def upgrade() -> None:
         sa.Column("reasoning_tokens", sa.Integer(), nullable=False),
         sa.Column("cached_input_tokens", sa.Integer(), nullable=False),
         sa.Column("cache_write_input_tokens", sa.Integer(), nullable=False),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_run_model_usage_run_id_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_model_usage")),
         sa.UniqueConstraint(
-            "run_id", "agent", "provider", "model", postgresql_nulls_not_distinct=True
+            "run_id",
+            "agent",
+            "provider",
+            "model",
+            name=op.f("uq_run_model_usage_run_id"),
+            postgresql_nulls_not_distinct=True,
         ),
     )
     op.create_table(
@@ -373,8 +414,13 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("run_id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_run_owners_run_id_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_run_owners")),
     )
     op.create_index(
         "ix_run_owners_heartbeat_at", "run_owners", ["heartbeat_at"], unique=False
@@ -389,10 +435,20 @@ def upgrade() -> None:
         sa.Column("calls", sa.Integer(), nullable=False),
         sa.Column("failures", sa.Integer(), nullable=False),
         sa.Column("duration_ms", sa.Integer(), nullable=False),
-        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_run_tool_usage_run_id_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_tool_usage")),
         sa.UniqueConstraint(
-            "run_id", "agent", "tool", "provider", postgresql_nulls_not_distinct=True
+            "run_id",
+            "agent",
+            "tool",
+            "provider",
+            name=op.f("uq_run_tool_usage_run_id"),
+            postgresql_nulls_not_distinct=True,
         ),
     )
     op.create_table(
@@ -408,9 +464,12 @@ def upgrade() -> None:
         sa.Column("verdict", sa.Text(), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(
-            ["experiment_id"], ["experiments.id"], ondelete="CASCADE"
+            ["experiment_id"],
+            ["experiments.id"],
+            name=op.f("fk_experiment_runs_experiment_id_experiments"),
+            ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_experiment_runs")),
     )
     op.create_index(
         "ix_experiment_runs_experiment_id",
@@ -427,10 +486,17 @@ def upgrade() -> None:
         sa.Column("reference_answer", sa.Text(), nullable=True),
         sa.CheckConstraint(
             "(format = 'free_text') = (reference_answer IS NOT NULL)",
-            name="ck_quiz_questions_reference_answer",
+            name=op.f("ck_quiz_questions_reference_answer"),
         ),
-        sa.ForeignKeyConstraint(["quiz_id"], ["quizzes.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("quiz_id", "question_number"),
+        sa.ForeignKeyConstraint(
+            ["quiz_id"],
+            ["quizzes.id"],
+            name=op.f("fk_quiz_questions_quiz_id_quizzes"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint(
+            "quiz_id", "question_number", name=op.f("pk_quiz_questions")
+        ),
     )
     op.create_table(
         "experiment_notes",
@@ -445,9 +511,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["experiment_run_id"], ["experiment_runs.id"], ondelete="CASCADE"
+            ["experiment_run_id"],
+            ["experiment_runs.id"],
+            name=op.f("fk_experiment_notes_experiment_run_id_experiment_runs"),
+            ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("user_id", "name"),
+        sa.PrimaryKeyConstraint("user_id", "name", name=op.f("pk_experiment_notes")),
     )
     op.create_table(
         "quiz_citations",
@@ -457,18 +526,27 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("line_start", sa.Integer(), nullable=False),
         sa.Column("line_end", sa.Integer(), nullable=False),
-        sa.CheckConstraint("line_end >= line_start", name="ck_quiz_citations_lines"),
+        sa.CheckConstraint(
+            "line_end >= line_start", name=op.f("ck_quiz_citations_lines")
+        ),
         sa.ForeignKeyConstraint(
             ["quiz_id", "question_number"],
             ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+            name=op.f("fk_quiz_citations_quiz_id_quiz_questions"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["source_id", "version"],
             ["research_source_versions.source_id", "research_source_versions.version"],
+            name=op.f("fk_quiz_citations_source_id_research_source_versions"),
         ),
         sa.PrimaryKeyConstraint(
-            "quiz_id", "question_number", "source_id", "version", "line_start"
+            "quiz_id",
+            "question_number",
+            "source_id",
+            "version",
+            "line_start",
+            name=op.f("pk_quiz_citations"),
         ),
     )
     op.create_index(
@@ -487,9 +565,12 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["quiz_id", "question_number"],
             ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+            name=op.f("fk_quiz_options_quiz_id_quiz_questions"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("quiz_id", "question_number", "option_number"),
+        sa.PrimaryKeyConstraint(
+            "quiz_id", "question_number", "option_number", name=op.f("pk_quiz_options")
+        ),
     )
     op.create_index(
         "ix_quiz_options_correct",
@@ -513,7 +594,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "num_nonnulls(option_number, text) = 1", name="ck_quiz_responses_answer"
+            "num_nonnulls(option_number, text) = 1",
+            name=op.f("ck_quiz_responses_answer"),
         ),
         sa.ForeignKeyConstraint(
             ["quiz_id", "question_number", "option_number"],
@@ -522,14 +604,18 @@ def upgrade() -> None:
                 "quiz_options.question_number",
                 "quiz_options.option_number",
             ],
+            name=op.f("fk_quiz_responses_quiz_id_quiz_options"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["quiz_id", "question_number"],
             ["quiz_questions.quiz_id", "quiz_questions.question_number"],
+            name=op.f("fk_quiz_responses_quiz_id_quiz_questions"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("quiz_id", "question_number"),
+        sa.PrimaryKeyConstraint(
+            "quiz_id", "question_number", name=op.f("pk_quiz_responses")
+        ),
     )
     # ### end Alembic commands ###
 

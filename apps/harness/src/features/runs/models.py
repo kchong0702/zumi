@@ -33,9 +33,7 @@ class Thread(Base):
 
     __tablename__ = "threads"
     __table_args__ = (
-        CheckConstraint(
-            "(kind = 'note') = (subject IS NOT NULL)", name="ck_threads_subject"
-        ),
+        CheckConstraint("(kind = 'note') = (subject IS NOT NULL)", name="subject"),
         Index(
             "ix_threads_user_id_kind_subject",
             "user_id",
@@ -63,7 +61,7 @@ class Run(Base):
 
     __tablename__ = "runs"
     __table_args__ = (
-        UniqueConstraint("id", "thread_id", name="uq_runs_id_thread_id"),
+        UniqueConstraint("id", "thread_id"),
         Index(
             "ix_runs_running_thread_id",
             "thread_id",
@@ -135,7 +133,6 @@ class Message(Base):
             ["run_id", "thread_id"],
             ["runs.id", "runs.thread_id"],
             ondelete="CASCADE",
-            name="fk_messages_run_id_thread_id_runs",
         ),
         Index("ix_messages_thread_id_created_at", "thread_id", "created_at"),
         Index("ix_messages_run_id", "run_id"),

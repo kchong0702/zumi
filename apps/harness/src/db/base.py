@@ -3,9 +3,18 @@ from enum import StrEnum
 from typing import ClassVar, override
 
 from pydantic import JsonValue
-from sqlalchemy import DateTime, Dialect, Double, Text, TypeDecorator
+from sqlalchemy import DateTime, Dialect, Double, MetaData, Text, TypeDecorator
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase
+
+_NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+"""How Postgres names each index and constraint that isn't named in its model"""
 
 
 class EnumText[E: StrEnum](TypeDecorator[E]):
@@ -33,6 +42,9 @@ class EnumText[E: StrEnum](TypeDecorator[E]):
 
 
 class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=_NAMING_CONVENTION)
+    """The harness's own tables"""
+
     type_annotation_map: ClassVar = {
         str: Text,
         float: Double,
