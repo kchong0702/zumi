@@ -29,7 +29,7 @@ def create_pool(settings: DatabaseSettings) -> AsyncConnectionPool:
     )
 
 
-async def open_postgres(
+async def setup_postgres(
     engine: AsyncEngine,
     pool: AsyncConnectionPool,
     schema_name: str,
