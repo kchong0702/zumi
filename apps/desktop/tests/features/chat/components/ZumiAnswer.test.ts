@@ -1,6 +1,8 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import ZumiAnswer from "@/features/chat/components/ZumiAnswer";
 import "@/i18n";
 
@@ -39,4 +41,26 @@ test("an answer calls an attached file by its name, or your file", () => {
   expect(html).toContain("slides.pdf says so.");
   expect(html).toContain("src_1: your file, read today");
   expect(html).toContain("src_2: Lecture 5, your file, read today");
+});
+
+test("an answer that is still coming types out", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const page = document.createElement("div");
+  const root = createRoot(page);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const receive = (answer: string) =>
+    act(() => root.render(createElement(ZumiAnswer, null, answer)));
+
+  receive("The limit");
+  receive("The limit is 110 pods on each node.");
+  expect(page.textContent).toBe("The limit");
+
+  act(() => vi.advanceTimersByTime(1000));
+  expect(page.textContent).toBe("The limit is 110 pods on each node.");
 });
