@@ -49,6 +49,8 @@ pnpm exec nx run telemetry:lint
 
 ## Layout
 
+The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+
 | Path                 | What it holds                                                                    |
 | -------------------- | -------------------------------------------------------------------------------- |
 | `src/telemetry.rs`   | `Telemetry`, which starts everything and sends what is left when it stops        |

@@ -49,6 +49,8 @@ pnpm exec nx run keycloak-auth:lint
 
 ## Layout
 
+The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+
 | Path                               | What it holds                                                                                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/config.rs`                    | `Config`, the crate's settings                                                                                                                          |
