@@ -18,7 +18,7 @@ FROM zumi-api-chef AS zumi-api-build
 
 COPY --from=zumi-api-planner /src/recipe.json recipe.json
 
-RUN cargo chef cook --release --package zumi-api --recipe-path recipe.json
+RUN cargo chef cook --release --locked --package zumi-api --recipe-path recipe.json
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/channel-service apps/channel-service
@@ -26,7 +26,7 @@ COPY apps/zumi-api apps/zumi-api
 COPY lib/keycloak-auth lib/keycloak-auth
 COPY lib/telemetry lib/telemetry
 
-RUN cargo build --release --package zumi-api --bin zumi-api
+RUN cargo build --release --locked --package zumi-api --bin zumi-api
 
 FROM gcr.io/distroless/cc-debian13:nonroot AS zumi-api
 
