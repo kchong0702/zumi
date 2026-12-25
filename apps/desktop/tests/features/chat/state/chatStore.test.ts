@@ -41,7 +41,7 @@ beforeEach(() => {
 
 test("a reply builds up from its steps and streamed text", () => {
   relay(
-    { type: "RUN_STARTED" },
+    { type: "RUN_STARTED", threadId: "thread-1" },
     { type: "TOOL_CALL_START", toolCallId: "call", toolCallName: "web_search" },
     { type: "TOOL_CALL_RESULT", toolCallId: "call" },
     { type: "TEXT_MESSAGE_START", messageId: "reply" },
@@ -95,7 +95,10 @@ test("a resumed run drops the text it got halfway", () => {
 });
 
 test("a queued message leaves the queue when its run starts", () => {
-  relay({ type: "RUN_STARTED" }, { type: "CUSTOM", name: "run_queued" });
+  relay(
+    { type: "RUN_STARTED", threadId: "thread-1" },
+    { type: "CUSTOM", name: "run_queued" },
+  );
   expect(run()?.state.status).toBe("queued");
 
   relay({ type: "TEXT_MESSAGE_START", messageId: "reply" });
@@ -107,7 +110,7 @@ test("a cancelled message was deleted if it was queued and stopped if it ran", (
   relay({ type: "RUN_FINISHED", outcome: { type: "cancelled" } });
   expect(run()?.state.status).toBe("deleted");
 
-  relay({ type: "RUN_STARTED" });
+  relay({ type: "RUN_STARTED", threadId: "thread-1" });
   relay({ type: "RUN_FINISHED", outcome: { type: "cancelled" } });
   expect(run()?.state.status).toBe("stopped");
 });
@@ -133,7 +136,7 @@ test("an edit that went through stays when a later button press comes too late",
 });
 
 test("a button press that fails leaves the reply going", () => {
-  relay({ type: "RUN_STARTED" });
+  relay({ type: "RUN_STARTED", threadId: "thread-1" });
 
   receive({ type: "error", runId: "run-1", code: "harness_error" });
 

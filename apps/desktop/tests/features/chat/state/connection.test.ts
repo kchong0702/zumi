@@ -108,7 +108,12 @@ test("a dropped socket comes back and picks up each run where it stopped", async
     type: "event",
     runId: sent?.id,
     eventId: 7,
-    event: { type: "RUN_STARTED", timestamp: 0, metadata: { agent: "zumi" } },
+    event: {
+      type: "RUN_STARTED",
+      threadId: "thread-1",
+      timestamp: 0,
+      metadata: { agent: "zumi" },
+    },
   });
 
   first.drop();
@@ -190,6 +195,7 @@ test("a decision on a plan is sent again until its run starts, then followed", a
     eventId: 3,
     event: {
       type: "RUN_STARTED",
+      threadId: "research-1",
       timestamp: 0,
       metadata: { agent: "sothoth" },
     },
@@ -233,4 +239,51 @@ test("an answer to an action names it, and so does a message sent while it waits
     text: "yes",
     interruptId: "approval-1",
   });
+});
+
+test("a reply Zumi starts on its own shows as it arrives and resumes after a drop", async () => {
+  const first = await ready(1);
+  const says = (eventId: number, event: object) =>
+    first.say({
+      type: "event",
+      runId: "wake-1",
+      eventId,
+      event: { timestamp: 0, metadata: { agent: "zumi" }, ...event },
+    });
+
+  says(1, { type: "RUN_STARTED", threadId: "thread-1" });
+  says(2, { type: "TEXT_MESSAGE_START", messageId: "reply" });
+  says(3, {
+    type: "TEXT_MESSAGE_CONTENT",
+    messageId: "reply",
+    delta: "Your research is done",
+  });
+
+  expect(useChatStore.getState().runs).toMatchObject([
+    {
+      id: "wake-1",
+      threadId: "thread-1",
+      state: { status: "running" },
+      parts: [{ kind: "text", text: "Your research is done" }],
+    },
+  ]);
+  first.drop();
+  const second = await ready(2);
+
+  expect(second.received.slice(1)).toEqual([
+    { type: "resume", runId: "wake-1", lastEventId: 3 },
+  ]);
+});
+
+test("events of a run the app never saw start change nothing", async () => {
+  const socket = await ready(1);
+
+  socket.say({
+    type: "event",
+    runId: "other",
+    eventId: 9,
+    event: { type: "RUN_FINISHED", timestamp: 0, metadata: { agent: "zumi" } },
+  });
+
+  expect(useChatStore.getState().runs).toEqual([]);
 });
