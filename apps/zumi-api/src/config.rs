@@ -142,12 +142,12 @@ mod tests {
         (
             "a rerank depth below the most results",
             ("ZUMI_API_SEARCH__RERANK__DEPTH", "9"),
-            "rerank.depth must be at least max_results",
+            "rerank.depth must be from max_results to max_provider_results",
         ),
         (
-            "a rerank depth above what Tavily and Brave return",
+            "a rerank depth above the most a provider returns",
             ("ZUMI_API_SEARCH__RERANK__DEPTH", "21"),
-            "search.rerank.depth: must be at most 20",
+            "rerank.depth must be from max_results to max_provider_results",
         ),
         (
             "a cohere reranker without a model",

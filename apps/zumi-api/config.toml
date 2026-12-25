@@ -36,6 +36,7 @@ allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 order = ["exa", "tavily", "brave", "searxng", "site_apis"]
 default_results = 5
 max_results = 10
+max_provider_results = 20
 max_text_chars = 500
 timeout = "4s"
 

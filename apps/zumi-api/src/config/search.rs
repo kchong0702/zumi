@@ -6,8 +6,6 @@ use validator::{Validate, ValidationError};
 
 use super::validation::validate_positive;
 
-const MOST_PROVIDER_RESULTS: u8 = 20;
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
@@ -96,7 +94,6 @@ pub struct Rerank {
     pub model: String,
     #[serde(default)]
     pub api_key: SecretString,
-    #[validate(range(max = MOST_PROVIDER_RESULTS, message = "must be at most 20, the most results Tavily and Brave return"))]
     pub depth: u8,
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_chars: usize,
@@ -111,9 +108,9 @@ fn validate_search(search: &Search) -> Result<(), ValidationError> {
             .with_message("default_results must be from 1 to max_results".into()));
     }
 
-    if search.rerank.depth < search.max_results {
+    if !(search.max_results..=search.max_provider_results).contains(&search.rerank.depth) {
         return Err(ValidationError::new("depth")
-            .with_message("rerank.depth must be at least max_results".into()));
+            .with_message("rerank.depth must be from max_results to max_provider_results".into()));
     }
 
     Ok(())
@@ -141,6 +138,7 @@ pub struct Search {
     pub rerank: Rerank,
     pub default_results: u8,
     pub max_results: u8,
+    pub max_provider_results: u8,
     #[validate(range(min = 1, message = "must be positive"))]
     pub max_text_chars: usize,
     #[serde(with = "humantime_serde")]
