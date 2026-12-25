@@ -1,6 +1,6 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to read chat history, and Postgres for its migrations, the `auth` module's tables and the MCP hub's `tool_results`. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to read chat history, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 
@@ -44,14 +44,14 @@ curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8500/api/auth/
 ```
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8500/api/zumi/threads?kind=general'
+curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8500/api/threads?kind=general'
 ```
 
-The hub takes only run tokens. Record a run with a user token for `zumi-api`, such as `$TOKEN`, get a run token for that run and user (`$USER_ID`, the token's `sub`) as the harness (`$HARNESS_TOKEN`, a `zumi-harness` client-credentials token), then call the hub with it:
+The MCP server takes only run tokens. Record a run with a user token for `zumi-api`, such as `$TOKEN`, get a run token for that run and user (`$USER_ID`, the token's `sub`) as the harness (`$HARNESS_TOKEN`, a `zumi-harness` client-credentials token), then call the MCP server with it:
 
 ```bash
-curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8500/api/runs/$RUN_ID -d '{"agent":"zumi"}'
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8500/api/runs/$RUN_ID
 curl -X POST -H "Authorization: Bearer $HARNESS_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8500/api/run-tokens -d '{"runId":"'$RUN_ID'","userId":"'$USER_ID'"}'
 ```
@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer $RUN_TOKEN" -H "Run-Id: $RUN_ID" -H 'Accept: appl
 
 `docker-compose.yaml` runs the service under the `apps` profile, and the root `docker-compose.yaml` includes it. It points `ZUMI_API_DATABASE__URL` at `postgres:5432` with the root `POSTGRES_*` variables, reaches Keycloak at `keycloak:8080` (`ZUMI_API_AUTH__URL`) while the issuer stays `http://localhost:8180/realms/zumi` (`[auth] public_url`), takes the `zumi-api` and `zumi-app` client secrets from `apps/zumi-api/.env`, which must match the root `KEYCLOAK_API_CLIENT_SECRET` and `KEYCLOAK_APP_CLIENT_SECRET`, and sends traces to `otel-collector:4318` (`OTLP_ENDPOINT`) when tracing is on. It listens on `127.0.0.1:8500` (`API_HOST_PORT`). The image is built with cargo-chef and runs on distroless `cc` as `nonroot`, like the channel service's. Build it with `pnpm exec nx run zumi-api:build`. Both Rust Dockerfiles copy every workspace member, since Cargo won't load the workspace without them.
 
-It adds `zumi-api` to `[hub] allowed_hosts`, so the harness can reach the hub at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[hub] allowed_hosts` must include the host name in the harness's `[mcp_hub] url`. The hub answers any other host with 403, and the harness then runs its agents without hub tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__TOKEN_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_SEARCH__RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
+It adds `zumi-api` to `[mcp] allowed_hosts`, so the harness can reach the MCP server at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[mcp] allowed_hosts` must include the host name in the harness's `[mcp] url`. The MCP server answers any other host with 403, and the harness then runs without MCP tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__TOKEN_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_SEARCH__RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
 
 The service calls the harness at `API_HARNESS_URL`, `http://harness:8000` by default. This repository's compose project doesn't run the harness yet, so set `API_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
 
@@ -78,7 +78,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p zumi-api` run
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p zumi-api`.
 
-Tests need no Keycloak, harness or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. The schema, auth and hub tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
+Tests need no Keycloak, harness or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. The schema, auth and MCP tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p zumi-api

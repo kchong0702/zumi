@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 use serde::Deserialize;
 use validator::Validate;
@@ -13,5 +13,6 @@ pub struct Runs {
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]
     pub max_age: Duration,
-    pub scopes: BTreeMap<String, Vec<String>>,
+    #[validate(length(min = 1, message = "must not be empty"))]
+    pub scopes: Vec<String>,
 }

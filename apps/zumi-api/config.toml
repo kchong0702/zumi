@@ -27,12 +27,10 @@ client_id = "zumi-api"
 [harness]
 url = "http://127.0.0.1:8300"
 audience = "zumi-harness"
-agents = ["zumi", "sothoth"]
 
-[hub]
+[mcp]
 audience = "zumi-hub"
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
-max_tool_call_id_bytes = 255
 
 [search]
 order = ["exa", "tavily", "brave", "searxng", "site_apis"]
@@ -76,7 +74,4 @@ session_idle = "30d"
 [runs]
 harness_client_id = "zumi-harness"
 max_age = "24h"
-
-[runs.scopes]
-zumi = ["search", "browse"]
-sothoth = ["search", "browse"]
+scopes = ["search", "browse"]

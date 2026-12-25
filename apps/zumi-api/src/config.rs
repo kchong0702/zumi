@@ -1,7 +1,7 @@
 mod app;
 mod database;
 mod harness;
-mod hub;
+mod mcp;
 mod runs;
 mod search;
 mod sign_in;
@@ -13,33 +13,18 @@ use figment::{
     providers::{Env, Format, Toml},
 };
 use serde::Deserialize;
-use validator::{Validate, ValidationError};
+use validator::Validate;
 
 pub use app::{App, Environment};
 pub use database::Database;
 pub use harness::Harness;
-pub use hub::Hub;
+pub use mcp::Mcp;
 pub use runs::Runs;
 pub use search::{Brave, Exa, Provider, Rerank, RerankApi, Search, Searxng, SiteApis, Tavily};
 pub use sign_in::{SignIn, TokenKey};
 
-fn validate_run_scopes(config: &Config) -> Result<(), ValidationError> {
-    if config
-        .harness
-        .agents
-        .iter()
-        .any(|agent| !config.runs.scopes.contains_key(agent))
-    {
-        return Err(ValidationError::new("scopes")
-            .with_message("runs.scopes must list every agent in harness.agents".into()));
-    }
-
-    Ok(())
-}
-
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-#[validate(schema(function = "validate_run_scopes"))]
 pub struct Config {
     #[validate(nested)]
     pub app: App,
@@ -52,7 +37,7 @@ pub struct Config {
     #[validate(nested)]
     pub harness: Harness,
     #[validate(nested)]
-    pub hub: Hub,
+    pub mcp: Mcp,
     #[validate(nested)]
     pub search: Search,
     #[validate(nested)]
@@ -120,19 +105,9 @@ mod tests {
             "search.timeout",
         ),
         (
-            "no agents",
-            ("ZUMI_API_HARNESS__AGENTS", "[]"),
-            "harness.agents",
-        ),
-        (
             "no allowed hosts",
-            ("ZUMI_API_HUB__ALLOWED_HOSTS", "[]"),
-            "hub.allowed_hosts",
-        ),
-        (
-            "a zero tool call id limit",
-            ("ZUMI_API_HUB__MAX_TOOL_CALL_ID_BYTES", "0"),
-            "hub.max_tool_call_id_bytes",
+            ("ZUMI_API_MCP__ALLOWED_HOSTS", "[]"),
+            "mcp.allowed_hosts",
         ),
         (
             "a token key that isn't 32 bytes",
@@ -150,9 +125,9 @@ mod tests {
             "runs.max_age",
         ),
         (
-            "an agent with no run scopes",
-            ("ZUMI_API_HARNESS__AGENTS", "[\"zumi\", \"writer\"]"),
-            "runs.scopes must list every agent in harness.agents",
+            "no run scopes",
+            ("ZUMI_API_RUNS__SCOPES", "[]"),
+            "runs.scopes",
         ),
         (
             "no search providers",
@@ -223,13 +198,11 @@ mod tests {
             assert_eq!(config.auth.client_id, "zumi-api");
             assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
             assert_eq!(config.database.schema_name, "zumi_api");
-            assert_eq!(config.harness.agents, ["zumi", "sothoth"]);
-            assert_eq!(config.hub.audience, "zumi-hub");
+            assert_eq!(config.mcp.audience, "zumi-hub");
             assert_eq!(config.sign_in.client_id, "zumi-app");
             assert_eq!(config.sign_in.token_key.0, [0; 32]);
             assert_eq!(config.runs.harness_client_id, "zumi-harness");
-            assert_eq!(config.runs.scopes["zumi"], ["search", "browse"]);
-            assert_eq!(config.runs.scopes["sothoth"], ["search", "browse"]);
+            assert_eq!(config.runs.scopes, ["search", "browse"]);
 
             Ok(())
         });
@@ -268,8 +241,7 @@ mod tests {
             assert_eq!(config.search.searxng.url, "");
             assert_eq!(config.search.rerank.url, "");
             assert_eq!(config.search.default_results, 5);
-            assert_eq!(config.hub.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
-            assert_eq!(config.hub.max_tool_call_id_bytes, 255);
+            assert_eq!(config.mcp.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
 
             Ok(())
         });
@@ -283,13 +255,11 @@ mod tests {
             set_secrets(jail);
             jail.set_env("ZUMI_API_APP__PORT", "9000");
             jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "3m");
-            jail.set_env("ZUMI_API_HARNESS__AGENTS", "[zumi]");
 
             let config = load()?;
 
             assert_eq!(config.app.port.get(), 9000);
             assert_eq!(config.app.request_timeout.as_secs(), 180);
-            assert_eq!(config.harness.agents, ["zumi"]);
 
             Ok(())
         });
