@@ -4,11 +4,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
-from src.features.sources.enums import (
-    ResearchSourceCheckStatus,
-    SourceFinder,
-    SourceKind,
-)
+from src.features.enums import Author
+from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
 
 
 class PageNote(BaseModel):
@@ -87,7 +84,7 @@ class NewSourceRead(NewSnapshot):
     """The address without its fragment and tracking parameters, or asset: and an
     upload's SHA-256"""
 
-    found_by: SourceFinder
+    found_by: Author
     """Who found the source: the user, by giving its link or file, or the agent"""
 
     read_at: datetime

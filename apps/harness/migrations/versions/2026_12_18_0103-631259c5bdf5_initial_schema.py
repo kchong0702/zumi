@@ -303,8 +303,9 @@ def upgrade() -> None:
         sa.Column("script_path", sa.Text(), nullable=False),
         sa.Column("files", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("code_sha256", sa.Text(), nullable=False),
-        sa.Column("created_by", sa.Text(), nullable=False),
+        sa.Column("author", sa.Text(), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=True),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
             "created_at",

@@ -21,14 +21,6 @@ class SourceKind(StrEnum):
     """An image saved into the wiki from an image library, with no text"""
 
 
-class SourceFinder(StrEnum):
-    user = "user"
-    """The user, by pasting the source's link or uploading it"""
-
-    agent = "agent"
-    """The research agent, by searching or reading on its own"""
-
-
 class ResearchSourceCheckStatus(StrEnum):
     unchanged = "unchanged"
     """The last check found the newest version's text; the next waits twice as long"""

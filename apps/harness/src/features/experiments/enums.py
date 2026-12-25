@@ -1,14 +1,6 @@
 from enum import StrEnum
 
 
-class ExperimentAuthor(StrEnum):
-    research_agent = "research_agent"
-    """The research agent, through its experiment tools"""
-
-    user = "user"
-    """The user, by editing an experiment's code or running it from the editor"""
-
-
 class Comparison(StrEnum):
     above = ">"
     """The metric is above the threshold"""

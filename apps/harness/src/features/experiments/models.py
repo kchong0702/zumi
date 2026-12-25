@@ -7,7 +7,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
-from src.features.experiments.enums import Comparison, ExperimentAuthor, Verdict
+from src.features.enums import Author
+from src.features.experiments.enums import Comparison, Verdict
 
 
 class Experiment(AuditMixin, Base):
@@ -27,7 +28,7 @@ class Experiment(AuditMixin, Base):
     script_path: Mapped[str]
     files: Mapped[dict[str, str]] = mapped_column(JSONB)
     code_sha256: Mapped[str]
-    created_by: Mapped[ExperimentAuthor] = mapped_column(EnumText(ExperimentAuthor))
+    author: Mapped[Author] = mapped_column(EnumText(Author))
     run_id: Mapped[str | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
@@ -44,7 +45,7 @@ class ExperimentRun(AuditMixin, Base):
     experiment_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("experiments.id", ondelete="CASCADE")
     )
-    started_by: Mapped[ExperimentAuthor] = mapped_column(EnumText(ExperimentAuthor))
+    started_by: Mapped[Author] = mapped_column(EnumText(Author))
     started_at: Mapped[datetime]
     finished_at: Mapped[datetime]
     exit_code: Mapped[int]

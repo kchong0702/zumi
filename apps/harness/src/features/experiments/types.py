@@ -3,7 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from src.features.experiments.enums import Comparison, ExperimentAuthor, Verdict
+from src.features.enums import Author
+from src.features.experiments.enums import Comparison, Verdict
 
 
 class NewExperiment(BaseModel):
@@ -38,7 +39,7 @@ class NewExperiment(BaseModel):
     code_sha256: str
     """The SHA-256 of script_path and files, so changed code is a new experiment"""
 
-    created_by: ExperimentAuthor
+    author: Author
     """Who wrote it: the research agent, or the user by running edited code"""
 
     run_id: str | None
@@ -62,7 +63,7 @@ class NewExperimentRun(BaseModel):
     experiment_id: int
     """The experiment whose code ran"""
 
-    started_by: ExperimentAuthor
+    started_by: Author
     """Who ran it"""
 
     started_at: datetime

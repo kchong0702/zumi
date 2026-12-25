@@ -18,7 +18,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
-from src.features.sources.enums import SourceFinder, SourceKind
+from src.features.enums import Author
+from src.features.sources.enums import SourceKind
 
 
 class ResearchSnapshot(AuditMixin, Base):
@@ -90,6 +91,6 @@ class ResearchRead(AuditMixin, Base):
     )
     source_id: Mapped[UUID]
     version: Mapped[int]
-    found_by: Mapped[SourceFinder] = mapped_column(EnumText(SourceFinder))
+    found_by: Mapped[Author] = mapped_column(EnumText(Author))
     cited: Mapped[bool] = mapped_column(server_default=text("false"))
     read_at: Mapped[datetime] = mapped_column(server_default=func.now())
