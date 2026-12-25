@@ -10,7 +10,6 @@ workspace = true
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
-clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["toml", "env"] }
 humantime-serde = "1"

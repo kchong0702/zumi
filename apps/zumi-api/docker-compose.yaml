@@ -19,14 +19,6 @@ x-zumi-api: &zumi-api
     ZUMI_API_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 
 services:
-  zumi-api-migrate:
-    <<: *zumi-api
-    command: ["migrate"]
-    restart: "no"
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   zumi-api:
     <<: *zumi-api
     restart: always
@@ -36,7 +28,5 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-      zumi-api-migrate:
-        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8500}:8000"

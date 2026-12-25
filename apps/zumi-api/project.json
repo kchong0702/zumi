@@ -20,13 +20,6 @@
         "cwd": "apps/zumi-api"
       }
     },
-    "migrate": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "cargo run -p zumi-api migrate",
-        "cwd": "apps/zumi-api"
-      }
-    },
     "lint": {
       "executor": "nx:run-commands",
       "inputs": ["default", "cargo"],
