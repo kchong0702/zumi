@@ -33,7 +33,7 @@ audience = "zumi-mcp"
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 
 [search]
-order = ["exa", "tavily", "brave", "searxng", "site_apis"]
+order = ["exa", "tavily", "brave", "searxng", "public_sites"]
 default_results = 5
 max_results = 10
 max_provider_results = 20
@@ -53,7 +53,7 @@ url = "https://api.search.brave.com"
 [search.searxng]
 url = ""
 
-[search.site_apis]
+[search.public_sites]
 openalex_url = "https://api.openalex.org"
 arxiv_url = "https://export.arxiv.org"
 github_url = "https://api.github.com"

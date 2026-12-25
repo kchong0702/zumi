@@ -13,7 +13,7 @@ pub enum Provider {
     Tavily,
     Brave,
     Searxng,
-    SiteApis,
+    PublicSites,
 }
 
 #[derive(Deserialize, Validate)]
@@ -54,7 +54,7 @@ pub struct Searxng {
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-pub struct SiteApis {
+pub struct PublicSites {
     #[validate(url(message = "must be a URL"))]
     pub openalex_url: String,
     #[validate(url(message = "must be a URL"))]
@@ -122,7 +122,7 @@ fn validate_search(search: &Search) -> Result<(), ValidationError> {
 pub struct Search {
     #[validate(length(
         min = 1,
-        message = "must list at least one provider, such as site_apis"
+        message = "must list at least one provider, such as public_sites"
     ))]
     pub order: Vec<Provider>,
     #[validate(nested)]
@@ -133,7 +133,7 @@ pub struct Search {
     pub brave: Brave,
     pub searxng: Searxng,
     #[validate(nested)]
-    pub site_apis: SiteApis,
+    pub public_sites: PublicSites,
     #[validate(nested)]
     pub rerank: Rerank,
     pub default_results: u8,

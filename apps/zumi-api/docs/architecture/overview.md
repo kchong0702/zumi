@@ -61,7 +61,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                    |
 | MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |
 | arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
-| Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust           |
+| Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust        |
 | Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
 
 ## Chat history
@@ -248,19 +248,19 @@ sequenceDiagram
 
 `web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks the providers in `[search] order` one after another and takes the first that answers. Each provider is one file in `src/search/` with its own table in `config.toml`; adding one means a file, an arm in the `Provider` enum and its table. The checked-in order is:
 
-| Order | Provider  | Asked unless                       | Request                                                                                                     |
-| ----- | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1     | Exa       | `[search.exa] api_key` is empty    | `POST /search` with `x-api-key`, `numResults` and `contents.highlights.maxCharacters` of `highlight_chars`  |
-| 2     | Tavily    | `[search.tavily] api_key` is empty | `POST /search` with `Authorization: Bearer`, `max_results`, `search_depth: "basic"`, no answer, no raw page |
-| 3     | Brave     | `[search.brave] api_key` is empty  | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                                                |
-| 4     | SearXNG   | `[search.searxng] url` is empty    | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)                                     |
-| 5     | Site APIs | never skipped                      | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                                          |
+| Order | Provider     | Asked unless                       | Request                                                                                                     |
+| ----- | ------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1     | Exa          | `[search.exa] api_key` is empty    | `POST /search` with `x-api-key`, `numResults` and `contents.highlights.maxCharacters` of `highlight_chars`  |
+| 2     | Tavily       | `[search.tavily] api_key` is empty | `POST /search` with `Authorization: Bearer`, `max_results`, `search_depth: "basic"`, no answer, no raw page |
+| 3     | Brave        | `[search.brave] api_key` is empty  | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                                                |
+| 4     | SearXNG      | `[search.searxng] url` is empty    | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)                                     |
+| 5     | Public sites | never skipped                      | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                                          |
 
 A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out, 432 or 433 when Tavily's plan or pay-as-you-go limit is reached, or 429 when a rate limit or Brave's quota is, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. SearXNG also fails when it finds nothing, as a self-hosted one does while the engines it asks block it. Then the next one is asked. Google and Bing are never asked.
 
-Each result's preview is a short passage, never the page: Exa's highlights and Tavily's up to three passages, each joined by `[...]`, Brave's description, SearXNG's content and each site API's abstract, description or vote count.
+Each result's preview is a short passage, never the page: Exa's highlights and Tavily's up to three passages, each joined by `[...]`, Brave's description, SearXNG's content and each public site's abstract, description or vote count.
 
-The site APIs need no key. Which one fits can't be told from the query without guessing, so all five are asked at once and their results are interleaved, one from each in turn, up to the number asked; each result names its `site`. They fail together only when every one fails. When every provider has failed, the tool's result is an error, `Search failed.` followed by each provider's failure, and nothing is stored.
+The public sites need no key. Which one fits can't be told from the query without guessing, so all five are asked at once and their results are interleaved, one from each in turn, up to the number asked; each result names its `site`. They fail together only when every one fails. When every provider has failed, the tool's result is an error, `Search failed.` followed by each provider's failure, and nothing is stored.
 
 #### Reranking
 
@@ -270,9 +270,9 @@ The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and
 
 #### Time and text
 
-`[search] timeout` (4s) bounds each request to a provider, from connecting to the last byte, the site APIs' included. The providers before the site APIs are asked in turn and the site APIs at once, so with the checked-in order a search takes at most five timeouts, 20s, then `[search.rerank] timeout` (5s), and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 29s in all. Keep that under the harness's `[mcp] timeout_s` (30s), its longest wait on the MCP server, or the harness gives up on a search that would still have answered.
+`[search] timeout` (4s) bounds each request to a provider, from connecting to the last byte, the public sites' included. The providers before the public sites are asked in turn and the public sites at once, so with the checked-in order a search takes at most five timeouts, 20s, then `[search.rerank] timeout` (5s), and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 29s in all. Keep that under the harness's `[mcp] timeout_s` (30s), its longest wait on the MCP server, or the harness gives up on a search that would still have answered.
 
-The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the site APIs, `site`.
+The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the public sites, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `public_sites`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the public sites, `site`.
 
 The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA__API_KEY`, `ZUMI_API_SEARCH__TAVILY__API_KEY` and `ZUMI_API_SEARCH__BRAVE__API_KEY`; the harness holds none.
 

@@ -20,7 +20,7 @@ pub use database::Database;
 pub use harness::Harness;
 pub use mcp::Mcp;
 pub use runs::Runs;
-pub use search::{Brave, Exa, Provider, Rerank, RerankApi, Search, Searxng, SiteApis, Tavily};
+pub use search::{Brave, Exa, Provider, PublicSites, Rerank, RerankApi, Search, Searxng, Tavily};
 pub use sign_in::{SignIn, TokenKey};
 
 #[derive(Deserialize, Validate)]
