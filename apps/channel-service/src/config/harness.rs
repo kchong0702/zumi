@@ -11,8 +11,6 @@ use super::validation::validate_positive;
 pub struct Harness {
     pub url: Url,
     #[validate(length(min = 1, message = "must not be empty"))]
-    pub agent: String,
-    #[validate(length(min = 1, message = "must not be empty"))]
     pub audience: String,
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]

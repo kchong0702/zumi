@@ -84,7 +84,6 @@ mod tests {
                 telemetry::LogFormat::Json
             ));
             assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
-            assert_eq!(config.harness.agent, "sothoth");
             assert_eq!(config.websocket.send_buffer.get(), 256);
 
             Ok(())
