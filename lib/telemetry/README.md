@@ -26,7 +26,7 @@ telemetry.shutdown();
 - **Logs.** `tracing` events go to stderr as JSON or text, filtered by `log_level`. `disabled_log_targets` names the log targets that stay off whatever the level.
 - **Traces.** With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `<otlp_endpoint>/v1/traces`, whatever the log level. Request spans are `info`, so a stricter level drops them, and requests no longer join their caller's trace.
 - **Metrics.** With `metrics_enabled`, metrics go to `<otlp_endpoint>/v1/metrics` once a minute. `http_metrics()` is the layer that records how long each HTTP request took and how large it was.
-- **One trace across services.** `OtelAxumLayer` makes the span of an incoming request and records its route, status and query string, so never put a secret in a query string. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.
+- **One trace across services.** `OtelAxumLayer` makes the span of an incoming request and records its method, route, path, query string, user agent and status. Log lines written during the request carry them too, so never put a secret in a query string. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.
 
 ```rust
 Router::new()
