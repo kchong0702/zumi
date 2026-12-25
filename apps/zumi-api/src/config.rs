@@ -131,12 +131,12 @@ mod tests {
         ),
         (
             "no search providers",
-            ("ZUMI_API_SEARCH__ORDER", "[]"),
-            "search.order: must list at least one provider",
+            ("ZUMI_API_SEARCH__PRIORITY", "[]"),
+            "search.priority: must list at least one provider",
         ),
         (
             "an unknown search provider",
-            ("ZUMI_API_SEARCH__ORDER", "[\"google\"]"),
+            ("ZUMI_API_SEARCH__PRIORITY", "[\"google\"]"),
             "google",
         ),
         (

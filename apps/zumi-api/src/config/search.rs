@@ -124,7 +124,7 @@ pub struct Search {
         min = 1,
         message = "must list at least one provider, such as public_sites"
     ))]
-    pub order: Vec<Provider>,
+    pub priority: Vec<Provider>,
     #[validate(nested)]
     pub exa: Exa,
     #[validate(nested)]

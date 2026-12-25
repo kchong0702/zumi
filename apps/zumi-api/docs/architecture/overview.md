@@ -19,7 +19,7 @@ flowchart LR
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
   history -- "GET /threads..." --> harness
-  search -- "the providers in [search] order" --> web[search providers]
+  search -- "the providers in [search] priority" --> web[search providers]
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
   mcp --> schema
@@ -235,7 +235,7 @@ sequenceDiagram
   alt stored
     D-->>P: result
   else not stored
-    P->>S: the providers in [search] order, until one answers
+    P->>S: the providers in [search] priority, until one answers
     S-->>P: results
     P->>R: POST /rerank: query, title and preview of each unique result
     R-->>P: a score for each, or a failure that keeps the provider's order
@@ -246,15 +246,15 @@ sequenceDiagram
 
 ### Web search
 
-`web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks the providers in `[search] order` one after another and takes the first that answers. Each provider is one file in `src/search/` with its own table in `config.toml`; adding one means a file, an arm in the `Provider` enum and its table. The checked-in order is:
+`web_search` takes `query` and an optional `count`, a whole number from 1 to `[search] max_results`, `[search] default_results` when left out. Its input schema states that range as the `minimum` and `maximum` of `count`. Any other whole number, such as 0, 256 or -1, is the JSON-RPC error `-32602` `count must be from 1 to 10`. A `count` that isn't a whole number, such as `"five"` or 2.5, fails before the tool runs, as rmcp's `isError` result `failed to deserialize parameters: ...`. It asks the providers in `[search] priority` one after another and takes the first that answers. Each provider is one file in `src/search/` with its own table in `config.toml`; adding one means a file, an arm in the `Provider` enum and its table. The checked-in order is:
 
-| Order | Provider     | Asked unless                       | Request                                                                                                     |
-| ----- | ------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1     | Exa          | `[search.exa] api_key` is empty    | `POST /search` with `x-api-key`, `numResults` and `contents.highlights.maxCharacters` of `highlight_chars`  |
-| 2     | Tavily       | `[search.tavily] api_key` is empty | `POST /search` with `Authorization: Bearer`, `max_results`, `search_depth: "basic"`, no answer, no raw page |
-| 3     | Brave        | `[search.brave] api_key` is empty  | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                                                |
-| 4     | SearXNG      | `[search.searxng] url` is empty    | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)                                     |
-| 5     | Public sites | never skipped                      | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                                          |
+| Priority | Provider     | Asked unless                       | Request                                                                                                     |
+| -------- | ------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1        | Exa          | `[search.exa] api_key` is empty    | `POST /search` with `x-api-key`, `numResults` and `contents.highlights.maxCharacters` of `highlight_chars`  |
+| 2        | Tavily       | `[search.tavily] api_key` is empty | `POST /search` with `Authorization: Bearer`, `max_results`, `search_depth: "basic"`, no answer, no raw page |
+| 3        | Brave        | `[search.brave] api_key` is empty  | `GET /res/v1/web/search?q&count` with `X-Subscription-Token`                                                |
+| 4        | SearXNG      | `[search.searxng] url` is empty    | `GET /search?q&format=json`, the self-hosted one (blacksite-homelab#48)                                     |
+| 5        | Public sites | never skipped                      | OpenAlex, arXiv, GitHub, Wikipedia and Stack Overflow, all at once                                          |
 
 A provider fails when it has no key or URL, answers with any status but 2xx, such as 401 for a bad key, 402 when Exa's credits run out, 432 or 433 when Tavily's plan or pay-as-you-go limit is reached, or 429 when a rate limit or Brave's quota is, doesn't answer in full within `[search] timeout`, or sends an answer that can't be read. SearXNG also fails when it finds nothing, as a self-hosted one does while the engines it asks block it. Then the next one is asked. Google and Bing are never asked.
 
