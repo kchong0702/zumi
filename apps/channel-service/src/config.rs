@@ -51,3 +51,180 @@ impl Config {
         Ok(config)
     }
 }
+
+#[cfg(test)]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail closures must return figment::Error"
+)]
+mod tests {
+    use figment::Jail;
+    use secrecy::ExposeSecret;
+
+    use super::{Config, Environment};
+
+    const CONFIG: &str = include_str!("../config.toml");
+
+    fn load() -> Result<Config, String> {
+        Config::load().map_err(|error| format!("{error:#}"))
+    }
+
+    #[test]
+    fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file("config.toml", CONFIG)?;
+            jail.set_env("CHANNEL_SERVICE_AUTH__CLIENT_SECRET", "from-env");
+
+            let config = load()?;
+
+            assert!(matches!(config.app.env, Environment::Dev));
+            assert!(matches!(
+                config.observability.log_format,
+                telemetry::LogFormat::Json
+            ));
+            assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
+            assert_eq!(config.harness.agent, "sothoth");
+            assert_eq!(config.websocket.send_buffer.get(), 256);
+
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn environment_variables_override_the_file() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file("config.toml", CONFIG)?;
+            jail.set_env("CHANNEL_SERVICE_AUTH__CLIENT_SECRET", "secret");
+            jail.set_env("CHANNEL_SERVICE_APP__PORT", "9000");
+            jail.set_env("CHANNEL_SERVICE_RELAY__GIVE_UP_AFTER", "2m");
+            jail.set_env("CHANNEL_SERVICE_DATABASE__SCHEMA_NAME", "scratch");
+
+            let config = load()?;
+
+            assert_eq!(config.app.port.get(), 9000);
+            assert_eq!(config.relay.give_up_after.as_secs(), 120);
+            assert_eq!(config.database.schema_name, "scratch");
+
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn refuses_a_missing_secret() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.create_file("config.toml", CONFIG)?;
+
+            let Err(error) = load() else {
+                panic!("a config with no client secret loaded");
+            };
+
+            assert!(error.contains("client_secret"), "{error}");
+
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn refuses_a_bad_config() {
+        let cases = [
+            (
+                "an unknown key",
+                ("CHANNEL_SERVICE_APP__COLOUR", "blue"),
+                "colour",
+            ),
+            ("an unknown env", ("CHANNEL_SERVICE_APP__ENV", "qa"), "qa"),
+            (
+                "a zero send buffer",
+                ("CHANNEL_SERVICE_WEBSOCKET__SEND_BUFFER", "0"),
+                "send_buffer",
+            ),
+            (
+                "a reconnect_max below reconnect_initial",
+                ("CHANNEL_SERVICE_RELAY__RECONNECT_MAX", "500ms"),
+                "reconnect_max must not be shorter",
+            ),
+            (
+                "a give_up_after below reconnect_initial",
+                ("CHANNEL_SERVICE_RELAY__GIVE_UP_AFTER", "500ms"),
+                "give_up_after must be longer",
+            ),
+            (
+                "a ping_interval no longer than write_timeout",
+                ("CHANNEL_SERVICE_WEBSOCKET__PING_INTERVAL", "10s"),
+                "ping_interval must be longer",
+            ),
+            (
+                "an empty schema",
+                ("CHANNEL_SERVICE_DATABASE__SCHEMA_NAME", "\"\""),
+                "database.schema_name",
+            ),
+            (
+                "a zero timeout",
+                ("CHANNEL_SERVICE_HARNESS__IDLE_TIMEOUT", "0s"),
+                "harness.idle_timeout: must be longer than zero",
+            ),
+            (
+                "a harness url without a scheme",
+                ("CHANNEL_SERVICE_HARNESS__URL", "harness"),
+                "harness.url",
+            ),
+            ("port 0", ("CHANNEL_SERVICE_APP__PORT", "0"), "app.port"),
+            (
+                "an empty database url",
+                ("CHANNEL_SERVICE_DATABASE__URL", ""),
+                "must not be empty for key \"database.url\"",
+            ),
+            (
+                "a blank database url",
+                ("CHANNEL_SERVICE_DATABASE__URL", "\" \""),
+                "must not be empty for key \"database.url\"",
+            ),
+            (
+                "a blank client secret",
+                ("CHANNEL_SERVICE_AUTH__CLIENT_SECRET", "\" \""),
+                "must not be empty for key \"auth.client_secret\"",
+            ),
+            (
+                "no allowed origins",
+                ("CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS", "[]"),
+                "websocket.allowed_origins",
+            ),
+        ];
+
+        for (name, (key, value), want) in cases {
+            Jail::expect_with(|jail| {
+                jail.clear_env();
+                jail.create_file("config.toml", CONFIG)?;
+                jail.set_env("CHANNEL_SERVICE_AUTH__CLIENT_SECRET", "secret");
+                jail.set_env(key, value);
+
+                let Err(error) = load() else {
+                    panic!("{name}: the config loaded");
+                };
+
+                assert!(
+                    error.to_lowercase().contains(want),
+                    "{name}: {error:?} does not name {want}"
+                );
+
+                Ok(())
+            });
+        }
+    }
+
+    #[test]
+    fn refuses_a_missing_file() {
+        Jail::expect_with(|_| {
+            let Err(error) = load() else {
+                panic!("a missing config loaded");
+            };
+
+            assert!(error.contains("config.toml"), "{error}");
+
+            Ok(())
+        });
+    }
+}
