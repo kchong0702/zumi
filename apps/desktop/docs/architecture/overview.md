@@ -16,11 +16,14 @@ src/
   app/            the router, the providers and the shell around every page
   features/
     auth/         sign-in, sign-out and the guard on signed-in pages
+    chat/         the chat page
     home/         the first page
+    navigation/   the capabilities, their pins, the dialog that lists them and the command palette
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client and the session
     components/   pieces more than one feature draws
+    lib/          small helpers
     theme/        colours, fonts and the light or dark choice
 src-tauri/
   src/
@@ -64,6 +67,12 @@ sequenceDiagram
 - **One sign-in at a time.** Starting another or pressing Cancel stops the one that waits. It gives up after five minutes.
 
 `tauri-plugin-oauth` listens for the callback, `oauth2` makes the PKCE pair and the state, and `keyring` uses Keychain, Credential Manager or Secret Service.
+
+## Navigation
+
+`src/features/navigation/lib/capabilities.ts` lists the parts of Zumi that have a page, each with its category, path and icon. The rail, the All capabilities dialog, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `capabilities` texts. Add one only when its page works.
+
+The rail shows the pinned capabilities. Pins are kept on the device, in `localStorage` as `zumi:pins`. Only the page scrolls: the rail and the header stay in place, and no scrollbar shows.
 
 ## Configuration
 
