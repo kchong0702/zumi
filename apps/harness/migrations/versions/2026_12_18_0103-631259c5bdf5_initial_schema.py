@@ -755,6 +755,9 @@ def upgrade() -> None:
             "(format = 'free_text') = (reference_answer IS NOT NULL)",
             name=op.f("ck_quiz_questions_reference_answer"),
         ),
+        sa.CheckConstraint(
+            "question_number >= 1", name=op.f("ck_quiz_questions_question_number")
+        ),
         sa.ForeignKeyConstraint(
             ["quiz_id"],
             ["quizzes.id"],
@@ -870,6 +873,9 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.CheckConstraint(
+            "option_number >= 1", name=op.f("ck_quiz_options_option_number")
         ),
         sa.ForeignKeyConstraint(
             ["quiz_id", "question_number"],

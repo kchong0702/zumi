@@ -39,6 +39,7 @@ class QuizQuestion(AuditMixin, Base):
             "(format = 'free_text') = (reference_answer IS NOT NULL)",
             name="reference_answer",
         ),
+        CheckConstraint("question_number >= 1", name="question_number"),
     )
 
     quiz_id: Mapped[UUID] = mapped_column(
@@ -67,6 +68,7 @@ class QuizOption(AuditMixin, Base):
             unique=True,
             postgresql_where=text("correct"),
         ),
+        CheckConstraint("option_number >= 1", name="option_number"),
     )
 
     quiz_id: Mapped[UUID] = mapped_column(primary_key=True)
