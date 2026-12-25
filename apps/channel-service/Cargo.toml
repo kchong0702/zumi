@@ -25,4 +25,5 @@ validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["toml", "env", "test"] }
+tokio = { version = "1", features = ["sync"] }
 tower = { version = "0.5", features = ["util"] }

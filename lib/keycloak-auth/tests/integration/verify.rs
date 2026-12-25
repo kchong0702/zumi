@@ -123,7 +123,7 @@ async fn verify_client_returns_the_service_account_client() {
         keycloak
             .verify_client(&sign(|claims| {
                 claims["client_id"] = json!("zumi-harness");
-                claims["aud"] = json!("zumi-hub");
+                claims["aud"] = json!("zumi-mcp");
             }))
             .await,
         Err(VerifyError::InvalidToken(_))

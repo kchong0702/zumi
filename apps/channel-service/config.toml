@@ -26,7 +26,6 @@ client_id = "zumi-channel"
 
 [harness]
 url = "http://127.0.0.1:8300"
-agent = "sothoth"
 audience = "zumi-harness"
 idle_timeout = "45s"
 max_event_bytes = 1048576

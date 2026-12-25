@@ -6,10 +6,7 @@ WORKDIR /src
 
 FROM channel-service-chef AS channel-service-planner
 
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY apps/channel-service apps/channel-service
-COPY lib/keycloak-auth lib/keycloak-auth
-COPY lib/telemetry lib/telemetry
+COPY . .
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -19,10 +16,7 @@ COPY --from=channel-service-planner /src/recipe.json recipe.json
 
 RUN cargo chef cook --release --locked --package channel-service --recipe-path recipe.json
 
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY apps/channel-service apps/channel-service
-COPY lib/keycloak-auth lib/keycloak-auth
-COPY lib/telemetry lib/telemetry
+COPY . .
 
 RUN cargo build --release --locked --package channel-service --bin channel-service
 
