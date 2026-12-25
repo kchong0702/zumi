@@ -15,7 +15,7 @@ use validator::Validate;
 
 pub use app::{App, Environment};
 pub use database::Database;
-pub use harness::Harness;
+pub use harness::HarnessServer;
 pub use relay::Relay;
 pub use websocket::WebSocket;
 
@@ -31,7 +31,7 @@ pub struct Config {
     #[validate(nested)]
     pub auth: keycloak_auth::Config,
     #[validate(nested)]
-    pub harness: Harness,
+    pub harness: HarnessServer,
     #[validate(nested)]
     pub relay: Relay,
     #[validate(nested)]
