@@ -93,7 +93,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
 ## Starting and stopping
 
-- Serve with `axum::serve` and its `with_graceful_shutdown`. Limit each request with tower-http's `TimeoutLayer`, or stop waiting after `[app] shutdown_timeout` where a request may take longer, so nothing can hold up the stop. After the requests, wait for background tasks, then flush traces.
+- Serve with `axum::serve` and its `with_graceful_shutdown`. Limit every request with tower-http's `TimeoutLayer`, so a stuck one can't hold up the stop, and end a long stream when the service is asked to stop. After the requests, wait for background tasks, then flush traces.
 - Wait on a `CancellationToken` in anything that runs until the service stops, and track spawned tasks in a `TaskTracker`.
 
 ## Logs and traces
