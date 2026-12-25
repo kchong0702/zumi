@@ -60,6 +60,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 - Keep settings such as URLs, limits and timeouts in `config.toml`. Never hardcode them. `figment` loads the file, then environment variables over it.
 - Start each variable with the service's full name, `ZUMI_API_`, and separate nested names with `__`, such as `ZUMI_API_APP__PORT`.
 - Give each section of `config.toml` a struct in its own file under `src/config/`, with `#[serde(deny_unknown_fields)]`.
+- End the name of the settings of another server the service calls with `Server`, such as `HarnessServer`, so it differs from the code that calls it.
 - Check a value with the `validator` derive on its field, or with a type that can't hold a wrong value, such as `Url` or `NonZeroUsize`. Checks that sections share go in `src/config/validation.rs`.
 - Name a function given to `validator` `validate_*`, such as `validate_positive`, and one given to serde's `deserialize_with` `deserialize_*`. Never name one like a sentence.
 - Hold every secret in a `SecretString` from `secrecy`, and refuse one that is empty after `trim`. Call `expose_secret` only where the secret is sent.

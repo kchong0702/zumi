@@ -18,7 +18,7 @@ use validator::Validate;
 
 pub use app::{App, Environment};
 pub use database::Database;
-pub use harness::Harness;
+pub use harness::HarnessServer;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
@@ -37,7 +37,7 @@ pub struct Config {
     #[validate(nested)]
     pub auth: keycloak_auth::Config,
     #[validate(nested)]
-    pub harness: Harness,
+    pub harness: HarnessServer,
     #[validate(nested)]
     pub mcp: Mcp,
     #[validate(nested)]
