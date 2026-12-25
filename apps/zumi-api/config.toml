@@ -9,6 +9,7 @@ service_name = "zumi-api"
 log_level = "info"
 log_format = "json"
 tracing_enabled = false
+trace_level = "info"
 metrics_enabled = false
 otlp_endpoint = "http://localhost:4318"
 
