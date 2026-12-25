@@ -33,6 +33,7 @@ fn validate_run_scopes(config: &Config) -> Result<(), ValidationError> {
         return Err(ValidationError::new("scopes")
             .with_message("runs.scopes must list every agent in harness.agents".into()));
     }
+
     Ok(())
 }
 
@@ -67,7 +68,9 @@ impl Config {
             .merge(Env::prefixed("ZUMI_API_").split("__"))
             .extract()
             .context("failed to load the configuration")?;
+
         config.validate().context("invalid configuration")?;
+
         Ok(config)
     }
 }

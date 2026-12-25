@@ -81,6 +81,7 @@ fn validate_rerank(rerank: &Rerank) -> Result<(), ValidationError> {
         return Err(ValidationError::new("model")
             .with_message("model must be set for the cohere API".into()));
     }
+
     Ok(())
 }
 
@@ -109,10 +110,12 @@ fn validate_search(search: &Search) -> Result<(), ValidationError> {
         return Err(ValidationError::new("default_results")
             .with_message("default_results must be from 1 to max_results".into()));
     }
+
     if search.rerank.depth < search.max_results {
         return Err(ValidationError::new("depth")
             .with_message("rerank.depth must be at least max_results".into()));
     }
+
     Ok(())
 }
 

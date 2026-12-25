@@ -12,7 +12,9 @@ async fn main() -> anyhow::Result<ExitCode> {
     {
         return Err(error).context("failed to read .env");
     }
+
     let config = Config::load()?;
+
     let telemetry = Telemetry::init(
         &config.observability,
         &Service {
@@ -21,6 +23,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             disabled_log_targets: &[],
         },
     )?;
+
     let code = match server::serve(config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -28,6 +31,8 @@ async fn main() -> anyhow::Result<ExitCode> {
             ExitCode::FAILURE
         }
     };
+
     telemetry.shutdown();
+
     Ok(code)
 }
