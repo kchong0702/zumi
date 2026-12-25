@@ -23,7 +23,7 @@ pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
 pub use search::{Provider, ProviderSettings, Search, Site};
-pub use sign_in::{SignIn, TokenKey};
+pub use sign_in::{OfflineTokenEncryptionKey, SignIn};
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -114,8 +114,8 @@ mod tests {
             "mcp.allowed_hosts",
         ),
         (
-            "a token key that isn't 32 bytes",
-            ("ZUMI_API_SIGN_IN__TOKEN_KEY", "c2hvcnQ="),
+            "an encryption key that isn't 32 bytes",
+            ("ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY", "c2hvcnQ="),
             "must be 32 bytes in standard base64",
         ),
         (
@@ -185,7 +185,7 @@ mod tests {
         jail.set_env("ZUMI_API_SIGN_IN__CLIENT_SECRET", "app-secret");
 
         jail.set_env(
-            "ZUMI_API_SIGN_IN__TOKEN_KEY",
+            "ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         );
     }
@@ -214,7 +214,7 @@ mod tests {
             assert_eq!(config.database.schema_name, "zumi_api");
             assert_eq!(config.mcp.audience, "zumi-mcp");
             assert_eq!(config.sign_in.client_id, "zumi-app");
-            assert_eq!(config.sign_in.token_key.0, [0; 32]);
+            assert_eq!(config.sign_in.offline_token_encryption_key.0, [0; 32]);
             assert_eq!(config.runs.client_id, "zumi-harness");
             assert_eq!(config.runs.scopes, ["search", "browse"]);
 
@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_example_env_as_the_dev_token_key_and_no_search_keys_or_searxng() {
+    fn reads_the_example_env_as_the_dev_encryption_key_and_no_search_keys_or_searxng() {
         Jail::expect_with(|jail| {
             jail.clear_env();
             jail.create_file("config.toml", CONFIG)?;
@@ -246,7 +246,7 @@ mod tests {
             let config = load()?;
 
             assert_eq!(
-                &config.sign_in.token_key.0,
+                &config.sign_in.offline_token_encryption_key.0,
                 b"dev-zumi-api-token-key-32-bytes!"
             );
             for provider in [Provider::Exa, Provider::Tavily, Provider::Brave] {

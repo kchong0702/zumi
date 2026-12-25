@@ -7,9 +7,9 @@ use validator::Validate;
 
 use super::validation::{deserialize_non_empty_secret, validate_positive};
 
-pub struct TokenKey(pub [u8; 32]);
+pub struct OfflineTokenEncryptionKey(pub [u8; 32]);
 
-impl<'de> Deserialize<'de> for TokenKey {
+impl<'de> Deserialize<'de> for OfflineTokenEncryptionKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let encoded = String::deserialize(deserializer)?;
         BASE64_STANDARD
@@ -28,7 +28,7 @@ pub struct SignIn {
     pub client_id: String,
     #[serde(deserialize_with = "deserialize_non_empty_secret")]
     pub client_secret: SecretString,
-    pub token_key: TokenKey,
+    pub offline_token_encryption_key: OfflineTokenEncryptionKey,
     #[validate(length(min = 1, message = "must not be empty"))]
     pub app_scope: String,
     #[serde(with = "humantime_serde")]
