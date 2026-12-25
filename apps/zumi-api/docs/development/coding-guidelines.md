@@ -114,9 +114,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
 ## Tests
 
-- Test what needs a server, a file or a database in `tests/integration/`: `main.rs` lists the modules, each file tests one module, `common.rs` holds what they share, and data files go in `tests/fixtures/`. `lib/keycloak-auth/tests` is the model.
-- Test logic that needs none of those in a `mod tests` at the end of its own `src` file.
-- Give a test that changes the whole process a file of its own directly under `tests/`. `tests/config.rs` is one, because `figment::Jail` changes the environment and working folder.
+- Write unit tests in `src`, in a `#[cfg(test)] mod tests` at the end of the file they test. A unit test needs no server, database or other service. Never put one in `tests/`.
+- Write integration tests in `tests/integration/`: `main.rs` lists the modules, each file tests one module, `common.rs` holds what they share, and data files go in `tests/fixtures/`. `lib/keycloak-auth/tests` is the model.
+- Give an integration test that changes the whole process, such as one that starts telemetry, a file of its own directly under `tests/`.
 - Assert what a user of the code can observe. Don't assert how it works inside.
 - Write table-driven tests where cases differ only in their input.
 - Never call a real Keycloak, harness or other service. Use the fakes in `tests/integration/common`.
