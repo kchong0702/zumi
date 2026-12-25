@@ -31,7 +31,7 @@ Examples in this codebase:
 | Check a Keycloak token                             | PyJWT with its `PyJWKClient`                                                                                                                                |
 | Wire singletons and dependencies                   | `dependency-injector` containers                                                                                                                            |
 | Tell another service of a change once it commits   | An `outbox` row written in the change's transaction, sent through `MessageQueue` with its id as `Nats-Msg-Id`                                               |
-| Hand work to one free process and try it again     | A row in Postgres with `attempts` and `next_attempt_at`, taken with `FOR UPDATE SKIP LOCKED`, and `notify` in the transaction that adds it, as `wakes` does |
+| Hand work to one free process and try it again     | A row in Postgres with `attempts` and `next_attempt_at`, taken with `FOR UPDATE SKIP LOCKED`, and a `RunSignal` sent with that transaction, as `wakes` does |
 | Repeat a job of the harness's own                  | A command in `src/jobs/` that does what is due once, started by a clock outside the harness, with what is due in the feature's own table                    |
 
 If the library's convention doesn't fit, say why in the PR description before you write your own.
@@ -73,8 +73,8 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 - Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `types.py` for the pydantic types, `repository.py` for the queries and `errors.py` when it has its own exceptions.
 - Put an enum that more than one feature uses, such as `Author`, in `src/features/enums.py`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
-- Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin`, `EnumText`, and `notify` and `listen` for Postgres notifications. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
-- Record and follow a run's events only through the `RunEventStream` protocol in `src/infrastructure/event_streams/run_event_stream/`. What Postgres needs for that, such as its channel and its waiting readers, stays inside `PostgresRunEventStream`. A signal between processes that isn't an event of a run is a `RunSignal`.
+- Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
+- Record and follow a run's events, and signal other processes about a run, only through the `RunEventStream` protocol in `src/infrastructure/event_streams/run_event_stream/`. What Postgres needs for that, such as its channels and its waiting readers, stays inside `PostgresRunEventStream`. A signal that isn't an event of the run is a `RunSignal`.
 - Read and write the tables through an `AsyncSession`, with queries on the models. Use `EnumText` for a column that holds an enum.
 - Leave primary keys, foreign keys and unique constraints unnamed: `Base`'s naming convention names them. Give a check only its own part, such as `subject`, which becomes `ck_threads_subject`.
 - Give every table `AuditMixin`, which records when and by whom a row was created and last changed. `created_by` and `updated_by` are only for that audit: a column with a meaning of its own, such as who wrote an experiment, gets its own name. An `on_conflict_do_update` sets `updated_at` and `updated_by` itself, since SQLAlchemy only fills them in on an update.
@@ -99,7 +99,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 - A name says exactly what the thing is or does. Rename a misleading name.
 - A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
-- Start the name of each public function in a feature's `repository.py` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, `notify_*` for NOTIFY, or `lease_*` and `release` for run leases.
+- Start the name of each public function in a feature's `repository.py` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, or `lease_*` and `release` for run leases.
 
 ## Docstrings and comments
 
