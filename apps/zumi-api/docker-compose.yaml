@@ -20,7 +20,7 @@ services:
   zumi-api:
     <<: *zumi-api
     restart: always
-    stop_grace_period: 30s
+    stop_grace_period: 2m30s
     depends_on:
       postgres:
         condition: service_healthy

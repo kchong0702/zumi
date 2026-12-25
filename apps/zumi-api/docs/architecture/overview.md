@@ -33,7 +33,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
 | `main.rs`       | The binary: loads the config, then serves                                                                    |
 | `lib.rs`        | The module list and the public names                                                                         |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly, giving open requests up to `shutdown_timeout`       |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                        |
 | `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`           |
 | `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks         |
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                             |
@@ -283,7 +283,7 @@ The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format 
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish, then cancels the ones still open. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `shutdown_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout`.
 
 ## Postgres
 

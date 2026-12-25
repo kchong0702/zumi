@@ -282,13 +282,13 @@ mod tests {
             jail.create_file("config.toml", CONFIG)?;
             set_secrets(jail);
             jail.set_env("ZUMI_API_APP__PORT", "9000");
-            jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "2m");
+            jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "3m");
             jail.set_env("ZUMI_API_HARNESS__AGENTS", "[zumi]");
 
             let config = load()?;
 
             assert_eq!(config.app.port.get(), 9000);
-            assert_eq!(config.app.request_timeout.as_secs(), 120);
+            assert_eq!(config.app.request_timeout.as_secs(), 180);
             assert_eq!(config.harness.agents, ["zumi"]);
 
             Ok(())

@@ -47,7 +47,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
     info!(%address, "listening");
 
-    serve_with_shutdown(listener, router(), shutdown_signal()?, config.app.shutdown_timeout).await?;
+    axum::serve(listener, router())
+        .with_graceful_shutdown(shutdown_signal()?)
+        .await?;
 
     Ok(())
 }
@@ -84,7 +86,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
 ## Names
 
-- A name says exactly what the thing is or does, such as `with_audience` or `serve_with_shutdown`. Rename a misleading name.
+- A name says exactly what the thing is or does, such as `with_audience` or `shutdown_signal`. Rename a misleading name.
 - Follow Rust's naming: `snake_case` for functions and modules, `UpperCamelCase` for types, acronyms as words (`RunId`, `JwksUrl`).
 
 ## Comments
@@ -93,7 +95,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
 ## Starting and stopping
 
-- Serve with `axum::serve` through `serve_with_shutdown`. To stop, refuse new connections, give open requests `[app] shutdown_timeout`, cancel what is left, wait for background tasks, then flush traces.
+- Serve with `axum::serve` and its `with_graceful_shutdown`. Limit every request with tower-http's `TimeoutLayer`, so a stuck one can't hold up the stop, and end a long stream when the service is asked to stop. After the requests, wait for background tasks, then flush traces.
 - Wait on a `CancellationToken` in anything that runs until the service stops, and track spawned tasks in a `TaskTracker`.
 
 ## Logs and traces
