@@ -62,7 +62,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 - Put a helper above the function that uses it. Put the file's main item at the bottom.
 - Start a file with its imports: no module docstring and no comment at the top.
 - Let `__init__.py` only re-export.
-- Put plain data types (models that hold only data) that several modules import in `types.py`, enums in `enums.py` and editable text in `values.py`. Keep one that only one place uses in that place.
+- Put plain data types (models that hold only data) that several modules import in `schemas.py`, enums in `enums.py` and editable text in `values.py`. Keep one that only one place uses in that place.
 - Keep an exception that one package uses inside that package.
 - Put tests under `tests/`, mirroring `src/`.
 - Take settings such as URLs, limits and model names from config. Never hardcode them.
@@ -70,7 +70,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Database
 
-- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `types.py` for the pydantic types, `repository.py` for the queries and `errors.py` when it has its own exceptions.
+- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries and `errors.py` when it has its own exceptions.
 - Put an enum that more than one feature uses, such as `Author`, in `src/shared/enums.py`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
 - Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
