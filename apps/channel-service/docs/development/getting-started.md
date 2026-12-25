@@ -5,7 +5,7 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 ## Locally
 
 1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the `DATABASE_URL` the tests use.
-2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `CHANNEL_SERVICE_DATABASE__URL` and `DATABASE_URL` in `.env`.
+2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `CHANNEL_SERVICE_DATABASE__URL` in `.env`.
 3. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 4. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
@@ -25,7 +25,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p channel-servi
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p channel-service`.
 
-Tests need no Keycloak or harness. They sign tokens with RSA keys of their own and serve the realm's discovery document, keys and token endpoint from a fake Keycloak, and script a fake harness. Both are axum servers on `127.0.0.1:0`, in `tests/integration/common/`. The tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment or `.env`, creates a database per test, named `_sqlx_test_*`, and drops the previous run's databases when the next run starts.
+Tests need no Keycloak or harness. They sign tokens with RSA keys of their own and serve the realm's discovery document, keys and token endpoint from a fake Keycloak, and script a fake harness. Both are axum servers on `127.0.0.1:0`, in `tests/integration/common/`. The tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment, creates a database per test, named `_sqlx_test_*`, and drops the previous run's databases when the next run starts.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p channel-service
