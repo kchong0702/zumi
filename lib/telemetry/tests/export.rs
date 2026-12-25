@@ -19,9 +19,12 @@ async fn sends_traces_and_metrics_before_it_stops() {
             || String::from_utf8_lossy(&body).contains("http.server.request.duration");
         sender.send((uri.path().to_owned(), named)).unwrap();
     }));
+
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+
     tokio::spawn(async move { axum::serve(listener, collector).await });
+
     let config = Config {
         service_name: "test".into(),
         log_level: "off".into(),
@@ -30,6 +33,7 @@ async fn sends_traces_and_metrics_before_it_stops() {
         metrics_enabled: true,
         otlp_endpoint: endpoint.parse().unwrap(),
     };
+
     let service = Service {
         version: "1",
         environment: "dev",
@@ -49,10 +53,12 @@ async fn sends_traces_and_metrics_before_it_stops() {
         .unwrap();
 
     received.close();
+
     let mut seen = HashSet::new();
     while let Some(export) = received.recv().await {
         seen.insert(export);
     }
+
     assert_eq!(
         seen,
         HashSet::from([

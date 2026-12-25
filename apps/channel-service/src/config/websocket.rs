@@ -10,6 +10,7 @@ fn validate_websocket(websocket: &WebSocket) -> Result<(), ValidationError> {
         return Err(ValidationError::new("ping_interval")
             .with_message("ping_interval must be longer than write_timeout".into()));
     }
+
     Ok(())
 }
 

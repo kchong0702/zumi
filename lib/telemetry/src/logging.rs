@@ -22,6 +22,7 @@ where
     S: Subscriber + for<'span> LookupSpan<'span>,
 {
     let layer = fmt::layer().with_writer(std::io::stderr);
+
     match format {
         LogFormat::Json => layer.json().boxed(),
         LogFormat::Text => layer.boxed(),

@@ -12,6 +12,7 @@ pub(crate) fn provider(
         .with_http()
         .with_endpoint(config.endpoint("metrics"))
         .build()?;
+
     Ok(SdkMeterProvider::builder()
         .with_periodic_exporter(exporter)
         .with_resource(resource)

@@ -10,10 +10,12 @@ fn validate_relay(relay: &Relay) -> Result<(), ValidationError> {
         return Err(ValidationError::new("reconnect_max")
             .with_message("reconnect_max must not be shorter than reconnect_initial".into()));
     }
+
     if relay.give_up_after <= relay.reconnect_initial {
         return Err(ValidationError::new("give_up_after")
             .with_message("give_up_after must be longer than reconnect_initial".into()));
     }
+
     Ok(())
 }
 

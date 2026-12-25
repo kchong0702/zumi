@@ -24,6 +24,7 @@ pub struct Config {
 impl Config {
     pub(crate) fn endpoint(&self, signal: &str) -> String {
         let base = self.otlp_endpoint.as_str().trim_end_matches('/');
+
         format!("{base}/v1/{signal}")
     }
 }

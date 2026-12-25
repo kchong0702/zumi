@@ -11,6 +11,7 @@ pub(crate) fn provider(
         .with_http()
         .with_endpoint(config.endpoint("traces"))
         .build()?;
+
     Ok(SdkTracerProvider::builder()
         .with_batch_exporter(exporter)
         .with_resource(resource)

@@ -45,7 +45,9 @@ impl Config {
             .merge(Env::prefixed("CHANNEL_SERVICE_").split("__"))
             .extract()
             .context("failed to load the configuration")?;
+
         config.validate().context("invalid configuration")?;
+
         Ok(config)
     }
 }

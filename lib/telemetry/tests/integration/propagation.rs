@@ -21,12 +21,15 @@ async fn sent_headers() -> String {
 
 async fn answer(request: Request<Body>) -> (String, SpanData) {
     global::set_text_map_propagator(TraceContextPropagator::new());
+
     let exporter = InMemorySpanExporter::default();
     let provider = SdkTracerProvider::builder()
         .with_simple_exporter(exporter.clone())
         .build();
+
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+
     let router = Router::new()
         .route("/runs/{id}", get(sent_headers))
         .layer(TraceLayer::new_for_http().make_span_with(request_span));
@@ -36,11 +39,13 @@ async fn answer(request: Request<Body>) -> (String, SpanData) {
         .with_subscriber(subscriber)
         .await
         .unwrap();
+
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
 
     let [span] = exporter.get_finished_spans().unwrap().try_into().unwrap();
+
     (String::from_utf8(body.to_vec()).unwrap(), span)
 }
 
