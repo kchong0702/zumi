@@ -1,0 +1,70 @@
+# telemetry
+
+A Rust crate that sets up logs, traces and metrics the same way in the channel service and the Zumi API, and keeps one trace across them and the harness.
+
+## Using it
+
+```toml
+telemetry = { path = "../../lib/telemetry" }
+```
+
+Start it once in `main`, before anything logs, and call `shutdown` last so the final traces and metrics are sent.
+
+```rust
+let telemetry = Telemetry::init(
+    &config.observability,
+    &Service {
+        version: env!("CARGO_PKG_VERSION"),
+        environment: config.app.env.as_str(),
+        silenced: &[],
+    },
+)?;
+let result = server::serve(config).await;
+telemetry.shutdown();
+```
+
+- **Logs.** `tracing` events go to stderr as JSON or text, filtered by `log_level`. `silenced` names log targets that stay off whatever the level.
+- **Traces.** With `tracing_enabled`, spans at `info` and above go over OTLP HTTP to `<otlp_endpoint>/v1/traces`, whatever the log level.
+- **Metrics.** With `metrics_enabled`, metrics go to `<otlp_endpoint>/v1/metrics` once a minute. `http_metrics()` is the layer that records how long each HTTP request took and how large it was.
+- **One trace across services.** `request_span` makes the span of an incoming request. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.
+
+```rust
+Router::new()
+    .route("/health", get(health))
+    .layer(TraceLayer::new_for_http().make_span_with(request_span))
+    .layer(http_metrics())
+```
+
+`Config` deserializes from the service's settings: `service_name`, `log_level`, `log_format` (`json` or `text`), `tracing_enabled`, `metrics_enabled` and `otlp_endpoint`.
+
+## Checks
+
+```bash
+pnpm exec nx run telemetry:test
+```
+
+```bash
+pnpm exec nx run telemetry:lint
+```
+
+## Layout
+
+| Path                 | What it holds                                                                    |
+| -------------------- | -------------------------------------------------------------------------------- |
+| `src/lib.rs`         | `Telemetry`, which starts everything and sends what is left when it stops        |
+| `src/config.rs`      | `Config`, the crate's settings                                                   |
+| `src/error.rs`       | `Error`, why telemetry could not start                                           |
+| `src/logging.rs`     | The log filter and the JSON or text output                                       |
+| `src/trace.rs`       | Sending traces                                                                   |
+| `src/metrics.rs`     | Sending metrics, and the HTTP metrics layer                                      |
+| `src/propagation.rs` | Reading and writing `traceparent`                                                |
+| `tests/integration/` | One test program, one file per feature                                           |
+| `tests/export.rs`    | Sends to a fake collector; a program of its own because it sets the global state |
+
+## Libraries
+
+| Need          | Library                                                               | Also considered                                                                                   |
+| ------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Traces        | `tracing-opentelemetry`, `opentelemetry-otlp`                         | `init-tracing-opentelemetry`, which reads its settings from the environment instead of the config |
+| `traceparent` | `opentelemetry-http` with the SDK's `TraceContextPropagator`          | `axum-tracing-opentelemetry`, a second span layer beside `tower-http`'s                           |
+| HTTP metrics  | `opentelemetry-instrumentation-tower`, from the OpenTelemetry project | `axum-otel-metrics`; `axum-prometheus`, which is scraped instead of sending to the collector      |

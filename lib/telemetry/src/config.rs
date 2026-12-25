@@ -11,11 +11,19 @@ pub enum LogFormat {
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-pub struct Observability {
+pub struct Config {
     #[validate(length(min = 1, message = "must not be empty"))]
     pub service_name: String,
     pub log_level: String,
     pub log_format: LogFormat,
     pub tracing_enabled: bool,
+    pub metrics_enabled: bool,
     pub otlp_endpoint: Url,
+}
+
+impl Config {
+    pub(crate) fn endpoint(&self, signal: &str) -> String {
+        let base = self.otlp_endpoint.as_str().trim_end_matches('/');
+        format!("{base}/v1/{signal}")
+    }
 }

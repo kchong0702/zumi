@@ -5,6 +5,7 @@
 !apps/channel-service
 !apps/zumi-api
 !lib/keycloak-auth
+!lib/telemetry
 apps/channel-service/.env
 apps/channel-service/docs
 apps/channel-service/tests
@@ -12,3 +13,4 @@ apps/zumi-api/.env
 apps/zumi-api/docs
 apps/zumi-api/tests
 lib/keycloak-auth/tests
+lib/telemetry/tests

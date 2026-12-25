@@ -1,7 +1,6 @@
 mod app;
 mod database;
 mod harness;
-mod observability;
 mod relay;
 mod validation;
 mod websocket;
@@ -17,7 +16,6 @@ use validator::Validate;
 pub use app::{App, Environment};
 pub use database::Database;
 pub use harness::Harness;
-pub use observability::{LogFormat, Observability};
 pub use relay::Relay;
 pub use websocket::WebSocket;
 
@@ -27,7 +25,7 @@ pub struct Config {
     #[validate(nested)]
     pub app: App,
     #[validate(nested)]
-    pub observability: Observability,
+    pub observability: telemetry::Config,
     #[validate(nested)]
     pub database: Database,
     #[validate(nested)]

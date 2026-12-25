@@ -27,7 +27,7 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
 | `router`        | The routes, `/health` and `/ws`                                                                                |
 | `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks           |
-| `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                           |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                               |
 | `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
 | `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
 | `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes  |
@@ -39,18 +39,18 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 ## Libraries
 
-| Need              | Library                                                                                                 | Also considered                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| HTTP and sockets  | `axum` 0.8 with `ws`, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
-| Token check       | `keycloak-auth` (on `axum-keycloak-auth`)                                                               | Already the workspace's crate for this                                                               |
-| HTTP client       | `reqwest` 0.12                                                                                          | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
-| SSE               | `sse-stream`                                                                                            | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
-| Reconnect backoff | Computed in `relay`, jitter from `fastrand`                                                             | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
-| Postgres          | `sqlx` 0.9, runtime queries                                                                             | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
-| Migrations        | `sqlx::migrate!`, reversible, embedded                                                                  | `refinery`, which has no down migrations                                                             |
-| Config            | `figment` with `dotenvy`, checked with `validator`                                                      | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
-| Tasks             | `tokio-util` `TaskTracker`, `CancellationToken`                                                         | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
-| Logs and traces   | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`                                                |                                                                                                      |
+| Need                     | Library                                                                                                 | Also considered                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| HTTP and sockets         | `axum` 0.8 with `ws`, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown | `tokio-tungstenite` alone, which leaves routing, extractors and the upgrade to us                    |
+| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                               | Already the workspace's crate for this                                                               |
+| HTTP client              | `reqwest` 0.12                                                                                          | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                     |
+| SSE                      | `sse-stream`                                                                                            | `eventsource-stream`, last released in 2023; `reqwest-eventsource`, which retries on its own         |
+| Reconnect backoff        | Computed in `relay`, jitter from `fastrand`                                                             | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
+| Postgres                 | `sqlx` 0.9, runtime queries                                                                             | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
+| Migrations               | `sqlx::migrate!`, reversible, embedded                                                                  | `refinery`, which has no down migrations                                                             |
+| Config                   | `figment` with `dotenvy`, checked with `validator`                                                      | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
+| Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`                                                         | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
+| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                            | Already the workspace's crate for this                                                               |
 
 ## Tokens
 
@@ -159,7 +159,7 @@ A run whose end no relay sees, because the app left before it ended and never re
 
 ## Observability
 
-`telemetry` sends `tracing` logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. `tower-http`'s `TraceLayer` traces every request except `/ws`, whose span would last as long as the socket. Each relay is a `relay run` span. Unlike the Go version, the service sends no metrics and passes no trace context to Keycloak or the harness.
+The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request except `/ws` has a span, since that one would last as long as the socket. A request with a W3C `traceparent` header joins the caller's trace. Each relay is a `relay run` span.
 
 ## Stopping
 

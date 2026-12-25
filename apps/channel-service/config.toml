@@ -10,6 +10,7 @@ service_name = "channel-service"
 log_level = "info"
 log_format = "json"
 tracing_enabled = false
+metrics_enabled = false
 otlp_endpoint = "http://localhost:4318"
 
 [database]

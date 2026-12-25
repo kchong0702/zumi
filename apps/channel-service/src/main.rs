@@ -1,7 +1,8 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use channel_service::{config::Config, server, telemetry::Telemetry};
+use channel_service::{config::Config, server};
+use telemetry::{Service, Telemetry};
 use tracing::error;
 
 #[tokio::main]
@@ -12,7 +13,14 @@ async fn main() -> anyhow::Result<ExitCode> {
         return Err(error).context("failed to read .env");
     }
     let config = Config::load()?;
-    let telemetry = Telemetry::init(&config.app, &config.observability)?;
+    let telemetry = Telemetry::init(
+        &config.observability,
+        &Service {
+            version: env!("CARGO_PKG_VERSION"),
+            environment: config.app.env.as_str(),
+            silenced: &[],
+        },
+    )?;
     let code = match server::serve(config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -4,7 +4,7 @@ These rules apply to all code in the channel service. For how the service is put
 
 ## Follow the library's convention
 
-Before you build a mechanism, check whether the standard library or a crate the service already uses has one: tokio and tokio-util, axum, reqwest, sse-stream, sqlx, figment, tracing or `keycloak-auth`. If it does, use it the way its documentation shows. If none fits, look for a maintained crate before writing your own, and name the options you checked in the PR.
+Before you build a mechanism, check whether the standard library or a crate the service already uses has one: tokio and tokio-util, axum, reqwest, sse-stream, sqlx, figment, tracing, `keycloak-auth` or `telemetry`. If it does, use it the way its documentation shows. If none fits, look for a maintained crate before writing your own, and name the options you checked in the PR.
 
 ## Simplicity
 
@@ -18,7 +18,7 @@ Before you build a mechanism, check whether the standard library or a crate the 
 - `src/main.rs` stays thin: it loads the config, starts telemetry, then runs the service. `src/lib.rs` only declares the modules. `src/router.rs` holds the routes and `src/server.rs` starts and stops the server.
 - Each section of `config.toml` is a struct in its own file under `src/config/`. Put its checks on its fields with the `validator` derive, or give the field a type that can't hold a wrong value, such as `Url` or `NonZeroUsize`.
 - A module with children is `name.rs` beside a `name/` folder, never `mod.rs`.
-- Each module whose caller acts on its errors keeps them in its own `error.rs`, as a `thiserror` enum. Startup code (`main`, `server`, `config`, `telemetry`) returns `anyhow::Result` and adds `context`, because its errors are only printed. An error implements `IntoResponse` only where it reaches HTTP.
+- Each module whose caller acts on its errors keeps them in its own `error.rs`, as a `thiserror` enum. Startup code (`main`, `server`, `config`) returns `anyhow::Result` and adds `context`, because its errors are only printed. An error implements `IntoResponse` only where it reaches HTTP.
 - Define a type, function or helper above the code that uses it.
 - Keep items private, or `pub(crate)`, unless another crate needs them.
 - Take settings such as URLs, limits and timeouts from config. Never hardcode them.
