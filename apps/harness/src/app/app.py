@@ -19,6 +19,7 @@ from src.infrastructure import (
     shutdown_metrics,
     shutdown_run_traces,
     shutdown_tracing,
+    trace_requests,
 )
 from src.infrastructure.stores import setup_postgres
 
@@ -88,4 +89,5 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.include_router(sources_router)
     app.include_router(experiments_router)
     app.include_router(agui.router)
+    trace_requests(app)
     return app

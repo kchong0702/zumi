@@ -19,6 +19,7 @@ from src.clients.errors import (
 )
 from src.clients.keycloak import IssuedToken, client_token, exchange_token
 from src.core.config import AuthSettings, McpSettings, ZumiApiSettings
+from src.infrastructure.observability.propagation import traced_client
 
 _REFUSALS = {
     "agent_access_ended": "Agents may no longer act for this user",
@@ -145,7 +146,7 @@ class ZumiApi:
                     self._mcp.audience,
                     self._mcp.timeout_s,
                 )
-                async with httpx.AsyncClient(timeout=self._mcp.timeout_s) as client:
+                async with traced_client(timeout=self._mcp.timeout_s) as client:
                     response = await client.put(
                         self._run_url(run_id),
                         headers={"Authorization": f"Bearer {token}"},
@@ -172,7 +173,7 @@ class ZumiApi:
         """A new run token for user_id's run; raises RunTokenRefused when the Zumi API
         won't give it one again, and RunTokenUnavailable when it gives none otherwise"""
         try:
-            async with httpx.AsyncClient(timeout=self._mcp.timeout_s) as client:
+            async with traced_client(timeout=self._mcp.timeout_s) as client:
                 response = await client.post(
                     f"{self._api_url}/api/run-tokens",
                     headers=await self._harness_bearer(),
@@ -194,7 +195,7 @@ class ZumiApi:
         """A new token for the wiki repo of user_id's run; raises WikiAccessUnavailable
         when the Zumi API gives none"""
         try:
-            async with httpx.AsyncClient(timeout=self._mcp.timeout_s) as client:
+            async with traced_client(timeout=self._mcp.timeout_s) as client:
                 response = await client.post(
                     f"{self._api_url}/api/wiki-tokens",
                     headers=await self._harness_bearer(),
@@ -219,7 +220,7 @@ class ZumiApi:
         """Keeps a raw source file for user_id's run by its SHA-256 and returns its
         link; logs a failure and returns None"""
         try:
-            async with httpx.AsyncClient(timeout=self._mcp.timeout_s) as client:
+            async with traced_client(timeout=self._mcp.timeout_s) as client:
                 response = await client.put(
                     f"{self._api_url}/api/sources/{sha256}",
                     headers={
@@ -249,9 +250,7 @@ class ZumiApi:
         content = bytearray()
         try:
             async with (
-                httpx.AsyncClient(
-                    auth=run_tokens, timeout=self._mcp.timeout_s
-                ) as client,
+                traced_client(auth=run_tokens, timeout=self._mcp.timeout_s) as client,
                 client.stream(
                     "GET", f"{self._api_url}/api/uploads/{sha256}"
                 ) as response,
@@ -292,7 +291,7 @@ class ZumiApi:
     async def end_run(self, run_id: str) -> None:
         """Ends the run, logging a failure"""
         try:
-            async with httpx.AsyncClient(timeout=self._mcp.timeout_s) as client:
+            async with traced_client(timeout=self._mcp.timeout_s) as client:
                 response = await client.delete(
                     self._run_url(run_id), headers=await self._harness_bearer()
                 )
