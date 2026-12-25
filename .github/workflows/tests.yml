@@ -56,6 +56,11 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Install the libraries the desktop app builds against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
