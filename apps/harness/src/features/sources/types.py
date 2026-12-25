@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -130,28 +130,40 @@ class CheckedSource(BaseModel):
     """The snapshot of its newest text version"""
 
 
-class ResearchSourceCheckState(BaseModel):
+class ResearchSourceCheck(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    status: ResearchSourceCheckStatus | None = None
+    source_id: UUID
+    """The source checked"""
+
+    check_every: timedelta
+    """The gap from one check of the source to the next"""
+
+    status: ResearchSourceCheckStatus | None
     """What the last check found, none before the first"""
 
-    snapshot_id: str | None = None
+    snapshot_id: str | None
     """The snapshot the source had when it last sent etag and last_modified"""
 
-    etag: str | None = None
+    etag: str | None
     """The ETag the source last sent, which the next check asks with"""
 
-    last_modified: str | None = None
+    last_modified: str | None
     """The Last-Modified the source last sent, which the next check asks with"""
 
 
-class ResearchRefreshRetryState(BaseModel):
+class ResearchRefresh(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
+
+    user_id: UUID
+    """The user whose notes the refresh is of"""
+
+    source_id: UUID
+    """The changed source"""
 
     attempts: int
     """How many times the refresh was sent again"""

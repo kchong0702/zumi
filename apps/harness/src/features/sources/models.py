@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from pydantic import JsonValue
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
 from src.features.enums import Author
-from src.features.sources.enums import SourceKind
+from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
 
 
 class ResearchSnapshot(AuditMixin, Base):
@@ -94,3 +94,43 @@ class ResearchRead(AuditMixin, Base):
     found_by: Mapped[Author] = mapped_column(EnumText(Author))
     cited: Mapped[bool] = mapped_column(server_default=text("false"))
     read_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ResearchSourceCheck(AuditMixin, Base):
+    """When each cited source is next checked for new text, the gap after that check and
+    what the last one found"""
+
+    __tablename__ = "research_source_checks"
+    __table_args__ = (
+        Index("ix_research_source_checks_next_check_at", "next_check_at"),
+    )
+
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("research_sources.id", ondelete="CASCADE"), primary_key=True
+    )
+    next_check_at: Mapped[datetime]
+    check_every: Mapped[timedelta]
+    last_checked_at: Mapped[datetime | None]
+    status: Mapped[ResearchSourceCheckStatus | None] = mapped_column(
+        EnumText(ResearchSourceCheckStatus)
+    )
+    snapshot_id: Mapped[str | None]
+    etag: Mapped[str | None]
+    last_modified: Mapped[str | None]
+
+
+class ResearchRefresh(AuditMixin, Base):
+    """Each user's refresh of a changed source that no run finished yet, how often it
+    was sent again and when it is next"""
+
+    __tablename__ = "research_refreshes"
+    __table_args__ = (
+        Index("ix_research_refreshes_next_attempt_at", "next_attempt_at"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("research_sources.id", ondelete="CASCADE"), primary_key=True
+    )
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    next_attempt_at: Mapped[datetime]

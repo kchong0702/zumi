@@ -496,7 +496,8 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[Realm]:
 def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     """A schema of its own holding the harness's tables, which the app uses; readers
     look again only after 30 s, so a test that follows a run needs NOTIFY to work, and
-    a user's run waits up to 45 s for a wake it cancels"""
+    a user's run waits up to 45 s for a wake it cancels; a failed wake is tried again
+    after 1 s"""
     schema = f"harness_test_{uuid4().hex[:8]}"
     engine = create_engine(
         DATABASE_URL, connect_args={"options": f"-c search_path={schema}"}
@@ -509,6 +510,7 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_CANCEL_S", "45")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__CANCEL_WAIT_S", "45")
+    monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_RETRY_S", "1")
     get_settings.cache_clear()
     yield engine
     with engine.begin() as connection:
@@ -550,19 +552,16 @@ async def sessions(database: Engine) -> AsyncIterator[async_sessionmaker[AsyncSe
 @pytest.fixture
 def nats_streams(monkeypatch: pytest.MonkeyPatch) -> Iterator[NatsSettings]:
     """NATS settings of the test's own, which the app's settings use: streams named for
-    the test, a relay every 0.2 s and a wake delivered again after 1 s; the streams are
-    deleted at the end"""
+    the test and a relay every 0.2 s; the streams are deleted at the end"""
     if not NATS_URL:
         pytest.skip("ZUMI_HARNESS_TEST_NATS_URL is not set")
     suffix = uuid4().hex[:8]
     monkeypatch.setenv("ZUMI_HARNESS_NATS__URL", NATS_URL)
-    monkeypatch.setenv("ZUMI_HARNESS_NATS__WAKES_STREAM", f"wakes_{suffix}")
     monkeypatch.setenv(
         "ZUMI_HARNESS_NATS__RUNS_STARTED_STREAM", f"runs_started_{suffix}"
     )
     monkeypatch.setenv("ZUMI_HARNESS_NATS__REFRESHES_STREAM", f"refreshes_{suffix}")
     monkeypatch.setenv("ZUMI_HARNESS_NATS__RELAY_S", "0.2")
-    monkeypatch.setenv("ZUMI_HARNESS_NATS__WAKE_RETRY_S", "1")
     get_settings.cache_clear()
     settings = get_settings().nats
     yield settings
@@ -570,7 +569,6 @@ def nats_streams(monkeypatch: pytest.MonkeyPatch) -> Iterator[NatsSettings]:
     async def delete_streams() -> None:
         connection = await nats.connect(NATS_URL)
         for stream in (
-            settings.wakes_stream,
             settings.runs_started_stream,
             settings.refreshes_stream,
         ):

@@ -107,38 +107,6 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
-        "scheduled_jobs",
-        sa.Column("kind", sa.Text(), nullable=False),
-        sa.Column("subject", sa.Text(), nullable=False),
-        sa.Column("next_run_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("every", sa.Interval(), nullable=False),
-        sa.Column("last_run_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column(
-            "state",
-            postgresql.JSONB(astext_type=sa.Text()),
-            server_default=sa.text("'{}'::jsonb"),
-            nullable=False,
-        ),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.PrimaryKeyConstraint("kind", "subject", name=op.f("pk_scheduled_jobs")),
-    )
-    op.create_index(
-        "ix_scheduled_jobs_next_run_at", "scheduled_jobs", ["next_run_at"], unique=False
-    )
-    op.create_table(
         "threads",
         sa.Column(
             "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
@@ -182,6 +150,82 @@ def upgrade() -> None:
         unique=True,
         postgresql_nulls_not_distinct=True,
         postgresql_where=sa.text("kind <> 'research'"),
+    )
+    op.create_table(
+        "research_refreshes",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["source_id"],
+            ["research_sources.id"],
+            name=op.f("fk_research_refreshes_source_id_research_sources"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint(
+            "user_id", "source_id", name=op.f("pk_research_refreshes")
+        ),
+    )
+    op.create_index(
+        "ix_research_refreshes_next_attempt_at",
+        "research_refreshes",
+        ["next_attempt_at"],
+        unique=False,
+    )
+    op.create_table(
+        "research_source_checks",
+        sa.Column("source_id", sa.Uuid(), nullable=False),
+        sa.Column("next_check_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("check_every", sa.Interval(), nullable=False),
+        sa.Column("last_checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("status", sa.Text(), nullable=True),
+        sa.Column("snapshot_id", sa.Text(), nullable=True),
+        sa.Column("etag", sa.Text(), nullable=True),
+        sa.Column("last_modified", sa.Text(), nullable=True),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["source_id"],
+            ["research_sources.id"],
+            name=op.f("fk_research_source_checks_source_id_research_sources"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("source_id", name=op.f("pk_research_source_checks")),
+    )
+    op.create_index(
+        "ix_research_source_checks_next_check_at",
+        "research_source_checks",
+        ["next_check_at"],
+        unique=False,
     )
     op.create_table(
         "research_source_versions",
@@ -603,6 +647,50 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
+        "wakes",
+        sa.Column("run_id", sa.Text(), nullable=False),
+        sa.Column("thread_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "attempts", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "next_attempt_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["run_id"],
+            ["runs.id"],
+            name=op.f("fk_wakes_run_id_runs"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["thread_id"],
+            ["threads.id"],
+            name=op.f("fk_wakes_thread_id_threads"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_wakes")),
+    )
+    op.create_index(
+        "ix_wakes_next_attempt_at", "wakes", ["next_attempt_at"], unique=False
+    )
+    op.create_table(
         "experiment_runs",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("experiment_id", sa.BigInteger(), nullable=False),
@@ -871,6 +959,8 @@ def downgrade() -> None:
     op.drop_table("quiz_questions")
     op.drop_index("ix_experiment_runs_experiment_id", table_name="experiment_runs")
     op.drop_table("experiment_runs")
+    op.drop_index("ix_wakes_next_attempt_at", table_name="wakes")
+    op.drop_table("wakes")
     op.drop_table("run_tool_usage")
     op.drop_index("ix_run_owners_heartbeat_at", table_name="run_owners")
     op.drop_table("run_owners")
@@ -907,6 +997,14 @@ def downgrade() -> None:
     )
     op.drop_table("research_source_versions")
     op.drop_index(
+        "ix_research_source_checks_next_check_at", table_name="research_source_checks"
+    )
+    op.drop_table("research_source_checks")
+    op.drop_index(
+        "ix_research_refreshes_next_attempt_at", table_name="research_refreshes"
+    )
+    op.drop_table("research_refreshes")
+    op.drop_index(
         "ix_threads_user_id_kind_subject",
         table_name="threads",
         postgresql_nulls_not_distinct=True,
@@ -914,8 +1012,6 @@ def downgrade() -> None:
     )
     op.drop_index("ix_threads_user_id_kind", table_name="threads")
     op.drop_table("threads")
-    op.drop_index("ix_scheduled_jobs_next_run_at", table_name="scheduled_jobs")
-    op.drop_table("scheduled_jobs")
     op.drop_table("research_sources")
     op.drop_table("research_snapshots")
     op.drop_table("outbox")

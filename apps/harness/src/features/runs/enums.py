@@ -26,6 +26,14 @@ class RunStatus(StrEnum):
     interrupt outcome; a run that resumes the thread carries the decision"""
 
 
+UNENDED_STATUSES = (RunStatus.registering, RunStatus.pending, RunStatus.running)
+"""The statuses of a run that hasn't ended"""
+
+SOURCES_CITED = "sources_cited"
+"""The name of the custom event that lists the snapshot ids a run cites, which is
+recorded but never sent"""
+
+
 class ThreadKind(StrEnum):
     general = "general"
     """The user's one lifelong chat with Zumi"""
@@ -74,21 +82,19 @@ class RunErrorCode(StrEnum):
     tools"""
 
 
-class RunChannel(StrEnum):
-    events = "run_events"
-    """Notified with a run's id when the run records an event"""
-
-    cancels = "run_cancels"
-    """Notified with a run's id when someone asks to cancel the run"""
+class RunSignal(StrEnum):
+    cancel = "run_cancels"
+    """Someone asked to cancel the run, so the process working on it stops"""
 
     pending = "run_pending"
-    """Notified with a run's id when the run waits for a free worker"""
+    """The run waits for a free worker, so a process that has one starts it"""
+
+    wake = "run_wakes"
+    """The task run ended, so a process wakes the agent of the thread that started the
+    task"""
 
 
 class Subject(StrEnum):
-    wakes = "wakes"
-    """A job's run ended, so the agent of the thread that started the job is woken"""
-
     runs_started = "runs.started"
     """A run the harness started itself started, so its events can be streamed"""
 

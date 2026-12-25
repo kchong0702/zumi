@@ -146,14 +146,31 @@ class Message(AuditMixin, Base):
 
 
 class OutboxMessage(AuditMixin, Base):
-    """Each NATS message a committed change announces, written in the change's
-    transaction and deleted once JetStream acknowledges it"""
+    """Each message for another service a committed change announces, written in the
+    change's transaction and deleted once the message queue has it"""
 
     __tablename__ = "outbox"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     subject: Mapped[Subject] = mapped_column(EnumText(Subject))
     message: Mapped[dict[str, JsonValue]]
+
+
+class Wake(AuditMixin, Base):
+    """Each ended task run whose news the agent of the thread that started the task is
+    still to be woken for, and when a process may next try"""
+
+    __tablename__ = "wakes"
+    __table_args__ = (Index("ix_wakes_next_attempt_at", "next_attempt_at"),)
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    thread_id: Mapped[UUID] = mapped_column(
+        ForeignKey("threads.id", ondelete="CASCADE")
+    )
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class RunModelUsage(AuditMixin, Base):

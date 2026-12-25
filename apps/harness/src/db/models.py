@@ -1,5 +1,4 @@
 from src.features.experiments.models import Experiment, ExperimentNote, ExperimentRun
-from src.features.jobs.models import ScheduledJob
 from src.features.quizzes.models import (
     Quiz,
     QuizCitation,
@@ -16,11 +15,14 @@ from src.features.runs.models import (
     RunOwner,
     RunToolUsage,
     Thread,
+    Wake,
 )
 from src.features.sources.models import (
     ResearchRead,
+    ResearchRefresh,
     ResearchSnapshot,
     ResearchSource,
+    ResearchSourceCheck,
     ResearchSourceVersion,
 )
 
@@ -36,14 +38,16 @@ __all__ = [
     "QuizQuestion",
     "QuizResponse",
     "ResearchRead",
+    "ResearchRefresh",
     "ResearchSnapshot",
     "ResearchSource",
+    "ResearchSourceCheck",
     "ResearchSourceVersion",
     "Run",
     "RunEvent",
     "RunModelUsage",
     "RunOwner",
     "RunToolUsage",
-    "ScheduledJob",
     "Thread",
+    "Wake",
 ]

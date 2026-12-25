@@ -160,6 +160,18 @@ class RunEnd(BaseModel):
     """Each agent's calls to each tool"""
 
 
+class RecordedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: int
+    """The event's row id, which orders a run's events"""
+
+    data: str
+    """The AG-UI event as JSON"""
+
+
 class RunView(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -211,18 +223,17 @@ class ThreadOwner(BaseModel):
 
 class Wake(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
+        extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     thread_id: UUID
-    """The thread whose agent started the job, which the wake runs on"""
+    """The thread whose agent started the task, which the wake runs on"""
 
     run_id: str
-    """The job's run that ended"""
+    """The task's run that ended"""
+
+    attempts: int
+    """How many times a process took the wake, this one included"""
 
 
 class RunStarted(BaseModel):
@@ -247,13 +258,16 @@ class OutboxMessageRead(BaseModel):
     )
 
     id: int
-    """The row's id, which JetStream drops a republish of"""
+    """The row's id, which the message queue drops a message sent again by"""
 
     subject: Subject
     """The subject the message is published on"""
 
     message: str
     """The message as JSON"""
+
+    created_at: datetime
+    """When the change it announces happened"""
 
 
 class LatestRun(BaseModel):
