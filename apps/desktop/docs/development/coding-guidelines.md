@@ -37,7 +37,7 @@ Before you build a mechanism, check whether Tauri, one of its plugins, TanStack 
 
 - Assert what a user of the code can observe, not how it works inside.
 - Put TypeScript tests under `tests/`, laid out as `src/`, and Rust tests under `src-tauri/tests/`.
-- Stand in for the Rust side with `mockIPC` from `@tauri-apps/api/mocks`.
+- Stand in for the Rust side with `mockIPC` from `@tauri-apps/api/mocks`, and for the channel service with a fake `WebSocket`.
 
 ## Formatting and lint
 

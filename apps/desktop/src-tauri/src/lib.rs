@@ -1,6 +1,7 @@
 pub mod auth;
 
 use auth::Auth;
+use tauri::{Manager, ipc::CapabilityBuilder};
 
 const API_URL: &str = env!("VITE_ZUMI_API_URL");
 
@@ -9,7 +10,21 @@ pub fn run() -> tauri::Result<()> {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_http::init())
         .manage(Auth::default())
+        .setup(|app| {
+            app.add_capability(
+                CapabilityBuilder::new("zumi-api")
+                    .window("main")
+                    .permission_scoped(
+                        "http:default",
+                        vec![format!("{API_URL}/*")],
+                        Vec::<String>::new(),
+                    ),
+            )?;
+
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             auth::sign_in,
             auth::cancel_sign_in,

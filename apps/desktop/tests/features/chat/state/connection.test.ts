@@ -1,0 +1,146 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useChatStore } from "@/features/chat/state/chatStore";
+import {
+  connect,
+  followUnanswered,
+  sendMessage,
+} from "@/features/chat/state/connection";
+import { queryClient } from "@/shared/api/queryClient";
+
+class ServerSocket extends EventTarget {
+  static opened: ServerSocket[] = [];
+  readyState = 0;
+  received: Record<string, unknown>[] = [];
+
+  constructor() {
+    super();
+    ServerSocket.opened.push(this);
+  }
+
+  send(data: string) {
+    this.received.push(JSON.parse(data));
+  }
+
+  close() {
+    this.readyState = 3;
+  }
+
+  accept() {
+    this.readyState = 1;
+    this.dispatchEvent(new Event("open"));
+  }
+
+  drop() {
+    this.readyState = 3;
+    this.dispatchEvent(new CloseEvent("close", { code: 1006 }));
+  }
+
+  say(message: unknown) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify(message) }),
+    );
+  }
+}
+
+let disconnect: () => void;
+let issued = 0;
+
+async function ready(count: number) {
+  await vi.waitFor(
+    () => expect(ServerSocket.opened).toHaveLength(count),
+    2_000,
+  );
+  const socket = ServerSocket.opened[count - 1];
+  if (!socket) throw new Error("No socket was opened");
+  socket.accept();
+  await vi.waitFor(() => expect(socket.received).toHaveLength(1));
+  socket.say({ type: "ready" });
+  return socket;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("WebSocket", ServerSocket);
+  mockIPC((command) => {
+    if (command !== "access_token") return;
+    issued += 1;
+    return { accessToken: `token-${issued}`, expiresIn: 300 };
+  });
+  disconnect = connect();
+});
+
+afterEach(() => {
+  disconnect();
+  ServerSocket.opened = [];
+  issued = 0;
+  queryClient.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test("the socket signs in first and again a minute before its token expires", async () => {
+  const socket = await ready(1);
+  expect(socket.received).toEqual([{ type: "auth", token: "token-1" }]);
+
+  await vi.advanceTimersByTimeAsync(230_000);
+  expect(socket.received).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(10_000);
+
+  expect(socket.received.at(-1)).toEqual({ type: "auth", token: "token-2" });
+});
+
+test("a dropped socket comes back and picks up each run where it stopped", async () => {
+  const first = await ready(1);
+  sendMessage("thread-1", "Hello", "research");
+  const sent = first.received.at(-1);
+  expect(sent).toMatchObject({
+    type: "message",
+    text: "Hello",
+    threadId: "thread-1",
+    mode: "research",
+  });
+  first.say({
+    type: "event",
+    runId: sent?.id,
+    eventId: 7,
+    event: { type: "RUN_STARTED", timestamp: 0, metadata: { agent: "zumi" } },
+  });
+
+  first.drop();
+  expect(useChatStore.getState().connection).toBe("reconnecting");
+  const second = await ready(2);
+
+  expect(useChatStore.getState().connection).toBe("connected");
+  expect(second.received.slice(1)).toEqual([
+    { type: "resume", runId: sent?.id, lastEventId: 7 },
+  ]);
+});
+
+test("a message written while offline is sent once the socket is ready", async () => {
+  sendMessage("thread-1", "Hello", "normal");
+
+  const socket = await ready(1);
+
+  expect(socket.received.map(({ type }) => type)).toEqual(["auth", "message"]);
+});
+
+test("every message left without a reply is followed from its start", async () => {
+  const socket = await ready(1);
+  const message = { content: "", createdAt: "2026-12-23T09:00:00Z" };
+
+  followUnanswered("thread-1", [
+    { ...message, id: "1", runId: "old", role: "user" },
+    { ...message, id: "2", runId: "old", role: "assistant" },
+    { ...message, id: "3", runId: "skipped", role: "user" },
+    { ...message, id: "4", runId: "sent now", role: "user" },
+    { ...message, id: "5", runId: "sent now", role: "assistant" },
+    { ...message, id: "6", runId: "new", role: "user" },
+  ]);
+
+  expect(socket.received.slice(1)).toEqual([
+    { type: "resume", runId: "skipped", lastEventId: 0 },
+    { type: "resume", runId: "new", lastEventId: 0 },
+  ]);
+});

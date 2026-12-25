@@ -1,0 +1,86 @@
+.markdown {
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown :is(p, ul, ol, pre, blockquote),
+.table {
+  margin: 0 0 10px;
+}
+
+.markdown :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.markdown :is(h1, h2, h3, h4) {
+  margin: 16px 0 8px;
+  font-size: 15px;
+  color: var(--t1);
+}
+
+.markdown :is(strong, th) {
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.markdown a {
+  color: var(--acc);
+}
+
+.markdown a:hover {
+  text-decoration: underline;
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.markdown pre {
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card2);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--line3);
+  color: var(--t3);
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.table {
+  overflow-x: auto;
+}
+
+.table table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table :is(th, td) {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
