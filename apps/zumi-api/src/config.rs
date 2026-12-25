@@ -198,7 +198,7 @@ mod tests {
             assert_eq!(config.auth.client_id, "zumi-api");
             assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
             assert_eq!(config.database.schema_name, "zumi_api");
-            assert_eq!(config.mcp.audience, "zumi-hub");
+            assert_eq!(config.mcp.audience, "zumi-mcp");
             assert_eq!(config.sign_in.client_id, "zumi-app");
             assert_eq!(config.sign_in.token_key.0, [0; 32]);
             assert_eq!(config.runs.harness_client_id, "zumi-harness");

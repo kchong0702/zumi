@@ -1858,12 +1858,12 @@
       "protocolMappers": [
         {
           "id": "9698370b-1e18-5f73-b0e7-811aedd28d8b",
-          "name": "zumi-hub audience",
+          "name": "zumi-mcp audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.custom.audience": "zumi-hub",
+            "included.custom.audience": "zumi-mcp",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
@@ -1883,12 +1883,12 @@
       "protocolMappers": [
         {
           "id": "bd98fa4e-45fb-5a65-ac5e-6536f237738e",
-          "name": "zumi-hub audience",
+          "name": "zumi-mcp audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.custom.audience": "zumi-hub",
+            "included.custom.audience": "zumi-mcp",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",

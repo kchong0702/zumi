@@ -29,7 +29,7 @@ url = "http://127.0.0.1:8300"
 audience = "zumi-harness"
 
 [mcp]
-audience = "zumi-hub"
+audience = "zumi-mcp"
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 
 [search]
