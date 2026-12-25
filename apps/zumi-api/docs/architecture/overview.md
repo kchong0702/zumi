@@ -36,7 +36,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `server`        | Listens on `[app]`, serves the router and stops cleanly, giving open requests up to `shutdown_timeout`       |
 | `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`           |
 | `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks         |
-| `telemetry`     | `tracing` JSON or text logs, and OpenTelemetry traces over OTLP HTTP                                         |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                             |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                   |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens agents get                      |
 | `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                     |
@@ -46,23 +46,23 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Libraries
 
-| Need            | Library                                                                                                                               | Also considered                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| HTTP server     | `axum` 0.8, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown                                         | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                            |
-| Token check     | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                    |
-| Keycloak grants | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose      |
-| Offline tokens  | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                            |
-| Session tokens  | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                           |
-| HTTP client     | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                          |
-| Proxying        | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app    |
-| Postgres        | `sqlx` 0.9                                                                                                                            | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one        |
-| Migrations      | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                  |
-| Config          | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                    |
-| Logs and traces | `tracing`, `tracing-opentelemetry`, `opentelemetry-otlp`                                                                              |                                                                                                           |
-| MCP server      | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |
-| arXiv's Atom    | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
-| Search          | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust           |
-| Reranking       | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
+| Need                     | Library                                                                                                                               | Also considered                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| HTTP server              | `axum` 0.8, served with `hyper-util` because `axum::serve` can't cancel a request at shutdown                                         | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                            |
+| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                    |
+| Keycloak grants          | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose      |
+| Offline tokens           | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                            |
+| Session tokens           | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                           |
+| HTTP client              | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                          |
+| Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app    |
+| Postgres                 | `sqlx` 0.9                                                                                                                            | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one        |
+| Migrations               | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                  |
+| Config                   | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                    |
+| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                    |
+| MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |
+| arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types         |
+| Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the site APIs; their own SDKs are not in Rust           |
+| Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later |
 
 ## Chat history
 
@@ -276,6 +276,10 @@ The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and
 The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the site APIs, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `site_apis`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the site APIs, `site`.
 
 The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__EXA__API_KEY`, `ZUMI_API_SEARCH__TAVILY__API_KEY` and `ZUMI_API_SEARCH__BRAVE__API_KEY`; the harness holds none.
+
+## Observability
+
+The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request has a span, and one with a W3C `traceparent` header joins the caller's trace.
 
 ## Stopping
 

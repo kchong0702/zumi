@@ -2,7 +2,6 @@ mod app;
 mod database;
 mod harness;
 mod hub;
-mod observability;
 mod runs;
 mod search;
 mod sign_in;
@@ -20,7 +19,6 @@ pub use app::{App, Environment};
 pub use database::Database;
 pub use harness::Harness;
 pub use hub::Hub;
-pub use observability::{LogFormat, Observability};
 pub use runs::Runs;
 pub use search::{Brave, Exa, Provider, Rerank, RerankApi, Search, Searxng, SiteApis, Tavily};
 pub use sign_in::{SignIn, TokenKey};
@@ -45,7 +43,7 @@ pub struct Config {
     #[validate(nested)]
     pub app: App,
     #[validate(nested)]
-    pub observability: Observability,
+    pub observability: telemetry::Config,
     #[validate(nested)]
     pub database: Database,
     #[validate(nested)]

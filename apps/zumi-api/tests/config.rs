@@ -5,7 +5,7 @@
 
 use figment::Jail;
 use secrecy::ExposeSecret;
-use zumi_api::config::{Config, Environment, LogFormat};
+use zumi_api::config::{Config, Environment};
 
 const CONFIG: &str = include_str!("../config.toml");
 const ENV_EXAMPLE: &str = include_str!("../.env.example");
@@ -34,7 +34,10 @@ fn loads_the_checked_in_config_with_the_secret_from_the_environment() {
         let config = load()?;
 
         assert!(matches!(config.app.env, Environment::Dev));
-        assert!(matches!(config.observability.log_format, LogFormat::Json));
+        assert!(matches!(
+            config.observability.log_format,
+            telemetry::LogFormat::Json
+        ));
         assert_eq!(config.auth.client_id, "zumi-api");
         assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
         assert_eq!(config.database.schema_name, "zumi_api");
