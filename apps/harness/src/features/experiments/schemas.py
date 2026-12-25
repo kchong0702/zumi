@@ -7,10 +7,13 @@ from src.features.experiments.enums import Comparison, Verdict
 from src.shared.enums import Author
 
 
-class NewExperiment(BaseModel):
+class ExperimentRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
+
+    id: int
+    """The experiment's id, which run_experiment takes"""
 
     user_id: UUID
     """The user whose experiment it is"""
@@ -46,21 +49,22 @@ class NewExperiment(BaseModel):
     """The research agent's run that declared it, the only run that may run it, none
     for the user's"""
 
-
-class ExperimentRead(NewExperiment):
-    id: int
-    """The experiment's id, which run_experiment takes"""
-
     created_at: datetime
     """When it was created"""
 
 
-class NewExperimentRun(BaseModel):
+class ExperimentRunRead(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
+    id: int
+    """The run's id, cited as run_<id>"""
+
     experiment_id: int
+    """The experiment whose code ran"""
+
+    experiment: ExperimentRead
     """The experiment whose code ran"""
 
     started_by: Author
@@ -88,14 +92,6 @@ class NewExperimentRun(BaseModel):
 
     error: str | None
     """Why the run failed, none unless the verdict is failed"""
-
-
-class ExperimentRunRead(NewExperimentRun):
-    id: int
-    """The run's id, cited as run_<id>"""
-
-    experiment: ExperimentRead
-    """The experiment whose code ran"""
 
 
 class ExperimentNote(BaseModel):
