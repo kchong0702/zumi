@@ -201,7 +201,7 @@ mod tests {
             assert_eq!(config.mcp.audience, "zumi-mcp");
             assert_eq!(config.sign_in.client_id, "zumi-app");
             assert_eq!(config.sign_in.token_key.0, [0; 32]);
-            assert_eq!(config.runs.harness_client_id, "zumi-harness");
+            assert_eq!(config.runs.client_id, "zumi-harness");
             assert_eq!(config.runs.scopes, ["search", "browse"]);
 
             Ok(())

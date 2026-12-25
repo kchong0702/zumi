@@ -72,6 +72,6 @@ app_scope = "openid app"
 session_idle = "30d"
 
 [runs]
-harness_client_id = "zumi-harness"
+client_id = "zumi-harness"
 max_age = "24h"
 scopes = ["search", "browse"]
