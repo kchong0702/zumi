@@ -126,7 +126,7 @@ ZUMI_HARNESS_TEST_VISUALS_CONTAINER=visuals uv run pytest tests/infrastructure/v
 
 ### Refreshing sources
 
-The job `check-sources` checks each cited source that is due (see [Jobs](#jobs)), and when one has new text, or a run reads new text, a version is added and a `refreshes` message goes to the outbox for each user citing an older version. The job `retry-refreshes` sends a user's again each day until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API will read `refreshes` and start each refresh run as the user (#131); until it does, start one yourself with a user's token, the same one the agents take:
+The job `check-sources` checks each cited source that is due (see [Jobs](#jobs)), and when one has new text, or a run reads new text, a version is added and a `refreshes` message goes to the outbox for each user citing an older version. The job `retry-refreshes` sends a user's again each day until a refresh run finishes it (see [refreshing sources](../architecture/overview.md#refreshing-sources)). The Zumi API reads `refreshes` and starts each refresh run as the user. Without it, start one yourself with a user's token, the same one the agents take:
 
 ```bash
 THREAD_ID=$(curl -s http://127.0.0.1:8300/threads \

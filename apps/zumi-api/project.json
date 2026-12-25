@@ -60,9 +60,15 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "inputs": [
+        "default",
+        "cargo",
+        "{workspaceRoot}/lib/nats/**/*",
+        { "env": "DATABASE_URL" },
+        { "env": "NATS_URL" }
+      ],
       "options": {
-        "command": "DATABASE_URL=${DATABASE_URL:-$ZUMI_API_DATABASE__URL} cargo test -p zumi-api",
+        "command": "DATABASE_URL=${DATABASE_URL:-$ZUMI_API_DATABASE__URL} NATS_URL=${NATS_URL:-$ZUMI_API_NATS__URL} cargo test -p zumi-api",
         "cwd": "apps/zumi-api"
       }
     },

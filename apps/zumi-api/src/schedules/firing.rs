@@ -1,13 +1,14 @@
 use jiff_sqlx::Timestamp;
-use reqwest::Method;
-use serde::Deserialize;
 use serde_json::json;
 use sqlx::types;
 use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use super::{Error, RunState, Schedules, When, next_run};
-use crate::auth;
+use crate::{
+    auth,
+    history::{NewThread, ThreadKind},
+};
 
 struct Due {
     id: Uuid,
@@ -15,11 +16,6 @@ struct Due {
     task: String,
     timezone: String,
     run_id: Uuid,
-}
-
-#[derive(Deserialize)]
-struct GeneralThread {
-    id: Uuid,
 }
 
 impl Schedules {
@@ -104,28 +100,18 @@ impl Schedules {
     async fn start_run(&self, due: &Due) -> Result<(), Error> {
         let user = self.auth.user(due.user_id).await?;
 
-        let thread: GeneralThread = self
-            .history
-            .send(
-                &user,
-                self.history
-                    .request(Method::POST, "threads")
-                    .json(&json!({ "kind": "general" })),
-            )
-            .await?;
+        let thread = NewThread {
+            kind: ThreadKind::General,
+            subject: None,
+        };
 
         self.history
-            .response(
+            .start_run(
                 &user,
-                self.history.request(Method::POST, "runs").json(&json!({
-                    "threadId": thread.id,
-                    "runId": due.run_id,
-                    "messages": [{ "id": due.run_id, "role": "user", "content": due.task }],
-                    "state": {},
-                    "tools": [],
-                    "context": [],
-                    "forwardedProps": { "source": "schedule", "timezone": due.timezone },
-                })),
+                &thread,
+                due.run_id,
+                &due.task,
+                json!({ "source": "schedule", "timezone": due.timezone }),
             )
             .await?;
 

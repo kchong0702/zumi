@@ -35,8 +35,8 @@ use zumi_api::{
     background::Background,
     config::{
         App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
-        Mcp, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi,
-        Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
+        Mcp, NatsServer, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings,
+        Rerank, RerankApi, Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
     },
 };
 
@@ -821,6 +821,14 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             audience: "zumi-harness".into(),
             answer_timeout: Duration::from_secs(5),
             run_timeout: Duration::from_secs(5),
+        },
+        nats: NatsServer {
+            url: None,
+            credentials: None,
+            refreshes_stream: "refreshes".into(),
+            refreshes_consumer: "zumi-api".into(),
+            ack_wait: Duration::from_secs(5),
+            retry_every: Duration::from_millis(100),
         },
         mcp: Mcp {
             audience: "zumi-mcp".into(),

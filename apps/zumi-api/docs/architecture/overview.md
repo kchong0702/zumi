@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Settings, usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, starts a run that updates the user's notes when a source they cite changed, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Settings, usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -33,6 +33,8 @@ flowchart LR
     mcp -- "a fresh access token" --> connections[connections]
     marketplace -- "connect, disconnect" --> connections
     schedules -- "start a due run, how it ended" --> history
+    refreshes[refreshes] -- "start a refresh run" --> history
+    refreshes -- "the user's app token" --> auth
     schedules -- "the user's app token" --> auth
     experiments[experiments] --> history
     sources[sources] -- "caller and run check" --> auth
@@ -40,6 +42,8 @@ flowchart LR
     uploads[uploads] -- "the MCP server's run check" --> mcp
     uploads --> storage
   end
+  harness -- "refreshes" --> nats[[NATS JetStream]]
+  nats -- "each message to one process" --> refreshes
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
@@ -88,6 +92,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                               |
 | `storage`       | The private S3 bucket that `sources` and `uploads` keep files in                                                                         |
 | `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
+| `refreshes`     | `Refreshes`, which reads `refreshes` from NATS and starts a run for each changed source a user cites                                     |
 | `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
 | `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                    |
 | `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                          |
@@ -95,31 +100,32 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Libraries
 
-| Need                     | Library                                                                                                                               | Also considered                                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| HTTP server              | `axum` 0.8                                                                                                                            | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                             |
-| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                     |
-| Keycloak grants          | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose       |
-| Stored tokens            | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                             |
-| Session tokens           | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                            |
-| HTTP client              | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                           |
-| Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app     |
-| Postgres                 | `sqlx` 0.9, queries checked by the compiler                                                                                           | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one         |
-| Migrations               | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                   |
-| Commands                 | `clap`                                                                                                                                | Reading `std::env::args` by hand                                                                           |
-| Config                   | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                     |
-| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                     |
-| MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                             |
-| arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types          |
-| Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust         |
-| Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later  |
-| Citations                | `regex`, for the citation markers and embeds in a note                                                                                | `pulldown-cmark`, which knows neither form and would only find the text around them                        |
-| Catalog file             | `yaml_serde` 0.10, the YAML organisation's fork of `serde_yaml`, which `rmcp` also uses                                               | `serde_yaml`, no longer maintained; `serde-saphyr`, a second YAML parser beside `rmcp`'s                   |
-| Connecting accounts      | A typed form post per grant with `reqwest`, in the provider's adapter                                                                 | `oauth2`, which would still leave naming the account, revoking and each provider's own parameters to us    |
-| Users' MCP servers       | `rmcp`'s client over its `reqwest` 0.13, with `rustls` on `ring` as its other TLS clients                                             | Its default TLS, which adds `aws-lc-rs` and its C build                                                    |
-| Next runs                | `jiff` with its own copy of the timezone database, `jiff-sqlx` for the columns                                                        | `chrono-tz`, which leaves a time a clock change skips or repeats to us                                     |
-| Due jobs                 | A loop that leases rows with `FOR UPDATE SKIP LOCKED`                                                                                 | `apalis` with `apalis-postgres`, which keeps a second copy of each job's next time in its own queue tables |
-| Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                     |
+| Need                     | Library                                                                                                                               | Also considered                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP server              | `axum` 0.8                                                                                                                            | `actix-web`, which `keycloak-auth`'s extractor doesn't support                                                                             |
+| Token check              | `keycloak-auth` (on `axum-keycloak-auth`)                                                                                             | Already the workspace's crate for this                                                                                                     |
+| Keycloak grants          | A typed form post per grant with `reqwest`                                                                                            | `oauth2`, which refuses an `http` revocation URL, and Keycloak is reached over `http` inside Compose                                       |
+| Stored tokens            | `aes-gcm` (AES-256-GCM), `rand` for nonces                                                                                            | Postgres `pgcrypto`, which would send the key to the database with every query                                                             |
+| Session tokens           | `rand` for 32 random bytes, `sha2` to store their hash                                                                                |                                                                                                                                            |
+| HTTP client              | `reqwest` 0.12                                                                                                                        | The version `keycloak-auth` takes, so one client serves Keycloak and the harness                                                           |
+| Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app                                     |
+| Postgres                 | `sqlx` 0.9, queries checked by the compiler                                                                                           | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one                                         |
+| Migrations               | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                                                   |
+| Commands                 | `clap`                                                                                                                                | Reading `std::env::args` by hand                                                                                                           |
+| Config                   | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                                                     |
+| Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                                                     |
+| MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                                                             |
+| arXiv's Atom             | `atom_syndication`                                                                                                                    | `feed-rs`, which parses every feed format; `quick-xml` with serde, which needs our own Atom types                                          |
+| Search                   | One typed call per provider with `reqwest`                                                                                            | No maintained crate covers Exa, Tavily, Brave and the public sites; their own SDKs are not in Rust                                         |
+| Reranking                | `bge-reranker-v2-m3` from a cloud host with Cohere's rerank API (Novita) now, Hugging Face text-embeddings-inference when self-hosted | Qwen3-Reranker, which TEI doesn't serve; closed models (Voyage, Cohere), which can't be self-hosted later                                  |
+| Citations                | `regex`, for the citation markers and embeds in a note                                                                                | `pulldown-cmark`, which knows neither form and would only find the text around them                                                        |
+| Catalog file             | `yaml_serde` 0.10, the YAML organisation's fork of `serde_yaml`, which `rmcp` also uses                                               | `serde_yaml`, no longer maintained; `serde-saphyr`, a second YAML parser beside `rmcp`'s                                                   |
+| Connecting accounts      | A typed form post per grant with `reqwest`, in the provider's adapter                                                                 | `oauth2`, which would still leave naming the account, revoking and each provider's own parameters to us                                    |
+| Users' MCP servers       | `rmcp`'s client over its `reqwest` 0.13, with `rustls` on `ring` as its other TLS clients                                             | Its default TLS, which adds `aws-lc-rs` and its C build                                                                                    |
+| Next runs                | `jiff` with its own copy of the timezone database, `jiff-sqlx` for the columns                                                        | `chrono-tz`, which leaves a time a clock change skips or repeats to us                                                                     |
+| Due jobs                 | A loop that leases rows with `FOR UPDATE SKIP LOCKED`                                                                                 | `apalis` with `apalis-postgres`, which keeps a second copy of each job's next time in its own queue tables                                 |
+| NATS                     | `async-nats` 0.53 with `jetstream`, `nkeys` and `ring`                                                                                | The `nats` crate, which NATS deprecated for `async-nats`; an HTTP route the harness calls, which loses a change while this service is down |
+| Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                                                     |
 
 ## Chat history
 
@@ -678,6 +684,35 @@ A start that fails is tried again every `retry_every` with the same run id, `sta
 
 Pausing clears the next run and stops a start that waits for another try. A new time stops such a start too. Resuming, or a new time, counts the next run from now, so what was missed while paused doesn't run. A job that is deleted or paused in the moment its run starts may still run that once.
 
+## Source refreshes
+
+When a source the user's notes cite changed, their notes need another look, by a run that acts as the user. The harness can't start one, since only this service holds the user's offline token. So it publishes `{"userId","sourceId"}` on the NATS subject `refreshes`, whose schema is `lib/nats/refreshes.schema.json`, and this service starts the run (see [Refreshing sources](../../../harness/docs/architecture/overview.md#refreshing-sources) in the harness).
+
+```mermaid
+sequenceDiagram
+  participant H as Harness
+  participant N as NATS JetStream
+  participant R as Zumi API refreshes
+  participant K as Keycloak
+  H->>N: refreshes {userId, sourceId}
+  N->>R: to one process
+  R->>K: refresh the user's offline token with scope=openid app
+  K-->>R: app token
+  R->>H: POST /threads {kind: background, subject: source_refresh}, token exchanged for zumi-harness
+  R->>H: POST /runs, a run id made from the message, forwardedProps source=schedule and refresh=sourceId
+  H-->>R: the run is recorded
+  R->>N: acknowledge
+```
+
+- **One reader for each message.** Every process pulls from one durable consumer, `[nats] refreshes_consumer`, one message at a time. The stream is a work queue, so a message waits there while no process runs and goes once it is acknowledged, which happens when the harness has the run.
+- **Duplicates.** The run's id is a UUID made from the source, the user and the message's `Nats-Msg-Id`, so a message that arrives again asks for the same run, and the harness answers that id with the run it has.
+- **The run.** It starts the way a scheduled job's does, through `History::start_run`. Its `source` is `schedule`, so it always waits its turn on the user's refresh thread, also when their preference is to steer. Otherwise a second source's refresh could join a run about the first.
+- **Failures.** When Keycloak or the harness can't be reached or answers an error, the message comes back after `[nats] retry_every` (1 minute), for as long as it takes. It also comes back when it isn't answered within `ack_wait` (2 minutes), as when the process stops. A message that can't be read, one whose user has no usable sign-in and one the harness calls invalid are dropped with a log line. The harness sends an unfinished refresh again once a day, a few times.
+- **Who may publish.** Only the harness. The service starts the run as whatever user the message names, with a fixed text on that user's refresh thread, so NATS needs a login wherever others can reach it. The one in Compose has none and is published on `127.0.0.1` only.
+- **NATS.** The harness creates the stream. While NATS can't be reached or the stream isn't there yet, the service logs it, tries again every `retry_every` and answers requests as usual. Without a `[nats] url` it reads nothing.
+
+`[nats]` holds `url`, `credentials`, the path to a `.creds` file such as a Synadia Cloud user's, `refreshes_stream`, which must be the harness's name for the stream, `refreshes_consumer`, `ack_wait` and `retry_every`. An empty `url` or `credentials` counts as not set. Use a `nats` or `tls` URL: the build leaves out `async-nats`'s WebSocket support.
+
 ## Skills & MCP
 
 The app's Skills & MCP page lists what Zumi can use, installs or removes a skill, and connects or disconnects an account. `catalog.yaml` lists the items in the order the page shows them, and `catalog/skills/<id>/` holds each skill's files. The Docker image has both, at the path in `[marketplace] catalog`. An item is one of:
@@ -751,7 +786,7 @@ sequenceDiagram
 
 ## Observability
 
-The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request has a span, and one with a W3C `traceparent` header joins the caller's trace. Starting a due job is a `scheduled run` span. Every call to the harness carries the current span's `traceparent`, so the harness joins the trace.
+The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format = "json"`) or text, filtered by `log_level`. With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `otlp_endpoint`, which is the collector in Docker, tagged with the service name, version and environment. With `metrics_enabled`, how long each HTTP request took and how large it was go there too. Every request has a span, and one with a W3C `traceparent` header joins the caller's trace. Starting a due job is a `scheduled run` span. Starting a source's refresh is a `source refresh` span, which starts a trace of its own. Every call to the harness carries the current span's `traceparent`, so the harness joins the trace.
 
 ## Stopping
 
