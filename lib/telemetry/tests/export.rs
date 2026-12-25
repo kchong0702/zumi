@@ -6,10 +6,9 @@ use axum::{
     http::{Request, Uri},
     routing::{get, post},
 };
-use telemetry::{Config, LogFormat, Service, Telemetry, http_metrics, request_span};
+use telemetry::{Config, LogFormat, OtelAxumLayer, Service, Telemetry, http_metrics};
 use tokio::{net::TcpListener, sync::mpsc};
 use tower::ServiceExt;
-use tower_http::trace::TraceLayer;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_traces_and_metrics_before_it_stops() {
@@ -44,8 +43,8 @@ async fn sends_traces_and_metrics_before_it_stops() {
     let telemetry = Telemetry::init(&config, &service).unwrap();
     Router::new()
         .route("/runs/{id}", get(async || ()))
-        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(http_metrics())
+        .layer(OtelAxumLayer::default())
         .oneshot(Request::get("/runs/7").body(Body::empty()).unwrap())
         .await
         .unwrap();

@@ -4,9 +4,8 @@ use opentelemetry_sdk::{
     propagation::TraceContextPropagator,
     trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
 };
-use telemetry::{request_span, trace_headers};
+use telemetry::{OtelAxumLayer, http_metrics, trace_headers};
 use tower::ServiceExt;
-use tower_http::trace::TraceLayer;
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -32,7 +31,8 @@ async fn answer(request: Request<Body>) -> (String, SpanData) {
 
     let router = Router::new()
         .route("/runs/{id}", get(sent_headers))
-        .layer(TraceLayer::new_for_http().make_span_with(request_span));
+        .layer(http_metrics())
+        .layer(OtelAxumLayer::default());
 
     let response = router
         .oneshot(request)

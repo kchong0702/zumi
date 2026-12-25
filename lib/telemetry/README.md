@@ -26,14 +26,16 @@ telemetry.shutdown();
 - **Logs.** `tracing` events go to stderr as JSON or text, filtered by `log_level`. `disabled_log_targets` names the log targets that stay off whatever the level.
 - **Traces.** With `tracing_enabled`, spans at `trace_level` and above go over OTLP HTTP to `<otlp_endpoint>/v1/traces`, whatever the log level. Request spans are `info`, so a stricter level drops them, and requests no longer join their caller's trace.
 - **Metrics.** With `metrics_enabled`, metrics go to `<otlp_endpoint>/v1/metrics` once a minute. `http_metrics()` is the layer that records how long each HTTP request took and how large it was.
-- **One trace across services.** `request_span` makes the span of an incoming request. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.
+- **One trace across services.** `OtelAxumLayer` makes the span of an incoming request and records its route, status and query string, so never put a secret in a query string. A request with a W3C [`traceparent`](https://www.w3.org/TR/trace-context/) header joins the caller's trace, and one without it starts a trace. Send `trace_headers()` on a call to another Zumi service, so that service joins too. It is empty when tracing is off. Don't send it to other companies' services.
 
 ```rust
 Router::new()
     .route("/health", get(health))
-    .layer(TraceLayer::new_for_http().make_span_with(request_span))
     .layer(http_metrics())
+    .layer(OtelAxumLayer::default())
 ```
+
+Add `OtelAxumLayer` after `http_metrics()`, as here. The other way round, the metrics layer hides the caller's trace and the request's span is dropped.
 
 `Config` deserializes from the service's settings: `service_name`, `log_level`, `log_format` (`json` or `text`), `tracing_enabled`, `trace_level`, `metrics_enabled` and `otlp_endpoint`.
 
@@ -59,14 +61,15 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 | `src/logging.rs`     | The log filter and the JSON or text output                                       |
 | `src/trace.rs`       | Sending traces                                                                   |
 | `src/metrics.rs`     | Sending metrics, and the HTTP metrics layer                                      |
-| `src/propagation.rs` | Reading and writing `traceparent`                                                |
+| `src/propagation.rs` | Writing `traceparent` on calls to other services                                 |
 | `tests/integration/` | One test program, one file per feature                                           |
 | `tests/export.rs`    | Sends to a fake collector; a program of its own because it sets the global state |
 
 ## Libraries
 
-| Need          | Library                                                               | Also considered                                                                                   |
-| ------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Traces        | `tracing-opentelemetry`, `opentelemetry-otlp`                         | `init-tracing-opentelemetry`, which reads its settings from the environment instead of the config |
-| `traceparent` | `opentelemetry-http` with the SDK's `TraceContextPropagator`          | `axum-tracing-opentelemetry`, a second span layer beside `tower-http`'s                           |
-| HTTP metrics  | `opentelemetry-instrumentation-tower`, from the OpenTelemetry project | `axum-otel-metrics`; `axum-prometheus`, which is scraped instead of sending to the collector      |
+| Need                   | Library                                                               | Also considered                                                                                   |
+| ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Traces                 | `tracing-opentelemetry`, `opentelemetry-otlp`                         | `init-tracing-opentelemetry`, which reads its settings from the environment instead of the config |
+| Request spans          | `axum-tracing-opentelemetry`                                          | `tower-http`'s `TraceLayer` with a span function of our own                                       |
+| Outgoing `traceparent` | `opentelemetry-http` with the SDK's `TraceContextPropagator`          | `reqwest-tracing`, which doesn't support OpenTelemetry 0.33 yet                                   |
+| HTTP metrics           | `opentelemetry-instrumentation-tower`, from the OpenTelemetry project | `axum-otel-metrics`; `axum-prometheus`, which is scraped instead of sending to the collector      |

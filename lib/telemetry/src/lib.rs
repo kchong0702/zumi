@@ -6,8 +6,9 @@ mod propagation;
 mod telemetry;
 mod trace;
 
+pub use axum_tracing_opentelemetry::middleware::OtelAxumLayer;
 pub use config::{Config, LogFormat};
 pub use error::Error;
 pub use metrics::http_metrics;
-pub use propagation::{request_span, trace_headers};
+pub use propagation::trace_headers;
 pub use telemetry::{Service, Telemetry};
