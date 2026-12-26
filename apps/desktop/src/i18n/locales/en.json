@@ -273,6 +273,7 @@
       "deny": "Deny",
       "asks": "{{provider}} asks too",
       "loadFailed": "What needs your OK couldn't be loaded.",
+      "cannotShow": "This version of Zumi can't show this card. Update the app to see it.",
       "modeFailed": "That wasn't saved. Try again.",
       "yes": "Yes",
       "was": "Before",

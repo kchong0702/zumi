@@ -25,7 +25,7 @@ export const sendMessageMutationOptions = mutationOptions({
     const thread = await client.ensureQueryData(threadQueryOptions(subject));
     const waiting = client
       .getQueryData(approvalsQueryOptions(thread.id).queryKey)
-      ?.filter(({ status }) => status === "waiting");
+      ?.filter(({ status, card }) => status === "waiting" && card);
     sendMessage(
       thread.id,
       text,

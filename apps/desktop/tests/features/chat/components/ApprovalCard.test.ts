@@ -1,38 +1,59 @@
+// @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Approval } from "@/features/chat/api/approvals";
-import ApprovalCard from "@/features/chat/components/ApprovalCard";
+import ApprovalSurface from "@/features/chat/components/ApprovalSurface";
+import { useChatStore } from "@/features/chat/state/chatStore";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
+import { approvalOf } from "../approval";
 
-const email: Approval = {
-  id: "approval-1",
-  runId: "run-1",
-  threadId: "general",
-  tool: "gmail_send_message",
+const email = {
   args: {
     body: "Running 15 minutes late.",
     subject: "Late",
     to: ["ali@example.com", "mei@example.com"],
     replyToMessageId: "m-1",
   },
-  target: null,
-  reason: null,
-  question: null,
-  canAlwaysAllow: true,
-  status: "waiting",
 };
 
-const show = (changes: Partial<Approval> = {}) =>
-  renderToStaticMarkup(
-    createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      createElement(ApprovalCard, { approval: { ...email, ...changes } }),
+let page: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  useChatStore.getState().reset();
+  vi.unstubAllGlobals();
+});
+
+function render(approval: Approval) {
+  act(() =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(ApprovalSurface, { approval }),
+      ),
     ),
   );
+  return page.innerHTML;
+}
+
+const show = (
+  details: Parameters<typeof approvalOf>[0] = {},
+  answers?: Parameters<typeof approvalOf>[1],
+) => render(approvalOf({ ...email, ...details }, answers));
+
+const answer = (name: string, context = {}) => ({ event: { name, context } });
 
 const buttons = (html: string) =>
   [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, label]) => label);
@@ -58,12 +79,14 @@ test("a card says what to know about the action, until it is turned down", () =>
 });
 
 test("an action that asks every time can't be always allowed", () => {
-  const html = show({
-    tool: "delete_schedule",
-    args: { id: "job-1" },
-    target: { task: "Morning brief", when: "Every weekday at 08:00" },
-    canAlwaysAllow: false,
-  });
+  const html = show(
+    {
+      tool: "delete_schedule",
+      args: { id: "job-1" },
+      target: { task: "Morning brief", when: "Every weekday at 08:00" },
+    },
+    { allow: answer("allow"), deny: answer("deny") },
+  );
 
   expect(html).toContain("Delete this job?");
   expect(html).toContain("Morning brief");
@@ -112,7 +135,7 @@ test("a forwarded email shows apart from what the user adds", () => {
       shortened: true,
     },
   });
-  const [added, original] = html.split("The email you&#x27;re forwarding");
+  const [added, original] = html.split("The email you're forwarding");
 
   expect(added).toMatch(/To<\/dt><dd>mei@example.com/);
   expect(added).toContain("<strong>FYI</strong>");
@@ -162,23 +185,20 @@ test("an email's text shows as text", () => {
   expect(show({ args: { body: "<img src=x>" } })).not.toContain("<img");
 });
 
-const question: Approval["question"] = {
+const question = {
   provider: "Google",
   title: "Allow Zumi to send this email?",
   message: "**To** ali@example.com",
-  choices: [
-    { value: "ALLOW_ONCE", label: "Allow this time", kind: "once" },
-    {
-      value: "ALLOW_TOOL_ALWAYS",
-      label: "Always for this tool",
-      kind: "always",
-    },
-    { value: "DENY_ONCE", label: "Don't allow", kind: "deny" },
-  ],
 };
 
+const choices = [
+  { label: "Allow this time", kind: "once", choose: answer("choose") },
+  { label: "Always for this tool", kind: "always", choose: answer("choose") },
+  { label: "Don't allow", kind: "deny", choose: answer("choose") },
+];
+
 test("the provider's own question replaces the buttons with its choices", () => {
-  const html = show({ question, canAlwaysAllow: false });
+  const html = show({ question }, { choices });
 
   expect(html).toContain("Running 15 minutes late.");
   expect(html).toContain("Google asks too");
@@ -187,13 +207,135 @@ test("the provider's own question replaces the buttons with its choices", () => 
   expect(buttons(html)).toEqual([
     "Allow this time",
     "Always for this tool",
-    "Don&#x27;t allow",
+    "Don't allow",
   ]);
 });
 
 test("an answered question no longer shows", () => {
-  const html = show({ question, canAlwaysAllow: false, status: "allowed" });
+  const html = show({ question, status: "allowed" });
 
   expect(html).not.toContain("Google asks too");
   expect(buttons(html)).toEqual([]);
+});
+
+test("arguments named like the card's own bindings are only shown", () => {
+  const html = show({
+    tool: "notion_archive",
+    args: { "@path": "/tool", "@call": "formatString" },
+  });
+
+  expect(html).toMatch(/@path<\/dt><dd>\/tool/);
+  expect(html).toMatch(/@call<\/dt><dd>formatString/);
+});
+
+test.each([
+  { component: "PlanCard" },
+  { "@catalogId": "other-cards" },
+  { args: undefined },
+])("a card this version doesn't know says to update: %o", (changes) => {
+  const approval = approvalOf();
+  Object.assign(approval.card?.createSurface.components?.[0] ?? {}, changes);
+
+  expect(render(approval)).toContain("Update the app to see it.");
+});
+
+test("a card the backend left out says to update", () => {
+  expect(render({ ...approvalOf(), card: null })).toContain(
+    "Update the app to see it.",
+  );
+});
+
+const click = (name: string) =>
+  act(() =>
+    [...page.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === name)
+      ?.click(),
+  );
+
+const type = (text: string) =>
+  act(() => {
+    const body = [...page.querySelectorAll("textarea")].at(-1);
+    if (!body) return;
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set?.call(body, text);
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+const decided = () =>
+  useChatStore.getState().runs.map(({ threadId, approval }) => ({
+    threadId,
+    ...approval,
+  }));
+
+test.each([
+  ["Allow once", { type: "allow" }],
+  ["Always allow", { type: "always_allow" }],
+  ["Deny", { type: "deny" }],
+])("%s answers the card's own action", (name, decision) => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+
+  click(name);
+
+  expect(decided()).toEqual([
+    { threadId: "general", interruptId: "approval-1", decision },
+  ]);
+});
+
+test("an edit sends every argument, with the user's changes", () => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+
+  click("Edit");
+  type("Ten minutes late.");
+  click("Allow with changes");
+
+  expect(decided()).toEqual([
+    {
+      threadId: "general",
+      interruptId: "approval-1",
+      decision: {
+        type: "edit",
+        args: { ...email.args, body: "Ten minutes late." },
+      },
+    },
+  ]);
+});
+
+test("what the user typed stays when the card changes meanwhile", () => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+  click("Edit");
+  type("Ten minutes late.");
+
+  show({}, { edit: answer("edit"), deny: answer("deny") });
+  const typed = [...page.querySelectorAll("textarea")].at(-1)?.value;
+  click("Cancel");
+
+  expect(typed).toBe("Ten minutes late.");
+  expect(buttons(page.innerHTML)).toEqual(["Edit", "Deny"]);
+});
+
+test("a choice sends the provider's own value", () => {
+  useChatStore.setState({ connection: "connected" });
+  show(
+    { question },
+    {
+      choices: [
+        {
+          label: "Allow this time",
+          kind: "once",
+          choose: answer("choose", { choice: "ALLOW_ONCE" }),
+        },
+      ],
+    },
+  );
+
+  click("Allow this time");
+
+  expect(decided()).toMatchObject([
+    { decision: { type: "choose", choice: "ALLOW_ONCE" } },
+  ]);
 });

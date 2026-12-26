@@ -13,6 +13,7 @@ import { experimentsQueryOptions } from "@/features/chat/queries/experiments";
 import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { useChatStore } from "@/features/chat/state/chatStore";
 import { queryClient } from "@/shared/api/queryClient";
+import { approvalOf } from "../approval";
 
 vi.mock("@tauri-apps/plugin-http");
 
@@ -94,16 +95,8 @@ test.each<[string, Approval["status"][], string | undefined]>([
     queryClient.setQueryData(
       approvalsQueryOptions("general").queryKey,
       statuses.map((status, index) => ({
+        ...approvalOf({ status }),
         id: `approval-${index}`,
-        runId: "run-1",
-        threadId: "general",
-        tool: "gmail_send_message",
-        args: {},
-        target: null,
-        reason: null,
-        question: null,
-        canAlwaysAllow: true,
-        status,
       })),
     );
 
@@ -112,6 +105,29 @@ test.each<[string, Approval["status"][], string | undefined]>([
     expect(useChatStore.getState().runs[0]?.waitingFor).toBe(waitingFor);
   },
 );
+
+test("a yes answers no card the user couldn't see", async () => {
+  queryClient.setQueryData(approvalsQueryOptions("general").queryKey, [
+    { ...approvalOf(), card: null },
+  ]);
+  await ask("yes");
+
+  expect(useChatStore.getState().runs[0]?.waitingFor).toBeUndefined();
+});
+
+test("approvals are asked for with the cards the app can draw", async () => {
+  await queryClient.fetchQuery(approvalsQueryOptions("general"));
+
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/api/approvals?threadId=general&limit=50"),
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        "A2UI-Renderer-Capabilities":
+          '{"1.0":{"supportedCatalogIds":["zumi-cards"]}}',
+      }),
+    }),
+  );
+});
 
 test.each([
   ["approvals", () => queryClient.fetchQuery(approvalsQueryOptions("general"))],
@@ -139,18 +155,7 @@ test.each([
 
 test("a yes sent while Zumi is still working answers no card", async () => {
   queryClient.setQueryData(approvalsQueryOptions("general").queryKey, [
-    {
-      id: "approval-1",
-      runId: "run-1",
-      threadId: "general",
-      tool: "gmail_send_message",
-      args: {},
-      target: null,
-      reason: null,
-      question: null,
-      canAlwaysAllow: true,
-      status: "waiting",
-    },
+    approvalOf(),
   ]);
   await ask("yes");
   await ask("yes");

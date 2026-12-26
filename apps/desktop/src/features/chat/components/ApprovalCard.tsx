@@ -1,23 +1,50 @@
-import { useState, type FormEvent } from "react";
+import { useContext, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import ExternalLink from "@/shared/components/ExternalLink";
 import Markdown from "@/shared/components/Markdown";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
-import type { Approval, ApprovalDecision } from "../api/approvals";
+import type { ApprovalStatus } from "../api/approvals";
 import { MAX_TEXT_LENGTH } from "../api/socket";
-import { useApprovalActions } from "../hooks/useApprovals";
+import { ApprovalState } from "../hooks/useApprovals";
 import { approvalFields, editedArgs } from "../lib/approvalFields";
-import { decideApproval } from "../state/connection";
 import styles from "./ApprovalCard.module.css";
 import ApprovalFields from "./ApprovalFields";
 
-export default function ApprovalCard({ approval }: { approval: Approval }) {
+export interface ApprovalCardProps {
+  tool: string;
+  args: Record<string, unknown>;
+  target: Record<string, unknown> | null;
+  reason: string | null;
+  status: ApprovalStatus;
+  question: { provider: string; title: string; message: string } | null;
+  choices?: {
+    label: string;
+    kind: "once" | "always" | "deny";
+    choose: () => void;
+  }[];
+  onAllow?: () => void;
+  onAlwaysAllow?: () => void;
+  onEdit?: (args: Record<string, unknown>) => void;
+  onDeny?: () => void;
+}
+
+export default function ApprovalCard({
+  tool,
+  args,
+  target,
+  reason,
+  status,
+  question,
+  choices,
+  onAllow,
+  onAlwaysAllow,
+  onEdit,
+  onDeny,
+}: ApprovalCardProps) {
   const { t, i18n } = useTranslation();
+  const { busy, failed } = useContext(ApprovalState);
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const { tool, args, target, reason, question, status, canAlwaysAllow } =
-    approval;
-  const { busy, failed } = useApprovalActions(approval);
   const waiting = status === "waiting";
   const done = status === "allowed" || status === "auto" || status === "always";
   const action = `chat.approval.actions.${tool}`;
@@ -57,12 +84,9 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
       : name.replaceAll(/_|(?=[A-Z])/g, " ").toLowerCase();
   };
 
-  const decide = (decision: ApprovalDecision) =>
-    decideApproval(approval.threadId, approval.id, decision);
-
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (draft) decide({ type: "edit", args: editedArgs(args, draft) });
+    if (draft) onEdit?.(editedArgs(args, draft));
   };
 
   return (
@@ -138,15 +162,15 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
               <p className={styles.title}>{question.title}</p>
               <Markdown>{question.message}</Markdown>
               <div className={styles.actions}>
-                {question.choices.map(({ value, label, kind }) => (
+                {choices?.map(({ label, kind, choose }, index) => (
                   <button
-                    key={value}
+                    key={index}
                     type="button"
                     className={
                       kind === "once" ? button.primary : button.outline
                     }
                     disabled={busy}
-                    onClick={() => decide({ type: "choose", choice: value })}
+                    onClick={choose}
                   >
                     {label}
                   </button>
@@ -156,25 +180,27 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
           )}
           {waiting && !question && (
             <div className={styles.actions}>
-              <button
-                type="button"
-                className={button.primary}
-                disabled={busy}
-                onClick={() => decide({ type: "allow" })}
-              >
-                {t("chat.approval.allow")}
-              </button>
-              {canAlwaysAllow && (
+              {onAllow && (
+                <button
+                  type="button"
+                  className={button.primary}
+                  disabled={busy}
+                  onClick={onAllow}
+                >
+                  {t("chat.approval.allow")}
+                </button>
+              )}
+              {onAlwaysAllow && (
                 <button
                   type="button"
                   className={button.outline}
                   disabled={busy}
-                  onClick={() => decide({ type: "always_allow" })}
+                  onClick={onAlwaysAllow}
                 >
                   {t("chat.approval.alwaysAllow")}
                 </button>
               )}
-              {editable.length > 0 && (
+              {onEdit && editable.length > 0 && (
                 <button
                   type="button"
                   className={button.outline}
@@ -193,14 +219,16 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
                   {t("chat.edit")}
                 </button>
               )}
-              <button
-                type="button"
-                className={button.outline}
-                disabled={busy}
-                onClick={() => decide({ type: "deny" })}
-              >
-                {t("chat.approval.deny")}
-              </button>
+              {onDeny && (
+                <button
+                  type="button"
+                  className={button.outline}
+                  disabled={busy}
+                  onClick={onDeny}
+                >
+                  {t("chat.approval.deny")}
+                </button>
+              )}
             </div>
           )}
         </>
