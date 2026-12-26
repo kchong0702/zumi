@@ -718,6 +718,67 @@ class SourcesSettings(BaseModel):
     """Most pages a PDF the user uploads may have"""
 
 
+class CompletionGateSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_cited_lines: int = Field(default=3, gt=0)
+    """Most snapshot lines one citation may name"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the claims that fail the gate
+    before they are marked unverified"""
+
+    max_concurrent_checks: int = Field(default=4, gt=0)
+    """Most support checks one answer runs at once"""
+
+    max_claims: int = Field(default=200, gt=0)
+    """Most claims an answer may hold to be checked; a longer one is sent back to
+    shorten, or else shown with every claim marked unverified"""
+
+    max_answer_chars: int = Field(default=40_000, gt=0)
+    """Most characters an answer may hold to be split into claims and checked; a
+    longer one is sent back to shorten, or else shown marked unverified after a
+    paragraph saying none of it is verified"""
+
+    support_family: Family = "glm"
+    """Model family of the model that checks whether the lines a claim cites support
+    it"""
+
+    support_model: str = "glm-5.3"
+    """The model that checks whether the lines a claim cites support it; one [models]
+    offers"""
+
+    support_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens one support check may write, its reasoning included; a verdict cut
+    there fails support_unchecked"""
+
+
+class CrossrefSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: HttpUrl = HttpUrl("https://api.crossref.org/")
+    """Crossref's REST API, which the completion gate asks whether a cited DOI is
+    retracted"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
+
+    max_connections: int = Field(default=4, gt=0)
+    """Most lookups that run at once; the rest wait"""
+
+    retraction_types: tuple[str, ...] = (
+        "retraction",
+        "partial_retraction",
+        "withdrawal",
+        "removal",
+    )
+    """The types of update, in a work's updated-by, that make it retracted"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -889,11 +950,19 @@ class Settings(BaseSettings):
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     """How the research agent fetches and reads its sources"""
 
+    completion_gate: CompletionGateSettings = Field(
+        default_factory=CompletionGateSettings
+    )
+    """How the research agent's answers are checked before the user sees them"""
+
     memory: MemorySettings = Field(default_factory=MemorySettings)
     """Hindsight, which keeps what the user says about themselves across chats"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
+
+    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
+    """Where the completion gate looks up whether a cited DOI is retracted"""
 
     models: dict[Family, tuple[str, ...]] = {}
     """The models agents can run on, by family, read from config.toml's [models]"""
@@ -985,6 +1054,34 @@ class Settings(BaseSettings):
                 browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
             )
         return self.browser
+
+    @model_validator(mode="after")
+    def _agents_run_offered_models(self) -> Self:
+        """Refuses an agent, the wiki's merge or writer model, the completion gate's
+        support model or the page note model on a model [models] does not offer"""
+        for agent in self.agents:
+            if agent.model not in self.models.get(agent.family, ()):
+                raise ValueError(
+                    f"{agent.name} runs {agent.family} {agent.model}, which [models] does not offer"
+                )
+        if self.wiki.merge_model not in self.models.get(self.wiki.merge_family, ()):
+            raise ValueError(
+                f"wiki merges run {self.wiki.merge_family} {self.wiki.merge_model}, which [models] does not offer"
+            )
+        gate = self.completion_gate
+        if gate.support_model not in self.models.get(gate.support_family, ()):
+            raise ValueError(
+                f"support checks run {gate.support_family} {gate.support_model}, which [models] does not offer"
+            )
+        if self.sources.note_model not in self.models.get(self.sources.note_family, ()):
+            raise ValueError(
+                f"page notes run {self.sources.note_family} {self.sources.note_model}, which [models] does not offer"
+            )
+        if self.wiki.writer_model not in self.models.get(self.wiki.writer_family, ()):
+            raise ValueError(
+                f"note sections are written by {self.wiki.writer_family} {self.wiki.writer_model}, which [models] does not offer"
+            )
+        return self
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:

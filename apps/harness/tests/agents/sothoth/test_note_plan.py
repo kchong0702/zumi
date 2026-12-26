@@ -11,15 +11,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.agents.sothoth.test_completion_gate import (
-    FETCH_PODS,
-    NODES,
-    PODS,
-    Crossref,
-    Support,
-)
 from tests.agents.sothoth.test_deep_research import _kept
-from tests.agents.sothoth.test_unverified_notice import _no_results
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
@@ -35,7 +27,15 @@ from src.core.config import (
     WikiSettings,
     get_settings,
 )
+from tests.agents.sothoth.test_completion_gate import (
+    FETCH_PODS,
+    NODES,
+    PODS,
+    Crossref,
+    Support,
+)
 from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.agents.sothoth.test_write_page_note import _DownModel
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel
 
