@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Agent harness for personal assistant"
 requires-python = ">=3.13"
 dependencies = [
+    "a2ui-core>=0.10.0",
     "ag-ui-langgraph>=0.0.48",
     "ag-ui-protocol>=1.0.0",
     "alembic>=1.20.1",

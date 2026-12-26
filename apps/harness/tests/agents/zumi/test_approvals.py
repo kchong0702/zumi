@@ -57,6 +57,7 @@ QUESTION = {
         {"value": "DENY_ONCE", "label": "Don't allow", "kind": "deny"},
     ],
 }
+SHOWN_QUESTION = {key: QUESTION[key] for key in ("provider", "title", "message")}
 LUNCH = {
     "id": "lunch",
     "summary": "Lunch",
@@ -285,11 +286,27 @@ def _streamed(response: httpx.Response) -> list[Event]:
 
 def _cards(client: TestClient, realm: Realm, **page: object) -> list[dict[str, object]]:
     """What the app shows of the thread's approvals on page, by default the latest"""
-    return client.get(
+    approvals = client.get(
         "/approvals",
         params={"thread_id": _thread(client, realm), **page},
-        headers=realm.headers(),
+        headers=realm.headers()
+        | {
+            "A2UI-Renderer-Capabilities": json.dumps(
+                {"1.0": {"supportedCatalogIds": ["zumi-cards"]}}
+            )
+        },
     ).json()
+    surfaces = [approval["card"]["createSurface"] for approval in approvals]
+    return [
+        {
+            "id": approval["id"],
+            "runId": approval["runId"],
+            "threadId": approval["threadId"],
+            **surface["dataModel"],
+            "canAlwaysAllow": "alwaysAllow" in surface["components"][0],
+        }
+        for approval, surface in zip(approvals, surfaces, strict=True)
+    ]
 
 
 def _card(client: TestClient, realm: Realm, email: dict[str, str]) -> dict[str, object]:
@@ -327,6 +344,11 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
     with _app(zumi)[0] as client:
         asked = _run(client, realm, "Email Ali I'm late")
         [card] = _cards(client, realm)
+        [left_out] = client.get(
+            "/approvals",
+            params={"thread_id": card["threadId"]},
+            headers=realm.headers(),
+        ).json()
         ran_before = list(mail_mcp.ran)
         resumed = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
         again = _answer(client, realm, card["id"], {"type": "approve"})
@@ -350,6 +372,7 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
         "canAlwaysAllow": True,
         "status": "waiting",
     }
+    assert (left_out["id"], left_out["card"]) == (card["id"], None)
     assert ran_before == []
     assert mail_mcp.ran == ["sent ali@example.com: Running 15 minutes late."]
     assert _text(resumed) == "Sent it."
@@ -568,8 +591,8 @@ def test_an_always_allowed_email_that_fails_is_not_shown_as_sent(
     ("mode", "ran", "card"),
     [
         ("ask", 0, ("waiting", None, False)),
-        ("auto", 1, ("auto", "It goes to Ali.", True)),
-        ("always_approve", 1, ("auto", None, True)),
+        ("auto", 1, ("auto", "It goes to Ali.", False)),
+        ("always_approve", 1, ("auto", None, False)),
     ],
 )
 def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
@@ -1160,7 +1183,7 @@ def test_the_providers_question_comes_back_on_the_same_card_and_gets_the_users_c
     assert asked == {
         **card,
         "id": asked["id"],
-        "question": QUESTION,
+        "question": SHOWN_QUESTION,
         "canAlwaysAllow": False,
         "status": "waiting",
     }
@@ -1264,6 +1287,6 @@ def test_an_always_allowed_action_still_shows_the_providers_question_on_one_card
         _streamed(_answer(client, realm, waiting["id"], choice))
         statuses = _statuses(client, realm)
 
-    assert waiting["question"] == QUESTION
+    assert waiting["question"] == SHOWN_QUESTION
     assert statuses == ["allowed", "allowed"]
     assert mail_mcp.ran.count("called mei@example.com: ALLOW_ONCE") == 1

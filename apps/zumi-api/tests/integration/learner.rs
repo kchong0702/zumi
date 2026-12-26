@@ -7,14 +7,14 @@ use zumi_api::{background::Background, schema::Schema};
 
 use crate::common::{self, FakeHarness, FakeKeycloak};
 
-const ME: Uuid = Uuid::from_u128(1);
+pub const ME: Uuid = Uuid::from_u128(1);
 const QUIZ: Uuid = Uuid::from_u128(30);
 const THREAD: Uuid = Uuid::from_u128(10);
 
 pub struct Env {
-    keycloak: Arc<FakeKeycloak>,
+    pub keycloak: Arc<FakeKeycloak>,
     pub harness: Arc<FakeHarness>,
-    address: String,
+    pub address: String,
     pub background: Background,
 }
 

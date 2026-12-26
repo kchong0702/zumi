@@ -2,8 +2,9 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, JsonValue
+from a2ui.core.schema.v1_0.renderer_capabilities import V10Capabilities
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field, Json, JsonValue
 from pydantic.alias_generators import to_camel
 from x0_guardrail import Mode
 
@@ -13,14 +14,21 @@ from src.agents.zumi.approval_choices import (
     stop_always_allowing,
 )
 from src.agents.zumi.approval_policy import POLICY
+from src.app.approvals.card import CATALOG_ID, approval_card
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.repository import list_approvals
-from src.features.approvals.schemas import ApprovalQuestion
 from src.features.runs.repository import get_thread
 
 router = APIRouter(prefix="/approvals")
+
+
+class RendererCapabilities(BaseModel):
+    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+
+    v1_0: V10Capabilities | None = Field(default=None, alias="1.0")
+    """What the client can draw in A2UI 1.0"""
 
 
 class ShownApproval(BaseModel):
@@ -41,29 +49,24 @@ class ShownApproval(BaseModel):
     thread_id: UUID
     """The chat it is in"""
 
-    tool: str
-    """The tool called, such as gmail_send_message"""
-
-    args: dict[str, JsonValue]
-    """What it is called with, as the user edited it when they did"""
-
-    target: dict[str, JsonValue] | None
-    """What the call changes, deletes or sends as it was before, named like the tool's
-    arguments; none when they say it all"""
-
-    reason: str | None
-    """What to know about the call, in one sentence to the user; none when it wasn't
-    checked"""
-
-    question: ApprovalQuestion | None
-    """What the account's provider, such as Google, asked the user about the call; its
-    choices are then the answers"""
-
-    can_always_allow: bool
-    """Whether the user may allow every later call too"""
-
     status: ApprovalStatus
     """Whether it waits for the user, or how it was settled"""
+
+    card: dict[str, JsonValue] | None
+    """The A2UI message that shows it, none when the client can't draw it"""
+
+
+def draws_cards(
+    a2ui_renderer_capabilities: Annotated[
+        Json[RendererCapabilities] | None, Header()
+    ] = None,
+) -> bool:
+    """Whether the client's A2UI capabilities name the catalog of our cards"""
+    return (
+        a2ui_renderer_capabilities is not None
+        and a2ui_renderer_capabilities.v1_0 is not None
+        and CATALOG_ID in a2ui_renderer_capabilities.v1_0.supported_catalog_ids
+    )
 
 
 @router.get("")
@@ -71,6 +74,7 @@ async def thread_approvals(
     request: Request,
     thread_id: UUID,
     claims: Annotated[Claims, Depends(verified_claims)],
+    cards: Annotated[bool, Depends(draws_cards)],
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ShownApproval]:
@@ -85,11 +89,18 @@ async def thread_approvals(
     )
     return [
         ShownApproval(
-            **approval.model_dump(exclude={"tool_call_id", "expires_at"}),
+            id=approval.id,
+            run_id=approval.run_id,
             thread_id=thread_id,
-            can_always_allow=not asks_all
-            and approval.question is None
-            and POLICY.can_always_allow(approval.tool),
+            status=approval.status,
+            card=approval_card(
+                approval,
+                not asks_all
+                and approval.question is None
+                and POLICY.can_always_allow(approval.tool),
+            )
+            if cards
+            else None,
         )
         for approval in await list_approvals(
             sessions,

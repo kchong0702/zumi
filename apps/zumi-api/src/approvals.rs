@@ -4,6 +4,7 @@ use axum::{
         Path, Query, State,
         rejection::{PathRejection, QueryRejection},
     },
+    http::HeaderMap,
     routing::{delete, get},
 };
 use keycloak_auth::User;
@@ -14,9 +15,10 @@ use uuid::Uuid;
 
 use crate::{
     history::{Error, History, MessagesQuery},
-    mcp::Question,
     state::AppState,
 };
+
+const RENDERER_CAPABILITIES: &str = "a2ui-renderer-capabilities";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,13 +38,8 @@ struct Approval {
     id: String,
     run_id: String,
     thread_id: Uuid,
-    tool: String,
-    args: Map<String, Value>,
-    target: Option<Map<String, Value>>,
-    reason: Option<String>,
-    question: Option<Question>,
-    can_always_allow: bool,
     status: Status,
+    card: Option<Map<String, Value>>,
 }
 
 #[derive(Deserialize)]
@@ -54,16 +51,21 @@ struct ApprovalsQuery {
 async fn approvals(
     State(history): State<History>,
     user: User,
+    headers: HeaderMap,
     query: Result<Query<ApprovalsQuery>, QueryRejection>,
     page: Result<Query<MessagesQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Approval>>, Error> {
     let Query(query) = query?;
     let Query(page) = page?;
 
-    let request = history
+    let mut request = history
         .request(Method::GET, "approvals")
         .query(&[("thread_id", query.thread_id)])
         .query(&page);
+
+    if let Some(capabilities) = headers.get(RENDERER_CAPABILITIES) {
+        request = request.header(RENDERER_CAPABILITIES, capabilities);
+    }
 
     Ok(Json(
         history
