@@ -189,6 +189,8 @@ sequenceDiagram
 
 A check question at the end of a deep research report isn't listed for the general chat, so the app doesn't show it.
 
+A reply comes in uneven pieces, so `useSmoothText` in `src/shared/lib/` types it out at 120 characters a second, faster when it falls behind. A finished answer, and the text a reply already has when the user comes back to its page, show at once. So does every piece when the user asked their system for less motion. A reply the app resumes after a restart types from its first piece, and catches up within a few seconds.
+
 A reply is markdown. Web links open in the browser, any other link is plain text, and a picture shows as a link, because the content security policy loads none from the internet. Notes share this in `src/shared/components/Markdown.tsx`. Known tools have a line under `chat.steps` in `en.json`, and any other tool shows as "Working on it".
 
 ## Research

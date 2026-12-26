@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import NoteAnswer from "@/features/notes/components/NoteAnswer";
 import { NoteContext, type CitedText } from "@/features/notes/lib/noteContext";
 import { queryClient } from "@/shared/api/queryClient";
@@ -37,22 +39,23 @@ const openNote: CitedText = {
   visuals: [],
 };
 
-const show = (answer: string, note: CitedText | null = null) =>
-  renderToStaticMarkup(
+const answerOn = (note: CitedText | null, answer: string) =>
+  createElement(
+    QueryClientProvider,
+    { client: queryClient },
     createElement(
-      QueryClientProvider,
-      { client: queryClient },
+      MemoryRouter,
+      null,
       createElement(
-        MemoryRouter,
-        null,
-        createElement(
-          NoteContext,
-          { value: note },
-          createElement(NoteAnswer, null, answer),
-        ),
+        NoteContext,
+        { value: note },
+        createElement(NoteAnswer, null, answer),
       ),
     ),
   );
+
+const show = (answer: string, note: CitedText | null = null) =>
+  renderToStaticMarkup(answerOn(note, answer));
 
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
 
@@ -93,4 +96,26 @@ test("nothing in an answer or its source list runs or opens anything but a web p
   );
 
   expect(html).not.toMatch(/<(script|img)|href="(?!https:)/);
+});
+
+test("an answer that is still coming types out", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const page = document.createElement("div");
+  const root = createRoot(page);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const receive = (answer: string) =>
+    act(() => root.render(answerOn(null, answer)));
+
+  receive("The limit");
+  receive("The limit is 110 pods on each node.");
+  expect(page.textContent).toBe("The limit");
+
+  act(() => vi.advanceTimersByTime(1000));
+  expect(page.textContent).toBe("The limit is 110 pods on each node.");
 });
