@@ -17,6 +17,8 @@ dotenvy = "0.15"
 figment = { version = "0.10", features = ["toml", "env"] }
 futures-util = "0.3"
 humantime-serde = "1"
+jiff = { version = "1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
+jiff-sqlx = { version = "1", features = ["postgres", "serde"] }
 keycloak-auth = { path = "../../lib/keycloak-auth" }
 percent-encoding = "2"
 rand = "0.9"
@@ -24,7 +26,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 rmcp = { version = "3.13", features = ["server", "macros", "transport-streamable-http-server"] }
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
-schemars = "1"
+schemars = { version = "1", features = ["uuid1"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,7 +39,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal
 tokio-util = { version = "0.7", features = ["rt"] }
 tower-http = { version = "0.6", features = ["timeout"] }
 tracing = "0.1"
-uuid = { version = "1", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v5"] }
 validator = { version = "0.21", features = ["derive"] }
 
 [dev-dependencies]

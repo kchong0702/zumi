@@ -249,17 +249,20 @@ async fn lists_web_search_as_a_read_only_tool(_: PgPoolOptions, options: PgConne
 
     let tools = body["result"]["tools"].as_array().unwrap();
 
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "web_search");
-    assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
+    let web_search = tools
+        .iter()
+        .find(|tool| tool["name"] == "web_search")
+        .unwrap();
+
+    assert_eq!(web_search["annotations"]["readOnlyHint"], true);
     assert_eq!(
-        tools[0]["inputSchema"]["required"],
+        web_search["inputSchema"]["required"],
         json!(["query"]),
         "{}",
-        tools[0]["inputSchema"]
+        web_search["inputSchema"]
     );
 
-    let count = &tools[0]["inputSchema"]["properties"]["count"];
+    let count = &web_search["inputSchema"]["properties"]["count"];
 
     assert_eq!(count["minimum"], 1, "{count}");
     assert_eq!(count["maximum"], 7, "{count}");

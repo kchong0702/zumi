@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedule_runs SET status = 'unavailable', run_after = NULL WHERE run_after <= now() AND attempts >= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6fbacdd4e834a5535758ea4416bcff8cb4424c9b103335a278b030b5de3dadc4"
+}

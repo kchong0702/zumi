@@ -902,7 +902,13 @@
       "fullScopeAllowed": true,
       "nodeReRegistrationTimeout": -1,
       "defaultClientScopes": ["acr", "address", "profile", "basic", "email"],
-      "optionalClientScopes": ["offline_access", "app", "search", "browse"]
+      "optionalClientScopes": [
+        "offline_access",
+        "app",
+        "search",
+        "browse",
+        "schedule"
+      ]
     },
     {
       "id": "79038a22-0da2-4b62-b446-259df9fae161",
@@ -1883,6 +1889,31 @@
       "protocolMappers": [
         {
           "id": "bd98fa4e-45fb-5a65-ac5e-6536f237738e",
+          "name": "zumi-mcp audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "zumi-mcp",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ed089746-12ed-401f-8ed8-0d9e8b7664f7",
+      "name": "schedule",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "f59c122c-dfdc-4f4c-9443-2e69d16cb0c4",
           "name": "zumi-mcp audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",

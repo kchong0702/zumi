@@ -116,7 +116,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": "normal", "open_note": null },
+            "forwardedProps": { "mode": "normal", "open_note": null, "timezone": null },
         }))
     );
     assert_eq!(
@@ -146,18 +146,18 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
 }
 
 #[sqlx::test(migrations = false)]
-async fn sends_each_message_to_its_thread_with_its_mode_and_open_note(
+async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    for (mode, open_note) in [
-        ("normal", None),
-        ("research", None),
-        ("deep_research", None),
-        ("normal", Some("Kubernetes/Pods.md")),
+    for (mode, open_note, timezone) in [
+        ("normal", None, Some("Europe/Paris")),
+        ("research", None, None),
+        ("deep_research", None, None),
+        ("normal", Some("Kubernetes/Pods.md"), None),
     ] {
         let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
 
@@ -168,6 +168,7 @@ async fn sends_each_message_to_its_thread_with_its_mode_and_open_note(
                 "threadId": thread_id,
                 "mode": mode,
                 "openNote": open_note,
+                "timezone": timezone,
                 "text": "Hi",
             }))
             .await;
@@ -182,7 +183,7 @@ async fn sends_each_message_to_its_thread_with_its_mode_and_open_note(
             (
                 &json!(run_id),
                 &json!(thread_id),
-                &json!({ "mode": mode, "open_note": open_note })
+                &json!({ "mode": mode, "open_note": open_note, "timezone": timezone })
             ),
             "{mode} mode"
         );

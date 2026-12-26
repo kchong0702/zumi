@@ -273,5 +273,8 @@ class MessageRead(BaseModel):
     content: str
     """Its text"""
 
+    scheduled: bool
+    """Whether a job the user scheduled sent it, and not the user"""
+
     created_at: datetime
     """When it was written"""

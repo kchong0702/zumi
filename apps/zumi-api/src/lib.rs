@@ -7,6 +7,7 @@ mod learner;
 mod mcp;
 mod rerank;
 mod router;
+mod schedules;
 pub mod schema;
 mod search;
 pub mod server;

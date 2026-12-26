@@ -36,6 +36,7 @@ pub(crate) enum Input {
     Message {
         mode: Mode,
         open_note: Option<String>,
+        timezone: Option<String>,
         text: String,
     },
     PlanDecision {
@@ -212,10 +213,16 @@ impl Harness {
             Input::Message {
                 mode,
                 open_note,
+                timezone,
                 text,
             } => {
                 body["messages"] = json!([{ "id": run.id, "role": "user", "content": text }]);
-                body["forwardedProps"] = json!({ "mode": mode, "open_note": open_note });
+
+                body["forwardedProps"] = json!({
+                    "mode": mode,
+                    "open_note": open_note,
+                    "timezone": timezone,
+                });
             }
             Input::PlanDecision {
                 interrupt_id,

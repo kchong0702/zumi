@@ -1,6 +1,6 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables, the MCP server's `tool_results`, and the scheduled jobs. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 
@@ -81,7 +81,7 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 docker compose up -d --wait keycloak
 ```
 
-To try it without the app, sign in to `zumi-app` in a browser with PKCE and `scope=openid offline_access app search browse`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
+To try it without the app, sign in to `zumi-app` in a browser with PKCE and `scope=openid offline_access app search browse schedule`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8500/api/auth/session \

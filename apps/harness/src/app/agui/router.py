@@ -30,7 +30,7 @@ from src.app.auth import bearer, verified_claims
 from src.app.preferences import get_preferences
 from src.app.schemas import Claims
 from src.core.config import EvalsSettings
-from src.features.runs.enums import RunStatus, ThreadKind
+from src.features.runs.enums import Delivery, RunStatus, ThreadKind
 from src.features.runs.errors import RunExists, RunNotQueued, ThreadBusy
 from src.features.runs.repository import (
     get_answer_text,
@@ -128,9 +128,14 @@ class ForwardedProps(BaseModel):
     """The cited source a run on a source refresh thread refreshes, given on those
     threads only"""
 
-    source: Literal["real", "eval"] = "real"
-    """Whether a user asked, or an eval command, whose run's trace stays out of the
-    online judges and the review queue; eval only from the eval commands' client"""
+    source: Literal["real", "eval", "schedule"] = "real"
+    """What started the run: the user, a due job or source refresh, or an eval command,
+    whose traces stay out of the online judges and the review queue"""
+
+    timezone: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_+/-]+$"
+    )
+    """The IANA name of the timezone the user is in, such as Europe/Paris"""
 
     save: str | None = Field(default=None, min_length=1)
     """The id of an earlier answer of the research agent's in the thread to save as a
@@ -282,8 +287,9 @@ async def started_run(
     """Queues the last user message, in research mode with the answer to save when
     forwardedProps.save names one, or the resume, as a run on the thread, or finds it;
     a message sent while another run holds the thread waits behind it as the caller's
-    follow_up preference says. 422 for a non-UUID id or a refresh on the wrong thread,
-    409 for a taken id or a resume on a busy thread"""
+    follow_up preference says, a scheduled job's always queued. 422 for a non-UUID id
+    or a refresh on the wrong thread, 409 for a taken id or a resume on a busy
+    thread"""
     try:
         canonical = str(UUID(run.run_id)) == run.run_id
     except ValueError:
@@ -337,7 +343,9 @@ async def started_run(
             turn,
             None if message is None else user_text(message),
             credentials.credentials,
-            (
+            Delivery.queue
+            if props.source == "schedule"
+            else (
                 await get_preferences(request.app.state.learner_store, claims.user_id)
             ).follow_up,
         )

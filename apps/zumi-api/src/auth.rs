@@ -281,6 +281,35 @@ impl Auth {
             tracing::warn!(%error, %user, "a refreshed offline token could not be stored");
         }
     }
+
+    pub(crate) async fn user(&self, id: Uuid) -> Result<User, Error> {
+        let broker = &self.broker;
+
+        let stored = sqlx::query!(
+            "SELECT ciphertext, nonce FROM offline_tokens WHERE user_id = $1",
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(Error::SignInNeeded)?;
+
+        let offline_token = broker
+            .open(id, &stored.ciphertext, &stored.nonce)
+            .ok_or(Error::AccessEnded)?;
+
+        let app = broker
+            .refresh(&offline_token, &broker.app_scope)
+            .await
+            .map_err(|error| error.refused_as(Error::AccessEnded))?;
+
+        self.keep(id, &stored.ciphertext, app.refresh_token.as_deref())
+            .await;
+
+        self.keycloak
+            .verify(&app.access_token)
+            .await
+            .map_err(Error::AppToken)
+    }
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
