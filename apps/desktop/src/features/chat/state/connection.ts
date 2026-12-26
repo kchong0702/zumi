@@ -55,6 +55,22 @@ export function connect() {
     onDrop: () => setConnection("reconnecting"),
     onMessage: (message) => {
       const run = findRun(message.runId);
+      if (
+        !run &&
+        message.type === "event" &&
+        message.event.type === "RUN_STARTED"
+      )
+        useChatStore.getState().add([
+          {
+            id: message.runId,
+            threadId: message.event.threadId,
+            text: "",
+            mode: null,
+            sentAt: new Date().toISOString(),
+            state: { status: "running" },
+          },
+        ]);
+
       if (message.type === "error" && message.code === "run_ended" && run)
         resume(run);
       else receive(message);

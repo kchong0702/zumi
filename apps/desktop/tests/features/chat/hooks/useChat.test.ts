@@ -49,7 +49,7 @@ test("a reply, its experiment, its quiz and its approval follow their own messag
     {
       id: "second",
       threadId: "thread-1",
-      text: "",
+      text: "Hello",
       mode: null,
       sentAt: "2026-12-23T09:00:00Z",
       state: { status: "running" },
@@ -117,4 +117,37 @@ test("a chat shows only the live runs of its own thread", () => {
     running: undefined,
     sending: false,
   });
+});
+
+test("a run the user started on another device shows the message it answers", () => {
+  useChatStore.getState().add([
+    {
+      id: "other-device",
+      threadId: "thread-1",
+      text: "",
+      mode: null,
+      sentAt: "2026-12-23T09:05:00Z",
+      state: { status: "queued" },
+    },
+  ]);
+
+  const { entries } = conversationOf(
+    "thread-1",
+    [{ ...message("other-device", "user"), content: "Plan my day" }],
+    useChatStore.getState().runs,
+    [],
+    [],
+    [],
+  );
+
+  expect(entries).toMatchObject([
+    {
+      kind: "run",
+      run: {
+        text: "Plan my day",
+        sentAt: "2026-12-23T09:00:00Z",
+        state: { status: "queued" },
+      },
+    },
+  ]);
 });

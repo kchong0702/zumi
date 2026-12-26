@@ -52,7 +52,7 @@ interface EventContext {
 
 export type AgentEvent = EventContext &
   (
-    | { type: "RUN_STARTED" }
+    | { type: "RUN_STARTED"; threadId: string }
     | {
         type: "RUN_FINISHED";
         outcome?: { type: string };
