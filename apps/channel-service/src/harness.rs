@@ -6,6 +6,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use sse_stream::SseStream;
+use uuid::Uuid;
 
 use crate::{
     config,
@@ -13,6 +14,21 @@ use crate::{
 };
 
 pub(crate) use error::{Error, NegativeEventId};
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    #[default]
+    Normal,
+    Research,
+    DeepResearch,
+}
+
+pub(crate) struct UserMessage {
+    pub(crate) thread_id: Uuid,
+    pub(crate) mode: Mode,
+    pub(crate) text: String,
+}
 
 pub(crate) enum RunAction {
     Cancel,
@@ -165,16 +181,16 @@ impl Harness {
         &self,
         token: &AccessToken,
         run: &Run,
-        text: &str,
+        message: &UserMessage,
     ) -> Result<Events, Error> {
         let body = json!({
-            "threadId": run.user_id,
+            "threadId": message.thread_id,
             "runId": run.id,
-            "messages": [{ "id": run.id, "role": "user", "content": text }],
+            "messages": [{ "id": run.id, "role": "user", "content": message.text }],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": {},
+            "forwardedProps": { "mode": message.mode },
         });
 
         let request = self

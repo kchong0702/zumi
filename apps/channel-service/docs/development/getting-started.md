@@ -4,13 +4,13 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client and the database URL, `CHANNEL_SERVICE_DATABASE__URL`.
+1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/channel-service/.env.example` to `apps/channel-service/.env`, which holds the development secret of the `zumi-channel` client, the database URL, `CHANNEL_SERVICE_DATABASE__URL`, and the allowed origins with the Tauri dev server's `http://localhost:1420` added. An `.env` made before that line existed needs it copied from `.env.example`.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `channel` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `CHANNEL_SERVICE_DATABASE__URL` in `.env`.
 3. Run `pnpm exec nx run channel-service:migrate`. It runs `cargo run -p channel-service migrate`, which creates the `channel` schema when missing and applies the embedded migrations, keeping their versions in `channel._sqlx_migrations`. Run it again after you pull a new migration. `cargo run -p channel-service migrate down` reverts every migration.
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 5. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
-To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi"}`.
+To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi","threadId":"<uuid>","mode":"normal"}`, where `threadId` is the `id` the Zumi API's `POST /api/threads` answers to `{"kind":"general"}`.
 
 ## In Docker Compose
 

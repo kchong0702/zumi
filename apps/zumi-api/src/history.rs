@@ -24,8 +24,9 @@ use error::Error;
 #[serde(rename_all = "snake_case")]
 enum ThreadKind {
     General,
-    Subject,
-    DeepResearch,
+    Note,
+    Research,
+    Background,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,6 +37,13 @@ struct Thread {
     subject: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NewThread {
+    kind: ThreadKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -155,6 +163,22 @@ async fn threads(
     Ok(Json(history.get(&user, "threads", &query).await?))
 }
 
+async fn open_thread(
+    State(history): State<History>,
+    user: User,
+    thread: Result<Json<NewThread>, JsonRejection>,
+) -> Result<Json<Thread>, Error> {
+    let Json(thread) = thread?;
+    let harness = &history.harness;
+
+    let request = harness
+        .http
+        .post(format!("{}/threads", harness.url))
+        .json(&thread);
+
+    Ok(Json(history.send(&user, request).await?))
+}
+
 async fn messages(
     State(history): State<History>,
     user: User,
@@ -211,6 +235,6 @@ async fn set_preferences(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/preferences", get(preferences).put(set_preferences))
-        .route("/api/threads", get(threads))
+        .route("/api/threads", get(threads).post(open_thread))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }

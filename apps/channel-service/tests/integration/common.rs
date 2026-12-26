@@ -16,7 +16,7 @@ use channel_service::{
 use fakes::{CLIENT_SECRET, FakeHarness, FakeKeycloak};
 use futures_util::{SinkExt, StreamExt};
 use secrecy::SecretString;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -33,6 +33,11 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 pub const WAIT: Duration = Duration::from_secs(5);
+pub const THREAD: Uuid = Uuid::from_u128(10);
+
+pub fn user_message(id: Uuid, text: &str) -> Value {
+    json!({ "type": "message", "id": id, "threadId": THREAD, "text": text })
+}
 
 pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
     Config {
