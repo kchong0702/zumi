@@ -193,24 +193,25 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         answer = AIMessage("The research agent gave no answer.")
         quizzes: list[str] = []
         try:
-            async for research in run_research_agent(
+            async with run_research_agent(
                 self._open_research_agent,
                 task,
                 pasted_links=state.get("pasted_links", []),
                 answer_to_save=state.get("answer_to_save"),
-            ):
-                latest = {
-                    key: research[key]
-                    for key in ("notes", "saved_notes")
-                    if key in research
-                }
-                if latest != shared:
-                    shared = latest
-                    await adispatch_custom_event(
-                        CustomEventNames.ManuallyEmitState, shared
-                    )
-                answer = research["messages"][-1]
-                quizzes = written_quizzes(research["messages"])
+            ) as states:
+                async for research in states:
+                    latest = {
+                        key: research[key]
+                        for key in ("notes", "saved_notes")
+                        if key in research
+                    }
+                    if latest != shared:
+                        shared = latest
+                        await adispatch_custom_event(
+                            CustomEventNames.ManuallyEmitState, shared
+                        )
+                    answer = research["messages"][-1]
+                    quizzes = written_quizzes(research["messages"])
         except GraphBubbleUp:
             raise
         except Exception as error:
