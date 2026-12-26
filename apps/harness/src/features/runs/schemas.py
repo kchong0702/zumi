@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -73,6 +74,9 @@ class ModelUsage(BaseModel):
     cache_write_input_tokens: int
     """Input tokens written to the provider's cache"""
 
+    usd: Decimal
+    """What the call cost in US dollars"""
+
 
 class ToolUsage(BaseModel):
     model_config = ConfigDict(
@@ -92,14 +96,14 @@ class ToolUsage(BaseModel):
     provider: str | None
     """The service that answered, for a tool that reports one, such as public_sites"""
 
-    calls: int
-    """Times the agent called the tool"""
-
-    failures: int
-    """Calls that raised or returned an error to the model"""
+    failed: bool
+    """Whether the call raised or returned an error to the model"""
 
     duration_ms: int
-    """Time spent in all the calls, in milliseconds"""
+    """How long the call took, in milliseconds"""
+
+    usd: Decimal
+    """What the call cost in US dollars, 0 for a free tool"""
 
 
 class RunOutcome(BaseModel):
@@ -129,12 +133,6 @@ class RunOutcome(BaseModel):
 class RunResult(RunOutcome):
     event: RunFinishedEvent | RunErrorEvent
     """The terminal event the run sent"""
-
-    model_usage: list[ModelUsage]
-    """Tokens each agent spent on each model"""
-
-    tool_usage: list[ToolUsage]
-    """Each agent's calls to each tool"""
 
 
 class RunEventRead(BaseModel):

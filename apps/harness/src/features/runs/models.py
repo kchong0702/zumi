@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import JsonValue
@@ -139,13 +140,12 @@ class Message(AuditMixin, Base):
 
 
 class RunModelUsage(AuditMixin, Base):
-    """Tokens each agent of a run spent on each model, kept when the run is deleted"""
+    """One call a run made to a model: its tokens and what it cost in US dollars, kept
+    when the run is deleted"""
 
     __tablename__ = "run_model_usage"
     __table_args__ = (
-        UniqueConstraint(
-            "run_id", "agent", "provider", "model", postgresql_nulls_not_distinct=True
-        ),
+        Index("ix_run_model_usage_run_id", "run_id"),
         Index("ix_run_model_usage_user_id_created_at", "user_id", "created_at"),
     )
 
@@ -160,17 +160,17 @@ class RunModelUsage(AuditMixin, Base):
     reasoning_tokens: Mapped[int]
     cached_input_tokens: Mapped[int]
     cache_write_input_tokens: Mapped[int]
+    usd: Mapped[Decimal]
 
 
 class RunToolUsage(AuditMixin, Base):
-    """How often each agent of a run called each tool, how often it failed and how long
-    it took, kept when the run is deleted"""
+    """One call a run made to a tool, or to one provider the tool tried: whether it
+    failed, how long it took and what it cost in US dollars, kept when the run is
+    deleted"""
 
     __tablename__ = "run_tool_usage"
     __table_args__ = (
-        UniqueConstraint(
-            "run_id", "agent", "tool", "provider", postgresql_nulls_not_distinct=True
-        ),
+        Index("ix_run_tool_usage_run_id", "run_id"),
         Index("ix_run_tool_usage_user_id_created_at", "user_id", "created_at"),
     )
 
@@ -180,6 +180,6 @@ class RunToolUsage(AuditMixin, Base):
     agent: Mapped[str]
     tool: Mapped[str]
     provider: Mapped[str | None]
-    calls: Mapped[int]
-    failures: Mapped[int]
+    failed: Mapped[bool]
     duration_ms: Mapped[int]
+    usd: Mapped[Decimal]

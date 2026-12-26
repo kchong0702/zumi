@@ -133,6 +133,7 @@ def upgrade() -> None:
         sa.Column("reasoning_tokens", sa.Integer(), nullable=False),
         sa.Column("cached_input_tokens", sa.Integer(), nullable=False),
         sa.Column("cache_write_input_tokens", sa.Integer(), nullable=False),
+        sa.Column("usd", sa.Numeric(), nullable=False),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -148,14 +149,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_run_model_usage")),
-        sa.UniqueConstraint(
-            "run_id",
-            "agent",
-            "provider",
-            "model",
-            name=op.f("uq_run_model_usage_run_id"),
-            postgresql_nulls_not_distinct=True,
-        ),
+    )
+    op.create_index(
+        "ix_run_model_usage_run_id", "run_model_usage", ["run_id"], unique=False
     )
     op.create_index(
         "ix_run_model_usage_user_id_created_at",
@@ -171,9 +167,9 @@ def upgrade() -> None:
         sa.Column("agent", sa.Text(), nullable=False),
         sa.Column("tool", sa.Text(), nullable=False),
         sa.Column("provider", sa.Text(), nullable=True),
-        sa.Column("calls", sa.Integer(), nullable=False),
-        sa.Column("failures", sa.Integer(), nullable=False),
+        sa.Column("failed", sa.Boolean(), nullable=False),
         sa.Column("duration_ms", sa.Integer(), nullable=False),
+        sa.Column("usd", sa.Numeric(), nullable=False),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -189,14 +185,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_run_tool_usage")),
-        sa.UniqueConstraint(
-            "run_id",
-            "agent",
-            "tool",
-            "provider",
-            name=op.f("uq_run_tool_usage_run_id"),
-            postgresql_nulls_not_distinct=True,
-        ),
+    )
+    op.create_index(
+        "ix_run_tool_usage_run_id", "run_tool_usage", ["run_id"], unique=False
     )
     op.create_index(
         "ix_run_tool_usage_user_id_created_at",
@@ -930,8 +921,10 @@ def downgrade() -> None:
     op.drop_index("ix_threads_user_id_kind", table_name="threads")
     op.drop_table("threads")
     op.drop_index("ix_run_tool_usage_user_id_created_at", table_name="run_tool_usage")
+    op.drop_index("ix_run_tool_usage_run_id", table_name="run_tool_usage")
     op.drop_table("run_tool_usage")
     op.drop_index("ix_run_model_usage_user_id_created_at", table_name="run_model_usage")
+    op.drop_index("ix_run_model_usage_run_id", table_name="run_model_usage")
     op.drop_table("run_model_usage")
     op.drop_table("research_sources")
     op.drop_table("research_snapshots")
