@@ -121,6 +121,90 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
+        "run_model_usage",
+        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Text(), nullable=False),
+        sa.Column("agent", sa.Text(), nullable=False),
+        sa.Column("provider", sa.Text(), nullable=False),
+        sa.Column("model", sa.Text(), nullable=True),
+        sa.Column("input_tokens", sa.Integer(), nullable=False),
+        sa.Column("output_tokens", sa.Integer(), nullable=False),
+        sa.Column("reasoning_tokens", sa.Integer(), nullable=False),
+        sa.Column("cached_input_tokens", sa.Integer(), nullable=False),
+        sa.Column("cache_write_input_tokens", sa.Integer(), nullable=False),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_model_usage")),
+        sa.UniqueConstraint(
+            "run_id",
+            "agent",
+            "provider",
+            "model",
+            name=op.f("uq_run_model_usage_run_id"),
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+    op.create_index(
+        "ix_run_model_usage_user_id_created_at",
+        "run_model_usage",
+        ["user_id", "created_at"],
+        unique=False,
+    )
+    op.create_table(
+        "run_tool_usage",
+        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Text(), nullable=False),
+        sa.Column("agent", sa.Text(), nullable=False),
+        sa.Column("tool", sa.Text(), nullable=False),
+        sa.Column("provider", sa.Text(), nullable=True),
+        sa.Column("calls", sa.Integer(), nullable=False),
+        sa.Column("failures", sa.Integer(), nullable=False),
+        sa.Column("duration_ms", sa.Integer(), nullable=False),
+        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_tool_usage")),
+        sa.UniqueConstraint(
+            "run_id",
+            "agent",
+            "tool",
+            "provider",
+            name=op.f("uq_run_tool_usage_run_id"),
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+    op.create_index(
+        "ix_run_tool_usage_user_id_created_at",
+        "run_tool_usage",
+        ["user_id", "created_at"],
+        unique=False,
+    )
+    op.create_table(
         "threads",
         sa.Column(
             "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
@@ -166,7 +250,7 @@ def upgrade() -> None:
         postgresql_where=sa.text("kind <> 'research'"),
     )
     op.create_table(
-        "research_refreshes",
+        "outdated_citations",
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("source_id", sa.Uuid(), nullable=False),
         sa.Column(
@@ -190,16 +274,16 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["source_id"],
             ["research_sources.id"],
-            name=op.f("fk_research_refreshes_source_id_research_sources"),
+            name=op.f("fk_outdated_citations_source_id_research_sources"),
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint(
-            "user_id", "source_id", name=op.f("pk_research_refreshes")
+            "user_id", "source_id", name=op.f("pk_outdated_citations")
         ),
     )
     op.create_index(
-        "ix_research_refreshes_next_attempt_at",
-        "research_refreshes",
+        "ix_outdated_citations_next_attempt_at",
+        "outdated_citations",
         ["next_attempt_at"],
         unique=False,
     )
@@ -554,90 +638,6 @@ def upgrade() -> None:
         "ix_run_events_run_id_id", "run_events", ["run_id", "id"], unique=False
     )
     op.create_table(
-        "run_model_usage",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("run_id", sa.Text(), nullable=False),
-        sa.Column("agent", sa.Text(), nullable=False),
-        sa.Column("provider", sa.Text(), nullable=False),
-        sa.Column("model", sa.Text(), nullable=True),
-        sa.Column("input_tokens", sa.Integer(), nullable=False),
-        sa.Column("output_tokens", sa.Integer(), nullable=False),
-        sa.Column("reasoning_tokens", sa.Integer(), nullable=False),
-        sa.Column("cached_input_tokens", sa.Integer(), nullable=False),
-        sa.Column("cache_write_input_tokens", sa.Integer(), nullable=False),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_model_usage")),
-        sa.UniqueConstraint(
-            "run_id",
-            "agent",
-            "provider",
-            "model",
-            name=op.f("uq_run_model_usage_run_id"),
-            postgresql_nulls_not_distinct=True,
-        ),
-    )
-    op.create_index(
-        "ix_run_model_usage_user_id_created_at",
-        "run_model_usage",
-        ["user_id", "created_at"],
-        unique=False,
-    )
-    op.create_table(
-        "run_tool_usage",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("run_id", sa.Text(), nullable=False),
-        sa.Column("agent", sa.Text(), nullable=False),
-        sa.Column("tool", sa.Text(), nullable=False),
-        sa.Column("provider", sa.Text(), nullable=True),
-        sa.Column("calls", sa.Integer(), nullable=False),
-        sa.Column("failures", sa.Integer(), nullable=False),
-        sa.Column("duration_ms", sa.Integer(), nullable=False),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_run_tool_usage")),
-        sa.UniqueConstraint(
-            "run_id",
-            "agent",
-            "tool",
-            "provider",
-            name=op.f("uq_run_tool_usage_run_id"),
-            postgresql_nulls_not_distinct=True,
-        ),
-    )
-    op.create_index(
-        "ix_run_tool_usage_user_id_created_at",
-        "run_tool_usage",
-        ["user_id", "created_at"],
-        unique=False,
-    )
-    op.create_table(
         "experiment_runs",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
         sa.Column("experiment_id", sa.BigInteger(), nullable=False),
@@ -877,10 +877,6 @@ def downgrade() -> None:
     op.drop_table("quiz_questions")
     op.drop_index("ix_experiment_runs_experiment_id", table_name="experiment_runs")
     op.drop_table("experiment_runs")
-    op.drop_index("ix_run_tool_usage_user_id_created_at", table_name="run_tool_usage")
-    op.drop_table("run_tool_usage")
-    op.drop_index("ix_run_model_usage_user_id_created_at", table_name="run_model_usage")
-    op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")
     op.drop_index("ix_research_reads_source_id_version", table_name="research_reads")
@@ -922,9 +918,9 @@ def downgrade() -> None:
     )
     op.drop_table("research_source_checks")
     op.drop_index(
-        "ix_research_refreshes_next_attempt_at", table_name="research_refreshes"
+        "ix_outdated_citations_next_attempt_at", table_name="outdated_citations"
     )
-    op.drop_table("research_refreshes")
+    op.drop_table("outdated_citations")
     op.drop_index(
         "ix_threads_user_id_kind_subject",
         table_name="threads",
@@ -933,6 +929,10 @@ def downgrade() -> None:
     )
     op.drop_index("ix_threads_user_id_kind", table_name="threads")
     op.drop_table("threads")
+    op.drop_index("ix_run_tool_usage_user_id_created_at", table_name="run_tool_usage")
+    op.drop_table("run_tool_usage")
+    op.drop_index("ix_run_model_usage_user_id_created_at", table_name="run_model_usage")
+    op.drop_table("run_model_usage")
     op.drop_table("research_sources")
     op.drop_table("research_snapshots")
     op.drop_index("ix_outbox_subject_next_attempt_at", table_name="outbox")

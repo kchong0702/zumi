@@ -119,13 +119,13 @@ class ResearchSourceCheck(AuditMixin, Base):
     last_modified: Mapped[str | None]
 
 
-class ResearchRefresh(AuditMixin, Base):
-    """Each user's refresh of a changed source that no run finished yet, how often it
-    was sent again and when it is next"""
+class OutdatedCitation(AuditMixin, Base):
+    """Each user who still cites an old version of a changed source, how often updating
+    their notes was tried again and when it is next tried"""
 
-    __tablename__ = "research_refreshes"
+    __tablename__ = "outdated_citations"
     __table_args__ = (
-        Index("ix_research_refreshes_next_attempt_at", "next_attempt_at"),
+        Index("ix_outdated_citations_next_attempt_at", "next_attempt_at"),
     )
 
     user_id: Mapped[UUID] = mapped_column(primary_key=True)
