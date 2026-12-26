@@ -333,6 +333,7 @@
       "answer": "Answer",
       "marking": "Marking your answer…",
       "notSaved": "Your answer couldn't be saved. Try again.",
+      "limitReached": "You've reached your daily limit. You can raise it in Usage, or carry on after it resets.",
       "loadFailed": "Your quizzes couldn't be loaded."
     },
     "scheduled": "From your schedule",

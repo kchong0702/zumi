@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MAX_TEXT_LENGTH, type PlanDecision } from "@/features/chat";
 import { useResearchOn } from "@/features/navigation";
@@ -6,19 +5,28 @@ import button from "@/shared/components/button.module.css";
 import type { DeepResearch } from "../api/research";
 import styles from "./WaitingPlan.module.css";
 
+export interface PlanEdit {
+  interruptId: string;
+  editing: boolean;
+  change: string;
+}
+
 export default function WaitingPlan({
   research,
   busy,
+  edit,
+  onEdit,
   onDecide,
 }: {
   research: DeepResearch;
   busy: boolean;
+  edit: PlanEdit;
+  onEdit: (edit: PlanEdit) => void;
   onDecide: (decision: PlanDecision) => void;
 }) {
   const { t } = useTranslation();
   const researchOn = useResearchOn();
-  const [editing, setEditing] = useState(false);
-  const [change, setChange] = useState("");
+  const { editing, change } = edit;
 
   return (
     <div className={styles.plan}>
@@ -43,7 +51,9 @@ export default function WaitingPlan({
             aria-label={t("research.change")}
             placeholder={t("research.changePlaceholder")}
             maxLength={MAX_TEXT_LENGTH}
-            onChange={(event) => setChange(event.target.value)}
+            onChange={(event) =>
+              onEdit({ ...edit, change: event.target.value })
+            }
           />
           <button
             type="submit"
@@ -59,7 +69,7 @@ export default function WaitingPlan({
           type="button"
           className={button.quiet}
           disabled={!researchOn}
-          onClick={() => setEditing(!editing)}
+          onClick={() => onEdit({ ...edit, editing: !editing })}
         >
           {t(editing ? "research.cancelEdit" : "research.edit")}
         </button>

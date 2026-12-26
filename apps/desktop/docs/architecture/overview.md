@@ -184,7 +184,7 @@ sequenceDiagram
 **Quizzes** come from `GET /api/quizzes?threadId=<id>`, with what the user has answered, so a card is the same after a restart. The app doesn't read them from the live run: when a run's `write_quiz` or `mark_quiz` step ends, it asks for the list again, and for the topics' levels.
 
 - `QuizCard` shows under the reply of the run that wrote the quiz, one question at a time. A check question after an answer is a quiz of one optional question.
-- Picking an option, or sending a typed answer, sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered.
+- Picking an option, or sending a typed answer, sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered. An answer that isn't taken stays typed, and the card says why: `daily_limit_reached` is a typed answer, which a model marks, at the daily limit.
 - A typed answer is marked by a model, which can take some seconds. The card says so meanwhile and takes no second answer.
 - The topic's level moves with the last answer, and the card says what it did to the level.
 - Questions and options come from the agent and show as plain text.
@@ -230,7 +230,7 @@ sequenceDiagram
 
 **In progress** lists what `GET /api/deep-research` answers, so it is right after a restart, and the app keeps no copy. The agent plans in a run the app didn't start, whose events the socket doesn't carry, so the page asks for the list again every 5 seconds.
 
-**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so. When the research ended with it, such as after a model error, it leaves the list and the page says that it stopped. A decision names the plan it is on, so one made on an outdated list fails instead of starting a plan the user hasn't seen.
+**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so. At the daily limit starting or changing a plan is refused: the run ends with `result.refused`, the row shows the reply, and the plan can be started later. The row keeps the change the user typed until they get a new plan. When the research ended with it, such as after a model error, it leaves the list and the page says that it stopped. A decision names the plan it is on, so one made on an outdated list fails instead of starting a plan the user hasn't seen.
 
 **Cancel** shows only once the research has started, because the channel service can stop only a run that came through it.
 

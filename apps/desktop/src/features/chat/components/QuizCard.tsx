@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { HttpError } from "@/shared/api/http";
 import { cn } from "@/shared/lib/cn";
 import type { Quiz } from "../api/quizzes";
 import { useAnswerQuiz } from "../hooks/useQuizzes";
@@ -74,7 +75,12 @@ export default function QuizCard({ quiz }: { quiz: Quiz }) {
               send.isError &&
               send.variables.answer.question === index + 1 && (
                 <p role="alert" className={styles.failure}>
-                  {t("chat.quiz.notSaved")}
+                  {t(
+                    send.error instanceof HttpError &&
+                      send.error.code === "daily_limit_reached"
+                      ? "chat.quiz.limitReached"
+                      : "chat.quiz.notSaved",
+                  )}
                 </p>
               )}
           </div>

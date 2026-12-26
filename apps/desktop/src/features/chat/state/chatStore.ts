@@ -19,6 +19,7 @@ export type Failure = "not_sent" | "lost" | "too_long" | "timeout" | "failed";
 export type RunState =
   | { status: "sending" | "queued" | "running" }
   | { status: "answered" | "stopped" | "deleted" | "joined" | "waiting" }
+  | { status: "refused" }
   | { status: "unknown" }
   | { status: "failed"; reason: Failure };
 
@@ -67,6 +68,7 @@ function finished(
   event: Extract<AgentEvent, { type: "RUN_FINISHED" }>,
 ): RunState {
   if (event.result?.steeredInto) return { status: "joined" };
+  if (event.result?.refused) return { status: "refused" };
   if (event.outcome?.type === "interrupt") return { status: "waiting" };
   if (event.outcome?.type !== "cancelled") return { status: "answered" };
   return { status: run.state.status === "queued" ? "deleted" : "stopped" };
