@@ -219,6 +219,18 @@ cached_read_usd_per_mtok = 0.02
 cache_write_usd_per_mtok = 0.25
 cache_write_1h_usd_per_mtok = 0.25
 
+[experiments]
+timeout_s = 300
+max_code_bytes = 200000
+max_output_chars = 20000
+max_metrics_bytes = 10000
+metrics_timeout_s = 30
+folder = "/tmp/zumi-experiments"
+max_running = 8
+max_running_per_user = 2
+max_running_per_run = 3
+retry_after_s = 5
+
 [research]
 uncited_keep_days = 7
 
