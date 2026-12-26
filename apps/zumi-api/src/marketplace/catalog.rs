@@ -32,6 +32,14 @@ pub(super) enum Kind {
     Mcp,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Write {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(crate) arguments: Vec<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Server {
@@ -39,7 +47,18 @@ pub(super) struct Server {
     pub(super) provider: String,
     #[serde(default)]
     pub(super) scopes: Vec<String>,
-    pub(super) tools: Vec<String>,
+    tools: Vec<String>,
+    #[serde(default)]
+    writes: Vec<Write>,
+}
+
+impl Server {
+    pub(super) fn tools(&self) -> impl Iterator<Item = (&String, Option<&Write>)> {
+        self.tools
+            .iter()
+            .map(|tool| (tool, None))
+            .chain(self.writes.iter().map(|write| (&write.name, Some(write))))
+    }
 }
 
 #[derive(Deserialize)]
@@ -201,7 +220,7 @@ impl Catalog {
 
             let item = item.and_then(|item| {
                 if let Content::Server(server) = &item.content {
-                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                    for tool in server.tools().map(|(tool, _)| item.exposed(tool)) {
                         if own_tools.contains(&tool.as_str()) {
                             return Err(Problem::OwnTool(tool));
                         }

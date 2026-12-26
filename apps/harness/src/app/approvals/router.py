@@ -16,6 +16,7 @@ from src.app.auth import verified_claims
 from src.app.schemas import Claims
 from src.features.approvals.enums import ApprovalMode, ApprovalStatus
 from src.features.approvals.repository import list_approvals
+from src.features.approvals.schemas import ApprovalQuestion
 from src.features.runs.repository import get_thread
 
 router = APIRouter(prefix="/approvals")
@@ -48,6 +49,10 @@ class ShownApproval(BaseModel):
     details: str | None
     """What the call is about when its arguments don't say, such as the job to delete"""
 
+    question: ApprovalQuestion | None
+    """What the account's provider, such as Google, asked the user about the call; its
+    choices are then the answers"""
+
     can_always_allow: bool
     """Whether the user may allow every later call too"""
 
@@ -76,7 +81,9 @@ async def thread_approvals(
         ShownApproval(
             **approval.model_dump(exclude={"tool_call_id", "expires_at"}),
             thread_id=thread_id,
-            can_always_allow=not asks_all and action(approval.tool).can_always_allow,
+            can_always_allow=not asks_all
+            and approval.question is None
+            and action(approval.tool).can_always_allow,
         )
         for approval in await list_approvals(
             sessions,

@@ -1,6 +1,6 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables, the MCP server's `tool_results`, and the scheduled jobs. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables, the MCP server's `tool_results` and `tool_idempotency_keys`, and the scheduled jobs. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 
@@ -71,9 +71,11 @@ ZUMI_API_CONNECTIONS__GOOGLE__CLIENT_SECRET=...
 
 To let other Google accounts connect, make the client by hand as the same guide describes: turn on `gmail.googleapis.com`, `calendar-json.googleapis.com`, `drive.googleapis.com`, `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com` and `drivemcp.googleapis.com`, set up the consent screen with those accounts as test users, add the scopes that `catalog.yaml` lists, and create a **Desktop app** client with the AI-powered agent setting on.
 
+An account connected before Gmail and Calendar could write shows **Update** on the page, then **Reconnect**, where Google asks for the new access.
+
 The `connections` scope is new in the realm. Import the realm again (below), or no sign-in is accepted. Migration `create_connected_accounts` ends every app session, because an offline token from before the scope gets no run token, so the app asks each user to sign in once.
 
-A dev database that already ran `create_wiki_tokens` or an earlier version of `create_schedules` or `create_connected_accounts` refuses to migrate, because the files changed. Run `cargo run -p zumi-api migrate down` with the version that applied it, then migrate again. This empties the service's tables.
+A dev database that already ran `create_wiki_tokens`, `create_connected_calls` or an earlier version of `create_schedules` or `create_connected_accounts` refuses to migrate, because the files changed. Run `cargo run -p zumi-api migrate down` with the version that applied it, then migrate again. This empties the service's tables.
 
 ### Reranker
 

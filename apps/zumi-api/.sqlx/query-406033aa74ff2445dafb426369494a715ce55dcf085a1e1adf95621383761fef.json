@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                tool = $3 AND arguments = $4 AS \"same_call!\",\n                response AS \"response: Json<Response>\"\n            FROM tool_idempotency_keys\n            WHERE user_id = $1 AND tool_call_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "same_call!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "response: Json<Response>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tool_idempotency_keys",
+            "name": "response"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null,
+      true
+    ]
+  },
+  "hash": "406033aa74ff2445dafb426369494a715ce55dcf085a1e1adf95621383761fef"
+}

@@ -1,5 +1,7 @@
+mod calls;
 mod connected;
 mod error;
+mod question;
 mod schedules;
 
 use std::{sync::Arc, time::Duration};
@@ -40,6 +42,7 @@ use uuid::Uuid;
 use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
 
 pub(crate) use connected::ConnectedTools;
+pub(crate) use question::Question;
 
 use error::{Error, Refusal};
 
@@ -47,6 +50,8 @@ pub const DISABLED_LOG_TARGETS: &[&str] = &["rmcp::transport::worker"];
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
+
+pub const CHOICE: &str = "choice";
 
 pub(crate) const TOOL_SCOPES: [(&str, &str); 5] = [
     ("web_search", "search"),
@@ -251,28 +256,39 @@ impl ServerHandler for Mcp {
         let _running = self.tasks.token();
         let user = caller(&context)?;
 
+        let header = |name| {
+            context
+                .extensions
+                .get::<Parts>()
+                .and_then(|parts| parts.headers.get(name))
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+
+        let call_id = header(TOOL_CALL_ID).filter(|id| !id.is_empty());
+
         if !may_use(user, &request.name) {
-            if grants(user, CONNECTED_SCOPE)
-                && let Some(result) = self
-                    .connected
-                    .call(user.id, &request.name, request.arguments)
-                    .await?
-            {
-                return Ok(result.into());
+            if !grants(user, CONNECTED_SCOPE) {
+                return Err(Error::OutOfScope.into());
             }
 
-            return Err(Error::OutOfScope.into());
+            let call_id = call_id.ok_or(Error::NoCallId)?;
+
+            return Ok(self
+                .connected
+                .call(
+                    user.id,
+                    &call_id,
+                    &request.name,
+                    request.arguments.unwrap_or_default(),
+                    header(CHOICE).as_deref(),
+                )
+                .await?
+                .ok_or(Error::OutOfScope)?
+                .into());
         }
 
         let user = user.id;
-
-        let call_id = context
-            .extensions
-            .get::<Parts>()
-            .and_then(|parts| parts.headers.get(TOOL_CALL_ID))
-            .and_then(|value| value.to_str().ok())
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
 
         let Some(call_id) = call_id else {
             return self

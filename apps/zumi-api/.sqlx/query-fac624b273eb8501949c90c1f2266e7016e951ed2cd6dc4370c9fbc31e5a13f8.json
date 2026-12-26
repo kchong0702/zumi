@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tool_idempotency_keys (user_id, tool_call_id, tool, arguments, response) VALUES ($1, $2, $3, $4, jsonb_build_object('asked', $5::jsonb)) ON CONFLICT (user_id, tool_call_id) DO UPDATE SET response = excluded.response",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fac624b273eb8501949c90c1f2266e7016e951ed2cd6dc4370c9fbc31e5a13f8"
+}

@@ -15,6 +15,8 @@ pub(crate) enum Error {
     OutOfScope,
     #[error("the call carries no verified user")]
     NoUser,
+    #[error("the call needs an Idempotency-Key")]
+    NoCallId,
     #[error("the user has no such skill")]
     NoSkill,
     #[error("could not encode the results: {0}")]
@@ -24,7 +26,9 @@ pub(crate) enum Error {
 impl From<Error> for ErrorData {
     fn from(error: Error) -> Self {
         match error {
-            Error::Count(_) | Error::NoSkill => Self::invalid_params(error.to_string(), None),
+            Error::Count(_) | Error::NoCallId | Error::NoSkill => {
+                Self::invalid_params(error.to_string(), None)
+            }
             Error::OutOfScope => Self::invalid_request("This run may not use the tool.", None),
             Error::NoUser | Error::Encode(_) => {
                 tracing::warn!(%error, "an MCP tool call failed");

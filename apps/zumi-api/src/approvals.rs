@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     history::{Error, History, MessagesQuery},
+    mcp::Question,
     state::AppState,
 };
 
@@ -38,6 +39,7 @@ struct Approval {
     tool: String,
     args: Map<String, Value>,
     details: Option<String>,
+    question: Option<Question>,
     can_always_allow: bool,
     status: Status,
 }

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, PgPool, types};
 use uuid::Uuid;
 
-pub(crate) use catalog::Catalog;
+pub(crate) use catalog::{Catalog, Write};
 pub(crate) use error::Error;
 pub use error::{CatalogError, Problem, SkillError};
 
@@ -82,11 +82,16 @@ struct Install {
     tools: Option<Vec<String>>,
 }
 
+pub(crate) struct Offered {
+    pub(crate) name: String,
+    pub(crate) write: Option<Write>,
+}
+
 pub(crate) struct Connected {
     pub(crate) id: String,
     pub(crate) url: Url,
     pub(crate) provider: String,
-    pub(crate) tools: BTreeMap<String, String>,
+    pub(crate) tools: BTreeMap<String, Offered>,
     pub(crate) reconnect_needed: bool,
 }
 
@@ -196,7 +201,7 @@ impl Marketplace {
                 let account = accounts.get(&server.provider);
                 listed.transport = Some("HTTP");
                 listed.url = Some(server.url.clone());
-                listed.tools.clone_from(&server.tools);
+                listed.tools = server.tools().map(|(tool, _)| tool.clone()).collect();
 
                 listed.provider =
                     self.connections
@@ -319,7 +324,13 @@ impl Marketplace {
                 files = Some(types::Json(served));
             }
             Content::Server(server) => {
-                tools = Some(server.tools.as_slice());
+                tools = Some(
+                    server
+                        .tools()
+                        .map(|(tool, _)| tool.clone())
+                        .collect::<Vec<_>>(),
+                );
+
                 let installs = installs(&mut *transaction, user).await?;
 
                 if let Some(linked) = linked {
@@ -356,7 +367,7 @@ impl Marketplace {
             &item.version,
             digest,
             files as _,
-            tools
+            tools.as_deref()
         )
         .execute(&mut *transaction)
         .await?;
@@ -474,9 +485,8 @@ impl Marketplace {
             };
 
             server
-                .tools
-                .iter()
-                .any(|name| item.exposed(name) == tool)
+                .tools()
+                .any(|(name, _)| item.exposed(name) == tool)
                 .then_some(item.name.as_str())
         })
     }
@@ -501,15 +511,22 @@ impl Marketplace {
                     url: server.url.clone(),
                     provider: server.provider.clone(),
                     tools: server
-                        .tools
-                        .iter()
-                        .filter(|tool| {
+                        .tools()
+                        .filter(|(tool, _)| {
                             install
                                 .tools
                                 .as_ref()
                                 .is_some_and(|approved| approved.contains(tool))
                         })
-                        .map(|tool| (item.exposed(tool), tool.clone()))
+                        .map(|(tool, write)| {
+                            (
+                                item.exposed(tool),
+                                Offered {
+                                    name: tool.clone(),
+                                    write: write.cloned(),
+                                },
+                            )
+                        })
                         .collect(),
                     reconnect_needed: reconnect_needed(
                         item,
