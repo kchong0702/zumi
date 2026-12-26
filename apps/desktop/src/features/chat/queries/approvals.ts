@@ -1,10 +1,10 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import {
-  fetchApprovals,
-  fetchPreferences,
+  preferencesQueryOptions,
   savePreferences,
   type ApprovalMode,
-} from "../api/approvals";
+} from "@/shared/api/preferences";
+import { fetchApprovals } from "../api/approvals";
 import { fetchLoadedPages } from "./messages";
 
 export const approvalsQueryOptions = (threadId: string) =>
@@ -17,11 +17,6 @@ export const approvalsQueryOptions = (threadId: string) =>
     refetchOnWindowFocus: "always",
     refetchInterval: 30_000,
   });
-
-export const preferencesQueryOptions = queryOptions({
-  queryKey: ["preferences"],
-  queryFn: ({ signal }) => fetchPreferences(signal),
-});
 
 export const saveApprovalModeMutationOptions = mutationOptions({
   mutationFn: (approvals: ApprovalMode) => savePreferences({ approvals }),

@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Approval } from "@/features/chat/api/approvals";
 import {
   approvalsQueryOptions,
-  preferencesQueryOptions,
   saveApprovalModeMutationOptions,
 } from "@/features/chat/queries/approvals";
 import { sendMessageMutationOptions } from "@/features/chat/queries/chat";
 import { experimentsQueryOptions } from "@/features/chat/queries/experiments";
 import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { useChatStore } from "@/features/chat/state/chatStore";
+import { preferencesQueryOptions } from "@/shared/api/preferences";
 import { queryClient } from "@/shared/api/queryClient";
 import { approvalOf } from "../approval";
 
