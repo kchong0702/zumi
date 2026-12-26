@@ -41,8 +41,10 @@ tower-http = { version = "0.6", features = ["timeout"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["serde", "v5"] }
 validator = { version = "0.21", features = ["derive"] }
+yaml_serde = "0.10"
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["toml", "env", "test"] }
 jsonwebtoken = "9"
+tempfile = "3"
 uuid = { version = "1", features = ["v4"] }

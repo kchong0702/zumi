@@ -29,7 +29,9 @@ WORKDIR /app
 
 COPY --from=zumi-api-build /src/target/release/zumi-api /app/zumi-api
 
-COPY apps/zumi-api/config.toml /app/config.toml
+COPY apps/zumi-api/config.toml apps/zumi-api/catalog.yaml /app/
+
+COPY apps/zumi-api/catalog /app/catalog
 
 USER nonroot:nonroot
 
