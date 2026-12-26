@@ -74,8 +74,11 @@ class ModelUsage(BaseModel):
     cache_write_input_tokens: int
     """Input tokens written to the provider's cache"""
 
-    usd: Decimal
-    """What the call cost in US dollars"""
+    cost: Decimal
+    """What the call cost"""
+
+    currency: str
+    """The currency of the cost, such as USD"""
 
 
 class ToolUsage(BaseModel):
@@ -102,8 +105,11 @@ class ToolUsage(BaseModel):
     duration_ms: int
     """How long the call took, in milliseconds"""
 
-    usd: Decimal
-    """What the call cost in US dollars, 0 for a free tool"""
+    cost: Decimal
+    """What the call cost, 0 for a free tool"""
+
+    currency: str
+    """The currency of the cost, such as USD"""
 
 
 class RunOutcome(BaseModel):

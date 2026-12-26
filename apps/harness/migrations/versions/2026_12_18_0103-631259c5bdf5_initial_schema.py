@@ -133,7 +133,8 @@ def upgrade() -> None:
         sa.Column("reasoning_tokens", sa.Integer(), nullable=False),
         sa.Column("cached_input_tokens", sa.Integer(), nullable=False),
         sa.Column("cache_write_input_tokens", sa.Integer(), nullable=False),
-        sa.Column("usd", sa.Numeric(), nullable=False),
+        sa.Column("cost", sa.Numeric(), nullable=False),
+        sa.Column("currency", sa.Text(), nullable=False),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -169,7 +170,8 @@ def upgrade() -> None:
         sa.Column("provider", sa.Text(), nullable=True),
         sa.Column("failed", sa.Boolean(), nullable=False),
         sa.Column("duration_ms", sa.Integer(), nullable=False),
-        sa.Column("usd", sa.Numeric(), nullable=False),
+        sa.Column("cost", sa.Numeric(), nullable=False),
+        sa.Column("currency", sa.Text(), nullable=False),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(

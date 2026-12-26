@@ -140,8 +140,8 @@ class Message(AuditMixin, Base):
 
 
 class RunModelUsage(AuditMixin, Base):
-    """One call a run made to a model: its tokens and what it cost in US dollars, kept
-    when the run is deleted"""
+    """One call a run made to a model: its tokens and what it cost, kept when the run is
+    deleted"""
 
     __tablename__ = "run_model_usage"
     __table_args__ = (
@@ -160,13 +160,13 @@ class RunModelUsage(AuditMixin, Base):
     reasoning_tokens: Mapped[int]
     cached_input_tokens: Mapped[int]
     cache_write_input_tokens: Mapped[int]
-    usd: Mapped[Decimal]
+    cost: Mapped[Decimal]
+    currency: Mapped[str]
 
 
 class RunToolUsage(AuditMixin, Base):
     """One call a run made to a tool, or to one provider the tool tried: whether it
-    failed, how long it took and what it cost in US dollars, kept when the run is
-    deleted"""
+    failed, how long it took and what it cost, kept when the run is deleted"""
 
     __tablename__ = "run_tool_usage"
     __table_args__ = (
@@ -182,4 +182,5 @@ class RunToolUsage(AuditMixin, Base):
     provider: Mapped[str | None]
     failed: Mapped[bool]
     duration_ms: Mapped[int]
-    usd: Mapped[Decimal]
+    cost: Mapped[Decimal]
+    currency: Mapped[str]
