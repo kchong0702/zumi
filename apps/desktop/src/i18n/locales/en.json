@@ -235,7 +235,6 @@
         "bcc": "Bcc",
         "subject": "Subject",
         "body": "Message",
-        "htmlBody": "Message",
         "summary": "Title",
         "startTime": "Starts",
         "endTime": "Ends",
@@ -250,6 +249,7 @@
       "alwaysAllow": "Always allow",
       "allowEdited": "Allow with changes",
       "deny": "Deny",
+      "asks": "{{provider}} asks too",
       "loadFailed": "What needs your OK couldn't be loaded.",
       "modeFailed": "That wasn't saved. Try again."
     },

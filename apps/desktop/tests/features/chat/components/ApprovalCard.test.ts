@@ -19,6 +19,7 @@ const email: Approval = {
     replyToMessageId: "m-1",
   },
   details: null,
+  question: null,
   canAlwaysAllow: true,
   status: "waiting",
 };
@@ -97,4 +98,40 @@ test("the buttons wait until Zumi is connected", () => {
 
 test("an email's text shows as text", () => {
   expect(show({ args: { body: "<img src=x>" } })).not.toContain("<img");
+});
+
+const question: Approval["question"] = {
+  provider: "Google",
+  title: "Allow Zumi to send this email?",
+  message: "**To** ali@example.com",
+  choices: [
+    { value: "ALLOW_ONCE", label: "Allow this time", kind: "once" },
+    {
+      value: "ALLOW_TOOL_ALWAYS",
+      label: "Always for this tool",
+      kind: "always",
+    },
+    { value: "DENY_ONCE", label: "Don't allow", kind: "deny" },
+  ],
+};
+
+test("the provider's own question replaces the buttons with its choices", () => {
+  const html = show({ question, canAlwaysAllow: false });
+
+  expect(html).toContain("Running 15 minutes late.");
+  expect(html).toContain("Google asks too");
+  expect(html).toContain("Allow Zumi to send this email?");
+  expect(html).toContain("<strong>To</strong> ali@example.com");
+  expect(buttons(html)).toEqual([
+    "Allow this time",
+    "Always for this tool",
+    "Don&#x27;t allow",
+  ]);
+});
+
+test("an answered question no longer shows", () => {
+  const html = show({ question, canAlwaysAllow: false, status: "allowed" });
+
+  expect(html).not.toContain("Google asks too");
+  expect(buttons(html)).toEqual([]);
 });
