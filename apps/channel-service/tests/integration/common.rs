@@ -8,7 +8,7 @@ use std::{
 };
 
 use channel_service::{
-    config::{App, Config, Database, Environment, HarnessServer, Relay, WebSocket},
+    config::{App, Config, Database, Environment, HarnessServer, NatsServer, Relay, WebSocket},
     relay::Relays,
     runs::Runs,
     server,
@@ -75,6 +75,12 @@ pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
             idle_timeout: WAIT,
             max_event_bytes: NonZeroUsize::new(1 << 20).unwrap(),
             cancel_timeout: WAIT,
+        },
+        nats: NatsServer {
+            url: None,
+            credentials: None,
+            runs_started_stream: "runs_started".into(),
+            retry_every: Duration::from_millis(50),
         },
         relay: Relay {
             reconnect_initial: Duration::from_millis(10),

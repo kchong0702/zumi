@@ -1013,7 +1013,7 @@ async fn closes_a_socket_too_slow_to_keep_up(_: PgPoolOptions, options: PgConnec
 }
 
 #[sqlx::test(migrations = false)]
-async fn stops_relaying_a_run_another_process_took_over(
+async fn keeps_an_apps_events_coming_after_another_process_took_over_the_run(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -1050,12 +1050,7 @@ async fn stops_relaying_a_run_another_process_took_over(
     tokio::time::sleep(Duration::from_millis(400)).await;
     takeover.commit().await.unwrap();
 
-    let frame = client.next_within(Duration::from_millis(500)).await;
-
-    assert!(
-        frame.is_none(),
-        "got {frame:?} after another process took the run over"
-    );
+    client.expect_events(run_id, 103..=103).await;
 
     let run = env.run(run_id).await;
 

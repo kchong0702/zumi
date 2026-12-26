@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO agent_runs (id, user_id, source, status, owner, heartbeat_at)\n            VALUES ($1, $2, $3, $4, $5, now())\n            ON CONFLICT (id) DO UPDATE SET owner = $5, heartbeat_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "707d43a78b711a7b1326bbea00e45bd728585b434904c7186cae3f7a080013bc"
+}

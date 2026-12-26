@@ -215,7 +215,7 @@ impl Relays {
                 None => true,
             };
 
-            if !held {
+            if !held && relay.run.source != Source::App {
                 warn!("another process took over the run");
                 return Flow::Lost;
             }
@@ -281,7 +281,7 @@ impl Relays {
 
     async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
         if relay.unsent.is_none()
-            && let Err(error) = self.runs.lease(relay.run.id, self.owner).await
+            && let Err(error) = self.runs.lease(&relay.run, self.owner).await
         {
             error!(%error, "could not lease a run");
             let internal = ServerMessage::error(Some(relay.run.id), ErrorCode::Internal);

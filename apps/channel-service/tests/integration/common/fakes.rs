@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::Notify, time::sleep};
 use uuid::Uuid;
 
+use super::THREAD;
+
 pub const FIRST_EVENT_ID: i64 = 101;
 
 const TEST_KEY: &[u8] =
@@ -372,8 +374,10 @@ async fn act_on_run(
 
 impl FakeHarness {
     pub async fn start(script: Script) -> Arc<Self> {
-        let mut events =
-            vec![r#"{"type":"RUN_STARTED","metadata":{"agent":"sothoth"}}"#.to_owned()];
+        let mut events = vec![
+            json!({ "type": "RUN_STARTED", "threadId": THREAD, "metadata": { "agent": "sothoth" } })
+                .to_string(),
+        ];
 
         for text in &script.texts {
             events.push(

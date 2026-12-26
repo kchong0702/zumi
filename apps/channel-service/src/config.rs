@@ -1,6 +1,7 @@
 mod app;
 mod database;
 mod harness;
+mod nats;
 mod relay;
 mod validation;
 mod websocket;
@@ -16,6 +17,7 @@ use validator::Validate;
 pub use app::{App, Environment};
 pub use database::Database;
 pub use harness::HarnessServer;
+pub use nats::NatsServer;
 pub use relay::Relay;
 pub use websocket::WebSocket;
 
@@ -32,6 +34,8 @@ pub struct Config {
     pub auth: keycloak_auth::Config,
     #[validate(nested)]
     pub harness: HarnessServer,
+    #[validate(nested)]
+    pub nats: NatsServer,
     #[validate(nested)]
     pub relay: Relay,
     #[validate(nested)]
@@ -86,6 +90,8 @@ mod tests {
             ));
             assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
             assert_eq!(config.websocket.send_buffer.get(), 256);
+            assert!(config.nats.url.is_none());
+            assert!(config.nats.credentials.is_none());
 
             Ok(())
         });
@@ -121,12 +127,22 @@ mod tests {
             jail.set_env("CHANNEL_SERVICE_APP__PORT", "9000");
             jail.set_env("CHANNEL_SERVICE_RELAY__GIVE_UP_AFTER", "2m");
             jail.set_env("CHANNEL_SERVICE_DATABASE__SCHEMA_NAME", "scratch");
+            jail.set_env("CHANNEL_SERVICE_NATS__URL", "tls://connect.ngs.global");
+            jail.set_env(
+                "CHANNEL_SERVICE_NATS__CREDENTIALS",
+                "/run/secrets/nats.creds",
+            );
 
             let config = load()?;
 
             assert_eq!(config.app.port.get(), 9000);
             assert_eq!(config.relay.give_up_after.as_secs(), 120);
             assert_eq!(config.database.schema_name, "scratch");
+            assert_eq!(config.nats.url.unwrap().host(), "connect.ngs.global");
+            assert_eq!(
+                config.nats.credentials.unwrap().to_str(),
+                Some("/run/secrets/nats.creds")
+            );
 
             Ok(())
         });
@@ -191,6 +207,16 @@ mod tests {
                 "a harness url without a scheme",
                 ("CHANNEL_SERVICE_HARNESS__URL", "harness"),
                 "harness.url",
+            ),
+            (
+                "a NATS url that isn't one",
+                ("CHANNEL_SERVICE_NATS__URL", "http://localhost:4222"),
+                "nats.url",
+            ),
+            (
+                "no name for the stream of started runs",
+                ("CHANNEL_SERVICE_NATS__RUNS_STARTED_STREAM", "\"\""),
+                "nats.runs_started_stream",
             ),
             ("port 0", ("CHANNEL_SERVICE_APP__PORT", "0"), "app.port"),
             (
