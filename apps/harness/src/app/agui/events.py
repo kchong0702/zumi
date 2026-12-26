@@ -253,6 +253,8 @@ async def _agent_events(
                         EventType.RUN_ERROR,
                     )
                     yield event
+    except* GeneratorExit:
+        pass
     except* Exception as errors:
         error = _innermost(errors)
         if finished:
