@@ -23,7 +23,8 @@
       "chat": "Chat",
       "schedule": "Schedule",
       "research": "Research",
-      "marketplace": "Skills & MCP"
+      "marketplace": "Skills & MCP",
+      "usage": "Usage"
     }
   },
   "capabilities": {
@@ -712,6 +713,72 @@
         "google_calendar_update_event": "Change events",
         "delete_schedule": "Delete jobs"
       }
+    }
+  },
+  "usage": {
+    "title": "Usage",
+    "subtitle": "What Zumi has spent, and the limits that keep it in check.",
+    "loadFailed": "Your usage couldn't be loaded.",
+    "empty": "Zumi hasn't spent anything in the last 30 days. Its costs show up here once you ask it something.",
+    "spend": "Spend",
+    "today": "Today",
+    "week": "Last 7 days",
+    "month": "Last 30 days",
+    "tokens": "Tokens, last 30 days",
+    "ofLimit": "of {{limit}} limit",
+    "resets": "Resets at {{time}}",
+    "runCount_one": "{{count}} run",
+    "runCount_other": "{{count}} runs",
+    "agentTokens": "{{tokens}} {{agent}}",
+    "cost": "Cost",
+    "noPrice": "—",
+    "daily": {
+      "title": "Daily spend, last 30 days",
+      "limit": "Daily limit {{limit}}"
+    },
+    "models": {
+      "title": "Models, last 30 days",
+      "empty": "No models used yet.",
+      "agent": "Agent",
+      "model": "Model",
+      "unknown": "Unknown",
+      "tokens": "Tokens"
+    },
+    "tools": {
+      "title": "Tools, last 30 days",
+      "empty": "No tools used yet.",
+      "tool": "Tool",
+      "calls": "Calls",
+      "failed": "Failed",
+      "providers": {
+        "exa": "Exa",
+        "tavily": "Tavily",
+        "brave": "Brave",
+        "searxng": "SearXNG",
+        "public_sites": "Public sites"
+      }
+    },
+    "runs": {
+      "title": "Most expensive runs, last 30 days",
+      "empty": "No runs to show.",
+      "noQuestion": "No question",
+      "detail": "{{kind}} · {{tokens}} tokens · {{date}}",
+      "kinds": {
+        "general": "Chat",
+        "note": "Note chat",
+        "research": "Deep research",
+        "background": "Note update"
+      }
+    },
+    "limits": {
+      "title": "Limits",
+      "about": "A run that reaches its cost limit stops and writes up what it has. At the daily limit everything waits until {{resetsAt}}: chat, research, schedules and note updates.",
+      "runLimit": "Cost per run",
+      "dailyLimit": "Daily spend",
+      "default": "Default {{limit}}",
+      "reset": "Reset to defaults",
+      "saved": "Saved",
+      "saveFailed": "Your limits couldn't be saved. Try again."
     }
   }
 }

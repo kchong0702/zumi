@@ -24,6 +24,7 @@ src/
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
     schedule/     the jobs Zumi runs at set times: pausing, editing and deleting them
+    usage/        the Usage page: what Zumi spent, and the two spend limits
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client, the session, requests to the Zumi API and what more than one feature asks it for
@@ -401,6 +402,23 @@ sequenceDiagram
 **With Research off** the ask box has no mode menu, doesn't suggest research on Home and sends in `normal` mode, whatever was chosen before. On the Research page and in a note's chat, `ResearchOff` takes the place of the box and opens the dialog, a waiting plan can only be discarded, and **Quiz me** is gone. Notes, results, past chats and research that already runs stay. The backend refuses research too, so the app only has to say it early.
 
 Home shows the first four that are on, Core first. Its Research card opens the Research page, and the others and **All capabilities** open the dialog.
+
+## Usage
+
+The Usage page shows what Zumi spent in the last 30 UTC days and sets the two limits on it.
+
+| Request                | Gives or does                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/usage`       | The cost and runs of each day, the models, the tools, the five most expensive runs, the defaults of the limits, the currency of every amount |
+| `GET /api/preferences` | The limits, `runLimit` and `dailyLimit`                                                                                                      |
+| `PUT /api/preferences` | Saves both limits                                                                                                                            |
+
+- **Agents.** The API names every agent that called a model. The app shows Zumi as "Zumi" and every other one, such as the helpers of the research agent, as "Research agent", in one row per model.
+- **No price.** A model, run or tool without a price shows "—" as its cost. For models and runs the API answers 0 then.
+- **Days** are UTC days, so today ends at midnight UTC, which the app shows in the user's time.
+- **The chart** is plain CSS. Each day's cost and runs show when it is pointed at, or with the arrow keys once the chart has the focus.
+- **Most expensive runs** open Chat when they were asked there, as deep research always is. A note's chat has no page of its own and note updates have no chat, so those runs open nothing.
+- **Reset to defaults** only fills in the fields. **Save** saves them, one after another with the other preferences.
 
 ## Navigation
 

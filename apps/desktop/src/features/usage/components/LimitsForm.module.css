@@ -1,0 +1,88 @@
+.about {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+}
+
+.form {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t2);
+}
+
+.amount {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.symbol {
+  color: var(--t3);
+}
+
+.amount input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  appearance: textfield;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--t1);
+  font-size: inherit;
+}
+
+.amount input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.amount:focus-within {
+  border-color: var(--acc);
+}
+
+.default {
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.actions button {
+  min-height: 36px;
+}
+
+.saved,
+.failure {
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.failure {
+  color: var(--err);
+}

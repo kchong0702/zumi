@@ -1,0 +1,54 @@
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+
+.card {
+  padding: 14px 16px;
+}
+
+.name {
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.value {
+  margin-top: 8px;
+  font: 600 24px var(--font-display);
+}
+
+.limit {
+  font: 12px var(--font-text);
+  color: var(--t3);
+}
+
+.meter {
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fill2);
+}
+
+.meter div {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--acc);
+}
+
+.meter .near {
+  background: var(--gold);
+}
+
+.meter .reached {
+  background: var(--red);
+}
+
+.detail {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--t3);
+}

@@ -1,0 +1,20 @@
+.card {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid rgba(var(--inv), 0.07);
+  border-radius: 12px;
+  background: rgba(var(--cardr), 0.8);
+}
+
+.title {
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t2);
+}
+
+.note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+}

@@ -1,0 +1,131 @@
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.legend::before {
+  content: "";
+  width: 18px;
+  border-top: 1px dashed var(--t3);
+}
+
+.chart {
+  height: 140px;
+  margin-top: 20px;
+  display: flex;
+  gap: 12px;
+}
+
+.axis {
+  width: 40px;
+  margin: -6px 0;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10px;
+  line-height: 12px;
+  text-align: right;
+  color: var(--t3);
+}
+
+.plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-bottom: 1px solid var(--line2);
+  background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px
+    no-repeat;
+}
+
+.limit {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  border-top: 1px dashed var(--t3);
+  pointer-events: none;
+}
+
+.days {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  list-style: none;
+}
+
+.day {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.bar {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--acc) 45%, transparent);
+}
+
+.today .bar,
+.day:hover .bar,
+.day:focus-visible .bar {
+  background: var(--acc);
+}
+
+.tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--line3);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--t1);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.day:nth-child(-n + 6) .tip {
+  left: 0;
+  transform: none;
+}
+
+.day:nth-last-child(-n + 6) .tip {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.day:hover .tip,
+.day:focus-visible .tip {
+  opacity: 1;
+}
+
+.dates {
+  margin: 8px 0 0 52px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--t3);
+}

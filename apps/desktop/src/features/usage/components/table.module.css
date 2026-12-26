@@ -1,0 +1,44 @@
+.scroller {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.table th {
+  padding: 8px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--t3);
+}
+
+.table td {
+  padding: 10px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--t1);
+}
+
+.table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.table .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.table .quiet {
+  color: var(--t3);
+}
+
+.table .failing {
+  color: var(--amb);
+}
