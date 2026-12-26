@@ -33,7 +33,10 @@ export const changeCapabilityMutationOptions = mutationOptions({
   mutationKey: ["capabilities"],
   scope: { id: "preferences" },
   mutationFn: async (change: CapabilityChange, { client }) => {
-    const preferences = await client.fetchQuery(preferencesQueryOptions);
+    const preferences = await client.fetchQuery({
+      ...preferencesQueryOptions,
+      staleTime: 0,
+    });
     const { capabilitiesOff } = preferences;
     if (capabilitiesOff.includes(change.id) !== change.on) return preferences;
     return savePreferences({

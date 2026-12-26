@@ -227,20 +227,16 @@ const remove = (item: MarketplaceItem) =>
     .execute()
     .catch(() => undefined);
 
-const turnOff = (...capabilitiesOff: string[]) =>
-  queryClient.setQueryData(preferencesQueryOptions.queryKey, {
-    ...preferences,
-    capabilitiesOff,
-  });
-
 test("removing an item asks nothing and reloads the list", async () => {
-  turnOff("research");
   answer(200, skill);
+  answer(200, { ...preferences, capabilitiesOff: ["research"] });
 
   await remove(skill);
+  await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
 
   expect(sent()).toEqual([
     ["DELETE", "/api/marketplace/weekly-review", undefined],
+    [undefined, "/api/preferences", undefined],
   ]);
   expect(
     queryClient.getQueryState(itemsQueryOptions.queryKey)?.isInvalidated,
@@ -248,8 +244,8 @@ test("removing an item asks nothing and reloads the list", async () => {
 });
 
 test("an item that was off when it was removed is on when it is installed again", async () => {
-  turnOff("research", skill.id);
   answer(200, skill);
+  answer(200, { ...preferences, capabilitiesOff: ["research", skill.id] });
   answer(200, { ...preferences, capabilitiesOff: ["research"] });
 
   await remove(skill);
@@ -266,7 +262,6 @@ test("an item that was off when it was removed is on when it is installed again"
 });
 
 test("an item that couldn't be removed stays off", async () => {
-  turnOff(skill.id);
   answer(502, {});
 
   await remove(skill);

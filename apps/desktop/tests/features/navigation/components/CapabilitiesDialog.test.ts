@@ -26,6 +26,7 @@ let items: () => Promise<Response>;
 let load: () => Promise<Response>;
 let save: (capabilitiesOff: string[]) => Promise<Response>;
 let saved: string[][];
+let stored: string[];
 
 const answer = (capabilitiesOff: string[]) =>
   Response.json({ ...preferences, capabilitiesOff });
@@ -37,15 +38,18 @@ beforeEach(() => {
     expiresAt: Date.now() + 300_000,
   });
   saved = [];
+  stored = [];
   items = async () => Response.json(installed);
-  load = async () => answer([]);
+  load = async () => answer(stored);
   save = async (off) => answer(off);
   vi.mocked(fetch).mockImplementation(async (url, init) => {
     if (String(url).endsWith("/api/marketplace")) return items();
     if (init?.method !== "PUT") return load();
     const { capabilitiesOff } = JSON.parse(String(init.body));
     saved.push(capabilitiesOff);
-    return save(capabilitiesOff);
+    const response = await save(capabilitiesOff);
+    if (response.ok) stored = capabilitiesOff;
+    return response;
   });
   root = createRoot(document.createElement("div"));
   useNavigationStore.getState().open("capabilities");
@@ -169,6 +173,21 @@ test("quick switches show at once and are saved one after another", async () => 
     expect(switches()).toEqual(chosen);
   }
   expect(saved.at(-1)).toEqual([skill.id, server.id]);
+});
+
+test("a switch keeps what another device changed since the list was read", async () => {
+  await show();
+  stored = [server.id];
+
+  await toggle("Weekly review");
+  await settle();
+
+  expect(saved).toEqual([[server.id, skill.id]]);
+  expect(switches()).toEqual({
+    Research: true,
+    "Weekly review": false,
+    "Acme Mail": false,
+  });
 });
 
 test("a switch that can't be saved goes back alone and says so", async () => {

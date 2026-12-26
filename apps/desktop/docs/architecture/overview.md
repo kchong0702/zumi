@@ -386,13 +386,17 @@ sequenceDiagram
   participant Z as Zumi API
   U->>A: turns off Research, then Gmail
   A->>A: show both as off
+  A->>Z: GET /api/preferences
+  Z-->>A: capabilitiesOff: []
   A->>Z: PUT /api/preferences {capabilitiesOff: [research]}
   Z-->>A: every preference
+  A->>Z: GET /api/preferences
+  Z-->>A: capabilitiesOff: [research]
   A->>Z: PUT /api/preferences {capabilitiesOff: [research, gmail]}
   Z-->>A: every preference
 ```
 
-`changeCapabilityMutationOptions` in `src/shared/api/preferences.ts` saves a switch. Each save sends the whole list, so a mutation `scope` runs them one after another, each on the list the one before it left. `useCapabilities` shows the saves that still run on top of what is saved. When one fails, only its own switch goes back, and its row says so.
+`changeCapabilityMutationOptions` in `src/shared/api/preferences.ts` saves a switch. Each save sends the whole list, so a mutation `scope` runs them one after another, each on the list it reads fresh from the server, so it keeps what another device changed. `useCapabilities` shows the saves that still run on top of what is saved. When one fails, only its own switch goes back, and its row says so.
 
 **With Research off** the ask box has no mode menu and sends in `normal` mode, whatever was chosen before. On the Research page and in a note's chat, `ResearchOff` takes the place of the box and opens the dialog, a waiting plan can only be discarded, and **Quiz me** is gone. Notes, results, past chats and research that already runs stay. The backend refuses research too, so the app only has to say it early.
 
