@@ -83,7 +83,7 @@ Name = Annotated[str, Path(pattern=NAME_PATTERN)]
 NotePath = Annotated[
     str, Field(pattern=r"^[^/.][^\\]*\.md$"), AfterValidator(_note_path)
 ]
-"""A note's path in the wiki, such as subjects/pods.md"""
+"""A note's path in the wiki, such as kubernetes/pods.md"""
 
 
 @dataclass(frozen=True)

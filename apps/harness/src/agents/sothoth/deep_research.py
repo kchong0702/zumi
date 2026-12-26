@@ -109,7 +109,7 @@ class _PlanArgs(BaseModel):
 
     note: str
     """The page of the user's wiki the report will update, or create when there is
-    none, as its path from the wiki's root, such as subjects/history/first-program.md"""
+    none, as its path from the wiki's root, such as history/first-program.md"""
 
     @field_validator("note")
     @classmethod
@@ -124,7 +124,7 @@ class _PlanArgs(BaseModel):
             raise ValueError(
                 "The note must be a markdown page's path from the wiki's root that you "
                 "may write, in a subject folder, outside sources/ and dot folders, with "
-                "no control characters, such as subjects/history/first-program.md"
+                "no control characters, such as history/first-program.md"
             )
         return note
 

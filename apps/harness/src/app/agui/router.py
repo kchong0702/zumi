@@ -136,6 +136,12 @@ class ForwardedProps(BaseModel):
     """The id of an earlier answer of the research agent's in the thread to save as a
     note in the user's wiki"""
 
+    open_note: str | None = Field(
+        default=None, max_length=1024, pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+\.md$"
+    )
+    """The wiki page the user has open beside a subject chat, as its path from the
+    wiki's root"""
+
 
 def database(request: Request) -> async_sessionmaker[AsyncSession]:
     """Sessions on the harness's tables"""
@@ -318,6 +324,7 @@ async def started_run(
             **({} if saving is None else {"mode": Mode.research}),
             "deep_research": thread.kind == ThreadKind.research,
             "subject": thread.subject if thread.kind == ThreadKind.note else None,
+            "open_note": props.open_note,
             "answer_to_save": saving,
         },
     )

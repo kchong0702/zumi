@@ -1398,7 +1398,8 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
             client.post(
                 "/runs",
                 headers=realm.headers(),
-                json=_body(argocd, str(uuid4()), "What did I ask about sync waves?"),
+                json=_body(argocd, str(uuid4()), "What did I ask about sync waves?")
+                | {"forwardedProps": {"open_note": "argocd/sync-waves.md"}},
             )
         )
         transcripts = {
@@ -1417,6 +1418,8 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     assert question not in transcripts[argocd]
     assert "This is the user's chat about kamal" in model.requests[0][0].text
     assert "This is the user's chat about argocd" in model.requests[4][0].text
+    assert "open beside this chat" not in model.requests[0][0].text
+    assert "it is at /wiki/argocd/sync-waves.md" in model.requests[4][0].text
     assert [m.text for m in model.requests[4] if isinstance(m, HumanMessage)] == [
         "What did I ask about sync waves?"
     ]
