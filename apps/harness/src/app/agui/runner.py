@@ -4,7 +4,7 @@ import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import aclosing, asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import structlog
@@ -29,6 +29,7 @@ from src.core.config import (
     RunSettings,
     SpendSettings,
 )
+from src.features.approvals.repository import list_waiting_approvals
 from src.features.runs.enums import Delivery, RunErrorCode, RunSignal, RunStatus
 from src.features.runs.errors import RunExists, ThreadBusy
 from src.features.runs.repository import (
@@ -42,6 +43,7 @@ from src.features.runs.repository import (
     list_queued_runs,
     release,
     update_cancel_requested,
+    update_expired_threads,
     update_heartbeats,
     update_run_registered,
     update_run_sent_now,
@@ -99,6 +101,7 @@ class Runner:
         deep_research: DeepResearchSettings,
         registering_timeout_s: float,
         relay_s: float,
+        approval_expires_after: timedelta,
         agents: Sequence[ServedAgent],
         registry: RunRegistry | None,
         on_end: Callable[[AsyncSession, str], Awaitable[None]],
@@ -131,6 +134,9 @@ class Runner:
 
         self._on_end = on_end
         """What else a run's end does, given its transaction's session and the run"""
+
+        self._approval_expires_after = approval_expires_after
+        """How long an action waits for the user before it is given up"""
 
         self._agents = {served.name: served for served in agents}
         """The agents this process serves, by name"""
@@ -373,7 +379,8 @@ class Runner:
         the harness starts, else as pending; a wake run adds that it started to the
         outbox and relays it, and a user's run first cancels each wake run it finds on
         the thread within wake_cancel_s. A user's message the thread is busy with
-        another run for is registered at once and queued for delivery behind it. Then
+        another run for, unless it answers an action, is registered at once and queued for
+        delivery behind it. Then
         registers a registering run at the registry as the caller, ending a run that
         fails it as tools_unavailable, and starts a pending run here when a worker is
         free, else tells every process it waits"""
@@ -403,12 +410,14 @@ class Runner:
                         else None,
                         queued,
                         delivery,
+                        self._approval_expires_after if served.asks_approval else None,
                     )
                     break
                 except ThreadBusy as busy:
                     if (
                         client_id in (HARNESS_CLIENT, WAKE_CLIENT)
                         or user_text is None
+                        or turn.resume
                         or loop.time() >= deadline
                     ):
                         raise
@@ -514,7 +523,8 @@ class Runner:
 
     async def _wake_thread(self, message: OutboxMessageRead) -> bool:
         """Starts a run on the wake's thread once no run holds it, taking a slot only to
-        start and follow it, and says whether that run ended well"""
+        start and follow it, and says whether that run ended well; the thread's next run
+        tells what a wake on a thread that waits for the user would"""
         wake = WakePayload.model_validate_json(message.message)
         log = structlog.stdlib.get_logger()
         held = False
@@ -535,6 +545,11 @@ class Runner:
                 forwarded_props={"mode": Mode.normal},
             )
             while True:
+                async with self._sessions() as session:
+                    if await list_waiting_approvals(
+                        session, thread.id, self._approval_expires_after
+                    ):
+                        return True
                 await self._wake_slots.acquire()
                 held = True
                 try:
@@ -635,7 +650,8 @@ class Runner:
 
     async def sweep(self) -> None:
         """Ends the runs whose registering outlasted every try and its margin, and those
-        that waited pending_timeout_s for a worker, takes over the runs no process
+        that waited pending_timeout_s for a worker, gives up on the actions nobody
+        answered in time, takes over the runs no process
         marked alive lately, then starts pending runs on the workers left"""
         for served in self._agents.values():
             for abandoned in await list_expired_runs(
@@ -669,6 +685,9 @@ class Runner:
                         code=RunErrorCode.timeout,
                     ),
                 )
+        await update_expired_threads(
+            self._sessions, self._event_stream, self._approval_expires_after
+        )
         await self._take_over()
         await self.lease()
 

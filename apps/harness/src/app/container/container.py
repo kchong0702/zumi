@@ -169,6 +169,7 @@ class Container(containers.DeclarativeContainer):
         deep_research=settings.provided.deep_research,
         registering_timeout_s=settings.provided.zumi_api.registering_timeout_s,
         relay_s=settings.provided.nats.relay_s,
+        approval_expires_after=settings.provided.approvals.expires_after,
         agents=agents,
         registry=zumi_api,
         on_end=providers.Factory(

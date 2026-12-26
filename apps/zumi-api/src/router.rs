@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use telemetry::{OtelAxumLayer, http_metrics};
 
 use crate::{
-    auth, experiments, history, learner, marketplace, schedules, sources, state::AppState, wiki,
+    approvals, auth, experiments, history, learner, marketplace, schedules, sources,
+    state::AppState, wiki,
 };
 
 async fn health() -> Json<Value> {
@@ -21,6 +22,7 @@ pub(crate) fn router(state: AppState, mcp: Router<AppState>, max_source_bytes: u
         .merge(sources::router(max_source_bytes))
         .merge(experiments::router())
         .merge(learner::router())
+        .merge(approvals::router())
         .merge(mcp)
         .layer(http_metrics())
         .layer(OtelAxumLayer::default())

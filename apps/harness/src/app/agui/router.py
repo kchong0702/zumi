@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import ResumeEntry, RunAgentInput, UserMessage
 from fastapi import (
     APIRouter,
     Depends,
@@ -18,11 +18,27 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from langchain.agents.middleware.human_in_the_loop import (
+    Action,
+    ApproveDecision,
+    EditDecision,
+)
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
+from src.agents.zumi.approval_actions import action
+from src.agents.zumi.approval_choices import always_allow
+from src.agents.zumi.approval_reply import says_yes
 from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
@@ -30,6 +46,8 @@ from src.app.auth import bearer, verified_claims
 from src.app.preferences import get_preferences
 from src.app.schemas import Claims
 from src.core.config import EvalsSettings
+from src.features.approvals.errors import ApprovalNotWaiting
+from src.features.approvals.repository import list_waiting_approvals
 from src.features.runs.enums import Delivery, RunStatus, ThreadKind
 from src.features.runs.errors import RunExists, RunNotQueued, ThreadBusy
 from src.features.runs.repository import (
@@ -141,11 +159,66 @@ class ForwardedProps(BaseModel):
     """The id of an earlier answer of the research agent's in the thread to save as a
     note in the user's wiki"""
 
+    approval: str | None = Field(default=None, max_length=64)
+    """The action waiting for the user that they were shown when they sent the
+    message, which a plain yes allows and any other message turns down"""
+
     open_note: str | None = Field(
         default=None, max_length=1024, pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+\.md$"
     )
     """The wiki page the user has open beside a subject chat, as its path from the
     wiki's root"""
+
+
+class Allow(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["approve"]
+    """The user lets the action run as shown"""
+
+    always: bool = False
+    """Whether every later call of the tool may run without asking"""
+
+
+class AllowEdited(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["edit"]
+    """The user lets the action run with their changes"""
+
+    args: dict[str, JsonValue]
+    """What the tool is called with instead"""
+
+
+class Deny(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["reject"]
+    """The user says no"""
+
+
+_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
+    Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
+)
+"""How a user answers an action that waits for them"""
+
+
+class Answers(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    resume: list[ResumeEntry]
+    """The answer to each interrupt, as the agent's graph takes it"""
+
+    always_allowed: frozenset[str] = frozenset()
+    """The tools the user allows from now on"""
 
 
 def database(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -156,6 +229,13 @@ def database(request: Request) -> async_sessionmaker[AsyncSession]:
 def runner(request: Request) -> Runner:
     """What works on agents' runs in this process"""
     return request.app.state.runner
+
+
+def _no_longer_waits() -> dict[str, str | None]:
+    """The body of the 409 for an answer to an action that was already settled"""
+    return RunConflict(
+        message="The action no longer waits for an answer", run_id=None
+    ).model_dump(by_alias=True)
 
 
 def user_message(run: RunAgentInput) -> UserMessage | None:
@@ -236,6 +316,77 @@ def served_agent(
     return request.app.state.agents[thread.kind]
 
 
+async def answers(
+    run: RunAgentInput,
+    claims: Annotated[Claims, Depends(verified_claims)],
+    message: Annotated[UserMessage | None, Depends(user_message)],
+    props: Annotated[ForwardedProps, Depends(forwarded_props)],
+    thread: Annotated[ThreadRead, Depends(runs_thread)],
+    served: Annotated[ServedAgent, Depends(served_agent)],
+    sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
+    request: Request,
+) -> Answers:
+    """The user's answers to what waits for them: the run's resume, or a yes to the
+    action they were shown when the whole message is one; none otherwise. A run sent
+    again keeps its resume, unchecked. 422 for an
+    answer an action doesn't take, 409 for one to an action that no longer waits"""
+    if not served.asks_approval or await get_run(sessions, claims.user_id, run.run_id):
+        return Answers(resume=run.resume or [])
+    async with sessions() as session:
+        waiting = await list_waiting_approvals(
+            session, thread.id, request.app.state.approvals.expires_after
+        )
+    if message is not None:
+        shown = (
+            waiting.get(props.approval)
+            if props.approval is not None
+            and isinstance(message.content, str)
+            and says_yes(message.content)
+            else None
+        )
+        if shown is None:
+            return Answers(resume=[])
+        return Answers(
+            resume=[
+                ResumeEntry(
+                    interrupt_id=shown.id,
+                    status="resolved",
+                    payload=ApproveDecision(type="approve"),
+                )
+            ]
+        )
+    resume: list[ResumeEntry] = []
+    always: set[str] = set()
+    for entry in run.resume or []:
+        shown = waiting.get(entry.interrupt_id)
+        if shown is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, _no_longer_waits())
+        try:
+            answer = _APPROVAL_ANSWER.validate_python(entry.payload)
+        except ValidationError as error:
+            raise RequestValidationError(error.errors()) from error
+        if isinstance(answer, Allow) and answer.always:
+            if not action(shown.tool).can_always_allow:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    f"{shown.tool} asks every time",
+                )
+            always.add(shown.tool)
+        resume.append(
+            entry.model_copy(
+                update={
+                    "payload": EditDecision(
+                        type="edit",
+                        edited_action=Action(name=shown.tool, args=answer.args),
+                    )
+                    if isinstance(answer, AllowEdited)
+                    else {"type": answer.type}
+                }
+            )
+        )
+    return Answers(resume=resume, always_allowed=frozenset(always))
+
+
 async def answer_to_save(
     message: Annotated[UserMessage | None, Depends(user_message)],
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
@@ -279,6 +430,7 @@ async def started_run(
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     thread: Annotated[ThreadRead, Depends(runs_thread)],
     saving: Annotated[str | None, Depends(answer_to_save)],
+    answered: Annotated[Answers, Depends(answers)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
@@ -322,9 +474,9 @@ async def started_run(
         thread_id=str(thread.id),
         run_id=run.run_id,
         messages=[]
-        if message is None
+        if message is None or answered.resume
         else [UserMessage(id=run.run_id, content=message.content)],
-        resume=run.resume or None,
+        resume=answered.resume or None,
         forwarded_props={
             **props.model_dump(mode="json", exclude_none=True),
             **({} if saving is None else {"mode": Mode.research}),
@@ -358,6 +510,8 @@ async def started_run(
                 by_alias=True
             ),
         ) from error
+    except ApprovalNotWaiting as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, _no_longer_waits()) from error
     except ThreadBusy as error:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -366,6 +520,8 @@ async def started_run(
                 run_id=error.running_run_id,
             ).model_dump(by_alias=True),
         ) from error
+    for tool in answered.always_allowed:
+        await always_allow(request.app.state.learner_store, claims.user_id, tool)
     return run.run_id
 
 

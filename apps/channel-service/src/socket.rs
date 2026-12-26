@@ -337,12 +337,14 @@ impl Peer {
                     mode,
                     open_note,
                     timezone,
+                    interrupt_id,
                     text,
                 }) => {
                     let input = Input::Message {
                         mode,
                         open_note,
                         timezone,
+                        approval: interrupt_id,
                         text,
                     };
 
@@ -355,6 +357,19 @@ impl Peer {
                     decision,
                 }) => {
                     let input = Input::PlanDecision {
+                        interrupt_id,
+                        decision,
+                    };
+
+                    self.run(id, thread_id, input).await;
+                }
+                Ok(ClientMessage::DecideApproval {
+                    id,
+                    thread_id,
+                    interrupt_id,
+                    decision,
+                }) => {
+                    let input = Input::ApprovalDecision {
                         interrupt_id,
                         decision,
                     };

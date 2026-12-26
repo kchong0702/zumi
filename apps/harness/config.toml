@@ -303,6 +303,12 @@ mark_family = "glm"
 mark_model = "glm-5.3"
 mark_max_tokens = 2000
 
+[approvals]
+expires_after = "PT24H"
+check_family = "glm"
+check_model = "glm-5.3"
+check_max_tokens = 2000
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]

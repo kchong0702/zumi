@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import DatabaseSettings, RunSettings
 from src.db.engine import psycopg_url
+from src.features.approvals.constants import ACTION_RAN
 from src.features.runs.constants import OPEN_STATUSES
 from src.features.runs.enums import RunSignal
 from src.features.runs.models import Run, RunEvent
@@ -79,7 +80,7 @@ class PostgresRunEventStream:
 
     async def _events(self, run_id: str, after: int) -> tuple[bool, list[RunEventRead]]:
         """Whether the run hasn't ended, and its events after the event id after but
-        sources_cited ones, in order"""
+        sources_cited and action_ran ones, in order"""
         async with self._sessions() as session:
             running = (
                 await session.scalar(select(Run.status).where(Run.id == run_id))
@@ -93,7 +94,9 @@ class PostgresRunEventStream:
                         RunEvent.id > after,
                         ~and_(
                             RunEvent.type == EventType.CUSTOM,
-                            RunEvent.event["name"].astext == SOURCES_CITED,
+                            RunEvent.event["name"].astext.in_(
+                                (SOURCES_CITED, ACTION_RAN)
+                            ),
                         ),
                     )
                     .order_by(RunEvent.id)
