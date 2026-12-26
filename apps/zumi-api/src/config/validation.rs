@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt::Display, str::FromStr, time::Duration};
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, de};
@@ -24,4 +24,16 @@ pub(super) fn deserialize_non_empty_secret<'de, D: Deserializer<'de>>(
     }
 
     Ok(secret)
+}
+
+pub(super) fn deserialize_optional<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+
+    text.parse().map(Some).map_err(de::Error::custom)
 }

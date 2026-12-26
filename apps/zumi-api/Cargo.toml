@@ -9,6 +9,7 @@ workspace = true
 [dependencies]
 aes-gcm = "0.10"
 anyhow = "1"
+async-nats = { version = "0.53", default-features = false, features = ["jetstream", "nkeys", "ring"] }
 async-trait = "0.1"
 atom_syndication = { version = "0.12", default-features = false }
 axum = { version = "0.8", features = ["macros"] }

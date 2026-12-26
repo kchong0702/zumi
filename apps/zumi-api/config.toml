@@ -32,6 +32,14 @@ audience = "zumi-harness"
 answer_timeout = "60s"
 run_timeout = "10m"
 
+[nats]
+url = ""
+credentials = ""
+refreshes_stream = "refreshes"
+refreshes_consumer = "zumi-api"
+ack_wait = "2m"
+retry_every = "1m"
+
 [mcp]
 audience = "zumi-mcp"
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]

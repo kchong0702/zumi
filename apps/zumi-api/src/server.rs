@@ -16,6 +16,7 @@ use crate::{
     config::Config,
     connections::{Provider, providers},
     mcp,
+    refreshes::Refreshes,
     router::router,
     state::AppState,
 };
@@ -27,6 +28,7 @@ pub fn build(
     background: &Background,
 ) -> anyhow::Result<Router> {
     let mcp = config.mcp.clone();
+    let nats = config.nats.clone();
     let run_max_age = config.runs.max_age;
     let max_source_bytes = config.sources.max_bytes;
     let max_upload_bytes = config.uploads.max_bytes;
@@ -35,6 +37,9 @@ pub fn build(
 
     let Background { tasks, stopping } = background;
     tasks.spawn(state.schedules.clone().keep_starting_due(stopping.clone()));
+
+    let refreshes = Refreshes::new(state.auth.clone(), state.history.clone());
+    tasks.spawn(refreshes.keep_starting(nats, stopping.clone()));
 
     let mcp = mcp::router(&state, mcp, run_max_age, tasks.clone())?;
 

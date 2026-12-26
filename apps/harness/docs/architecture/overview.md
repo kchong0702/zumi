@@ -981,7 +981,7 @@ flowchart LR
   queue -- "publish with Nats-Msg-Id = outbox id" --> js[[NATS JetStream]]
   js -- "runs.started: limits, kept runs_started_max_age" --> channel[channel service]
   channel -- "GET /runs/runId/events" --> runner
-  js -- "refreshes: work queue" --> api[Zumi API, #131]
+  js -- "refreshes: work queue" --> api[Zumi API]
   api -- "POST /runs, forwardedProps.refresh, as the user" --> runner
 ```
 
@@ -996,7 +996,7 @@ The subjects and a JSON Schema for each message live in `lib/nats/` at the repos
 - **The worker.** `OutboxWorker` (`src/shared/outbox/worker.py`) hands the due messages on its subjects to a function until it says each is done. `lease_outbox_message` takes the message due longest with `FOR UPDATE SKIP LOCKED`, so one process gets it, adds 1 to `attempts` and sets `next_attempt_at` `[runs] dead_after_s` seconds ahead, which the worker moves ahead again every `[runs] heartbeat_s` until the message is settled. A message that is done is deleted, and one that failed is due again later. A message whose process died is due once `dead_after_s` passed, and another process takes it. The runner has two workers, so neither holds the other up: one for `wakes`, several at once and dropped after `[runs] max_wake_attempts`, and the relay for the subjects other services read.
 - **The relay.** Right after a run ends or a wake run is recorded, and every `[nats] relay_s` seconds, 5 by default, for anything left, such as what a job command wrote, the relay sends each due message through `MessageQueue`, one at a time, with its `id` as the `Nats-Msg-Id` header, and deletes it once JetStream acknowledged it. A message that fails to send, such as while NATS is unreachable, is logged and tried again after `relay_s`, as often as it takes, and the relay goes on to the next. When JetStream has no stream for the row's subject, such as after someone deleted the stream, `NatsMessageQueue` sets the streams up again, and the next attempt sends it. A process that crashes after JetStream acknowledged a message but before the delete committed sends it again, and JetStream drops the copy, since each stream remembers ids for `[nats] duplicate_window_s` seconds, 120 by default.
 - **Streams.** Each process connects at start, trying again until NATS answers and after every disconnect, then creates the two streams, or updates them to the settings. Until then the outbox's rows wait. A `runs.started` row older than `runs_started_max_age` is deleted without being sent, so turning NATS on later doesn't bring old replies back.
-- **Refreshes.** The Zumi API reads `refreshes` and starts each refresh run as the user, its own ticket (#131); the harness only publishes them.
+- **Refreshes.** The Zumi API reads `refreshes` and starts each refresh run as the user (see its [overview](../../../zumi-api/docs/architecture/overview.md#source-refreshes)); the harness only publishes them.
 - **Started runs.** Each process of the channel service reads `runs.started` with a consumer of its own and follows the run through `GET /runs/<runId>/events` from its first event once it holds one of that user's sockets (see its [overview](../../../channel-service/docs/architecture/overview.md#runs-zumi-starts-on-its-own)). A second, durable queue consumer, which sends the final answer to WhatsApp once, comes with WhatsApp.
 
 From a task's end to Zumi's reply:
@@ -1795,7 +1795,7 @@ When a run ends, the transaction that marks its reads cited adds a `research_sou
 
 The row then holds `status`, `unchanged`, `changed` or `unreadable`, the `etag` and `last_modified` the source sent and the `snapshot_id` of the text it had. An unchanged check doubles `check_every`, up to `[source_refresh] max_check_days`, 180 by default, so the second check waits 14 days. A changed or unreadable one keeps `check_every`, and an unreadable one keeps the `etag`, `last_modified` and `snapshot_id` as they were. The check has no sandbox, so a PDF or a page that needs JavaScript whose file changed can't be read and counts as unreadable, as does text whose id another text holds.
 
-A change starts a refresh run as the user, through the Zumi API. The transaction that adds a new text version, whether a check or a run's read adds it (`_create_refreshes` in `_version`), also adds a `refreshes` outbox row, `{userId, sourceId}`, for each user whose cited reads point to a text version of the source older than the newest, with other text (see [Outbox and NATS](#outbox-and-nats)). A quiz citation starts no refresh, since a refresh only edits the wiki, and neither does a cited search result alone, since a refresh needs a read of the source's text. The transaction also adds an `outdated_citations` row per user and source, with `attempts` 0 and `next_attempt_at` the next midnight UTC, or resets a user's existing one the same way. A check or a run that reads the newest version's text again adds no version and sends none, so each change is announced once, by whichever reads it first. A run that reads a change itself also sends its own user a `refreshes` when that user cites older text. When that run is a refresh run, which moves the user's pages to the new text itself, the extra refresh finds no page left citing older text and ends without a model. A refresh edits the user's wiki, so it needs the user's token, which only the Zumi API holds: it reads the `refreshes` work queue, gets a short token for the user from Keycloak with the offline token, calls `POST /runs` on the user's source refresh thread (`POST /threads {"kind": "background", "subject": "source_refresh"}`) with `{"forwardedProps": {"refresh": "<source id>"}}` and a user message such as "Refresh the notes", and acknowledges once `RUN_STARTED` arrives. `forwardedProps.refresh` must be a UUID, and is required on a `source_refresh` thread and refused on any other. The run registers like any user run. That side is the Zumi API's ticket (#131).
+A change starts a refresh run as the user, through the Zumi API. The transaction that adds a new text version, whether a check or a run's read adds it (`_create_refreshes` in `_version`), also adds a `refreshes` outbox row, `{userId, sourceId}`, for each user whose cited reads point to a text version of the source older than the newest, with other text (see [Outbox and NATS](#outbox-and-nats)). A quiz citation starts no refresh, since a refresh only edits the wiki, and neither does a cited search result alone, since a refresh needs a read of the source's text. The transaction also adds an `outdated_citations` row per user and source, with `attempts` 0 and `next_attempt_at` the next midnight UTC, or resets a user's existing one the same way. A check or a run that reads the newest version's text again adds no version and sends none, so each change is announced once, by whichever reads it first. A run that reads a change itself also sends its own user a `refreshes` when that user cites older text. When that run is a refresh run, which moves the user's pages to the new text itself, the extra refresh finds no page left citing older text and ends without a model. A refresh edits the user's wiki, so it needs the user's token, which only the Zumi API holds: it reads the `refreshes` work queue, gets a short token for the user from Keycloak with the offline token, calls `POST /runs` on the user's source refresh thread (`POST /threads {"kind": "background", "subject": "source_refresh"}`) with `{"forwardedProps": {"refresh": "<source id>"}}` and a user message such as "Refresh the notes", and acknowledges once `RUN_STARTED` arrives. `forwardedProps.refresh` must be a UUID, and is required on a `source_refresh` thread and refused on any other. The run registers like any user run.
 
 `ag-ui-langgraph` puts `forwardedProps.refresh` into the graph's `refresh` key. `SourceRefreshMiddleware` does the refresh in code in its `before_model` hook, once a research call, before the first model call. It works in `before_model` rather than `before_agent`, the convention for answering in code, because it comes before `SourcesMiddleware`, so that its own `after_agent` runs after the save:
 
@@ -1819,7 +1819,7 @@ sequenceDiagram
   participant P as Postgres
   participant W as The source's server
   participant J as NATS JetStream
-  participant A as Zumi API (#131)
+  participant A as Zumi API
   participant S as Refresh run
   K->>P: check-sources: SELECT the longest-due research_source_checks row FOR UPDATE SKIP LOCKED
   P-->>K: source_id, check_every, snapshot_id, etag, last_modified
@@ -1834,7 +1834,7 @@ sequenceDiagram
     R->>J: relay: publish refreshes, Nats-Msg-Id = outbox.id, delete the row on ack
     J->>A: refreshes
     A->>S: POST /runs, source refresh thread, forwardedProps.refresh = source id, as the user
-    A->>J: ack once RUN_STARTED arrives
+    A->>J: ack once the harness has the run
     S->>P: the user's latest read of the source, then read its address again
     S->>P: the snapshots of the older versions with other text
     S->>S: move their citations to the newest snapshot, repair the rest within the day's budget, save
@@ -1856,8 +1856,7 @@ What refreshing doesn't cover yet:
 
 - **Extractor upgrades.** When the text differs, the check can't tell whether the extractor or the source changed it, since re-reading the old raw file needs the Zumi API to serve it back to the harness, which it doesn't yet. The refresh run then moves every citation whose lines are still there word for word, so only the claims whose lines the new extractor splits differently cost a repair.
 - **Crossref.** A DOI's metadata isn't checked; a DOI's page is checked like any page.
-- **The Zumi API side.** Nothing reads `refreshes` until #131 is built, so changes wait in the stream and no refresh run starts.
-- **A retry before the first run.** A retry is due at the next midnight UTC whether or not the first refresh run started, such as while the Zumi API (#131) is down, so that user may get one extra run, which ends in code when the first one finished.
+- **A retry before the first run.** A retry is due at the next midnight UTC whether or not the first refresh run started, such as while the Zumi API is down, so that user may get one extra run, which ends in code when the first one finished.
 - **The budget's edge.** The budget is checked before each model call of a refresh run, from the runs that finished and the run's own model calls so far, so a run goes past it by at most one model call. Runs started together can each go past it, and a subagent's tokens count only once its run ends.
 - **Citations in code.** `moved_citations` rewrites a citation wherever it is written on a page, inside code blocks too.
 

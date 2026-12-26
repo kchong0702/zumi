@@ -8,6 +8,7 @@ mod history;
 mod learner;
 mod marketplace;
 mod mcp;
+mod refreshes;
 mod rerank;
 mod router;
 mod schedules;

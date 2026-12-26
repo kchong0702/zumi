@@ -10,6 +10,7 @@ mod learner;
 mod marketplace;
 mod mcp;
 mod notes;
+mod refreshes;
 mod schedules;
 mod schema;
 mod sources;

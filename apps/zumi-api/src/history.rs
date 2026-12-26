@@ -14,6 +14,7 @@ use axum::{
 use keycloak_auth::{Keycloak, User};
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use telemetry::trace_headers;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -24,7 +25,7 @@ pub(crate) use error::Error;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ThreadKind {
+pub(crate) enum ThreadKind {
     General,
     Note,
     Research,
@@ -42,10 +43,10 @@ struct Thread {
 }
 
 #[derive(Serialize, Deserialize)]
-struct NewThread {
-    kind: ThreadKind,
+pub(crate) struct NewThread {
+    pub(crate) kind: ThreadKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    subject: Option<String>,
+    pub(crate) subject: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,6 +234,32 @@ impl History {
         let request = self.request(Method::GET, path).query(query);
 
         self.send(user, request).await
+    }
+
+    pub(crate) async fn start_run(
+        &self,
+        user: &User,
+        thread: &NewThread,
+        run_id: Uuid,
+        message: &str,
+        forwarded_props: Value,
+    ) -> Result<(), Error> {
+        let request = self.request(Method::POST, "threads").json(thread);
+        let thread: Thread = self.send(user, request).await?;
+
+        let request = self.request(Method::POST, "runs").json(&json!({
+            "threadId": thread.id,
+            "runId": run_id,
+            "messages": [{ "id": run_id, "role": "user", "content": message }],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": forwarded_props,
+        }));
+
+        self.response(user, request).await?;
+
+        Ok(())
     }
 }
 
