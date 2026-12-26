@@ -1,4 +1,5 @@
 from decimal import Decimal
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -7,11 +8,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.agents.sothoth.research_limits_middleware import ResearchLimitsMiddleware
 from src.agents.sothoth.spend_limit_middleware import (
     SPEND_REACHED,
     SpendLimitMiddleware,
+    spent_today,
 )
-from src.core.config import SpendSettings
+from src.core.config import DeepResearchSettings, QuickResearchSettings, SpendSettings
 from src.features.runs.repository import create_usage
 from src.features.runs.schemas import ModelUsage, ToolUsage
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
@@ -106,6 +109,52 @@ async def test_research_is_refused_on_what_a_run_still_going_spent(
 
     assert answer.startswith(SPEND_REACHED)
     assert model.requests == []
+
+
+async def test_research_started_again_stops_on_what_its_run_spent_before(
+    sessions: async_sessionmaker[AsyncSession], run_id: str
+):
+    spend = SpendSettings(daily_usd=5.0)
+    ran: list[str] = []
+
+    async def fetch_source(url: str) -> str:
+        """Reads a page"""
+        ran.append(url)
+        return "Pods run containers."
+
+    await _spent(sessions, "5", run_id=run_id)
+    graph = create_agent(
+        ScriptedChatModel(
+            replies=[
+                AIMessage(
+                    "",
+                    tool_calls=[
+                        {
+                            "name": "fetch_source",
+                            "args": {"url": "https://example.org/"},
+                            "id": "call-1",
+                        }
+                    ],
+                ),
+                AIMessage("Pods run containers."),
+            ]
+        ),
+        [fetch_source],
+        system_prompt="You research.",
+        middleware=[
+            ResearchLimitsMiddleware(
+                QuickResearchSettings(),
+                DeepResearchSettings(),
+                spend,
+                partial(spent_today, sessions, UUID(USER)),
+            )
+        ],
+    )
+
+    state = await graph.ainvoke({"messages": [HumanMessage("What does a pod run?")]})
+
+    assert ran == []
+    assert state["research_limit"] == "spend"
 
 
 async def test_paid_searches_count_toward_the_users_spend_today(

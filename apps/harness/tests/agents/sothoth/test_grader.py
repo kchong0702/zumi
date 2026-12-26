@@ -17,15 +17,6 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.agents.sothoth.test_deep_research import (
-    CONFIG,
-    MARK_FIRST,
-    MARK_SECOND,
-    NOT_FOUND,
-    QUESTION,
-    WRITE_PLAN,
-    _kept,
-)
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
@@ -49,6 +40,15 @@ from tests.agents.sothoth.test_completion_gate import (
     Crossref,
     Support,
     _checks,
+)
+from tests.agents.sothoth.test_deep_research import (
+    CONFIG,
+    MARK_FIRST,
+    MARK_SECOND,
+    NOT_FOUND,
+    QUESTION,
+    WRITE_PLAN,
+    _kept,
 )
 from tests.agents.sothoth.test_sources import _reader
 from tests.agents.sothoth.test_unverified_notice import _no_results

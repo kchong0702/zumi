@@ -825,6 +825,23 @@ class DeepResearchSettings(BaseModel):
     each later part of a long source counted"""
 
 
+class QuickResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_searches: int = Field(default=3, ge=0)
+    """Most web_search calls answering one question"""
+
+    max_page_reads: int = Field(default=5, ge=0)
+    """Most fetch_source and browser_navigate calls answering one question, each
+    later part of a long source counted"""
+
+    max_s: float = Field(default=120, gt=0)
+    """Most seconds the research agent researches one question; past it, the agent
+    answers from what it has"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -1048,6 +1065,9 @@ class Settings(BaseSettings):
 
     deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
     """How deep research runs its plan"""
+
+    quick_research: QuickResearchSettings = Field(default_factory=QuickResearchSettings)
+    """How far quick research goes on one question"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
