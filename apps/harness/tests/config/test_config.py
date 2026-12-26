@@ -230,3 +230,16 @@ def test_a_paid_provider_with_no_price_is_refused(
 
     with pytest.raises(ValidationError, match="exa has no price"):
         Settings()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["LEARNER__TAG_MODEL", "QUIZ__MARK_MODEL"],
+)
+def test_a_side_model_the_harness_has_no_price_for_is_refused(
+    setting: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(f"ZUMI_HARNESS_{setting}", "glm-9")
+
+    with pytest.raises(ValidationError, match="glm-9, which .models. does not offer"):
+        Settings()
