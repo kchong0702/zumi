@@ -54,6 +54,50 @@ algorithms = ["RS256"]
 token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
 client_id = "zumi-harness"
 
+[spend]
+daily_usd = 5.0
+
+[spend.tool_prices]
+tavily = 0.008
+exa = 0.007
+brave = 0.005
+
+[spend.prices."glm-5.3"]
+input_usd_per_mtok = 1.4
+output_usd_per_mtok = 4.4
+cached_read_usd_per_mtok = 0.26
+cache_write_usd_per_mtok = 1.4
+cache_write_1h_usd_per_mtok = 1.4
+
+[spend.prices.claude-opus-5-5]
+input_usd_per_mtok = 4.0
+output_usd_per_mtok = 20.0
+cached_read_usd_per_mtok = 0.2
+cache_write_usd_per_mtok = 5.0
+cache_write_1h_usd_per_mtok = 8.0
+
+[spend.prices.claude-sonnet-5-5]
+input_usd_per_mtok = 2.0
+output_usd_per_mtok = 10.0
+cached_read_usd_per_mtok = 0.1
+cache_write_usd_per_mtok = 2.5
+cache_write_1h_usd_per_mtok = 4.0
+
+[spend.prices.gpt-6-luna]
+input_usd_per_mtok = 0.1
+output_usd_per_mtok = 0.5
+cached_read_usd_per_mtok = 0.01
+cache_write_usd_per_mtok = 0.125
+cache_write_1h_usd_per_mtok = 0.125
+
+[spend.prices.gpt-6-luna.long_request]
+over_input_tokens = 272000
+input_usd_per_mtok = 0.2
+output_usd_per_mtok = 0.75
+cached_read_usd_per_mtok = 0.02
+cache_write_usd_per_mtok = 0.25
+cache_write_1h_usd_per_mtok = 0.25
+
 [models]
 glm = ["glm-5.3"]
 claude = ["claude-opus-5-5", "claude-sonnet-5-5"]

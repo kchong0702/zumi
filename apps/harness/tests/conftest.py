@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, override
@@ -42,10 +43,12 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.clients.local_e2b import LocalE2B
 
-from src.core.config import NatsSettings, Settings, get_settings
+from src.app.agui.usage import RunUsage
+from src.core.config import NatsSettings, Settings, SpendSettings, get_settings
 from src.db import models  # noqa: F401
 from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
+from src.features.runs.schemas import ModelUsage, ToolUsage
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
 from src.infrastructure.observability import instrumentation, metrics, tracing
@@ -324,6 +327,24 @@ class ScriptedChatModel(BaseChatModel):
                 ],
             ),
         )
+
+
+class KeptUsage(RunUsage):
+    def __init__(
+        self, spend: SpendSettings, spent_before: Decimal = Decimal(0)
+    ) -> None:
+        """Keeps a run's calls here instead of in the database, for a user whose other
+        calls today cost spent_before"""
+        super().__init__("research-agent", "openai", spend, self._keep)
+        self.calls: list[ModelUsage | ToolUsage] = []
+        self._spent_before = spent_before
+
+    async def _keep(self, usage: ModelUsage | ToolUsage) -> None:
+        self.calls.append(usage)
+
+    async def spent_today(self) -> Decimal:
+        """What the user's calls today cost, this run's included"""
+        return self._spent_before + sum(call.usd for call in self.calls)
 
 
 def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
