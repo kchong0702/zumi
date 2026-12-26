@@ -21,3 +21,8 @@ instrumentations = ["langchain"]
 [observability.trace_redaction]
 hide_inputs = false
 hide_outputs = false
+
+[database]
+url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
+schema_name = "harness"
+pool_size = 5

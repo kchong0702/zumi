@@ -173,6 +173,21 @@ class ObservabilitySettings(BaseModel):
         return self
 
 
+class DatabaseSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: SecretStr = SecretStr("postgresql+psycopg://zumi:zumi@localhost:5433/zumi")
+    """SQLAlchemy async URL of the harness's Postgres, on psycopg"""
+
+    schema_name: str = Field(default="harness", pattern=r"^[a-z_][a-z0-9_]*$")
+    """The schema that holds every table of the harness"""
+
+    pool_size: int = Field(default=5, gt=0)
+    """Connections each pool keeps open"""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ZUMI_HARNESS_",
@@ -193,6 +208,9 @@ class Settings(BaseSettings):
 
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     """Logging, tracing and metrics settings"""
+
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    """The Postgres that keeps threads, runs, transcripts and checkpoints"""
 
     @classmethod
     @override
