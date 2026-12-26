@@ -19,6 +19,10 @@
   padding-left: 20px;
 }
 
+.markdown :global(.task-list-item) {
+  list-style: none;
+}
+
 .markdown :is(h1, h2, h3, h4) {
   margin: 16px 0 8px;
   font-size: 15px;

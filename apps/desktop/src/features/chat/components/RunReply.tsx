@@ -1,9 +1,9 @@
 import { Check, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type en from "@/i18n/locales/en.json";
+import Markdown from "@/shared/components/Markdown";
 import type { Run } from "../state/chatStore";
 import Bubble from "./Bubble";
-import Markdown from "./Markdown";
 import styles from "./RunReply.module.css";
 
 const AGENTS = new Map<string, keyof typeof en.chat.agents>([

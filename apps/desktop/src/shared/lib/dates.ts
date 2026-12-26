@@ -18,3 +18,14 @@ export function timeAgo(seconds: number) {
     return format.format(-Math.floor(seconds / 3_600), "hour");
   return format.format(-Math.floor(seconds / 86_400), "day");
 }
+
+export function shortDate(at: string) {
+  const date = new Date(at);
+  return date.toLocaleDateString([], {
+    ...(date.getFullYear() === new Date().getFullYear()
+      ? {}
+      : { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+  });
+}

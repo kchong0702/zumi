@@ -1,0 +1,11 @@
+.claim {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(var(--ambr), 0.12);
+  color: inherit;
+}
+
+.claim .label {
+  font-size: 0.85em;
+  color: var(--amb);
+}
