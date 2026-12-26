@@ -1,8 +1,10 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, cast
 from uuid import uuid4
 
+import anyio
 import httpx
 import pytest
 from langchain.agents import create_agent
@@ -185,6 +187,42 @@ async def test_a_research_turn_keeps_the_notes_its_research_call_saved():
 
     assert state["notes"] == {"kamal.md": ["Saved."]}
     assert state["saved_notes"] == {"kamal.md": ["Saved."]}
+
+
+async def test_a_stop_while_the_notes_are_sent_closes_the_research_agent_with_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    opened: list[object] = []
+    closed: list[object] = []
+    sending = asyncio.Event()
+
+    @asynccontextmanager
+    async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
+        async with anyio.create_task_group(), _saving() as graph:
+            opened.append(asyncio.current_task())
+            try:
+                yield graph
+            finally:
+                closed.append(asyncio.current_task())
+
+    async def send(*_: object) -> None:
+        sending.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        "src.agents.zumi.research_mode_middleware.adispatch_custom_event", send
+    )
+    turn = asyncio.create_task(
+        _research_turn(_zumi(open_research_agent), "What is Kamal?")
+    )
+
+    await sending.wait()
+    turn.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    assert len(opened) == 1
+    assert closed == opened
 
 
 class FailingAfterSaveGraph:
