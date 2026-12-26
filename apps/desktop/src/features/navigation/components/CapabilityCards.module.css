@@ -1,0 +1,80 @@
+.section {
+  position: relative;
+  padding-top: 32px;
+  border-top: 1px solid rgba(var(--inv), 0.06);
+}
+
+.head {
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+}
+
+.card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(var(--inv), 0.07);
+  border-radius: 12px;
+  background: rgba(var(--cardr), 0.8);
+  text-align: left;
+}
+
+.card:hover {
+  border-color: rgba(var(--inv), 0.14);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.name,
+.description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font: 500 14px var(--font-display);
+  color: var(--t1);
+}
+
+.tag {
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.description {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.cards + .note {
+  margin-top: 12px;
+}

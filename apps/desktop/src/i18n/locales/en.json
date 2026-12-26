@@ -29,7 +29,14 @@
   "capabilities": {
     "title": "Capabilities",
     "subtitle": "Choose what Zumi can use. Changes apply from your next message.",
+    "all": "All capabilities",
+    "noneOn": "Nothing is switched on.",
     "kind": "Kind",
+    "tags": {
+      "core": "Core",
+      "skill": "Skill",
+      "mcp": "MCP"
+    },
     "tabs": {
       "all": "All",
       "core": "Core",

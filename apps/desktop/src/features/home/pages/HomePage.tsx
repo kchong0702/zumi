@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { AskBox } from "@/features/chat";
+import { CapabilityCards } from "@/features/navigation";
 import { RecentNotes } from "@/features/notes";
 import Backdrop from "@/shared/components/Backdrop";
 import button from "@/shared/components/button.module.css";
@@ -34,6 +35,7 @@ export default function HomePage() {
             </Link>
           </div>
         </section>
+        <CapabilityCards />
         <RecentNotes />
       </div>
     </main>

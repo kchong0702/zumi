@@ -373,7 +373,7 @@ sequenceDiagram
 
 ## Capabilities
 
-The Capabilities dialog, opened from the rail or ⌘K, shows what Zumi can use, each with a switch that takes its tools away. What is always there, such as chat, memory and schedules, isn't listed.
+The Capabilities dialog, opened from Home, the rail or ⌘K, shows what Zumi can use, each with a switch that takes its tools away. What is always there, such as chat, memory and schedules, isn't listed.
 
 - **Core** is the `CORE` list in `src/features/navigation/lib/capabilities.ts`, today only Research. A new core capability is an entry there and its texts under `capabilities.core` in `en.json`.
 - **Skills** and **MCP** are the [marketplace](#marketplace) items the user installed: `active`, `update_available` or `reconnect_needed`.
@@ -393,6 +393,8 @@ sequenceDiagram
 ```
 
 `changeCapabilityMutationOptions` in `src/shared/api/preferences.ts` saves a switch. Each save sends the whole list, so a mutation `scope` runs them one after another, each on the list the one before it left. `useCapabilities` shows the saves that still run on top of what is saved. When one fails, only its own switch goes back, and its row says so.
+
+Home shows the first four that are on, Core first. Its Research card opens the Research page, and the others and **All capabilities** open the dialog.
 
 ## Navigation
 
