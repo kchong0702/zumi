@@ -40,11 +40,6 @@ class ThreadKind(StrEnum):
     """The user's one hidden thread for each work done without them, its subject"""
 
 
-class BackgroundWork(StrEnum):
-    source_refresh = "source_refresh"
-    """The research agent's runs that refresh the sources the user's notes cite"""
-
-
 class RunErrorCode(StrEnum):
     recursion_limit = "recursion_limit"
     """The run took more graph steps than its recursion limit"""
