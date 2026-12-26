@@ -30,4 +30,5 @@ pub struct WebSocket {
     #[serde(with = "humantime_serde")]
     pub ping_interval: Duration,
     pub max_unauthenticated: NonZeroUsize,
+    pub max_message_bytes: NonZeroUsize,
 }

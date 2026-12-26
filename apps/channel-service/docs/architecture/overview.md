@@ -22,7 +22,7 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 | Module          | Holds                                                                                                          |
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: loads the config, then serves                                                                      |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves             |
 | `lib.rs`        | The module list, nothing else                                                                                  |
 | `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
 | `router`        | The routes, `/health` and `/ws`                                                                                |
@@ -48,6 +48,7 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | Reconnect backoff        | Computed in `relay`, jitter from `fastrand`        | `backoff` (unmaintained), `backon` (jitter only adds), `exponential-backoff` (clamps its jitter)     |
 | Postgres                 | `sqlx` 0.9, queries checked by the compiler        | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate crate |
 | Migrations               | `sqlx::migrate!`, reversible, embedded             | `refinery`, which has no down migrations                                                             |
+| Commands                 | `clap`                                             | Reading `std::env::args` by hand                                                                     |
 | Config                   | `figment` with `dotenvy`, checked with `validator` | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge               |
 | Tasks                    | `tokio-util` `TaskTracker`, `CancellationToken`    | A `JoinSet`, which owns its tasks and can't be shared behind `Arc`                                   |
 | Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)       | Already the workspace's crate for this                                                               |
@@ -66,7 +67,7 @@ Before each call to the harness, the relay exchanges the user's app token with `
 - **Origin.** A request whose `Origin` matches none of `[websocket] allowed_origins` (such as `tauri://localhost`) and isn't the service's own host gets 403. A request with no `Origin` is allowed.
 - **Ready.** Once authenticated, the service sends `{"type":"ready"}`.
 - **Expiry.** The service closes the socket with 4401 at its token's `exp`, with no leeway. The app sends `{"type":"auth","token":...}` with a refreshed token before then, which moves the close to the new token's `exp`. A refreshed token that fails the check, or names another user, closes the socket with 4401.
-- **Keepalive.** The service pings every `[websocket] ping_interval`. A ping or message that fails or takes longer than `[websocket] write_timeout` closes the socket. A socket that falls more than `[websocket] send_buffer` events behind, rounded up to a power of two by Tokio's broadcast channel, is closed with 1008. A message from the app larger than 32 KiB, the limit Go's `coder/websocket` had, closes the socket.
+- **Keepalive.** The service pings every `[websocket] ping_interval`. A ping or message that fails or takes longer than `[websocket] write_timeout` closes the socket. A socket that falls more than `[websocket] send_buffer` events behind, rounded up to a power of two by Tokio's broadcast channel, is closed with 1008. A message from the app larger than `[websocket] max_message_bytes` (32 KiB) closes the socket.
 
 From the app:
 

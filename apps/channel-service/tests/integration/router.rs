@@ -1,21 +1,22 @@
-use axum::{
-    body::{Body, to_bytes},
-    http::{Request, StatusCode},
-};
-use channel_service::router::router;
 use serde_json::{Value, json};
-use tower::ServiceExt;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
-#[tokio::test]
-async fn answers_the_health_check() {
-    let request = Request::get("/health").body(Body::empty()).unwrap();
+use crate::common::{
+    Env,
+    fakes::{FakeHarness, Script},
+};
 
-    let response = router().oneshot(request).await.unwrap();
+#[sqlx::test(migrations = false)]
+async fn answers_the_health_check(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
 
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let response = reqwest::get(format!("http://{}/health", env.address))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
     assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap(),
+        response.json::<Value>().await.unwrap(),
         json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })
     );
 }
