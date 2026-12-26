@@ -444,6 +444,18 @@ impl FakeHarness {
     }
 }
 
+async fn deep_research(
+    State(harness): State<Arc<FakeHarness>>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    harness.record("/deep-research".to_owned(), query, &headers, None);
+
+    harness
+        .scripted()
+        .unwrap_or_else(|| Json(json!([])).into_response())
+}
+
 async fn thread_list(
     State(harness): State<Arc<FakeHarness>>,
     RawQuery(query): RawQuery,
@@ -593,6 +605,7 @@ impl FakeHarness {
         let router = Router::new()
             .route("/threads", get(thread_list).post(open_thread))
             .route("/threads/{thread_id}/messages", get(thread_messages))
+            .route("/deep-research", get(deep_research))
             .route("/preferences", get(preferences).put(set_preferences))
             .with_state(Arc::clone(&harness));
 

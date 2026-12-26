@@ -177,6 +177,63 @@ async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options:
 }
 
 #[sqlx::test(migrations = false)]
+async fn resumes_a_waiting_plan_with_the_users_decision_and_relays_what_follows(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let user = Uuid::new_v4();
+    let mut client = env.connect(user).await;
+    let mut phone = env.connect(user).await;
+
+    for (decision, payload) in [
+        (json!({ "type": "start" }), json!({ "type": "approve" })),
+        (
+            json!({ "type": "edit", "change": "Also cover backups" }),
+            json!({ "type": "respond", "message": "Also cover backups" }),
+        ),
+        (json!({ "type": "discard" }), json!({ "type": "reject" })),
+    ] {
+        let run_id = Uuid::new_v4();
+
+        client
+            .send(json!({
+                "type": "decide_plan",
+                "id": run_id,
+                "threadId": THREAD,
+                "interruptId": "plan-1",
+                "decision": decision,
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+        phone.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+
+        assert_eq!(
+            posts.last().unwrap().body,
+            Some(json!({
+                "threadId": THREAD,
+                "runId": run_id,
+                "messages": [],
+                "resume": [
+                    { "interruptId": "plan-1", "status": "resolved", "payload": payload }
+                ],
+                "state": {},
+                "tools": [],
+                "context": [],
+                "forwardedProps": {},
+            }))
+        );
+
+        let run = env.run(run_id).await;
+
+        assert_eq!((run.user_id, run.status.as_str()), (user, "finished"));
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn refuses_a_message_to_another_users_thread(_: PgPoolOptions, options: PgConnectOptions) {
     let others_thread = Uuid::new_v4();
 

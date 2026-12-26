@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, GET /threads/{id}/messages, GET, PUT /preferences" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -42,7 +42,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                             |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                   |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                |
-| `history`       | The thread, chat history and preferences routes, their wire types, and the calls to the harness                              |
+| `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness               |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                         |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                         |
@@ -71,13 +71,14 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Chat history
 
-The harness is the only store of threads, messages and preferences. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
+The harness is the only store of threads, messages, deep research and preferences. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
 | Route                                   | Query or body                             | Harness route                       |
 | --------------------------------------- | ----------------------------------------- | ----------------------------------- |
 | `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
 | `POST /api/threads`                     | `{"kind","subject"}`                      | `POST /threads`                     |
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
+| `GET /api/deep-research`                | none                                      | `GET /deep-research`                |
 | `GET /api/preferences`                  | none                                      | `GET /preferences`                  |
 | `PUT /api/preferences`                  | `{"followUp"}`                            | `PUT /preferences`                  |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
@@ -85,6 +86,7 @@ The harness is the only store of threads, messages and preferences. The Zumi API
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","createdAt"}]`, where `role` is `user` or `assistant`. To page back, send the oldest message's `createdAt` as `before`.
+- **Deep research.** The user's deep research that waits for their OK on its plan or is going on, newest first: `[{"threadId","runId","status","question","elapsedS","steps":[{"question","status"}],"round","maxRounds","note","interruptId"}]`. `status` is `awaiting_approval`, `registering`, `pending` or `running`, and a step's `status` is `open`, `answered` or `not_found`. `steps`, `round`, `maxRounds` and `note` are null until the plan is written, and `round` is 0 until the research starts. `elapsedS` counts from the user's question. `interruptId` is set while the plan waits: the app sends it to the channel service with the user's decision. The harness reads the list from its tables on every call, so it is right after the app or a service restarts.
 - **Preferences.** The user's preferences, one set for every chat: `{"followUp"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `PUT` saves them and answers what it saved.
 - **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
 
@@ -102,6 +104,7 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 404    | `not_found`                                   | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
 | 422    | `invalid_request`                             | A query or body the service or the harness can't accept                                             |
 | 502    | `harness_unavailable`                         | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| 502    | `research_not_loaded`                         | The same failures on `GET /api/deep-research`, with a message about the user's research             |
 | 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
 
 ## Sign-in and run tokens

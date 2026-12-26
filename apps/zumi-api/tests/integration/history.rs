@@ -346,6 +346,96 @@ async fn pages_a_threads_messages() {
 }
 
 #[tokio::test]
+async fn lists_the_users_deep_research_that_waits_or_runs() {
+    let env = Env::start().await;
+
+    let listed = r#"[
+        {
+            "threadId": "00000000-0000-0000-0000-00000000000a",
+            "runId": "00000000-0000-0000-0000-000000000001",
+            "status": "awaiting_approval",
+            "question": "How do Kamal and ArgoCD compare?",
+            "elapsedS": 12.5,
+            "steps": [{ "question": "What does Kamal need?", "status": "open" }],
+            "round": 0,
+            "maxRounds": 3,
+            "note": "homelab/kamal.md",
+            "interruptId": "plan-1"
+        },
+        {
+            "threadId": "00000000-0000-0000-0000-00000000000b",
+            "runId": "00000000-0000-0000-0000-000000000002",
+            "status": "running",
+            "question": "What is a pod?",
+            "elapsedS": 240.0,
+            "steps": [
+                { "question": "What does it run?", "status": "answered" },
+                { "question": "Who wrote it?", "status": "not_found" }
+            ],
+            "round": 2,
+            "maxRounds": 3,
+            "note": null,
+            "interruptId": null
+        },
+        {
+            "threadId": "00000000-0000-0000-0000-00000000000c",
+            "runId": "00000000-0000-0000-0000-000000000003",
+            "status": "pending",
+            "question": "What is NATS?",
+            "elapsedS": 1.0,
+            "steps": null,
+            "round": null,
+            "maxRounds": null,
+            "note": null,
+            "interruptId": null
+        }
+    ]"#;
+
+    *env.harness.answer.lock().unwrap() = Some((StatusCode::OK, listed));
+
+    let (status, body) = env.get("/api/deep-research").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::from_str::<Value>(listed).unwrap());
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        (requests[0].path.as_str(), requests[0].query.as_deref()),
+        ("/deep-research", None)
+    );
+    assert_eq!(
+        (&requests[0].claims["aud"], &requests[0].claims["sub"]),
+        (&json!("zumi-harness"), &json!(ME.to_string())),
+    );
+}
+
+#[tokio::test]
+async fn refuses_to_list_deep_research_it_cannot() {
+    let env = Env::start().await;
+
+    let (no_token, _) = env.get_with("/api/deep-research", None).await;
+
+    assert!(env.harness.requests().is_empty());
+
+    *env.harness.answer.lock().unwrap() = Some((StatusCode::INTERNAL_SERVER_ERROR, "Traceback"));
+    let broken = env.get("/api/deep-research").await;
+
+    assert_eq!(no_token, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        broken,
+        (
+            StatusCode::BAD_GATEWAY,
+            json!({
+                "code": "research_not_loaded",
+                "message": "Unable to load your research right now. Try again.",
+            })
+        )
+    );
+}
+
+#[tokio::test]
 async fn sends_no_query_the_app_did_not() {
     let env = Env::start().await;
 

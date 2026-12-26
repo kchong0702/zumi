@@ -250,6 +250,17 @@ async fn caps_the_sockets_waiting_to_authenticate(_: PgPoolOptions, options: PgC
     env.connect(Uuid::new_v4()).await;
 }
 
+fn decide_plan(decision: &Value, interrupt_id: &Value) -> String {
+    json!({
+        "type": "decide_plan",
+        "id": Uuid::new_v4(),
+        "threadId": Uuid::new_v4(),
+        "interruptId": interrupt_id,
+        "decision": decision,
+    })
+    .to_string()
+}
+
 #[sqlx::test(migrations = false)]
 async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgConnectOptions) {
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
@@ -277,6 +288,18 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
         (
             "a message in an unknown mode",
             message_with("mode", json!("fast")),
+        ),
+        (
+            "a plan decision without its interruptId",
+            decide_plan(&json!({ "type": "start" }), &Value::Null),
+        ),
+        (
+            "an unknown plan decision",
+            decide_plan(&json!({ "type": "maybe" }), &json!("plan-1")),
+        ),
+        (
+            "a plan edit that says no change",
+            decide_plan(&json!({ "type": "edit", "change": " " }), &json!("plan-1")),
         ),
         (
             "a resume without a runId",

@@ -24,10 +24,23 @@ pub(crate) enum Mode {
     DeepResearch,
 }
 
-pub(crate) struct UserMessage {
-    pub(crate) thread_id: Uuid,
-    pub(crate) mode: Mode,
-    pub(crate) text: String,
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum PlanDecision {
+    Start,
+    Edit { change: String },
+    Discard,
+}
+
+pub(crate) enum Input {
+    Message {
+        mode: Mode,
+        text: String,
+    },
+    PlanDecision {
+        interrupt_id: String,
+        decision: PlanDecision,
+    },
 }
 
 pub(crate) enum RunAction {
@@ -181,17 +194,41 @@ impl Harness {
         &self,
         token: &AccessToken,
         run: &Run,
-        message: &UserMessage,
+        thread_id: Uuid,
+        input: &Input,
     ) -> Result<Events, Error> {
-        let body = json!({
-            "threadId": message.thread_id,
+        let mut body = json!({
+            "threadId": thread_id,
             "runId": run.id,
-            "messages": [{ "id": run.id, "role": "user", "content": message.text }],
+            "messages": [],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": message.mode },
+            "forwardedProps": {},
         });
+
+        match input {
+            Input::Message { mode, text } => {
+                body["messages"] = json!([{ "id": run.id, "role": "user", "content": text }]);
+                body["forwardedProps"] = json!({ "mode": mode });
+            }
+            Input::PlanDecision {
+                interrupt_id,
+                decision,
+            } => {
+                let payload = match decision {
+                    PlanDecision::Start => json!({ "type": "approve" }),
+                    PlanDecision::Edit { change } => {
+                        json!({ "type": "respond", "message": change })
+                    }
+                    PlanDecision::Discard => json!({ "type": "reject" }),
+                };
+
+                body["resume"] = json!([
+                    { "interruptId": interrupt_id, "status": "resolved", "payload": payload }
+                ]);
+            }
+        }
 
         let request = self
             .http

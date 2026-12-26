@@ -390,9 +390,14 @@ async def open_sothoth(
                 HumanInTheLoopMiddleware(
                     {
                         "write_research_plan": {
-                            "allowed_decisions": ["approve", "edit", "reject"],
+                            "allowed_decisions": [
+                                "approve",
+                                "edit",
+                                "reject",
+                                "respond",
+                            ],
                             "description": "Start the research with this plan, edit "
-                            "it first, or discard it",
+                            "it first, say what should change, or discard it",
                         }
                     },
                     interrupt_mode="per_call",
