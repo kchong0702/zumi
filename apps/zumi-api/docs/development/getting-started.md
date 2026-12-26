@@ -1,6 +1,6 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history and preferences, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 
@@ -19,7 +19,7 @@ docker compose exec -u git gitea gitea admin user create --admin --username zumi
   --email zumi-admin@zumi.invalid --password dev-zumi-gitea-password --must-change-password=false
 ```
 
-Until then every `POST /api/wiki-tokens` answers 502 `wiki_unavailable` and runs go on without the wiki. Use a password of its own anywhere but a laptop: the account can read every user's wiki. A Gitea started before the service made wikis lacks the two settings that keep users' accounts from making repos; `docker compose up -d gitea` starts it again with them.
+Until then every `POST /api/wiki-tokens` and `GET /api/wiki/notes` answers 502 `wiki_unavailable` and runs go on without the wiki. Use a password of its own anywhere but a laptop: the account can read every user's wiki. A Gitea started before the service made wikis lacks the two settings that keep users' accounts from making repos; `docker compose up -d gitea` starts it again with them.
 
 ### Jobs
 
@@ -94,6 +94,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8500/api/threads?kind=general'
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8500/api/preferences -d '{"followUp":"steer"}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/wiki/notes
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/wiki/notes/k8s/pods.md
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/topics
 ```
 
 The MCP server takes only run tokens. Record a run with a user token for `zumi-api`, such as `$TOKEN`, get a run token for that run and user (`$USER_ID`, the token's `sub`) as the harness (`$HARNESS_TOKEN`, a `zumi-harness` client-credentials token), then call the MCP server with it:
@@ -139,7 +142,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p zumi-api` run
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p zumi-api`, on the database in `ZUMI_API_DATABASE__URL` unless `DATABASE_URL` names another.
 
-Tests need no Keycloak, harness, Gitea, S3 bucket or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. `tests/integration/common/gitea.rs` is a Gitea that takes only the admin and keeps repos, accounts, who reaches what and tokens, and `tests/integration/common/bucket.rs` a bucket that takes only signed requests. The schema, auth, MCP, wiki and sources tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
+Tests need no Keycloak, harness, Gitea, S3 bucket or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. `tests/integration/common/gitea.rs` is a Gitea that takes only the admin and keeps repos, accounts, who reaches what, tokens and files, and `tests/integration/common/bucket.rs` a bucket that takes only signed requests. The schema, auth, MCP, wiki and sources tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p zumi-api

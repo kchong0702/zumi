@@ -8,6 +8,7 @@ from sqlalchemy import (
     ColumnElement,
     Select,
     and_,
+    case,
     delete,
     exists,
     func,
@@ -30,13 +31,14 @@ from src.features.runs.models import (
 )
 from src.features.sources import models
 from src.features.sources.constants import SOURCES_CITED
-from src.features.sources.enums import SourceKind
+from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
 from src.features.sources.schemas import (
     PageNote,
     Snapshot,
     SourceRead,
     SourceToCheck,
     SourceVersion,
+    UserSource,
 )
 from src.shared.author.enums import Author
 from src.shared.background_work.enums import BackgroundWork
@@ -281,6 +283,7 @@ async def create_source_read(
     normalized_address: str,
     found_by: Author,
     read_at: datetime,
+    file_id: str | None = None,
 ) -> SourceRead | None:
     """Records that a run read a version of a source, storing its snapshot once; None,
     recording nothing, when another text holds the snapshot's id"""
@@ -313,6 +316,7 @@ async def create_source_read(
                 version=version,
                 found_by=found_by,
                 read_at=read_at,
+                file_id=file_id,
             )
             .on_conflict_do_nothing()
         )
@@ -341,6 +345,7 @@ async def create_read(
                 version=read.version,
                 found_by=read.found_by,
                 read_at=read.read_at,
+                file_id=read.file_id,
             )
             .on_conflict_do_nothing()
         )
@@ -435,6 +440,64 @@ async def get_kept_source(
             )
         ).first()
     return None if found is None else SourceRead.model_validate(found._asdict())
+
+
+async def list_user_sources(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    snapshot_ids: Collection[str],
+) -> list[UserSource]:
+    """user_id's latest read of each source or image in snapshot_ids, one that kept its
+    raw file first, with when it was fetched and last checked"""
+    async with sessions() as session:
+        found = await session.execute(
+            select(
+                models.ResearchSnapshot.id,
+                models.ResearchSnapshot.kind,
+                models.ResearchSnapshot.title,
+                models.ResearchSource.address,
+                models.ResearchSnapshot.author,
+                models.ResearchSnapshot.licence,
+                models.ResearchRead.found_by,
+                models.ResearchSourceVersion.fetched_at,
+                case(
+                    (
+                        models.ResearchSourceCheck.status
+                        != ResearchSourceCheckStatus.unreadable,
+                        models.ResearchSourceCheck.last_checked_at,
+                    )
+                ).label("checked_at"),
+                models.ResearchRead.file_id,
+            )
+            .distinct(models.ResearchSnapshot.id)
+            .select_from(models.ResearchRead)
+            .join(Run, Run.id == models.ResearchRead.run_id)
+            .join(Thread, Thread.id == Run.thread_id)
+            .join(
+                models.ResearchSource,
+                models.ResearchSource.id == models.ResearchRead.source_id,
+            )
+            .join(models.ResearchSourceVersion, _READ_VERSION)
+            .join(
+                models.ResearchSnapshot,
+                models.ResearchSnapshot.id == models.ResearchSourceVersion.snapshot_id,
+            )
+            .outerjoin(
+                models.ResearchSourceCheck,
+                models.ResearchSourceCheck.source_id == models.ResearchSource.id,
+            )
+            .where(
+                Thread.user_id == user_id,
+                models.ResearchSnapshot.id.in_(snapshot_ids),
+            )
+            .order_by(
+                models.ResearchSnapshot.id,
+                models.ResearchRead.file_id.is_(None),
+                models.ResearchRead.read_at.desc(),
+                models.ResearchRead.id.desc(),
+            )
+        )
+    return [UserSource.model_validate(row._asdict()) for row in found]
 
 
 async def get_user_image(

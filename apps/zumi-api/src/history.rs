@@ -1,6 +1,6 @@
 mod error;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -12,13 +12,14 @@ use axum::{
     routing::get,
 };
 use keycloak_auth::{Keycloak, User};
+use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{config, state::AppState};
 
-use error::Error;
+pub(crate) use error::Error;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,6 +135,7 @@ struct Harness {
     http: reqwest::Client,
     url: String,
     audience: String,
+    answer_timeout: Duration,
 }
 
 #[derive(Clone)]
@@ -154,11 +156,24 @@ impl History {
                 http,
                 url: config.url.as_str().trim_end_matches('/').to_owned(),
                 audience: config.audience,
+                answer_timeout: config.answer_timeout,
             }),
         }
     }
 
-    async fn send<T: DeserializeOwned>(
+    pub(crate) fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let harness = &self.harness;
+
+        harness
+            .http
+            .request(method, format!("{}/{path}", harness.url))
+    }
+
+    pub(crate) fn answer_timeout(&self) -> Duration {
+        self.harness.answer_timeout
+    }
+
+    pub(crate) async fn send<T: DeserializeOwned>(
         &self,
         user: &User,
         request: reqwest::RequestBuilder,
@@ -180,12 +195,7 @@ impl History {
         path: &str,
         query: &impl Serialize,
     ) -> Result<T, Error> {
-        let harness = &self.harness;
-
-        let request = harness
-            .http
-            .get(format!("{}/{path}", harness.url))
-            .query(query);
+        let request = self.request(Method::GET, path).query(query);
 
         self.send(user, request).await
     }
@@ -207,12 +217,8 @@ async fn open_thread(
     thread: Result<Json<NewThread>, JsonRejection>,
 ) -> Result<Json<Thread>, Error> {
     let Json(thread) = thread?;
-    let harness = &history.harness;
 
-    let request = harness
-        .http
-        .post(format!("{}/threads", harness.url))
-        .json(&thread);
+    let request = history.request(Method::POST, "threads").json(&thread);
 
     Ok(Json(history.send(&user, request).await?))
 }
@@ -250,8 +256,7 @@ async fn preferences(
     State(history): State<History>,
     user: User,
 ) -> Result<Json<Preferences>, Error> {
-    let harness = &history.harness;
-    let request = harness.http.get(format!("{}/preferences", harness.url));
+    let request = history.request(Method::GET, "preferences");
 
     Ok(Json(
         history
@@ -267,11 +272,9 @@ async fn set_preferences(
     preferences: Result<Json<Preferences>, JsonRejection>,
 ) -> Result<Json<Preferences>, Error> {
     let Json(preferences) = preferences?;
-    let harness = &history.harness;
 
-    let request = harness
-        .http
-        .put(format!("{}/preferences", harness.url))
+    let request = history
+        .request(Method::PUT, "preferences")
         .json(&preferences);
 
     Ok(Json(

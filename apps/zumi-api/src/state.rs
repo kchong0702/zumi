@@ -77,7 +77,7 @@ impl AppState {
             reranker,
         ));
 
-        let wiki = Wiki::new(auth.clone(), http.clone(), gitea);
+        let wiki = Wiki::new(auth.clone(), history.clone(), http.clone(), gitea);
 
         let sources =
             Sources::new(auth.clone(), http, sources).context("sources.url is invalid")?;
