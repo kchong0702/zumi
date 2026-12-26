@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { ResearchOff, useResearchOn } from "@/features/navigation";
 import { RecentNotes } from "@/features/notes";
 import Backdrop from "@/shared/components/Backdrop";
 import button from "@/shared/components/button.module.css";
@@ -9,6 +10,7 @@ import styles from "./ResearchPage.module.css";
 
 export default function ResearchPage() {
   const { t } = useTranslation();
+  const researchOn = useResearchOn();
   const { starting, listed, stopped, isError, refetch } = useDeepResearch();
   return (
     <main className={styles.page}>
@@ -16,7 +18,7 @@ export default function ResearchPage() {
         <Backdrop />
         <section className={styles.ask}>
           <h1 className={styles.title}>{t("research.title")}</h1>
-          <ResearchForm />
+          {researchOn ? <ResearchForm /> : <ResearchOff />}
         </section>
         {isError && (
           <div role="alert" className={styles.error}>

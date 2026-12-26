@@ -101,6 +101,20 @@ test("only Zumi's chat lets the user pick when to be asked first", () => {
   expect(show("Kubernetes")).not.toContain("When should Zumi ask");
 });
 
+test("with Research off a subject's chat stays readable but takes no questions", () => {
+  queryClient.setQueryData(preferencesQueryOptions.queryKey, {
+    ...preferences,
+    capabilitiesOff: ["research"],
+  });
+  const html = show("Kubernetes");
+
+  expect(html).toContain("What is a pod?");
+  expect(html).toContain("Research is off. Turn it on to use this.");
+  expect(html).toContain("Open Capabilities");
+  expect(html).not.toContain("Ask about Kubernetes");
+  expect(show()).toContain('aria-label="Message Zumi"');
+});
+
 test("when to be asked isn't shown before it is known", () => {
   expect(show()).not.toContain("When should Zumi ask");
 });

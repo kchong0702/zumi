@@ -29,6 +29,8 @@ function useSwitches() {
   };
 }
 
+export const useResearchOn = () => !useSwitches().off?.includes("research");
+
 export function useCapabilities() {
   const { t } = useTranslation();
   const { preferences, changes, off } = useSwitches();

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { ResearchOff, useResearchOn } from "@/features/navigation";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
@@ -21,19 +22,22 @@ import styles from "./AskBox.module.css";
 import AttachedFiles from "./AttachedFiles";
 import ModeSelect from "./ModeSelect";
 
-export default function AskBox({
-  variant,
-  subject,
-  openNote,
-  onSent,
-  children,
-}: {
+interface AskBoxProps {
   variant: "home" | "chat" | "note";
   subject?: string;
   openNote?: string;
   onSent?: () => void;
   children?: ReactNode;
-}) {
+}
+
+function Box({
+  variant,
+  subject,
+  openNote,
+  onSent,
+  children,
+  researchOn,
+}: AskBoxProps & { researchOn: boolean }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const mode = useChatStore((state) => state.mode);
@@ -54,7 +58,7 @@ export default function AskBox({
     send.mutate(
       {
         content: contentOf(text.trim(), attachments),
-        mode,
+        mode: researchOn ? mode : "normal",
         subject,
         openNote,
       },
@@ -144,7 +148,7 @@ export default function AskBox({
             <>
               <ApprovalModeSelect side={menuSide} />
               <span className={styles.gap} />
-              <ModeSelect side={menuSide} />
+              {researchOn && <ModeSelect side={menuSide} />}
             </>
           ) : (
             !text && !files.length && children
@@ -180,4 +184,15 @@ export default function AskBox({
       )}
     </form>
   );
+}
+
+export default function AskBox(props: AskBoxProps) {
+  const researchOn = useResearchOn();
+  if (props.subject !== undefined && !researchOn)
+    return (
+      <div className={styles[props.variant]}>
+        <ResearchOff>{props.children}</ResearchOff>
+      </div>
+    );
+  return <Box {...props} researchOn={researchOn} />;
 }

@@ -51,6 +51,8 @@
     "saveFailed": "That wasn't saved, so it's back as it was. Try again.",
     "more": "Add more skills and MCP servers",
     "marketplace": "Marketplace",
+    "researchOff": "Research is off. Turn it on to use this.",
+    "open": "Open Capabilities",
     "installedOff": "Zumi won't use it. It stays installed.",
     "core": {
       "research": {

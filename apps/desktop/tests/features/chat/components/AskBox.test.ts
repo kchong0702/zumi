@@ -7,9 +7,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import AskBox from "@/features/chat/components/AskBox";
 import { threadQueryOptions } from "@/features/chat/queries/chat";
 import { useChatStore } from "@/features/chat/state/chatStore";
+import { preferencesQueryOptions } from "@/shared/api/preferences";
 import { queryClient } from "@/shared/api/queryClient";
 import { sessionQueryOptions } from "@/shared/api/session";
 import "@/i18n";
+import { preferences } from "../../../shared/preferences";
 
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn() }));
 
@@ -246,4 +248,34 @@ test("a file that is too big, or one too many, is never uploaded", async () => {
   expect(page.textContent).toContain("This file is over 20 MB.");
   expect(page.textContent).toContain("A message can have up to 10 files.");
   expect(uploaded()).toHaveLength(9);
+});
+
+test("with Research off the modes are gone and a mode chosen before is not used", async () => {
+  const input = page.querySelector("textarea");
+  const modes = () => page.textContent?.includes("Deep research");
+  await act(async () => useChatStore.getState().setMode("deep_research"));
+  expect(modes()).toBe(true);
+
+  await act(async () => {
+    queryClient.setQueryData(preferencesQueryOptions.queryKey, {
+      ...preferences,
+      capabilitiesOff: ["research"],
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(modes()).toBe(false);
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set?.call(input, "What is a pod?");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("Send message")?.click());
+
+  expect(useChatStore.getState().runs[0]).toMatchObject({
+    text: "What is a pod?",
+    mode: "normal",
+  });
 });
