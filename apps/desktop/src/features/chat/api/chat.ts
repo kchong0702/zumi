@@ -20,15 +20,18 @@ export const openThread = (subject?: string) =>
     subject === undefined ? { kind: "general" } : { kind: "note", subject },
   );
 
-export function fetchMessages(
+export const pageQuery = (before: string | null) =>
+  new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    ...(before && { before }),
+  });
+
+export const fetchMessages = (
   threadId: string,
   before: string | null,
   signal: AbortSignal,
-) {
-  const page = new URLSearchParams({ limit: String(PAGE_SIZE) });
-  if (before) page.set("before", before);
-  return http.get<Message[]>(
-    `/api/threads/${threadId}/messages?${page}`,
+) =>
+  http.get<Message[]>(
+    `/api/threads/${threadId}/messages?${pageQuery(before)}`,
     signal,
   );
-}
