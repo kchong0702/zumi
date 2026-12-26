@@ -18,78 +18,39 @@
     "home": "Home",
     "commands": "Commands",
     "goTo": "Go to...",
-    "capabilities": "All capabilities",
-    "capabilitiesSubtitle": "Open any part of Zumi or pin favourites to your sidebar",
-    "find": "Find a feature",
-    "findPlaceholder": "Find a feature...",
     "nothing": "Nothing matches.",
-    "pin": "Pin to sidebar",
-    "unpin": "Unpin from sidebar",
-    "launch": "Launch",
-    "features_one": "{{count}} feature",
-    "features_other": "{{count}} features",
-    "categories": {
-      "all": "All",
-      "core": "Core",
-      "knowledge": "Knowledge & Research"
+    "pages": {
+      "chat": "Chat",
+      "schedule": "Schedule",
+      "research": "Research",
+      "marketplace": "Skills & MCP"
     }
   },
   "capabilities": {
-    "chat": {
-      "name": "Chat",
-      "description": "One ongoing chat with Zumi. Pick Normal, Research or Deep research for each message.",
-      "features": [
-        {
-          "name": "General chat",
-          "what": "Remembers you across chats"
-        },
-        {
-          "name": "Research modes",
-          "what": "Research or Deep research in the same chat"
-        }
-      ]
+    "title": "Capabilities",
+    "subtitle": "Choose what Zumi can use. Changes apply from your next message.",
+    "kind": "Kind",
+    "tabs": {
+      "all": "All",
+      "core": "Core",
+      "skill": "Skills",
+      "mcp": "MCP"
     },
-    "schedule": {
-      "name": "Schedule",
-      "description": "Jobs Zumi runs on its own at set times. Ask for one in chat, then change it here.",
-      "features": [
-        {
-          "name": "Repeating jobs",
-          "what": "Every day, on chosen days or once a month"
-        },
-        {
-          "name": "One-off jobs",
-          "what": "Run once, then stop"
-        }
-      ]
-    },
-    "research": {
-      "name": "Research",
-      "description": "Answers from your notes first, then the web, with sources.",
-      "features": [
-        {
-          "name": "Quick research",
-          "what": "Notes first, then the web"
-        },
-        {
-          "name": "Deep research",
-          "what": "Plans first, reports back in chat"
-        }
-      ]
-    },
-    "marketplace": {
-      "name": "Skills & MCP",
-      "description": "Turn on skills and connect services such as mail and calendars. You see what each one can do before you approve it.",
-      "features": [
-        {
-          "name": "Skills",
-          "what": "Teach Zumi how to do a job"
-        },
-        {
-          "name": "MCP servers",
-          "what": "Let Zumi use your accounts"
-        }
-      ]
+    "find": "Find a capability",
+    "findPlaceholder": "Find a capability...",
+    "nothing": "Nothing matches.",
+    "empty": "Nothing here yet. Add one from the Marketplace.",
+    "loadFailed": "Your capabilities couldn't all be loaded.",
+    "saveFailed": "That wasn't saved, so it's back as it was. Try again.",
+    "more": "Add more skills and MCP servers",
+    "marketplace": "Marketplace",
+    "installedOff": "Zumi won't use it. It stays installed.",
+    "core": {
+      "research": {
+        "name": "Research",
+        "description": "Searches the web, writes your notes, quizzes you and runs experiments.",
+        "off": "Zumi won't research, quiz you or run experiments. Your notes stay."
+      }
     }
   },
   "auth": {

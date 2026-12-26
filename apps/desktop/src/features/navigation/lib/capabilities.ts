@@ -1,34 +1,19 @@
-import {
-  BookOpen,
-  CalendarClock,
-  Layers,
-  MessageSquare,
-  type LucideIcon,
-} from "lucide-react";
-
-export type CapabilityKey = "chat" | "schedule" | "research" | "marketplace";
-
-export type Category = "core" | "knowledge";
+import type { Kind, MarketplaceItem } from "@/features/marketplace";
 
 export interface Capability {
-  key: CapabilityKey;
-  category: Category;
-  path: string;
-  icon: LucideIcon;
+  id: string;
+  kind: "core" | Kind;
+  name: string;
+  description: string;
+  whenOff: string;
+  path?: string;
+  on: boolean;
+  saveFailed: boolean;
 }
 
-export const capabilities: Capability[] = [
-  { key: "chat", category: "core", path: "/chat", icon: MessageSquare },
-  { key: "schedule", category: "core", path: "/schedule", icon: CalendarClock },
-  {
-    key: "research",
-    category: "knowledge",
-    path: "/research",
-    icon: BookOpen,
-  },
-  { key: "marketplace", category: "core", path: "/marketplace", icon: Layers },
-];
+export const CORE = [{ id: "research", path: "/research" }] as const;
 
-export function capabilityAt(pathname: string): Capability | undefined {
-  return capabilities.find(({ path }) => pathname.startsWith(path));
-}
+export const isInstalled = ({ status }: MarketplaceItem) =>
+  status === "active" ||
+  status === "update_available" ||
+  status === "reconnect_needed";

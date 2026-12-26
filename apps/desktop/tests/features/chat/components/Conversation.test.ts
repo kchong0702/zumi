@@ -9,6 +9,7 @@ import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { preferencesQueryOptions } from "@/shared/api/preferences";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
+import { preferences } from "../../../shared/preferences";
 
 const said = (content: Message["content"], scheduled = false): Message => ({
   id: JSON.stringify(content),
@@ -91,7 +92,7 @@ test("a job's message is shown as from the schedule", () => {
 
 test("only Zumi's chat lets the user pick when to be asked first", () => {
   queryClient.setQueryData(preferencesQueryOptions.queryKey, {
-    followUp: "queue",
+    ...preferences,
     approvals: "always_approve",
   });
   const control = "When should Zumi ask you first? Always approve";

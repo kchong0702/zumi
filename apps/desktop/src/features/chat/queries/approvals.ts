@@ -19,6 +19,7 @@ export const approvalsQueryOptions = (threadId: string) =>
   });
 
 export const saveApprovalModeMutationOptions = mutationOptions({
+  scope: { id: "preferences" },
   mutationFn: (approvals: ApprovalMode) => savePreferences({ approvals }),
   onSuccess: (preferences, _mode, _result, { client }) =>
     client.setQueryData(preferencesQueryOptions.queryKey, preferences),

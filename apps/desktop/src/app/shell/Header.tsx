@@ -1,7 +1,7 @@
 import { PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useMatch } from "react-router";
-import { capabilityAt } from "@/features/navigation";
+import { pageAt } from "@/features/navigation";
 import { NoteName, useNotesPanelStore } from "@/features/notes";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
@@ -9,7 +9,7 @@ import styles from "./Header.module.css";
 
 export default function Header() {
   const { t } = useTranslation();
-  const capability = capabilityAt(useLocation().pathname);
+  const page = pageAt(useLocation().pathname);
   const notePath = useMatch("/notes/*")?.params["*"];
   const experiment = useMatch("/experiments/:name")?.params.name;
   const { open, setOpen } = useNotesPanelStore();
@@ -36,11 +36,7 @@ export default function Header() {
           ) : experiment ? (
             t("experiments.breadcrumb", { name: experiment })
           ) : (
-            t(
-              capability
-                ? `capabilities.${capability.key}.name`
-                : "navigation.home",
-            )
+            t(page ? `navigation.pages.${page.key}` : "navigation.home")
           )}
         </span>
       </div>

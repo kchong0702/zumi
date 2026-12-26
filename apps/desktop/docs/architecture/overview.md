@@ -20,13 +20,13 @@ src/
     experiments/  the page of an experiment's code, its runs, and adding a result to a note
     home/         the first page
     marketplace/  the skills and MCP servers: approving, installing, connecting an account and removing them
-    navigation/   the capabilities, their pins, the dialog that lists them and the command palette
+    navigation/   the pages, the Capabilities dialog and the command palette
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
     schedule/     the jobs Zumi runs at set times: pausing, editing and deleting them
   i18n/           every text the user reads, in locales/en.json
   shared/
-    api/          the query client, the session and requests to the Zumi API
+    api/          the query client, the session, requests to the Zumi API and what more than one feature asks it for
     components/   pieces more than one feature draws
     lib/          small helpers
     theme/        colours, fonts and the light or dark choice
@@ -370,11 +370,32 @@ sequenceDiagram
 - The Zumi API redeems the code and keeps the access. The app never gets a provider's token.
 - `lib/problem.ts` turns the codes of the API and the Rust side into the messages under `marketplace.problems`. Cancelling shows none.
 
+## Capabilities
+
+The Capabilities dialog, opened from the rail or ⌘K, shows what Zumi can use, each with a switch that takes its tools away. What is always there, such as chat, memory and schedules, isn't listed.
+
+- **Core** is the `CORE` list in `src/features/navigation/lib/capabilities.ts`, today only Research. A new core capability is an entry there and its texts under `capabilities.core` in `en.json`.
+- **Skills** and **MCP** are the [marketplace](#marketplace) items the user installed: `active`, `update_available` or `reconnect_needed`.
+- **What is off** is the `capabilitiesOff` of `/api/preferences`: `research`, or an item's id. So it holds on every device, and an item that is off stays installed. The backend takes the tools away. The app shows no switch until it has loaded.
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant A as App
+  participant Z as Zumi API
+  U->>A: turns off Research, then Gmail
+  A->>A: show both as off
+  A->>Z: PUT /api/preferences {capabilitiesOff: [research]}
+  Z-->>A: every preference
+  A->>Z: PUT /api/preferences {capabilitiesOff: [research, gmail]}
+  Z-->>A: every preference
+```
+
+`changeCapabilityMutationOptions` in `src/shared/api/preferences.ts` saves a switch. Each save sends the whole list, so a mutation `scope` runs them one after another, each on the list the one before it left. `useCapabilities` shows the saves that still run on top of what is saved. When one fails, only its own switch goes back, and its row says so.
+
 ## Navigation
 
-`src/features/navigation/lib/capabilities.ts` lists the parts of Zumi that have a page, each with its category, path and icon. The rail, the All capabilities dialog, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `capabilities` texts. Add one only when its page works.
-
-The rail shows the pinned capabilities. Pins are kept on the device, in `localStorage` as `zumi:pins`. ⌘K also finds notes by title. The notes panel beside the rail lists every note by subject, and is closed at first.
+`src/features/navigation/lib/pages.ts` lists the pages with their path and icon. The rail, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `navigation.pages` texts. Add one only when its page works. ⌘K also opens the Capabilities dialog and finds notes by title. The notes panel beside the rail lists every note by subject, and is closed at first.
 
 Only the page scrolls: the rail and the header stay in place, and no scrollbar shows.
 

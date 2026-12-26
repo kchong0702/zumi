@@ -1,17 +1,18 @@
+import { useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
 import { FileText, House, Table } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { useNotes } from "@/features/notes";
+import { notesQueryOptions } from "@/shared/api/notes";
 import Dialog from "@/shared/components/Dialog";
 import styles from "@/shared/components/palette.module.css";
 import { noteLink } from "@/shared/lib/wikiPath";
-import { capabilities } from "../lib/capabilities";
+import { pages } from "../lib/pages";
 import { useNavigationStore } from "../state/navigationStore";
 
 function NoteItems({ goTo }: { goTo: (path: string) => void }) {
-  const { data: notes } = useNotes();
+  const { data: notes } = useQuery(notesQueryOptions);
   return notes?.map(({ path, title, subject }) => (
     <Command.Item
       key={path}
@@ -67,14 +68,14 @@ export default function CommandPalette() {
             <House />
             {t("navigation.home")}
           </Command.Item>
-          {capabilities.map(({ key, path, icon: Icon }) => (
+          {pages.map(({ key, path, icon: Icon }) => (
             <Command.Item
               key={key}
               className={styles.item}
               onSelect={() => goTo(path)}
             >
               <Icon />
-              {t(`capabilities.${key}.name`)}
+              {t(`navigation.pages.${key}`)}
             </Command.Item>
           ))}
           <Command.Item
@@ -82,7 +83,7 @@ export default function CommandPalette() {
             onSelect={() => open("capabilities")}
           >
             <Table />
-            {t("navigation.capabilities")}
+            {t("capabilities.title")}
           </Command.Item>
           <NoteItems goTo={goTo} />
         </Command.List>
