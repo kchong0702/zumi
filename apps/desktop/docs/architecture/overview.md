@@ -310,7 +310,7 @@ sequenceDiagram
 - A save names the version it was typed over. When the file has changed since, the API answers 409 and the user picks a version. When the newer version has the same text, it counts as saved. A file deleted since stays in the list with the user's text until they discard it.
 - Saves of one experiment go one at a time.
 
-**A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters.
+**A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters. At the user's daily limit the API answers 402 before anything starts: the output says so, above what the last run printed, and the code stays as it was.
 
 **Only Python runs.** When the script is in another language, the page says that it can be edited but not run. CUDA files are highlighted as C++ with CUDA's own words marked by `lib/languages.ts`.
 

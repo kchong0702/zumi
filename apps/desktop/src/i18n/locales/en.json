@@ -443,6 +443,7 @@
     "runFailures": {
       "not_started": "This couldn't be run. Try again.",
       "busy": "Other experiments are still running. Try again in a moment.",
+      "limitReached": "You've reached your daily limit. You can raise it in Usage, or carry on after it resets.",
       "not_run": "This code couldn't be run. Try again.",
       "result_edited": "It ran, but you changed its result in the note, so the note was left as it is.",
       "wiki_unavailable": "Your notes couldn't be reached. Look in History to see whether it ran, then try again.",

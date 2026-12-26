@@ -42,7 +42,10 @@ export default function RunPanel({
                   ? `experiments.runFailures.${error.code}`
                   : error instanceof HttpError && error.status === 429
                     ? "experiments.runFailures.busy"
-                    : "experiments.runFailures.not_started",
+                    : error instanceof HttpError &&
+                        error.code === "daily_limit_reached"
+                      ? "experiments.runFailures.limitReached"
+                      : "experiments.runFailures.not_started",
               )}
             </p>
           )}
