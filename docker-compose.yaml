@@ -107,6 +107,8 @@ services:
       GITEA__server__LFS_START_SERVER: "true"
       GITEA__repository__DEFAULT_BRANCH: main
       GITEA__repository__DEFAULT_PRIVATE: private
+      GITEA__repository__MAX_CREATION_LIMIT: 0
+      GITEA__repository__ALLOW_FORK_WITHOUT_MAXIMUM_LIMIT: "false"
       GITEA__service__DISABLE_REGISTRATION: "true"
     volumes:
       - gitea-data:/data

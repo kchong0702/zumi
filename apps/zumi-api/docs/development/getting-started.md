@@ -1,14 +1,58 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history and preferences, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history and preferences, and Postgres for its migrations, the `auth` module's tables and the MCP server's `tool_results`. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/zumi-api/.env.example` to `apps/zumi-api/.env`, which holds the development secrets of the `zumi-api` and `zumi-app` clients, a development `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` for the offline tokens, the Exa, Tavily and Brave keys and the SearXNG URL, empty, and the database URL, `ZUMI_API_DATABASE__URL`. An `.env` copied before the sign-in change lacks `ZUMI_API_SIGN_IN__CLIENT_SECRET` and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`; copy them from `.env.example`. An `.env` copied before the search providers and the reranker got their own tables has names the config refuses as unknown: give each search provider's variable the prefix `ZUMI_API_SEARCH__PROVIDERS__`, as in `.env.example`, and rename `ZUMI_API_SEARCH__RERANK__*` to `ZUMI_API_RERANK__*`. An older `.env` also has the encryption key as `ZUMI_API_SIGN_IN__TOKEN_KEY`; rename it to `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`. Anywhere but a laptop, set a real key: `openssl rand -base64 32`. With them empty, `web_search` asks only the public sites, which need no key.
+1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/zumi-api/.env.example` to `apps/zumi-api/.env`, which holds the development secrets of the `zumi-api` and `zumi-app` clients, a development `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` for the offline tokens, the Exa, Tavily and Brave keys and the SearXNG URL, empty, the local Gitea admin's password, the source bucket's address and empty keys, and the database URL, `ZUMI_API_DATABASE__URL`. An `.env` copied before the sign-in change lacks `ZUMI_API_SIGN_IN__CLIENT_SECRET` and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`; copy them from `.env.example`. An `.env` copied before the search providers and the reranker got their own tables has names the config refuses as unknown: give each search provider's variable the prefix `ZUMI_API_SEARCH__PROVIDERS__`, as in `.env.example`, and rename `ZUMI_API_SEARCH__RERANK__*` to `ZUMI_API_RERANK__*`. An older `.env` also has the encryption key as `ZUMI_API_SIGN_IN__TOKEN_KEY`; rename it to `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`. Anywhere but a laptop, set a real key: `openssl rand -base64 32`. With them empty, `web_search` asks only the public sites, which need no key.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `zumi_api` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `ZUMI_API_DATABASE__URL` in `.env`.
 3. Run `pnpm exec nx run zumi-api:migrate`. It runs `cargo run -p zumi-api migrate`, which creates the `zumi_api` schema when missing and applies the embedded migrations, keeping their versions in `zumi_api._sqlx_migrations`. `cargo run -p zumi-api migrate down` reverts every migration.
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
 5. Run `pnpm exec nx run zumi-api:dev`. The server listens on `127.0.0.1:8500`. `GET /health` answers `{"status":"ok","version":...}`.
+
+### Wiki
+
+The service makes each user's wiki on the local Gitea, which `pnpm run infra:up` starts on `http://localhost:3300`, as the admin `zumi-admin`. Make that admin once, with the password in `ZUMI_API_GITEA__PASSWORD`:
+
+```bash
+docker compose exec -u git gitea gitea admin user create --admin --username zumi-admin \
+  --email zumi-admin@zumi.invalid --password dev-zumi-gitea-password --must-change-password=false
+```
+
+Until then every `POST /api/wiki-tokens` answers 502 `wiki_unavailable` and runs go on without the wiki. Use a password of its own anywhere but a laptop: the account can read every user's wiki. A Gitea started before the service made wikis lacks the two settings that keep users' accounts from making repos; `docker compose up -d gitea` starts it again with them.
+
+### Jobs
+
+Gitea's tokens don't expire, so one command deletes the wiki tokens older than `[gitea] token_ttl` and exits, with 1 when some of it failed. Nothing in the server starts it. Run it from `apps/zumi-api`:
+
+```bash
+cargo run -p zumi-api delete-old-wiki-tokens
+```
+
+| Command                  | Schedule    | What it does                                            |
+| ------------------------ | ----------- | ------------------------------------------------------- |
+| `delete-old-wiki-tokens` | `0 3 * * *` | Deletes the wiki tokens on Gitea older than `token_ttl` |
+
+On Kubernetes, give it a `CronJob` with that `schedule`, the service's image and environment and `args: ["delete-old-wiki-tokens"]`. Until then, any cron on the host does, such as this crontab for Docker Compose. Without it, tokens pile up on Gitea and never stop working:
+
+```text
+0 3 * * * cd /path/to/zumi && docker compose --profile apps exec -T zumi-api /app/zumi-api delete-old-wiki-tokens
+```
+
+Two that run at once are safe: a token that is already gone counts as deleted.
+
+### Source files
+
+The raw files of sources go to a private S3 bucket. This repository's compose project runs none, so until you set one every `PUT /api/sources/{sha256}` answers 502 `sources_unavailable`; runs log it and go on. To use Cloudflare R2, make a private bucket and an API token that reads and writes only it, then set these in `apps/zumi-api/.env`:
+
+```bash
+ZUMI_API_SOURCES__URL=https://<account id>.r2.cloudflarestorage.com
+ZUMI_API_SOURCES__BUCKET=zumi-sources
+ZUMI_API_SOURCES__ACCESS_KEY_ID=...
+ZUMI_API_SOURCES__SECRET_ACCESS_KEY=...
+```
+
+Any S3-compatible server works the same way, with its own `ZUMI_API_SOURCES__REGION`.
 
 ### Reranker
 
@@ -73,6 +117,8 @@ curl -H "Authorization: Bearer $RUN_TOKEN" -H "Run-Id: $RUN_ID" -H 'Accept: appl
 
 The one-shot `zumi-api-migrate` service runs the same image with `migrate` once Postgres is healthy, and `zumi-api` starts only after it exits successfully and Keycloak is healthy.
 
+It reaches Gitea at `http://gitea:3000`, the address it also gives the harness for each wiki, so a harness started on the host can't use the wiki of a service started in Compose. The Gitea password and the source bucket come from `apps/zumi-api/.env`.
+
 It adds `zumi-api` to `[mcp] allowed_hosts`, so the harness can reach the MCP server at `http://zumi-api:8000/api/mcp`. Wherever it is deployed, `[mcp] allowed_hosts` must include the host name in the harness's `[mcp] url`. The MCP server answers any other host with 403, and the harness then runs without MCP tools, only logging a warning. The search keys and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` come from `apps/zumi-api/.env`. To rerank there, start the reranker and set `API_RERANK_URL=http://reranker:80`, its address inside Compose, in the root `.env`; the service takes it over the `ZUMI_API_RERANK__URL` in `apps/zumi-api/.env`, which is for a service started on the host.
 
 The service calls the harness at `API_HARNESS_URL`, `http://harness:8000` by default. This repository's compose project doesn't run the harness yet, so set `API_HARNESS_URL` in the root `.env`, such as `http://host.docker.internal:8300` for a harness started on the host.
@@ -93,7 +139,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p zumi-api` run
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p zumi-api`, on the database in `ZUMI_API_DATABASE__URL` unless `DATABASE_URL` names another.
 
-Tests need no Keycloak, harness or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. The schema, auth and MCP tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
+Tests need no Keycloak, harness, Gitea, S3 bucket or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. `tests/integration/common/gitea.rs` is a Gitea that takes only the admin and keeps repos, accounts, who reaches what and tokens, and `tests/integration/common/bucket.rs` a bucket that takes only signed requests. The schema, auth, MCP, wiki and sources tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p zumi-api

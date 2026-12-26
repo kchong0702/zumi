@@ -1,11 +1,13 @@
 mod app;
 mod database;
+mod gitea;
 mod harness;
 mod mcp;
 mod rerank;
 mod runs;
 mod search;
 mod sign_in;
+mod sources;
 mod validation;
 
 use anyhow::Context;
@@ -18,12 +20,14 @@ use validator::Validate;
 
 pub use app::{App, Environment};
 pub use database::Database;
+pub use gitea::GiteaServer;
 pub use harness::HarnessServer;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
 pub use search::{Provider, ProviderSettings, Search, Site};
 pub use sign_in::{OfflineTokenEncryptionKey, SignIn};
+pub use sources::Sources;
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +52,10 @@ pub struct Config {
     pub sign_in: SignIn,
     #[validate(nested)]
     pub runs: Runs,
+    #[validate(nested)]
+    pub gitea: GiteaServer,
+    #[validate(nested)]
+    pub sources: Sources,
 }
 
 impl Config {
@@ -122,6 +130,21 @@ mod tests {
             "a zero session idle time",
             ("ZUMI_API_SIGN_IN__SESSION_IDLE", "0s"),
             "sign_in.session_idle",
+        ),
+        (
+            "a zero wiki token life",
+            ("ZUMI_API_GITEA__TOKEN_TTL", "0s"),
+            "gitea.token_ttl",
+        ),
+        (
+            "a source storage address that isn't a URL",
+            ("ZUMI_API_SOURCES__URL", "r2"),
+            "sources.url",
+        ),
+        (
+            "no room for source files",
+            ("ZUMI_API_SOURCES__MAX_BYTES", "0"),
+            "sources.max_bytes",
         ),
         (
             "a zero run age",
@@ -217,6 +240,8 @@ mod tests {
             assert_eq!(config.sign_in.offline_token_encryption_key.0, [0; 32]);
             assert_eq!(config.runs.client_id, "zumi-harness");
             assert_eq!(config.runs.scopes, ["search", "browse"]);
+            assert_eq!(config.gitea.token_ttl.as_secs(), 86_400);
+            assert_eq!(config.sources.max_bytes, 50_000_000);
 
             Ok(())
         });

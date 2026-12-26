@@ -13,13 +13,7 @@ Sothoth's browser needs Node 22 or newer for `npx`, the maths check needs `node`
 
 ### The wiki
 
-The research agent reads and edits each user's wiki, a private repo on Gitea (see [the wiki](../architecture/overview.md#wiki)). The harness gets each run's repo and token from the Zumi API's `POST /api/wiki-tokens`, which also creates the repo, so it needs no Gitea settings of its own. That endpoint is #60 and isn't built yet: until it is, every run logs "the run runs without the wiki" and the research agent has no wiki. The Zumi API needs a Gitea admin to create users' repos; make one in the local Gitea with:
-
-```bash
-docker compose exec -u git gitea gitea admin user create --admin \
-  --username zumi-admin --password <password> --email zumi-admin@zumi.invalid \
-  --must-change-password=false
-```
+The research agent reads and edits each user's wiki, a private repo on Gitea (see [the wiki](../architecture/overview.md#wiki)). The harness gets each run's repo and token from the Zumi API's `POST /api/wiki-tokens`, which also creates the repo, so it needs no Gitea settings of its own. When it gives none, the run logs "the run runs without the wiki" and the research agent has no wiki. The Zumi API needs a Gitea admin to create users' repos: make it as [its getting-started page](../../../zumi-api/docs/development/getting-started.md#wiki) says.
 
 Each run keeps its checkout and its search index under `[wiki] dir`, a folder in the system's temporary folder by default, and removes them when it ends. The research agent's commits name it `[wiki] author_name` and `author_email`, with the message `[wiki] commit_message`. A line counts as the research agent's only when its commit has both, so changing either makes the lines committed under the old ones the user's, which the research agent then never changes. A run is sent back at most `[wiki] max_save_repairs` times, 2 by default, to fix pages that fail a check of the save, such as a change other than an added block to a page the user wrote in; after that the save fails and the run ends with an error. git and `git-lfs` get none of the harness's environment but `PATH`, `HOME`, `LANG` and the variables `[wiki] git_env` names, none by default. Behind a proxy or with a CA of your own, name the ones git needs there, such as `git_env = ["HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE"]`, or set `ZUMI_HARNESS_WIKI__GIT_ENV='["HTTPS_PROXY"]'`.
 
@@ -91,7 +85,7 @@ ZUMI_HARNESS_TEST_LEAN_IMAGE=zumi-lean uv run pytest tests/agents/sothoth/tools/
 
 The research agent reads sources with `fetch_source` (see [sources](../architecture/overview.md#sources)). Web pages, GitHub files, arXiv's HTML and YouTube captions are read in the harness's process and need nothing else. PDFs, and pages that show no text until JavaScript runs, are read in the `zumi-extract` sandbox, so they need `E2B_API_KEY` and that template; rendering a page also needs `[sandbox] internet = true`. `[sources]` in `config.toml` sets the download timeout and size limit, which also bounds what the sandbox gives back, the User-Agent, how much of a source one answer shows, the longest piece of a paragraph pySBD splits at once, the sandbox's time limits, how long Chromium lets a page's scripts run, whether Docling reads formulas, the caption languages, and the most bytes and pages a file the user uploads may have (`upload_max_bytes` and `upload_max_pages`).
 
-The ledger is the `research_sources`, `research_source_versions`, `research_snapshots` and `research_reads` tables, which `harness:migrate` creates. The raw files go to the Zumi API's `PUT /api/sources/<sha256>`, which is #60 and isn't built yet: until it is, reads have no `file_id`, and with the Zumi API running each read logs "the source's raw file was not kept".
+The ledger is the `research_sources`, `research_source_versions`, `research_snapshots` and `research_reads` tables, which `harness:migrate` creates. The raw files go to the Zumi API's `PUT /api/sources/<sha256>`, which needs a bucket (see [the Zumi API's source files](../../../zumi-api/docs/development/getting-started.md#source-files)): without one each read logs "the source's raw file was not kept".
 
 A file the user uploads reaches the research agent as `asset:<sha256>` in their message, and `fetch_source` fetches it from the Zumi API's `GET /api/uploads/<sha256>` with the run's token (see [uploads](../architecture/overview.md#uploads)). Neither that endpoint nor the app's upload is built yet, so locally `fetch_source` answers that the file isn't one the user uploaded, or that the run can't reach the Zumi API.
 
@@ -148,7 +142,7 @@ UPDATE harness.research_source_checks SET next_check_at = now()
 WHERE source_id = '<source id>';
 ```
 
-`[source_refresh]` in `config.toml` sets the days from a run citing a source to its first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), how many times a refresh run sends the model back to fix claims still citing an old snapshot before it highlights them (`max_repairs`), and how many times one user's refresh is sent again, once a day, while no refresh run finished it (`max_refresh_retries`). `[research]` sets how many days an uncited read is kept after its run ends (`uncited_keep_days`) before the job `delete-uncited-reads` deletes it. A refresh run needs the wiki, so it needs the Zumi API's wiki tokens (#60); without them it answers that it has no wiki and changes nothing.
+`[source_refresh]` in `config.toml` sets the days from a run citing a source to its first check (`first_check_days`), the most days between two checks (`max_check_days`), the model tokens one user's refresh runs may use in a UTC day (`daily_repair_tokens`), how many times a refresh run sends the model back to fix claims still citing an old snapshot before it highlights them (`max_repairs`), and how many times one user's refresh is sent again, once a day, while no refresh run finished it (`max_refresh_retries`). `[research]` sets how many days an uncited read is kept after its run ends (`uncited_keep_days`) before the job `delete-uncited-reads` deletes it. A refresh run needs the wiki, so it needs the Zumi API's wiki tokens; without them it answers that it has no wiki and changes nothing.
 
 ### Jobs
 
@@ -270,7 +264,7 @@ ZUMI_HARNESS_TEST_DATABASE_URL=postgresql+psycopg://zumi:zumi@127.0.0.1:5433/zum
 
 Tests marked `nats`, the outbox tests, also need a NATS server with JetStream at `ZUMI_HARNESS_TEST_NATS_URL`, such as the one `pnpm run infra:up` starts (`nats://127.0.0.1:4222`); each makes streams of its own there and deletes them. Each of those tests works in a schema of its own and drops it. The recovery tests start two or three apps on that schema, one standing in for a replica that dies or shuts down mid-run, with a tool that waits until the test lets it answer. Readers in those tests look again only after 30 seconds, so a test that follows a run within its time limit passes only when `NOTIFY` works.
 
-The wiki tests run against a bare git repo, and against Gitea too when `ZUMI_HARNESS_TEST_GITEA_URL` points at one and `ZUMI_HARNESS_TEST_GITEA_ADMIN` holds an admin's `user:password`; each makes a user and repo of its own there and removes them. With the local Gitea and the admin made above:
+The wiki tests run against a bare git repo, and against Gitea too when `ZUMI_HARNESS_TEST_GITEA_URL` points at one and `ZUMI_HARNESS_TEST_GITEA_ADMIN` holds an admin's `user:password`; each makes a user and repo of its own there and removes them. With the local Gitea and the Zumi API's admin:
 
 ```bash
 ZUMI_HARNESS_TEST_GITEA_URL=http://127.0.0.1:3300 ZUMI_HARNESS_TEST_GITEA_ADMIN=zumi-admin:<password> uv run pytest tests/agents/sothoth/test_wiki.py

@@ -6,7 +6,7 @@ use secrecy::ExposeSecret;
 use sqlx::postgres::PgConnectOptions;
 use telemetry::{Service, Telemetry};
 use tracing::error;
-use zumi_api::{config::Config, schema::Schema, server};
+use zumi_api::{config::Config, delete_old_wiki_tokens, schema::Schema, server};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Direction {
@@ -21,6 +21,8 @@ enum Command {
         #[arg(default_value = "up")]
         direction: Direction,
     },
+    #[command(about = "Delete the wiki tokens on Gitea older than gitea.token_ttl")]
+    DeleteOldWikiTokens,
 }
 
 #[derive(Parser)]
@@ -52,6 +54,9 @@ async fn run(config: Config, command: Option<Command>) -> anyhow::Result<()> {
         Some(Command::Migrate {
             direction: Direction::Down,
         }) => schema.undo().await.context("failed to migrate down"),
+        Some(Command::DeleteOldWikiTokens) => delete_old_wiki_tokens(config)
+            .await
+            .context("failed to delete the old wiki tokens"),
     }
 }
 
