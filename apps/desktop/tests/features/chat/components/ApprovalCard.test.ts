@@ -18,7 +18,7 @@ const email: Approval = {
     to: ["ali@example.com", "mei@example.com"],
     replyToMessageId: "m-1",
   },
-  details: null,
+  target: null,
   question: null,
   canAlwaysAllow: true,
   status: "waiting",
@@ -50,7 +50,7 @@ test("deleting a job names the job and can't be always allowed", () => {
   const html = show({
     tool: "delete_schedule",
     args: { id: "job-1" },
-    details: "Morning brief\nEvery weekday at 08:00",
+    target: { task: "Morning brief", when: "Every weekday at 08:00" },
     canAlwaysAllow: false,
   });
 
@@ -58,6 +58,57 @@ test("deleting a job names the job and can't be always allowed", () => {
   expect(html).toContain("Morning brief");
   expect(html).not.toContain("job-1");
   expect(buttons(html)).toEqual(["Allow once", "Deny"]);
+});
+
+const review = {
+  summary: "Review",
+  startTime: "2026-12-28T12:00:00",
+  endTime: "2026-12-28T13:00:00",
+  allDay: false,
+  location: null,
+  attendees: ["ali@example.com"],
+  oneOfSeries: true,
+  link: "https://calendar.google.com/review",
+};
+
+test("a change to an event shows the event, and what changes before and after", () => {
+  const html = show({
+    tool: "google_calendar_update_event",
+    args: { eventId: "e-1", startTime: "2026-12-28T14:00:00" },
+    target: review,
+  });
+
+  expect(html).toContain("Change this event?");
+  expect(html).toMatch(/Title<\/dt><dd>Review/);
+  expect(html).toMatch(/<s[^>]*>[^<]*12:00[^<]*<\/s>[^<]*2:00/);
+  expect(html).toMatch(/Guests<\/dt><dd>ali@example.com/);
+  expect(html).toContain("It stays as long as it is now.");
+  expect(html).toContain("This is one date of a repeating event.");
+  expect(html).toContain("Google emails the guests about it.");
+  expect(html).toContain('href="https://calendar.google.com/review"');
+  expect(html).not.toMatch(/e-1|Ends/);
+});
+
+test("a forwarded email shows apart from what the user adds", () => {
+  const html = show({
+    tool: "gmail_forward",
+    args: { messageId: "m-1", to: ["mei@example.com"], forwardText: "**FYI**" },
+    target: {
+      from: "ali@example.com",
+      subject: "Report",
+      body: "Here **it** is.",
+      attachments: ["report.pdf"],
+      shortened: true,
+    },
+  });
+  const [added, original] = html.split("The email you&#x27;re forwarding");
+
+  expect(added).toMatch(/To<\/dt><dd>mei@example.com/);
+  expect(added).toContain("<strong>FYI</strong>");
+  expect(original).toMatch(/From<\/dt><dd>ali@example.com/);
+  expect(original).toMatch(/Files<\/dt><dd>report.pdf/);
+  expect(original).toContain("Here **it** is.");
+  expect(original).toContain("Only the start is shown here.");
 });
 
 test("a new job says when it runs in words, whatever the time looks like", () => {

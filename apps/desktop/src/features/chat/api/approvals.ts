@@ -21,7 +21,7 @@ export interface Approval {
   threadId: string;
   tool: string;
   args: Record<string, unknown>;
-  details: string | null;
+  target: Record<string, unknown> | null;
   question: ApprovalQuestion | null;
   canAlwaysAllow: boolean;
   status:

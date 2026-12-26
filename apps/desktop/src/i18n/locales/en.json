@@ -191,6 +191,14 @@
           "question": "Save this draft?",
           "name": "Email draft"
         },
+        "gmail_send_draft": {
+          "question": "Send this draft?",
+          "name": "Email draft sent"
+        },
+        "gmail_forward": {
+          "question": "Forward this email?",
+          "name": "Forwarded email"
+        },
         "google_calendar_create_event": {
           "question": "Add this event?",
           "name": "New event"
@@ -243,7 +251,17 @@
         "attendees": "Guests",
         "description": "Details",
         "when": "When",
-        "timezone": "Time zone"
+        "timezone": "Time zone",
+        "from": "From",
+        "date": "Sent",
+        "calendar": "Calendar",
+        "allDay": "All day",
+        "recurrenceData": "Repeats",
+        "attachments": "Files",
+        "forwardText": "Message",
+        "addedAttendees": "Adds",
+        "removedAttendeeEmails": "Removes",
+        "addGoogleMeetUrl": "Google Meet"
       },
       "allow": "Allow once",
       "alwaysAllow": "Always allow",
@@ -251,7 +269,20 @@
       "deny": "Deny",
       "asks": "{{provider}} asks too",
       "loadFailed": "What needs your OK couldn't be loaded.",
-      "modeFailed": "That wasn't saved. Try again."
+      "modeFailed": "That wasn't saved. Try again.",
+      "yes": "Yes",
+      "was": "Before",
+      "nothing": "Empty",
+      "forwarded": "The email you're forwarding",
+      "notes": {
+        "sameLength": "It stays as long as it is now.",
+        "oneOfSeries": "This is one date of a repeating event. The others stay as they are.",
+        "series": "This is a repeating event, and it covers every date.",
+        "guests": "Google emails the guests about it.",
+        "shortened": "Only the start is shown here.",
+        "draftFiles": "Google doesn't say whether a draft has files. Open it to check.",
+        "open": "Open it in Google"
+      }
     },
     "failures": {
       "not_sent": "Your message couldn't be sent. Try again.",
@@ -675,7 +706,9 @@
       "stop": "Ask me again",
       "actions": {
         "gmail_send_message": "Send emails",
-        "google_calendar_create_event": "Add events with guests"
+        "gmail_forward": "Forward emails",
+        "google_calendar_create_event": "Add events other people can see",
+        "google_calendar_update_event": "Change events other people can see"
       }
     }
   }

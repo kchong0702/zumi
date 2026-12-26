@@ -1,25 +1,21 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { describeWhen } from "@/features/schedule";
+import ExternalLink from "@/shared/components/ExternalLink";
 import Markdown from "@/shared/components/Markdown";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import type { Approval, ApprovalDecision } from "../api/approvals";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useApprovalActions } from "../hooks/useApprovals";
-import {
-  approvalFields,
-  editedArgs,
-  isWhen,
-  textOf,
-} from "../lib/approvalFields";
+import { approvalFields, editedArgs } from "../lib/approvalFields";
 import { decideApproval } from "../state/connection";
 import styles from "./ApprovalCard.module.css";
+import ApprovalFields from "./ApprovalFields";
 
 export default function ApprovalCard({ approval }: { approval: Approval }) {
   const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const { tool, args, details, question, status, canAlwaysAllow } = approval;
+  const { tool, args, target, question, status, canAlwaysAllow } = approval;
   const { busy, failed } = useApprovalActions(approval);
   const waiting = status === "waiting";
   const done = status === "allowed" || status === "auto" || status === "always";
@@ -30,10 +26,29 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
   const title = t(waiting ? `${named}.question` : `${named}.name`, {
     tool: tool.replaceAll("_", " "),
   });
-  const fields = approvalFields(args).filter(
-    ({ name }) => name !== "id" || !details,
-  );
+  const forwards = tool === "gmail_forward" && target !== null;
+  const fields = approvalFields(args, forwards ? {} : target);
   const editable = fields.filter((field) => field.editable);
+  const changesEvent =
+    tool === "google_calendar_update_event" ||
+    tool === "google_calendar_delete_event";
+  const notes = target
+    ? [
+        "startTime" in args &&
+          !("endTime" in args) &&
+          t("chat.approval.notes.sameLength"),
+        target.oneOfSeries === true && t("chat.approval.notes.oneOfSeries"),
+        changesEvent &&
+          Array.isArray(target.recurrenceData) &&
+          t("chat.approval.notes.series"),
+        changesEvent &&
+          Array.isArray(target.attendees) &&
+          target.attendees.length > 0 &&
+          t("chat.approval.notes.guests"),
+        tool === "gmail_send_draft" && t("chat.approval.notes.draftFiles"),
+        target.shortened === true && t("chat.approval.notes.shortened"),
+      ].filter((note) => typeof note === "string")
+    : [];
   const label = (name: string) => {
     const key = `chat.approval.fields.${name}`;
     return i18n.exists(key)
@@ -58,7 +73,6 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
         {t(`chat.approval.status.${status}`)}
       </p>
       <p className={styles.title}>{title}</p>
-      {(waiting || done) && details && <p className={styles.body}>{details}</p>}
       {!waiting && !done ? null : waiting && draft ? (
         <form onSubmit={save}>
           {editable.map(({ name, long }) => (
@@ -92,27 +106,28 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
         </form>
       ) : (
         <>
-          <dl className={styles.fields}>
-            {fields
-              .filter(({ long }) => !long)
-              .map(({ name, value }) => (
-                <div key={name} className={styles.field}>
-                  <dt>{label(name)}</dt>
-                  <dd>
-                    {isWhen(value)
-                      ? describeWhen(t, value)
-                      : textOf(name, value)}
-                  </dd>
-                </div>
-              ))}
-          </dl>
-          {fields
-            .filter(({ long }) => long)
-            .map(({ name, value }) => (
-              <p key={name} className={styles.body} aria-label={label(name)}>
-                {textOf(name, value)}
-              </p>
-            ))}
+          <ApprovalFields fields={fields} label={label} />
+          {forwards && (
+            <div className={styles.quoted}>
+              <p className={styles.label}>{t("chat.approval.forwarded")}</p>
+              <ApprovalFields
+                fields={approvalFields({}, target)}
+                label={label}
+              />
+            </div>
+          )}
+          {notes.map((note) => (
+            <p key={note} className={styles.note}>
+              {note}
+            </p>
+          ))}
+          {typeof target?.link === "string" && (
+            <p className={styles.note}>
+              <ExternalLink href={target.link} className={styles.link}>
+                {t("chat.approval.notes.open")}
+              </ExternalLink>
+            </p>
+          )}
           {waiting && question && (
             <div className={styles.question}>
               <p className={styles.label}>
@@ -167,7 +182,7 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
                       Object.fromEntries(
                         editable.map(({ name, value }) => [
                           name,
-                          textOf(name, value),
+                          String(value),
                         ]),
                       ),
                     )
