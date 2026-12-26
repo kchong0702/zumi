@@ -5,6 +5,7 @@ import { ExperimentPage } from "@/features/experiments";
 import { HomePage } from "@/features/home";
 import { NotePage } from "@/features/notes";
 import { ResearchPage } from "@/features/research";
+import { SchedulePage } from "@/features/schedule";
 import { useApplyTheme } from "@/shared/theme/useApplyTheme";
 import AppShell from "./shell/AppShell";
 
@@ -19,6 +20,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <HomePage /> },
       { path: "/chat", element: <ChatPage /> },
+      { path: "/schedule", element: <SchedulePage /> },
       { path: "/research", element: <ResearchPage /> },
       { path: "/notes/*", element: <NotePage /> },
       { path: "/experiments/:name", element: <ExperimentPage /> },

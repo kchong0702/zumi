@@ -1,0 +1,57 @@
+.page {
+  padding: 40px 32px 64px;
+}
+
+.column {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.title {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 6px 0 24px;
+  font-size: 13px;
+  color: var(--t3);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.empty {
+  padding: 40px 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  text-align: center;
+  font-size: 14px;
+  color: var(--t2);
+}
+
+.empty p {
+  margin: 0 0 8px;
+}
+
+.empty .example {
+  margin-bottom: 20px;
+  color: var(--t3);
+}
+
+.more {
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.link {
+  color: var(--acc);
+}

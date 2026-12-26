@@ -49,6 +49,20 @@
         }
       ]
     },
+    "schedule": {
+      "name": "Schedule",
+      "description": "Jobs Zumi runs on its own at set times. Ask for one in chat, then change it here.",
+      "features": [
+        {
+          "name": "Repeating jobs",
+          "what": "Every day, on chosen days or once a month"
+        },
+        {
+          "name": "One-off jobs",
+          "what": "Run once, then stop"
+        }
+      ]
+    },
     "research": {
       "name": "Research",
       "description": "Answers from your notes first, then the web, with sources.",
@@ -195,6 +209,7 @@
       "notSaved": "Your answer couldn't be saved. Try again.",
       "loadFailed": "Your quizzes couldn't be loaded."
     },
+    "scheduled": "From your schedule",
     "steps": {
       "ask_research_agent": "Asking the research agent",
       "start_async_task": "Starting the research",
@@ -225,6 +240,10 @@
       "run_experiment": "Running an experiment",
       "check_lean_proof": "Checking a proof",
       "task": "Looking into one part",
+      "create_schedule": "Scheduling a job",
+      "list_schedules": "Looking at your schedule",
+      "update_schedule": "Changing a job",
+      "delete_schedule": "Deleting a job",
       "other": "Working on it"
     }
   },
@@ -419,5 +438,65 @@
     "videoPart": "YouTube · {{start}} – {{end}} · opens in your browser",
     "videoFrom": "YouTube · from {{start}} · opens in your browser",
     "experimentEdited": "Edited by you, run again to update"
+  },
+  "schedule": {
+    "title": "Schedule",
+    "subtitle": "Jobs Zumi runs on its own at set times. Results arrive in chat.",
+    "loadFailed": "Your schedule couldn't be loaded.",
+    "empty": "No jobs yet. Ask Zumi in chat to do something at a set time.",
+    "example": "For example: “Send me a morning brief every weekday at 8.”",
+    "openChat": "Open chat",
+    "more": "To add a job, ask Zumi in chat.",
+    "when": {
+      "once": "Once, on {{date}} at {{time}}",
+      "daily": "Every day at {{time}}",
+      "weekdays": "Every weekday at {{time}}",
+      "weekly": "Every {{days}} at {{time}}",
+      "monthly": "Every month on day {{day}} at {{time}}",
+      "monthEnd": "Every month on day {{day}} or the last day, at {{time}}"
+    },
+    "place": "{{place}} time",
+    "placeTime": "The time is in {{place}} time.",
+    "next": "Next run {{at}}",
+    "runsOnce": "Runs once, then stops",
+    "last": "Last run {{at}}: {{result}}",
+    "status": {
+      "paused": "Paused",
+      "done": "Done",
+      "missed": "Didn't run"
+    },
+    "results": {
+      "starting": "starting…",
+      "started": "started",
+      "worked": "worked",
+      "failed": "something went wrong",
+      "stopped": "stopped",
+      "sign_in_needed": "it couldn't start, because you need to sign in again",
+      "unavailable": "it couldn't start"
+    },
+    "switch": "Run “{{task}}” on schedule",
+    "pause": "Pause",
+    "resume": "Resume",
+    "edit": "Edit job",
+    "delete": "Delete job",
+    "deleteQuestion": "Delete this job? Zumi won't run it again.",
+    "deleteFailed": "The job couldn't be deleted. Try again.",
+    "task": "What Zumi does",
+    "repeats": "Runs",
+    "repeat": {
+      "once": "Once",
+      "weekly": "On chosen days",
+      "monthly": "Every month"
+    },
+    "date": "Date",
+    "day": "Day of the month",
+    "days": "Days",
+    "time": "Time",
+    "monthEnd": "In shorter months it runs on the last day.",
+    "timePassed": "That time has already passed. Pick a later one.",
+    "resumePassed": "Its time has already passed. Edit the job to pick a later one.",
+    "changed": "This job just changed. Check it, then try again.",
+    "changedWhileEditing": "This job changed while you were editing, so nothing was saved. Close this and open it again.",
+    "saveFailed": "Your change couldn't be saved. Try again."
   }
 }

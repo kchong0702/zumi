@@ -27,6 +27,7 @@ const post = ({ id, text, threadId, mode, openNote, answer }: Run) =>
           threadId,
           mode: mode ?? "normal",
           openNote,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
   );
 
@@ -97,8 +98,8 @@ export function followUnanswered(threadId: string, messages: Message[]) {
     messages.filter(({ role }) => role === "assistant").map((m) => m.runId),
   );
   const unanswered = messages.filter(
-    ({ role, runId }) =>
-      role === "user" && !answered.has(runId) && !findRun(runId),
+    ({ role, runId, scheduled }) =>
+      role === "user" && !scheduled && !answered.has(runId) && !findRun(runId),
   );
   useChatStore.getState().add(
     unanswered.map(({ runId, content, createdAt }) => ({

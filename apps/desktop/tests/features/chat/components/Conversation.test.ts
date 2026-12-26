@@ -9,11 +9,12 @@ import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
 
-const said = (content: string): Message => ({
+const said = (content: string, scheduled = false): Message => ({
   id: content,
   runId: content,
   role: "user",
   content,
+  scheduled,
   createdAt: "2026-12-23T09:00:00Z",
 });
 
@@ -55,4 +56,14 @@ test("the general chat shows no subject's messages", () => {
 
   expect(html).toContain("Plan my day");
   expect(html).not.toMatch(/What is a pod|sync wave|Ask about/);
+});
+
+test("a job's message is shown as from the schedule", () => {
+  queryClient.setQueryData(messagesQueryOptions("general").queryKey, {
+    pages: [[said("Send me a brief", true)]],
+    pageParams: [null],
+  });
+
+  expect(show()).toMatch(/From your schedule.*Send me a brief/);
+  expect(show("Kubernetes")).not.toContain("From your schedule");
 });

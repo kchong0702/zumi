@@ -9,6 +9,7 @@ export interface Message {
   runId: string;
   role: "user" | "assistant";
   content: string;
+  scheduled: boolean;
   createdAt: string;
 }
 

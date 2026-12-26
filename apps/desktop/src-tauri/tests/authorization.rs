@@ -16,7 +16,10 @@ fn the_page_asks_for_a_code_with_pkce_at_the_loopback_address() {
     assert_eq!(query["response_type"], "code");
     assert_eq!(query["redirect_uri"], CALLBACK);
     assert_eq!(query["code_challenge_method"], "S256");
-    assert_eq!(query["scope"], "openid offline_access app search browse");
+    assert_eq!(
+        query["scope"],
+        "openid offline_access app search browse schedule"
+    );
 }
 
 #[test]
