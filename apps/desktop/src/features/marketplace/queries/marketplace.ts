@@ -3,6 +3,7 @@ import {
   queryOptions,
   type QueryClient,
 } from "@tanstack/react-query";
+import { changeCapabilityMutationOptions } from "@/shared/api/preferences";
 import {
   addItem,
   cancelConnection,
@@ -61,6 +62,12 @@ export const removeItemMutationOptions = (id: string) =>
   mutationOptions({
     mutationKey: itemChangeKey(id),
     mutationFn: () => removeItem(id),
+    onSuccess: (_data, _variables, _result, { client }) =>
+      void client
+        .getMutationCache()
+        .build(client, changeCapabilityMutationOptions)
+        .execute({ id, on: true })
+        .catch(() => undefined),
     onSettled: (_data, _error, _item, _result, { client }) =>
       reloadItems(client),
   });

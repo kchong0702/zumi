@@ -368,6 +368,7 @@ sequenceDiagram
 - While the browser is open the card says so and offers Cancel. That lives in `state/connectionStore.ts`, and each change is a mutation under the item's own key, so leaving the page and coming back shows the same.
 - An update sends no authorization, because the account stays connected.
 - The Zumi API redeems the code and keeps the access. The app never gets a provider's token.
+- Removing an item also takes it off the [list of what is off](#capabilities), so it is on when it is installed again.
 - `lib/problem.ts` turns the codes of the API and the Rust side into the messages under `marketplace.problems`. Cancelling shows none.
 
 ## Capabilities
