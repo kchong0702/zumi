@@ -20,6 +20,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, JsonValue
 
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpSettings
+from src.infrastructure.observability.propagation import traced_client
 
 
 def _reason(error: BaseException) -> str:
@@ -64,6 +65,7 @@ def _connection(
         transport="streamable_http",
         url=url,
         auth=run_tokens,
+        httpx_client_factory=traced_client,
         timeout=mcp.timeout_s,
         sse_read_timeout=mcp.timeout_s,
         session_kwargs={"read_timeout_seconds": timedelta(seconds=mcp.timeout_s)},

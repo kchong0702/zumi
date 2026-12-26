@@ -764,6 +764,29 @@ def test_a_wake_while_an_action_waits_for_the_user_leaves_its_news_to_their_answ
     assert _text(answered) == "Not sent, and your plan is ready."
 
 
+def test_a_task_and_its_wake_stay_in_the_trace_of_the_users_message(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    trace = uuid4().hex
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(database, 3)
+
+    assert _rows(
+        database,
+        "SELECT client_id, split_part(traceparent, '-', 2) AS trace FROM runs"
+        " ORDER BY created_at",
+    ) == [
+        {"client_id": "zumi-channel", "trace": trace},
+        {"client_id": "harness", "trace": trace},
+        {"client_id": "harness-wake", "trace": trace},
+    ]
+
+
 def test_a_second_wake_for_the_same_news_tells_zumi_nothing(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

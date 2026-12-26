@@ -238,6 +238,9 @@ class LeasedRun(BaseModel):
     input: RunAgentInput | None
     """The turn the run runs, none when the saved one can't be read"""
 
+    traceparent: str | None
+    """The trace of the request that sent the run, none when it wasn't traced"""
+
     started_at: datetime | None
     """When a process first started the run, none before one did"""
 

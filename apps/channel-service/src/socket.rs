@@ -26,7 +26,7 @@ use tokio::{
     time::{Instant, interval_at, sleep_until, timeout},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{Instrument, info, info_span, warn};
 use uuid::Uuid;
 
 use crate::{
@@ -258,8 +258,9 @@ impl Peer {
 
     fn act(&self, run_id: RunId, action: RunAction) {
         let peer = self.clone();
+        let span = info_span!("run action", %run_id);
 
-        tokio::spawn(self.sockets.relays.track(async move {
+        let acting = async move {
             let acted = timeout(peer.sockets.cancel_timeout, async {
                 let run = peer.own_run(run_id).await?;
                 Some(peer.sockets.relays.act(&run, &action).await)
@@ -287,7 +288,9 @@ impl Peer {
                 }
                 Ok(None | Some(Ok(()))) => {}
             }
-        }));
+        };
+
+        tokio::spawn(self.sockets.relays.track(acting.instrument(span)));
     }
 
     async fn read(

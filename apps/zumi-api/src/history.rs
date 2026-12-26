@@ -14,6 +14,7 @@ use axum::{
 use keycloak_auth::{Keycloak, User};
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use telemetry::trace_headers;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -197,7 +198,12 @@ impl History {
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, Error> {
         let token = self.keycloak.exchange(user, &self.harness.audience).await?;
-        let response = request.bearer_auth(token.as_str()).send().await?;
+
+        let response = request
+            .bearer_auth(token.as_str())
+            .headers(trace_headers())
+            .send()
+            .await?;
 
         match response.status() {
             status if status.is_success() => Ok(response),

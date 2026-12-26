@@ -3,6 +3,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::types;
+use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use super::{Error, RunState, Schedules, When, next_run};
@@ -165,12 +166,15 @@ impl Schedules {
 
         while let Some(due) = self.lease().await? {
             let schedules = self.clone();
+            let span = info_span!("scheduled run", schedule = %due.id, run_id = %due.run_id);
 
-            self.tasks.spawn(async move {
+            let starting = async move {
                 if let Err(error) = schedules.start(due).await {
                     tracing::error!(%error, "a job's start could not be recorded");
                 }
-            });
+            };
+
+            self.tasks.spawn(starting.instrument(span));
         }
 
         Ok(())

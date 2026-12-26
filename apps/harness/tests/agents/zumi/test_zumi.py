@@ -37,6 +37,7 @@ from mlflow.entities import Feedback
 from pydantic import Field
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
@@ -172,6 +173,9 @@ class ZumiApiStandIn:
     """The files users uploaded, by user and SHA-256, or the status answered in place
     of one"""
 
+    traceparents: list[str] = field(default_factory=list)
+    """The traceparent of each request that sent one"""
+
 
 def _claims(realm: Realm, request: Request) -> dict[str, str] | None:
     """The claims of the request's bearer token when the realm issued it for the Zumi
@@ -195,6 +199,13 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
     """A Zumi API that registers runs as their user, ends them and issues the harness
     the run tokens of a run of the user it names, as the contract in #84 says"""
     app = FastAPI()
+
+    @app.middleware("http")
+    async def keep_traceparent(
+        request: Request, answer: RequestResponseEndpoint
+    ) -> Response:
+        api.traceparents += request.headers.getlist("traceparent")
+        return await answer(request)
 
     @app.put("/api/runs/{run_id}")
     async def register(run_id: UUID, request: Request) -> Response:
@@ -301,6 +312,9 @@ class McpServer:
     results: list[dict[str, str]] = field(default_factory=list)
     """What web_search finds"""
 
+    traceparents: list[str] = field(default_factory=list)
+    """The traceparent of each request that sent one"""
+
 
 class _RunTokenCheck:
     def __init__(self, app: ASGIApp, api: ZumiApiStandIn, mcp: McpServer) -> None:
@@ -319,6 +333,8 @@ class _RunTokenCheck:
         run_id = headers.get(b"run-id", b"").decode()
         self.mcp.seen.append(token)
         self.mcp.run_ids.append(run_id)
+        if b"traceparent" in headers:
+            self.mcp.traceparents.append(headers[b"traceparent"].decode())
         if b"idempotency-key" in headers:
             self.mcp.keys.append(headers[b"idempotency-key"].decode())
         try:
@@ -1372,6 +1388,58 @@ def test_a_run_the_zumi_api_refuses_ends_as_tools_unavailable_without_another_tr
         log["attempt"] for log in logs if log["event"] == ("registering the run failed")
     ] == [1]
     assert api.ended == set()
+
+
+def test_a_run_and_what_it_calls_are_in_the_trace_of_the_request_that_sent_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    trace = uuid4().hex
+    zumi = ScriptedChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("The dentist at 9.")]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+        _run(client, realm, "What's on today?")
+
+    assert len(api.traceparents) == len(api.registered + api.asked) + len(api.ended)
+    assert len(mcp.traceparents) == len(mcp.seen)
+    assert {sent.split("-")[1] for sent in api.traceparents + mcp.traceparents} == {
+        trace
+    }
+
+
+def test_a_run_taken_over_stays_in_the_trace_of_the_request_that_sent_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    trace = uuid4().hex
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!"), AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client:
+        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+        _run(client, realm, "hi", RUN_ID)
+    with database.begin() as connection:
+        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+            connection.execute(text(f"DELETE FROM {table}"))
+        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
+        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
+        connection.execute(
+            text("UPDATE runs SET status = 'running', finished_at = NULL")
+        )
+    api.traceparents.clear()
+    with _app(zumi, zumi, browser) as other:
+        events = _events(other.get(f"/runs/{RUN_ID}/events", headers=realm.headers()))
+
+    assert any(event.get("name") == "run_resumed" for _, event in events)
+    assert {sent.split("-")[1] for sent in api.traceparents} == {trace}
 
 
 def test_a_registration_that_fails_once_is_tried_again(

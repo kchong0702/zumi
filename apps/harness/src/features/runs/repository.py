@@ -115,6 +115,7 @@ _LEASED_RUN = (
     models.Run.client_id,
     models.Run.status,
     models.Run.input,
+    models.Run.traceparent,
     models.Run.attempts,
     models.Run.cancel_requested_at.is_not(None).label("cancel_requested"),
 )
@@ -248,6 +249,16 @@ async def get_thread_by_id(
             )
         ).first()
     return None if thread is None else ThreadRead.model_validate(thread._asdict())
+
+
+async def get_run_traceparent(
+    sessions: async_sessionmaker[AsyncSession], run_id: str
+) -> str | None:
+    """The trace of the request that sent the run, none when it wasn't traced"""
+    async with sessions() as session:
+        return await session.scalar(
+            select(models.Run.traceparent).where(models.Run.id == run_id)
+        )
 
 
 async def list_deep_research_progress(
@@ -414,6 +425,7 @@ async def create_run(
     announced: RunStartedPayload | None = None,
     queued: CustomEvent | None = None,
     delivery: Delivery = Delivery.queue,
+    traceparent: str | None = None,
     approval_expires_after: timedelta | None = None,
 ) -> RunStatus:
     """Records client_id's turn as a run with status, registering or pending, with its
@@ -469,6 +481,7 @@ async def create_run(
                     status=status,
                     input=turn.model_dump(mode="json", by_alias=True),
                     delivery=delivery,
+                    traceparent=traceparent,
                 )
             )
             if (
@@ -820,6 +833,7 @@ def _leased_run(row: Row, leased: bool) -> LeasedRun:
         client_id=row.client_id,
         status=row.status,
         input=turn,
+        traceparent=row.traceparent,
         started_at=row.started_at,
         attempts=row.attempts,
         resumable=row.resumable,
