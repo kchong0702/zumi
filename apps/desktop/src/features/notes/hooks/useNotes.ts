@@ -1,5 +1,4 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
 import { notesQueryOptions, type ListedNote } from "@/shared/api/notes";
 import { topicsQueryOptions } from "@/shared/api/topics";
 import { useThemeStore } from "@/shared/theme/themeStore";
@@ -34,18 +33,6 @@ export function useDiagram(source: string) {
 
 export function useFile(path: string) {
   return useQuery(fileQueryOptions(path));
-}
-
-export function useFileElement(file: Blob) {
-  return useCallback(
-    (element: HTMLImageElement | HTMLVideoElement | null) => {
-      if (!element) return;
-      const url = URL.createObjectURL(file);
-      element.src = url;
-      return () => URL.revokeObjectURL(url);
-    },
-    [file],
-  );
 }
 
 export function useOpenSavedCopy() {

@@ -2,6 +2,7 @@ import { Paperclip, Send, Sparkles } from "lucide-react";
 import {
   useRef,
   useState,
+  type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -12,6 +13,7 @@ import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useAttachments } from "../hooks/useAttachments";
 import { useSendMessage } from "../hooks/useChat";
+import { useFileDrop } from "../hooks/useFileDrop";
 import { withAttachments } from "../lib/attachments";
 import { useChatStore } from "../state/chatStore";
 import ApprovalModeSelect from "./ApprovalModeSelect";
@@ -36,6 +38,7 @@ export default function AskBox({
   const [text, setText] = useState("");
   const mode = useChatStore((state) => state.mode);
   const { files, attachments, attach, remove, clear } = useAttachments();
+  const dragging = useFileDrop(attach);
   const picker = useRef<HTMLInputElement>(null);
   const send = useSendMessage();
   const home = variant === "home";
@@ -63,6 +66,17 @@ export default function AskBox({
         },
       },
     );
+  };
+
+  const paste = (event: ClipboardEvent) => {
+    const { files: pasted, types } = event.clipboardData;
+    if (
+      !pasted.length ||
+      (types.includes("text/plain") && types.includes("text/html"))
+    )
+      return;
+    event.preventDefault();
+    attach([...pasted]);
   };
 
   return (
@@ -96,6 +110,7 @@ export default function AskBox({
           }
           maxLength={MAX_TEXT_LENGTH}
           onChange={(event) => setText(event.target.value)}
+          onPaste={paste}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -154,6 +169,9 @@ export default function AskBox({
             </button>
           )}
         </div>
+        {dragging && (
+          <div className={styles.drop}>{t("chat.attachments.drop")}</div>
+        )}
       </div>
       {send.isError && (
         <p role="alert" className={styles.error}>

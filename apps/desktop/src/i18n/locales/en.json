@@ -140,10 +140,15 @@
       "yourFile": "your file",
       "uploading": "Uploading…",
       "remove": "Remove {{name}}",
+      "drop": "Drop files to attach them",
+      "delete": "Delete {{name}}",
+      "deleteQuestion": "Delete {{name}}? Zumi can't open it again. Notes keep what they already took from it.",
+      "deleteFailed": "The file couldn't be deleted. Try again.",
+      "deleted": "deleted",
       "problems": {
         "too_many": "A message can have up to 10 files. Remove this one.",
         "file_too_large": "This file is over 20 MB.",
-        "unsupported_file": "Zumi can't read this kind of file. Try a PDF or a text file.",
+        "unsupported_file": "Zumi can't read this kind of file. Try a picture, a PDF, a Word document or a text file.",
         "failed": "This file couldn't be uploaded. Remove it and attach it again."
       }
     },
@@ -570,6 +575,7 @@
     "kinds": {
       "page": "Web page",
       "pdf": "PDF",
+      "word": "Word document",
       "transcript": "Video transcript",
       "code": "Code",
       "snippet": "Search result",
