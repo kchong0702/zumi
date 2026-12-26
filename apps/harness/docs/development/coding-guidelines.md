@@ -70,7 +70,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Database
 
-- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py`, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries and `errors.py` when it has its own exceptions.
+- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py` for enums only, `constants.py` for fixed values that several modules import, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries and `errors.py` when it has its own exceptions.
 - Put an enum that more than one feature uses, such as `Author`, in `src/shared/enums.py`, and what more than one feature shares as a whole, such as the outbox, in a folder of its own in `src/shared/`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
 - Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.

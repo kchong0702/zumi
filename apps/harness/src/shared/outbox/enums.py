@@ -13,7 +13,3 @@ class Subject(StrEnum):
     wakes = "wakes"
     """A task run ended, so the agent of the thread that started the task is due to
     hear of it; handled by the harness itself"""
-
-
-QUEUE_SUBJECTS = (Subject.runs_started, Subject.refreshes)
-"""The subjects sent to other services through the message queue"""

@@ -26,14 +26,6 @@ class RunStatus(StrEnum):
     interrupt outcome; a run that resumes the thread carries the decision"""
 
 
-UNENDED_STATUSES = (RunStatus.registering, RunStatus.pending, RunStatus.running)
-"""The statuses of a run that hasn't ended"""
-
-SOURCES_CITED = "sources_cited"
-"""The name of the custom event that lists the snapshot ids a run cites, which is
-recorded but never sent"""
-
-
 class ThreadKind(StrEnum):
     general = "general"
     """The user's one lifelong chat with Zumi"""
