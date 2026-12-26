@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from functools import partial, update_wrapper
 from typing import Any
 
@@ -18,25 +18,30 @@ OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]
 """Opens the research agent's graph for one task as the caller"""
 
 
+@asynccontextmanager
 async def run_research_agent(
     open_research_agent: OpenResearchAgent,
     task: str,
     pasted_links: list[str],
     answer_to_save: str | None,
-) -> AsyncIterator[dict[str, Any]]:
+) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
     """The research agent's state after each step as it answers task, given task as its
     only message, the links the user gave as pasted_links and the answer to save"""
-    async with open_research_agent() as graph:
-        async for state in graph.astream(
-            {
-                "messages": [HumanMessage(task)],
-                "pasted_links": pasted_links,
-                "answer_to_save": answer_to_save,
-            },
-            {"metadata": {"lc_agent_name": "research-agent"}},
-            stream_mode="values",
-        ):
-            yield state
+    async with (
+        open_research_agent() as graph,
+        aclosing(
+            graph.astream(
+                {
+                    "messages": [HumanMessage(task)],
+                    "pasted_links": pasted_links,
+                    "answer_to_save": answer_to_save,
+                },
+                {"metadata": {"lc_agent_name": "research-agent"}},
+                stream_mode="values",
+            )
+        ) as states,
+    ):
+        yield states
 
 
 def written_quizzes(messages: list[BaseMessage]) -> list[str]:
@@ -58,14 +63,15 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
     try:
         answer = "The research agent gave no answer."
         quizzes: list[str] = []
-        async for state in run_research_agent(
+        async with run_research_agent(
             open_research_agent,
             task,
             pasted_links=[],
             answer_to_save=None,
-        ):
-            answer = state["messages"][-1].text
-            quizzes = written_quizzes(state["messages"])
+        ) as states:
+            async for state in states:
+                answer = state["messages"][-1].text
+                quizzes = written_quizzes(state["messages"])
         return "\n\n".join([answer, *quizzes])
     except GraphBubbleUp:
         raise
