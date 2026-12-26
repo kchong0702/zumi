@@ -529,6 +529,100 @@ class ZumiApiSettings(BaseModel):
         return self.register_attempts * self.register_backoff_s + self.register_margin_s
 
 
+class SourcesSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    fetch_timeout_s: float = Field(default=30, gt=0)
+    """Longest wait for one source's download, redirects included"""
+
+    max_bytes: int = Field(default=50_000_000, gt=0)
+    """Largest file a source may be; a bigger one is refused"""
+
+    user_agent: str = "Mozilla/5.0 (compatible; zumi-research-agent)"
+    """The User-Agent the research agent fetches sources with"""
+
+    page_chars: int = Field(default=20_000, gt=0)
+    """Most characters of a source's text one fetch_source or reuse_source answer
+    shows: one page; a longer source is shown as its pages' notes"""
+
+    note_family: Family = "glm"
+    """Model family of the model that notes each page of a long source"""
+
+    note_model: str = "glm-5.3"
+    """The model that notes each page of a long source; one [models] offers"""
+
+    note_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the note model may write for one page"""
+
+    max_concurrent_notes: int = Field(default=4, gt=0)
+    """Most pages of one source noted at once"""
+
+    max_noted_pages: int = Field(default=20, gt=0)
+    """Most pages of one source noted, its first; the rest are listed with no note"""
+
+    max_listed_pages: int = Field(default=100, gt=0)
+    """Most pages of one source a page list shows, its first"""
+
+    passage_chars: int = Field(default=1_000, gt=0)
+    """Most characters of one passage search_source shows"""
+
+    search_results: int = Field(default=5, gt=0)
+    """Most passages one search_source answer shows"""
+
+    split_chars: int = Field(default=10_000, gt=0)
+    """Longest piece of a paragraph pySBD splits into sentences at once; a longer
+    paragraph is cut at spaces into pieces this long first, since pySBD's time grows
+    with the square of a paragraph's sentences"""
+
+    render_timeout_s: int = Field(default=60, gt=0)
+    """Longest the sandbox's browser may take to render a page that needs
+    JavaScript"""
+
+    render_budget_s: int = Field(default=10, gt=0)
+    """How long, in the page's own time, Chromium lets a page's scripts run before it
+    reads the page"""
+
+    pdf_timeout_s: int = Field(default=900, gt=0)
+    """Longest Docling may take to read one PDF in the sandbox"""
+
+    pdf_formulas: bool = True
+    """Whether Docling reads a PDF's formulas into LaTeX, which is slower"""
+
+    transcript_languages: tuple[str, ...] = ("en",)
+    """The caption languages to prefer for a video, best first; another is taken
+    when none of them exists"""
+
+    video_url: str = "https://www.youtube.com/watch?v="
+    """The address of a YouTube video, without its id"""
+
+    embed_url: str = "https://www.youtube-nocookie.com/embed/"
+    """The address a note's video part plays a YouTube video from, without its id"""
+
+    oembed_url: str = "https://www.youtube.com/oembed"
+    """YouTube's oEmbed endpoint, which answers only for a video that exists and may
+    be embedded"""
+
+    commons_url: str = "https://commons.wikimedia.org/w/api.php"
+    """Wikimedia Commons' API, which finds and describes its files"""
+
+    openverse_url: str = "https://api.openverse.org/v1/images/"
+    """Openverse's image API, which finds and describes openly licensed images"""
+
+    image_results: int = Field(default=10, gt=0)
+    """Most images one search of an image library lists"""
+
+    max_video_parts: int = Field(default=5, gt=0)
+    """Most video parts one page may add in a run"""
+
+    upload_max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest file the user may upload for the research agent to read"""
+
+    upload_max_pages: int = Field(default=300, gt=0)
+    """Most pages a PDF the user uploads may have"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -693,6 +787,9 @@ class Settings(BaseSettings):
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
+
+    sources: SourcesSettings = Field(default_factory=SourcesSettings)
+    """How the research agent fetches and reads its sources"""
 
     memory: MemorySettings = Field(default_factory=MemorySettings)
     """Hindsight, which keeps what the user says about themselves across chats"""
