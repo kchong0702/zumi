@@ -56,6 +56,27 @@ class QuizQuestionWrite(BaseModel):
     """The source lines that answer it"""
 
 
+class QuizResponseWrite(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    question_number: int
+    """The question's number, from 1"""
+
+    option_number: int | None
+    """The option picked, for a multiple-choice question"""
+
+    text: str | None
+    """The answer in the user's words, for a free-text question"""
+
+    correct: bool
+    """Whether the answer was right"""
+
+    reason: str
+    """Why, with the right answer when it was wrong"""
+
+
 class QuizWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -80,22 +101,6 @@ class QuizWrite(BaseModel):
     """Its questions, numbered from 1"""
 
 
-class QuizResponseWrite(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    question_number: int
-    """The question's number, from 1"""
-
-    option_number: int | None
-    """The option picked, for a multiple-choice question"""
-
-    text: str | None
-    """The answer in the user's words, for a free-text question"""
-
-    correct: bool
-    """Whether the answer was right"""
-
-    reason: str
-    """Why, with the right answer when it was wrong"""
+class QuizRead(QuizWrite):
+    responses: tuple[QuizResponseWrite, ...]
+    """The user's answers so far, as marked"""

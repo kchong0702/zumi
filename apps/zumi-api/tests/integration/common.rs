@@ -635,6 +635,7 @@ impl FakeHarness {
             .route("/deep-research", get(deep_research))
             .route("/preferences", get(preferences).put(set_preferences))
             .route("/learner/topics", get(learner_or_sources))
+            .route("/learner/quizzes", get(learner_or_sources))
             .route(
                 "/learner/quizzes/{quiz_id}/answers",
                 post(learner_or_sources),

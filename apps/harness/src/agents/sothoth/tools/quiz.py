@@ -19,17 +19,15 @@ from src.agents.learner.quizzes import (
     WRITE_QUIZ,
     Answer,
     ChoiceQuestion,
-    Mark,
     Question,
     answers_by_question,
     find_quiz,
-    mark_choice,
     record_marks,
     sound_failures,
 )
 from src.agents.memory import MemoryStore
 from src.agents.sothoth.completion_gate import code_failures
-from src.agents.sothoth.mark_answer import mark_answer
+from src.agents.sothoth.mark_answer import mark_answers
 from src.core.config import LearnerSettings, QuizSettings
 from src.features.quizzes.enums import QuestionFormat, QuizType
 from src.features.quizzes.repository import create_quiz
@@ -183,29 +181,8 @@ async def _mark_quiz(
     try:
         quiz = await find_quiz(sessions, user_id, quiz_id)
         ordered = answers_by_question(quiz, answers)
-        marks: list[Mark] = []
-        for number, (question, answer) in enumerate(
-            zip(quiz.questions, ordered, strict=True), 1
-        ):
-            if question.format == QuestionFormat.multiple_choice:
-                marks.append(mark_choice(number, question, answer))
-                continue
-            judged = await mark_answer(
-                mark_model,
-                question.question,
-                question.reference_answer,
-                answer.text or "",
-            )
-            marks.append(
-                Mark(
-                    question=number,
-                    right=judged.right,
-                    reason=judged.reason
-                    if judged.right
-                    else f"{judged.reason} Reference: {question.reference_answer}",
-                )
-            )
-        passed = await record_marks(
+        marks = await mark_answers(mark_model, quiz, ordered)
+        score = await record_marks(
             sessions,
             store(),
             user_id,
@@ -225,7 +202,10 @@ async def _mark_quiz(
                 f"{mark.question}. {'right' if mark.right else 'wrong'}: {mark.reason}"
                 for mark in marks
             ),
-            f"Recorded: {'passed' if passed else 'not passed'}, on {quiz.topic}.",
+            f"Recorded on {quiz.topic}: the quiz still has unanswered questions."
+            if score.passed is None
+            else f"Recorded: {'passed' if score.passed else 'not passed'}, on "
+            f"{quiz.topic}, with {score.right} of {len(quiz.questions)} right.",
         ]
     )
 
@@ -240,7 +220,7 @@ def mark_quiz_tool(
     memory: MemoryStore | None,
 ) -> BaseTool:
     """mark_quiz, which marks user_id's answers to a stored quiz, choice answers
-    by code and open ones with mark_model, keeps them once per quiz and records the
+    by code and open ones with mark_model, keeps each once and records the
     result in the learner model in store"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
@@ -263,7 +243,10 @@ def mark_quiz_tool(
             quiz_id=(str, Field(description="The id write_quiz gave the quiz")),
             answers=(
                 list[Answer],
-                Field(min_length=1, description="The user's answer to each question"),
+                Field(
+                    min_length=1,
+                    description="The user's answer to each question they answered",
+                ),
             ),
         ),
         handle_tool_error=True,

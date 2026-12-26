@@ -29,7 +29,7 @@ client_id = "zumi-api"
 [harness]
 url = "http://127.0.0.1:8300"
 audience = "zumi-harness"
-answer_timeout = "20s"
+answer_timeout = "60s"
 
 [mcp]
 audience = "zumi-mcp"
