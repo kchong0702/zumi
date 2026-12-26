@@ -11,6 +11,7 @@ export default function Header() {
   const { t } = useTranslation();
   const capability = capabilityAt(useLocation().pathname);
   const notePath = useMatch("/notes/*")?.params["*"];
+  const experiment = useMatch("/experiments/:name")?.params.name;
   const { open, setOpen } = useNotesPanelStore();
 
   return (
@@ -32,6 +33,8 @@ export default function Header() {
         <span className={styles.page}>
           {notePath ? (
             <NoteName path={notePath} />
+          ) : experiment ? (
+            t("experiments.breadcrumb", { name: experiment })
           ) : (
             t(
               capability

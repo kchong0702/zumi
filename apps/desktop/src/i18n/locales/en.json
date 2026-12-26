@@ -172,16 +172,8 @@
       "seconds": "{{seconds}} s",
       "code": "Code saved in {{path}}",
       "codeOnly": "Code saved in {{path}} · not in a note yet",
-      "add": "Add to note",
-      "adding": "Adding…",
-      "addedTo": "Added to",
-      "undo": "Undo",
-      "undoing": "Undoing…",
-      "pickNote": "Choose a note to add this to",
-      "addFailed": "This couldn't be added to the note. Try again.",
-      "undoFailed": "This couldn't be undone. Try again.",
-      "edited": "You changed this result in the note, so it was left as it is.",
-      "loadFailed": "Your experiments couldn't be loaded."
+      "loadFailed": "Your experiments couldn't be loaded.",
+      "open": "Open code"
     },
     "quiz": {
       "name": "Quiz on {{topic}}",
@@ -234,6 +226,88 @@
       "check_lean_proof": "Checking a proof",
       "task": "Looking into one part",
       "other": "Working on it"
+    }
+  },
+  "experiments": {
+    "breadcrumb": "Experiments / {{name}}",
+    "add": "Add to note",
+    "adding": "Adding…",
+    "addedTo": "Added to",
+    "undo": "Undo",
+    "undoing": "Undoing…",
+    "pickNote": "Choose a note to add this to",
+    "addFailed": "This couldn't be added to the note. Try again.",
+    "undoFailed": "This couldn't be undone. Try again.",
+    "resultEdited": "You changed this result in the note, so it was left as it is.",
+    "openFailed": "This experiment couldn't be opened.",
+    "status": {
+      "running": "Experiment · running in the sandbox",
+      "supported": "Experiment · supported · run {{number}}",
+      "refuted": "Experiment · not supported · run {{number}}",
+      "failed": "Experiment · failed · run {{number}}"
+    },
+    "claim": "Claim: {{claim}}",
+    "saved": "{{folder}} · saved in your notes",
+    "saving": "{{folder}} · saving…",
+    "notSaved": "{{folder}} · not saved",
+    "run": "Run",
+    "running": "Running…",
+    "rerun": "Edited by you. Run it to check the claim again.",
+    "rerunNote": "Edited by you. Run it to check the claim again. Until then the note says “Edited by you, run again to update”.",
+    "problems": {
+      "failed": "“{{file}}” couldn't be saved. Your changes are kept on this device.",
+      "changed": "“{{file}}” was changed somewhere else since you opened it. Your version is kept on this device.",
+      "deleted": "“{{file}}” was deleted somewhere else, so it can't be saved. Copy your version if you need it."
+    },
+    "discard": "Discard my version",
+    "keepMine": "Keep my version",
+    "useOther": "Use the other version",
+    "cannotRun": {
+      "onlyPython": "Zumi can only run Python here, so “{{script}}” can be edited but not run.",
+      "scriptMissing": "“{{script}}” is missing, so there is nothing to run."
+    },
+    "files": "Files",
+    "edited": "Edited by you",
+    "editedFile": "edited by you",
+    "notText": "This file isn't text, so it can't be shown here.",
+    "languages": {
+      "python": "Python",
+      "c": "C",
+      "cpp": "C++",
+      "cuda": "CUDA · can be edited but not run here",
+      "rust": "Rust",
+      "markdown": "Markdown",
+      "text": "Plain text"
+    },
+    "runs": "Runs",
+    "output": "Output",
+    "history": "History · {{count}}",
+    "sandbox": "Sandbox · CPU",
+    "runningHint": "Running… Leaving this page stops it.",
+    "ended": {
+      "done": "Finished in {{seconds}} s · exit {{code}}",
+      "error": "Stopped with an error after {{seconds}} s · exit {{code}}",
+      "noResult": "Finished in {{seconds}} s · exit {{code}}, but it gave no number to check the claim with.",
+      "stopped": "This run didn't finish. It was stopped, took too long or couldn't start."
+    },
+    "runFailures": {
+      "not_started": "This couldn't be run. Try again.",
+      "busy": "Other experiments are still running. Try again in a moment.",
+      "not_run": "This code couldn't be run. Try again.",
+      "result_edited": "It ran, but you changed its result in the note, so the note was left as it is.",
+      "wiki_unavailable": "Your notes couldn't be reached. Look in History to see whether it ran, then try again.",
+      "lost": "The connection was lost, so the run was stopped. Try again."
+    },
+    "ranBy": "Run {{number}} · {{who}}",
+    "who": {
+      "agent": "Research agent",
+      "user": "You"
+    },
+    "changed": "changed {{files}}",
+    "verdicts": {
+      "supported": "Supported",
+      "refuted": "Not supported",
+      "failed": "Failed"
     }
   },
   "research": {
@@ -343,6 +417,7 @@
     "diagram": "Diagram",
     "video": "Video",
     "videoPart": "YouTube · {{start}} – {{end}} · opens in your browser",
-    "videoFrom": "YouTube · from {{start}} · opens in your browser"
+    "videoFrom": "YouTube · from {{start}} · opens in your browser",
+    "experimentEdited": "Edited by you, run again to update"
   }
 }

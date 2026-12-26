@@ -1,19 +1,10 @@
-import { Check, Plus } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { HttpError } from "@/shared/api/http";
+import { AddToNote, useAddedTo } from "@/features/experiments";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
-import { noteLink } from "@/shared/lib/wikiPath";
 import type { Experiment } from "../api/experiments";
-import {
-  useAddedTo,
-  useAddToNote,
-  useUndoAddToNote,
-} from "../hooks/useExperiments";
 import styles from "./ExperimentCard.module.css";
-import NotePicker from "./NotePicker";
 
 export default function ExperimentCard({
   experiment,
@@ -23,22 +14,12 @@ export default function ExperimentCard({
   openNote?: string;
 }) {
   const { t } = useTranslation();
-  const [picking, setPicking] = useState(false);
-  const add = useAddToNote();
-  const undo = useUndoAddToNote();
   const { name, claim, prediction, run, verdict, result, durationMs } =
     experiment;
   const { codePath } = experiment;
   const added = useAddedTo(name, run);
   const status = verdict ?? "running";
   const metric = (named: string) => named.replaceAll("_", " ");
-  const failed = [add, undo].find(({ isError }) => isError);
-
-  function addTo(path: string) {
-    setPicking(false);
-    undo.reset();
-    if (run) add.mutate({ name, run, note: path });
-  }
 
   return (
     <section
@@ -94,55 +75,20 @@ export default function ExperimentCard({
           )}
         </p>
       )}
-      {added.map(({ note, title }) => (
-        <p key={note} className={styles.added}>
-          <Check size={14} />
-          {t("chat.experiment.addedTo")}
-          <Link to={noteLink(note)}>{title}</Link>
-          <button
-            type="button"
-            className={button.quiet}
-            disabled={undo.isPending}
-            onClick={() => {
-              add.reset();
-              if (run) undo.mutate({ name, run, note });
-            }}
-          >
-            {t(
-              undo.isPending
-                ? "chat.experiment.undoing"
-                : "chat.experiment.undo",
-            )}
-          </button>
-        </p>
-      ))}
-      {!added.length && codePath && verdict !== "failed" && (
-        <button
-          type="button"
-          className={cn(button.primary, styles.add)}
-          disabled={add.isPending}
-          onClick={() => (openNote ? addTo(openNote) : setPicking(true))}
-        >
-          <Plus size={14} />
-          {t(add.isPending ? "chat.experiment.adding" : "chat.experiment.add")}
-        </button>
+      {codePath && (
+        <div className={styles.actions}>
+          <Link to={`/experiments/${name}`} className={button.outline}>
+            {t("chat.experiment.open")}
+          </Link>
+          <AddToNote
+            name={name}
+            run={verdict === "failed" ? null : run}
+            added={added}
+            openNote={openNote}
+            className={button.primary}
+          />
+        </div>
       )}
-      {failed && (
-        <p role="alert" className={styles.failure}>
-          {t(
-            failed.error instanceof HttpError && failed.error.status === 409
-              ? "chat.experiment.edited"
-              : failed === add
-                ? "chat.experiment.addFailed"
-                : "chat.experiment.undoFailed",
-          )}
-        </p>
-      )}
-      <NotePicker
-        open={picking}
-        onClose={() => setPicking(false)}
-        onPick={addTo}
-      />
     </section>
   );
 }

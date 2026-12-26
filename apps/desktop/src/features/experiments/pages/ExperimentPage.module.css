@@ -1,0 +1,153 @@
+.page {
+  height: 100%;
+  min-height: 520px;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+
+.top {
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.about {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.status,
+.folder {
+  margin: 0;
+  font-size: 11px;
+}
+
+.status {
+  font-weight: 500;
+}
+
+.running {
+  color: var(--acc);
+}
+
+.supported {
+  color: var(--grn);
+}
+
+.refuted {
+  color: var(--amb);
+}
+
+.failed {
+  color: var(--err);
+}
+
+.claim {
+  margin-top: 2px;
+  font: 400 14px/1.5 var(--font-text);
+  overflow-wrap: anywhere;
+}
+
+.folder {
+  margin-top: 2px;
+  color: var(--t3);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.strip {
+  margin: 0;
+  padding: 8px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  border-bottom: 1px solid rgba(var(--ambr), 0.25);
+  background: rgba(var(--ambr), 0.07);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--amb);
+}
+
+.strip button {
+  padding: 0;
+  color: var(--t1);
+  text-decoration: underline;
+}
+
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.files {
+  width: 220px;
+  flex-shrink: 0;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.root {
+  margin: 0;
+  padding: 4px 8px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--t4);
+}
+
+.code {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.head {
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.path {
+  font: 12px var(--font-mono);
+  overflow-wrap: anywhere;
+  color: var(--t2);
+}
+
+.edited {
+  color: var(--amb);
+}
+
+.language {
+  margin-left: auto;
+  color: var(--t3);
+}
+
+@container (max-width: 640px) {
+  .workspace {
+    flex-direction: column;
+  }
+
+  .files {
+    width: auto;
+    max-height: 132px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
