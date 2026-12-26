@@ -779,6 +779,13 @@
       "reset": "Reset to defaults",
       "saved": "Saved",
       "saveFailed": "Your limits couldn't be saved. Try again."
+    },
+    "banner": {
+      "near": "You've used {{percent}}% of today's {{limit}} limit",
+      "reached": "You've reached today's {{limit}} limit",
+      "view": "View usage",
+      "raise": "Raise limit",
+      "close": "Close usage warning"
     }
   }
 }

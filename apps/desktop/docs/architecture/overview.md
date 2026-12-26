@@ -420,6 +420,18 @@ The Usage page shows what Zumi spent in the last 30 UTC days and sets the two li
 - **Most expensive runs** open Chat when they were asked there, as deep research always is. A note's chat has no page of its own and note updates have no chat, so those runs open nothing.
 - **Reset to defaults** only fills in the fields. **Save** saves them, one after another with the other preferences.
 
+**The banner** `LimitBanner` in `src/shared/components/` sits on top of every box the user asks in: Home, Chat, Research and a note's chat.
+
+| Spent today            | Shows                                                                  |
+| ---------------------- | ---------------------------------------------------------------------- |
+| Below 80% of the limit | Nothing                                                                |
+| From 80%               | How much is used, a link to the Usage page and a button that closes it |
+| The limit or more      | That it is reached and a link to the limits. It can't be closed        |
+
+- Closed, it comes back once at 95%, and again the next UTC day. What was closed is kept on the device in `localStorage` as `zumi:limit-banner`.
+- The usage loads again when a run of the chat ends, when the window gets the focus and every minute, for what schedules and research spend. The limits come from the preferences, so a saved one counts at once.
+- When the usage or the limits can't be loaded, there is no banner. The box works in every case; the backend is what holds a message back at the limit.
+
 ## Navigation
 
 `src/features/navigation/lib/pages.ts` lists the pages with their path and icon. The rail, the ⌘K palette and the breadcrumb all read it, so a new page appears everywhere once it is in the list, `src/app/App.tsx` and the `navigation.pages` texts. Add one only when its page works. ⌘K also opens the Capabilities dialog and finds notes by title. The notes panel beside the rail lists every note by subject, and is closed at first.

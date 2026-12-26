@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { usageQueryOptions } from "@/shared/api/usage";
 import type { Message } from "../api/chat";
 import { partsOf } from "../lib/attachments";
 import type { Approval } from "../api/approvals";
@@ -16,7 +17,7 @@ import {
 } from "../queries/chat";
 import { reloadExperiments } from "../queries/experiments";
 import { messagesQueryOptions } from "../queries/messages";
-import { isAsked, useChatStore, type Run } from "../state/chatStore";
+import { isAsked, isOpen, useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
 import { useApprovals } from "./useApprovals";
 import { useExperiments } from "./useExperiments";
@@ -84,7 +85,19 @@ export function conversationOf(
 }
 
 export function useChatConnection() {
+  const queryClient = useQueryClient();
+  const ended = useChatStore(
+    ({ runs }) => runs.filter((run) => !isOpen(run)).length,
+  );
+
   useEffect(connect, []);
+
+  useEffect(() => {
+    if (ended)
+      void queryClient.invalidateQueries({
+        queryKey: usageQueryOptions.queryKey,
+      });
+  }, [ended, queryClient]);
 }
 
 export function useSendMessage() {

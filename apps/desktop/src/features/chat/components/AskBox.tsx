@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { ResearchOff, useResearchOn } from "@/features/navigation";
 import button from "@/shared/components/button.module.css";
+import LimitBanner from "@/shared/components/LimitBanner";
 import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useAttachments } from "../hooks/useAttachments";
@@ -91,6 +92,7 @@ function Box({
       )}
       onSubmit={submit}
     >
+      <LimitBanner />
       <div className={styles.box}>
         {files.length > 0 && (
           <div className={styles.files}>
