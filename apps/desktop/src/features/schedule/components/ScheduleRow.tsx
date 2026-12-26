@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { HttpError } from "@/shared/api/http";
 import button from "@/shared/components/button.module.css";
 import Dialog from "@/shared/components/Dialog";
+import toggle from "@/shared/components/switch.module.css";
 import { cn } from "@/shared/lib/cn";
 import { shortTime } from "@/shared/lib/dates";
 import type { Schedule } from "../api/schedules";
@@ -84,7 +85,7 @@ export default function ScheduleRow({ schedule }: { schedule: Schedule }) {
               aria-checked={on}
               aria-label={t("schedule.switch", { task })}
               title={t(on ? "schedule.pause" : "schedule.resume")}
-              className={styles.switch}
+              className={cn(toggle.switch, styles.switch)}
               disabled={change.isPending}
               onClick={() => change.mutate({ id, version, enabled: !on })}
             />
