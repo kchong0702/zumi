@@ -99,6 +99,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 ## Names
 
 - A name says exactly what the thing is or does. Rename a misleading name.
+- Give a table's class its table's name, such as `Thread` for `threads`, and end the name of a DTO that returns a table's row to the app in `Read`, such as `ThreadRead`, and of one that rows are written from in `Write`, such as `QuizWrite`.
 - A class-based middleware (an `AgentMiddleware` subclass) is named for what it provides, as a noun phrase ending in `Middleware`, such as `ToolAllowlistMiddleware`. A function-based middleware (one made with a decorator such as `@wrap_model_call` or `@before_agent`) is named for what it does, starting with a verb, such as `dynamic_model_call`. Its module has the same name, in snake case.
 - Start the name of each public function in a feature's `repository.py` that reads or writes the database with the CRUD verb for its main effect: `create_*` inserts, `get_*` returns one row or None, `list_*` returns many, `update_*` changes rows and `delete_*` removes them. When a function does two of these, join the verbs, such as `get_or_create_*`. Use another verb only for an operation that is not plain CRUD, such as `lock`, `count_*`, `has_*`, or `lease_*` and `release` for run leases.
 
