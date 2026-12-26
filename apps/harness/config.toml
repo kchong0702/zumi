@@ -219,6 +219,16 @@ cached_read_usd_per_mtok = 0.02
 cache_write_usd_per_mtok = 0.25
 cache_write_1h_usd_per_mtok = 0.25
 
+[research]
+uncited_keep_days = 7
+
+[source_refresh]
+first_check_days = 7
+max_check_days = 180
+daily_repair_tokens = 200000
+max_repairs = 2
+max_refresh_retries = 3
+
 [summarization]
 trigger_tokens = 100000
 keep_messages = 20
