@@ -1,8 +1,11 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import NotRequired
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import anyio
+import pytest
 from ag_ui.core import RunAgentInput, UserMessage
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -14,6 +17,7 @@ from src.app.agui import ServedAgent
 from src.app.agui.events import _agent_events, _SharedState
 from src.core.config import SpendSettings
 from src.features.runs.enums import ThreadKind
+from src.features.runs.errors import RunLost
 from tests.conftest import KeptUsage
 
 Event = dict[str, object]
@@ -114,6 +118,47 @@ def _states(events: list[Event]) -> list[Event]:
     return [
         event for event in events if event["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")
     ]
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), RunLost("run")])
+async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_closes(
+    error: BaseException,
+):
+    served = _served()
+
+    @asynccontextmanager
+    async def open_graph(
+        run_id: str, run_tokens: None, user_id: UUID
+    ) -> AsyncIterator[CompiledStateGraph]:
+        async with (
+            served.open_graph(run_id, run_tokens, user_id) as graph,
+            anyio.create_task_group(),
+        ):
+            yield graph
+
+    with pytest.raises(type(error)):
+        async with aclosing(
+            _agent_events(
+                served.model_copy(update={"open_graph": open_graph}),
+                RunAgentInput(
+                    thread_id=str(uuid4()),
+                    run_id=str(uuid4()),
+                    state={},
+                    messages=[UserMessage(id=str(uuid4()), content="Kamal.")],
+                    tools=[],
+                    context=[],
+                    forwarded_props={},
+                ),
+                uuid4(),
+                KeptUsage(SpendSettings()),
+                _SharedState(),
+                False,
+                False,
+                None,
+            )
+        ) as events:
+            async for _ in events:
+                raise error
 
 
 async def test_a_run_after_one_that_stopped_partway_first_sends_the_saved_notes():
