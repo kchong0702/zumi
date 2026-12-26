@@ -128,6 +128,21 @@ test("a message written while offline is sent once the socket is ready", async (
   expect(socket.received.map(({ type }) => type)).toEqual(["auth", "message"]);
 });
 
+test("a message in a subject's chat is sent again with the open note", async () => {
+  sendMessage("thread-2", "What is a pod?", "normal", "Kubernetes/Pods.md");
+  const first = await ready(1);
+  const sent = first.received.at(-1);
+  expect(sent).toMatchObject({
+    threadId: "thread-2",
+    openNote: "Kubernetes/Pods.md",
+  });
+
+  first.drop();
+  const second = await ready(2);
+
+  expect(second.received.slice(1)).toEqual([sent]);
+});
+
 test("every message left without a reply is followed from its start", async () => {
   const socket = await ready(1);
   const message = { content: "", createdAt: "2026-12-23T09:00:00Z" };

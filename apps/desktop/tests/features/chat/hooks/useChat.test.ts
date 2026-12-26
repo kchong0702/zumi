@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import type { Message } from "@/features/chat/api/chat";
-import { mergeEntries } from "@/features/chat/hooks/useChat";
+import { conversationOf } from "@/features/chat/hooks/useChat";
 import { useChatStore } from "@/features/chat/state/chatStore";
 
 const message = (runId: string, role: Message["role"]): Message => ({
@@ -25,7 +25,8 @@ test("a reply follows its own message, and a live run replaces its history", () 
     },
   ]);
 
-  const entries = mergeEntries(
+  const { entries } = conversationOf(
+    "thread-1",
     [
       message("first", "user"),
       message("second", "user"),
@@ -39,4 +40,28 @@ test("a reply follows its own message, and a live run replaces its history", () 
       entry.kind === "run" ? entry.run.id : entry.message.id,
     ),
   ).toEqual(["first-user", "first-assistant", "second"]);
+});
+
+test("a chat shows only the live runs of its own thread", () => {
+  const run = {
+    text: "",
+    mode: null,
+    sentAt: "2026-12-23T09:00:00Z",
+    state: { status: "running" },
+  } as const;
+  useChatStore.getState().add([
+    { ...run, id: "pods", threadId: "kubernetes" },
+    { ...run, id: "waves", threadId: "argocd" },
+  ]);
+  const { runs } = useChatStore.getState();
+
+  expect(conversationOf("argocd", [], runs)).toMatchObject({
+    entries: [{ run: { id: "waves" } }],
+    running: { id: "waves" },
+  });
+  expect(conversationOf("general", [], runs)).toEqual({
+    entries: [],
+    running: undefined,
+    sending: false,
+  });
 });

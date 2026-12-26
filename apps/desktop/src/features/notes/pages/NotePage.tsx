@@ -1,17 +1,21 @@
+import { MessageSquare } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
+import { AskBox } from "@/features/chat";
 import button from "@/shared/components/button.module.css";
 import StateMessage from "@/shared/components/StateMessage";
 import { cn } from "@/shared/lib/cn";
 import { shortDate } from "@/shared/lib/dates";
 import NoteBody from "../components/NoteBody";
 import SourceList from "../components/SourceList";
+import SubjectChat from "../components/SubjectChat";
 import { useLevels, useNote } from "../hooks/useNotes";
+import { NoteContext } from "../lib/noteContext";
 import styles from "./NotePage.module.css";
 
-export default function NotePage() {
+function OpenNote({ path }: { path: string }) {
   const { t } = useTranslation();
-  const path = useParams()["*"] ?? "";
   const { data: note, isError, refetch } = useNote(path);
   const levels = useLevels();
 
@@ -51,5 +55,51 @@ export default function NotePage() {
         <SourceList note={note} />
       </article>
     </main>
+  );
+}
+
+export default function NotePage() {
+  const { t } = useTranslation();
+  const path = useParams()["*"] ?? "";
+  const { data: note } = useNote(path);
+  const [chatOpen, setChatOpen] = useState(false);
+  const subject = path.includes("/") ? path.split("/")[0] : undefined;
+
+  return (
+    <div className={styles.layout}>
+      <div className={styles.reading}>
+        <OpenNote path={path} />
+        {note && subject && !chatOpen && (
+          <div className={styles.ask}>
+            <AskBox
+              key={subject}
+              variant="note"
+              subject={subject}
+              openNote={path}
+              onSent={() => setChatOpen(true)}
+            >
+              <button
+                type="button"
+                className={button.outline}
+                onClick={() => setChatOpen(true)}
+              >
+                <MessageSquare size={14} />
+                {t("notes.openChat")}
+              </button>
+            </AskBox>
+          </div>
+        )}
+      </div>
+      {subject && chatOpen && (
+        <NoteContext value={note ?? null}>
+          <SubjectChat
+            key={subject}
+            subject={subject}
+            openNote={path}
+            onClose={() => setChatOpen(false)}
+          />
+        </NoteContext>
+      )}
+    </div>
   );
 }

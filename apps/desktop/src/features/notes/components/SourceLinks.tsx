@@ -5,7 +5,11 @@ import type { Source } from "../api/notes";
 import { useOpenSavedCopy } from "../hooks/useNotes";
 import styles from "./SourceLinks.module.css";
 
-export default function SourceLinks({ source }: { source: Source }) {
+export default function SourceLinks({
+  source,
+}: {
+  source: Pick<Source, "address" | "fileId">;
+}) {
   const { t } = useTranslation();
   const openSavedCopy = useOpenSavedCopy();
   const { address, fileId } = source;

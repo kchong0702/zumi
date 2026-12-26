@@ -4,7 +4,7 @@ import { visit } from "unist-util-visit";
 import type { ListedNote } from "../api/notes";
 import { noteLink } from "./notes";
 
-const CITATION = /\[src_[0-9a-f]{12}:\d+(?:-\d+)?\]/g;
+export const CITATION = /\[src_[0-9a-f]{12}:\d+(?:-\d+)?\]/g;
 const EMBED = /!\[\[([^[\]|#]+)[^[\]]*\]\]/g;
 const NOTE_LINK = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g;
 const CALLOUT = /^\[!([\w-]+)\][+-]?[ \t]*/;
@@ -120,12 +120,25 @@ export function noteSyntax({ notes }: { notes: ListedNote[] }) {
 
     findAndReplace(tree, [
       [
-        CITATION,
-        (marker: string) => ({
-          type: "emphasis",
-          data: { hName: "cite" },
-          children: [{ type: "text", value: marker }],
-        }),
+        new RegExp(`${CITATION.source}[.,;:!?)]*`, "g"),
+        (cited: string) => {
+          const end = cited.indexOf("]") + 1;
+          return {
+            type: "emphasis",
+            data: {
+              hName: "span",
+              hProperties: { style: "white-space: nowrap" },
+            },
+            children: [
+              {
+                type: "emphasis",
+                data: { hName: "cite" },
+                children: [{ type: "text", value: cited.slice(0, end) }],
+              },
+              { type: "text", value: cited.slice(end) },
+            ],
+          };
+        },
       ],
       [
         EMBED,

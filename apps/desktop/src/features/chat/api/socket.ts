@@ -21,6 +21,7 @@ export type AppMessage =
       text: string;
       threadId: string;
       mode: Mode;
+      openNote?: string;
     }
   | {
       type: "decide_plan";
