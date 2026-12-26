@@ -40,7 +40,6 @@ class ResearchSnapshot(AuditMixin, Base):
         server_default=text("'[]'::jsonb")
     )
     ocr_lines: Mapped[list[int]] = mapped_column(ARRAY(Integer), server_default="{}")
-    file_id: Mapped[str | None]
 
 
 class ResearchSource(AuditMixin, Base):
@@ -94,6 +93,7 @@ class ResearchRead(AuditMixin, Base):
     found_by: Mapped[Author] = mapped_column(EnumText(Author))
     cited: Mapped[bool] = mapped_column(server_default=text("false"))
     read_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    file_id: Mapped[str | None]
 
 
 class ResearchSourceCheck(AuditMixin, Base):

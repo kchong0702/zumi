@@ -63,9 +63,6 @@ class Snapshot(BaseModel):
     """The lines, counted from 1, whose maths a model read from the original's
     picture"""
 
-    file_id: str | None = None
-    """The original file in R2, none until the Zumi API keeps it there"""
-
 
 class SourceRead(BaseModel):
     model_config = ConfigDict(

@@ -80,7 +80,6 @@ def upgrade() -> None:
             server_default="{}",
             nullable=False,
         ),
-        sa.Column("file_id", sa.Text(), nullable=True),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
@@ -480,6 +479,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.Column("file_id", sa.Text(), nullable=True),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
         sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
         sa.Column(
