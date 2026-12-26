@@ -556,6 +556,7 @@ def upgrade() -> None:
     op.create_table(
         "run_model_usage",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=False),
         sa.Column("agent", sa.Text(), nullable=False),
         sa.Column("provider", sa.Text(), nullable=False),
@@ -579,12 +580,6 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(
-            ["run_id"],
-            ["runs.id"],
-            name=op.f("fk_run_model_usage_run_id_runs"),
-            ondelete="CASCADE",
-        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_run_model_usage")),
         sa.UniqueConstraint(
             "run_id",
@@ -595,9 +590,16 @@ def upgrade() -> None:
             postgresql_nulls_not_distinct=True,
         ),
     )
+    op.create_index(
+        "ix_run_model_usage_user_id_created_at",
+        "run_model_usage",
+        ["user_id", "created_at"],
+        unique=False,
+    )
     op.create_table(
         "run_tool_usage",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("run_id", sa.Text(), nullable=False),
         sa.Column("agent", sa.Text(), nullable=False),
         sa.Column("tool", sa.Text(), nullable=False),
@@ -619,12 +621,6 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(
-            ["run_id"],
-            ["runs.id"],
-            name=op.f("fk_run_tool_usage_run_id_runs"),
-            ondelete="CASCADE",
-        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_run_tool_usage")),
         sa.UniqueConstraint(
             "run_id",
@@ -634,6 +630,12 @@ def upgrade() -> None:
             name=op.f("uq_run_tool_usage_run_id"),
             postgresql_nulls_not_distinct=True,
         ),
+    )
+    op.create_index(
+        "ix_run_tool_usage_user_id_created_at",
+        "run_tool_usage",
+        ["user_id", "created_at"],
+        unique=False,
     )
     op.create_table(
         "experiment_runs",
@@ -712,40 +714,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint(
             "quiz_id", "question_number", name=op.f("pk_quiz_questions")
         ),
-    )
-    op.create_table(
-        "experiment_notes",
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("name", sa.Text(), nullable=False),
-        sa.Column("note_path", sa.Text(), nullable=False),
-        sa.Column("experiment_run_id", sa.BigInteger(), nullable=False),
-        sa.Column(
-            "added_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column("created_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column("updated_by", sa.Text(), server_default="system", nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(
-            ["experiment_run_id"],
-            ["experiment_runs.id"],
-            name=op.f("fk_experiment_notes_experiment_run_id_experiment_runs"),
-            ondelete="CASCADE",
-        ),
-        sa.PrimaryKeyConstraint("user_id", "name", name=op.f("pk_experiment_notes")),
     )
     op.create_table(
         "quiz_citations",
@@ -906,11 +874,12 @@ def downgrade() -> None:
     op.drop_table("quiz_options")
     op.drop_index("ix_quiz_citations_source_id_version", table_name="quiz_citations")
     op.drop_table("quiz_citations")
-    op.drop_table("experiment_notes")
     op.drop_table("quiz_questions")
     op.drop_index("ix_experiment_runs_experiment_id", table_name="experiment_runs")
     op.drop_table("experiment_runs")
+    op.drop_index("ix_run_tool_usage_user_id_created_at", table_name="run_tool_usage")
     op.drop_table("run_tool_usage")
+    op.drop_index("ix_run_model_usage_user_id_created_at", table_name="run_model_usage")
     op.drop_table("run_model_usage")
     op.drop_index("ix_run_events_run_id_id", table_name="run_events")
     op.drop_table("run_events")

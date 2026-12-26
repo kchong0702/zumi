@@ -1,4 +1,4 @@
-from src.features.experiments.models import Experiment, ExperimentNote, ExperimentRun
+from src.features.experiments.models import Experiment, ExperimentRun
 from src.features.quizzes.models import (
     Quiz,
     QuizCitation,
@@ -26,7 +26,6 @@ from src.shared.outbox.models import OutboxMessage
 
 __all__ = [
     "Experiment",
-    "ExperimentNote",
     "ExperimentRun",
     "Message",
     "OutboxMessage",

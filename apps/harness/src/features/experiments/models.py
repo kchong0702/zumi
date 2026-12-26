@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, Identity, Index, func
+from sqlalchemy import BigInteger, ForeignKey, Identity, Index
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -56,17 +56,3 @@ class ExperimentRun(AuditMixin, Base):
 
     experiment: Mapped[Experiment] = relationship()
     """The experiment whose code ran"""
-
-
-class ExperimentNote(AuditMixin, Base):
-    """The note each experiment the user added to one is in, and the run it shows"""
-
-    __tablename__ = "experiment_notes"
-
-    user_id: Mapped[UUID] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(primary_key=True)
-    note_path: Mapped[str]
-    experiment_run_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("experiment_runs.id", ondelete="CASCADE")
-    )
-    added_at: Mapped[datetime] = mapped_column(server_default=func.now())

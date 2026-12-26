@@ -92,15 +92,3 @@ class ExperimentRunRead(BaseModel):
 
     error: str | None
     """Why the run failed, none unless the verdict is failed"""
-
-
-class ExperimentNote(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    note_path: str
-    """The note's path from the wiki's root"""
-
-    experiment_run_id: int
-    """The run whose result the note shows"""

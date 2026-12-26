@@ -139,17 +139,19 @@ class Message(AuditMixin, Base):
 
 
 class RunModelUsage(AuditMixin, Base):
-    """Tokens each agent of a run spent on each model"""
+    """Tokens each agent of a run spent on each model, kept when the run is deleted"""
 
     __tablename__ = "run_model_usage"
     __table_args__ = (
         UniqueConstraint(
             "run_id", "agent", "provider", "model", postgresql_nulls_not_distinct=True
         ),
+        Index("ix_run_model_usage_user_id_created_at", "user_id", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID]
+    run_id: Mapped[str]
     agent: Mapped[str]
     provider: Mapped[str]
     model: Mapped[str | None]
@@ -162,17 +164,19 @@ class RunModelUsage(AuditMixin, Base):
 
 class RunToolUsage(AuditMixin, Base):
     """How often each agent of a run called each tool, how often it failed and how long
-    it took"""
+    it took, kept when the run is deleted"""
 
     __tablename__ = "run_tool_usage"
     __table_args__ = (
         UniqueConstraint(
             "run_id", "agent", "tool", "provider", postgresql_nulls_not_distinct=True
         ),
+        Index("ix_run_tool_usage_user_id_created_at", "user_id", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    user_id: Mapped[UUID]
+    run_id: Mapped[str]
     agent: Mapped[str]
     tool: Mapped[str]
     provider: Mapped[str | None]
