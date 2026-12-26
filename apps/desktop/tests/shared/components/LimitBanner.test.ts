@@ -104,6 +104,20 @@ test("closed, it comes back once at 95%, at the limit and the next day", async (
   expect(await show(4.2, "2026-12-02")).toContain("You've used 84%");
 });
 
+test("closed, it comes back when the limit is changed the same day", async () => {
+  await show(4.2, "2026-12-03");
+  await close();
+  expect(page.textContent).toBe("");
+
+  queryClient.setQueryData(preferencesQueryOptions.queryKey, {
+    ...preferences,
+    dailyLimit: 10,
+  });
+  expect(await show(8.4, "2026-12-03")).toContain(
+    "You've used 84% of today's $10.00 limit",
+  );
+});
+
 test("a higher limit takes it away", async () => {
   await show(5);
 

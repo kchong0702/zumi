@@ -773,6 +773,7 @@
     "limits": {
       "title": "Limits",
       "about": "A run that reaches its cost limit stops and writes up what it has. At the daily limit everything waits until {{resetsAt}}: chat, research, schedules and note updates.",
+      "aboutAnyReset": "A run that reaches its cost limit stops and writes up what it has. At the daily limit everything waits until it resets: chat, research, schedules and note updates.",
       "runLimit": "Cost per run",
       "dailyLimit": "Daily spend",
       "default": "Default {{limit}}",

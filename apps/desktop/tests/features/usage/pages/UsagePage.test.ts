@@ -287,3 +287,23 @@ test("usage that can't be loaded can be tried again", async () => {
   expect(page.textContent).not.toContain("couldn't be loaded");
   expect(page.textContent).toContain("$1.20 of $5.00 limit");
 });
+
+test("when usage can't be loaded the limits can still be changed", async () => {
+  load = async () => new Response("{}", { status: 502 });
+  await show();
+
+  expect(page.textContent).toContain("Your usage couldn't be loaded.");
+  expect(page.textContent).toContain("everything waits until it resets");
+  expect(button("Reset to defaults")).toBeUndefined();
+  await type("Daily spend", "10");
+  await press("Save");
+  expect(saves()).toEqual([{ runLimit: 1, dailyLimit: 10 }]);
+
+  await type("Daily spend", "12");
+  load = async () => Response.json(used);
+  await press("Try again");
+
+  expect(input("Daily spend").value).toBe("12");
+  expect(page.textContent).toContain("Default $5.00");
+  expect(button("Reset to defaults")).toBeDefined();
+});

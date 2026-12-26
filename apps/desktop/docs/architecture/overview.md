@@ -418,6 +418,7 @@ The Usage page shows what Zumi spent in the last 30 UTC days and sets the two li
 - **Days** are UTC days, so today ends at midnight UTC, which the app shows in the user's time.
 - **The chart** is plain CSS. Each day's cost and runs show when it is pointed at, or with the arrow keys once the chart has the focus.
 - **Most expensive runs** open Chat when they were asked there, as deep research always is. A note's chat has no page of its own and note updates have no chat, so those runs open nothing.
+- **The limits** show as soon as the preferences load. While the usage can't be loaded they can still be changed, without the defaults and the reset time, which come with it.
 - **Reset to defaults** only fills in the fields. **Save** saves them, one after another with the other preferences.
 
 **The banner** `LimitBanner` in `src/shared/components/` sits on top of every box the user asks in: Home, Chat, Research and a note's chat.
@@ -428,7 +429,7 @@ The Usage page shows what Zumi spent in the last 30 UTC days and sets the two li
 | From 80%               | How much is used, a link to the Usage page and a button that closes it |
 | The limit or more      | That it is reached and a link to the limits. It can't be closed        |
 
-- Closed, it comes back once at 95%, and again the next UTC day. What was closed is kept on the device in `localStorage` as `zumi:limit-banner`.
+- Closed, it comes back once at 95%, once the daily limit is changed, and again the next UTC day. What was closed is kept on the device in `localStorage` as `zumi:limit-banner`.
 - The usage loads again when a run of the chat ends, when the window gets the focus and every minute, for what schedules and research spend. The limits come from the preferences, so a saved one counts at once.
 - When the usage or the limits can't be loaded, there is no banner. The box works in every case; the backend is what holds a message back at the limit.
 

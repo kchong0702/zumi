@@ -21,8 +21,8 @@ export default function LimitsForm({
   resetsAt,
 }: {
   saved: Limits;
-  defaults: Limits & { currency: string };
-  resetsAt: string;
+  defaults: (Limits & { currency: string }) | undefined;
+  resetsAt: string | undefined;
 }) {
   const { t } = useTranslation();
   const { hash } = useLocation();
@@ -42,7 +42,11 @@ export default function LimitsForm({
   return (
     <section className={card.card}>
       <h2 className={card.title}>{t("usage.limits.title")}</h2>
-      <p className={styles.about}>{t("usage.limits.about", { resetsAt })}</p>
+      <p className={styles.about}>
+        {resetsAt
+          ? t("usage.limits.about", { resetsAt })
+          : t("usage.limits.aboutAnyReset")}
+      </p>
       <form className={styles.form} onSubmit={submit}>
         {LIMITS.map((limit) => (
           <div key={limit} className={styles.field}>
@@ -50,9 +54,11 @@ export default function LimitsForm({
               {t(`usage.limits.${limit}`)}
             </label>
             <div className={styles.amount}>
-              <span aria-hidden="true" className={styles.symbol}>
-                {symbolOf(defaults.currency)}
-              </span>
+              {defaults && (
+                <span aria-hidden="true" className={styles.symbol}>
+                  {symbolOf(defaults.currency)}
+                </span>
+              )}
               <input
                 id={limit}
                 type="number"
@@ -60,18 +66,20 @@ export default function LimitsForm({
                 step="0.01"
                 required
                 autoFocus={limit === "dailyLimit" && hash === "#limits"}
-                aria-describedby={`${limit}-default`}
+                aria-describedby={defaults && `${limit}-default`}
                 value={typed[limit]}
                 onChange={(event) =>
                   setTyped({ ...typed, [limit]: event.target.value })
                 }
               />
             </div>
-            <span id={`${limit}-default`} className={styles.default}>
-              {t("usage.limits.default", {
-                limit: money(defaults[limit], defaults.currency),
-              })}
-            </span>
+            {defaults && (
+              <span id={`${limit}-default`} className={styles.default}>
+                {t("usage.limits.default", {
+                  limit: money(defaults[limit], defaults.currency),
+                })}
+              </span>
+            )}
           </div>
         ))}
         <div className={styles.actions}>
@@ -83,13 +91,15 @@ export default function LimitsForm({
           <span role="status" className={styles.saved}>
             {save.isSuccess && !changed && t("usage.limits.saved")}
           </span>
-          <button
-            type="button"
-            className={button.outline}
-            onClick={() => setTyped(asTyped(defaults))}
-          >
-            {t("usage.limits.reset")}
-          </button>
+          {defaults && (
+            <button
+              type="button"
+              className={button.outline}
+              onClick={() => setTyped(asTyped(defaults))}
+            >
+              {t("usage.limits.reset")}
+            </button>
+          )}
           <button
             type="submit"
             className={button.primary}

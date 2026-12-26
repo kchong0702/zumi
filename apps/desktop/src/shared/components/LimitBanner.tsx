@@ -13,7 +13,8 @@ import styles from "./LimitBanner.module.css";
 interface ClosedState {
   day: string | null;
   level: number;
-  close: (day: string, level: number) => void;
+  dailyLimit: number | null;
+  close: (day: string, level: number, dailyLimit: number) => void;
 }
 
 const useClosedStore = create<ClosedState>()(
@@ -21,7 +22,8 @@ const useClosedStore = create<ClosedState>()(
     (set) => ({
       day: null,
       level: 0,
-      close: (day, level) => set({ day, level }),
+      dailyLimit: null,
+      close: (day, level, dailyLimit) => set({ day, level, dailyLimit }),
     }),
     { name: "zumi:limit-banner" },
   ),
@@ -43,7 +45,10 @@ export default function LimitBanner() {
 
   if (
     !reached &&
-    (percent < 80 || (closed.day === today.day && closed.level >= level))
+    (percent < 80 ||
+      (closed.day === today.day &&
+        closed.dailyLimit === dailyLimit &&
+        closed.level >= level))
   )
     return null;
 
@@ -67,7 +72,7 @@ export default function LimitBanner() {
           className={styles.close}
           title={t("common.close")}
           aria-label={t("usage.banner.close")}
-          onClick={() => closed.close(today.day, level)}
+          onClick={() => closed.close(today.day, level, dailyLimit)}
         >
           <X size={14} />
         </button>

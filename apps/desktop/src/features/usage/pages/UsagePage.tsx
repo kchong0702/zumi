@@ -76,16 +76,20 @@ export default function UsagePage() {
                 />
               </>
             )}
-            <LimitsForm
-              saved={preferences.data}
-              defaults={{
+          </>
+        )}
+        {preferences.data && (
+          <LimitsForm
+            saved={preferences.data}
+            defaults={
+              usage.data && {
                 runLimit: usage.data.defaultRunLimit,
                 dailyLimit: usage.data.defaultDailyLimit,
                 currency: usage.data.currency,
-              }}
-              resetsAt={resetTime(today.day)}
-            />
-          </>
+              }
+            }
+            resetsAt={today && resetTime(today.day)}
+          />
         )}
       </div>
     </main>
