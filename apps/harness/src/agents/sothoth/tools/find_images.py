@@ -4,7 +4,7 @@ from typing import Literal
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.infrastructure.sources import SourceReader, SourceUnreadable
 
 

@@ -79,7 +79,7 @@ session_idle = "30d"
 [runs]
 client_id = "zumi-harness"
 max_age = "24h"
-scopes = ["search", "browse", "schedule"]
+scopes = ["search", "browse", "schedule", "connections"]
 
 [schedules]
 max_per_user = 50
@@ -90,6 +90,17 @@ retry_every = "1m"
 
 [marketplace]
 catalog = "catalog.yaml"
+
+[connections]
+timeout = "10s"
+tools_max_age = "1h"
+tools_retry_after = "1m"
+max_result_chars = 50000
+
+[connections.google]
+authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
+token_url = "https://oauth2.googleapis.com/token"
+revoke_url = "https://oauth2.googleapis.com/revoke"
 
 [gitea]
 url = "http://localhost:3300"

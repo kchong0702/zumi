@@ -1,3 +1,4 @@
+mod connected;
 mod error;
 mod schedules;
 
@@ -14,12 +15,15 @@ use axum::{
 use keycloak_auth::{Keycloak, User};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    handler::server::{
+        common::reject_cursor, router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters,
+    },
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+        CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
         GetSkillRequestParams, GetSkillResult, Implementation, ListResourcesResult,
-        ListSkillsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+        ListSkillsResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+        ResourceContents, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -33,23 +37,26 @@ use sqlx::{PgPool, types::Json};
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::{
-    auth, config, marketplace::Marketplace, schedules::Schedules, search::Search, state::AppState,
-};
+use crate::{auth, config, schedules::Schedules, search::Search, state::AppState};
+
+pub(crate) use connected::ConnectedTools;
 
 use error::{Error, Refusal};
 
+pub const DISABLED_LOG_TARGETS: &[&str] = &["rmcp::transport::worker"];
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
 
-const TOOL_SCOPES: [(&str, &str); 5] = [
+pub(crate) const TOOL_SCOPES: [(&str, &str); 5] = [
     ("web_search", "search"),
     ("create_schedule", "schedule"),
     ("list_schedules", "schedule"),
     ("update_schedule", "schedule"),
     ("delete_schedule", "schedule"),
 ];
+
+const CONNECTED_SCOPE: &str = "connections";
 
 #[derive(Deserialize, JsonSchema)]
 struct WebSearchArgs {
@@ -63,7 +70,7 @@ struct WebSearchArgs {
 struct Mcp {
     search: Arc<Search>,
     schedules: Schedules,
-    marketplace: Marketplace,
+    connected: ConnectedTools,
     pool: PgPool,
     tool_router: ToolRouter<Self>,
     tasks: TaskTracker,
@@ -115,20 +122,25 @@ impl Mcp {
     }
 }
 
-fn user_of(context: &RequestContext<RoleServer>) -> Result<Uuid, Error> {
+fn caller(context: &RequestContext<RoleServer>) -> Result<&User, Error> {
     context
         .extensions
         .get::<Parts>()
         .and_then(|parts| parts.extensions.get::<User>())
-        .map(|user| user.id)
         .ok_or(Error::NoUser)
 }
 
+fn grants(user: &User, scope: &str) -> bool {
+    user.scopes.iter().any(|granted| granted == scope)
+}
+
+fn may_use(user: &User, tool: &str) -> bool {
+    TOOL_SCOPES
+        .iter()
+        .any(|(name, scope)| tool == *name && grants(user, scope))
+}
+
 #[tool_handler(router = self.tool_router)]
-#[expect(
-    clippy::unused_async_trait_impl,
-    reason = "tool_handler generates list_tools as an async fn"
-)]
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
@@ -141,13 +153,44 @@ impl ServerHandler for Mcp {
         .with_server_info(Implementation::from_build_env())
     }
 
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let _running = self.tasks.token();
+        reject_cursor(request.as_ref())?;
+        let user = caller(&context)?;
+        let mut tools = self.tool_router.list_all();
+        tools.retain(|tool| may_use(user, &tool.name));
+
+        if grants(user, CONNECTED_SCOPE) {
+            tools.extend(self.connected.tools(user.id).await);
+        }
+
+        let mut listed = ListToolsResult::with_all_items(tools);
+
+        if context
+            .protocol_version()
+            .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+        {
+            listed.ttl_ms = Some(0);
+            listed.cache_scope = Some(CacheScope::Private);
+        }
+
+        Ok(listed)
+    }
+
     async fn list_skills(
         &self,
         _: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListSkillsResult, ErrorData> {
         Ok(ListSkillsResult::with_all_items(
-            self.marketplace.skills(user_of(&context)?).await?,
+            self.connected
+                .marketplace
+                .skills(caller(&context)?.id)
+                .await?,
         ))
     }
 
@@ -156,8 +199,9 @@ impl ServerHandler for Mcp {
         request: GetSkillRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<GetSkillResult, ErrorData> {
-        self.marketplace
-            .skills(user_of(&context)?)
+        self.connected
+            .marketplace
+            .skills(caller(&context)?.id)
             .await?
             .into_iter()
             .find(|skill| skill.uri == request.uri)
@@ -171,8 +215,9 @@ impl ServerHandler for Mcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         Ok(ListResourcesResult::with_all_items(
-            self.marketplace
-                .skills(user_of(&context)?)
+            self.connected
+                .marketplace
+                .skills(caller(&context)?.id)
                 .await?
                 .into_iter()
                 .map(|skill| {
@@ -189,8 +234,9 @@ impl ServerHandler for Mcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let text = self
+            .connected
             .marketplace
-            .skill_text(user_of(&context)?, &request.uri)
+            .skill_text(caller(&context)?.id, &request.uri)
             .await?
             .ok_or_else(|| ErrorData::resource_not_found("There is no such file.", None))?;
 
@@ -203,21 +249,26 @@ impl ServerHandler for Mcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let _running = self.tasks.token();
-        let parts = context.extensions.get::<Parts>();
+        let user = caller(&context)?;
 
-        let user = parts
-            .and_then(|parts| parts.extensions.get::<User>())
-            .ok_or(Error::NoUser)?;
+        if !may_use(user, &request.name) {
+            if grants(user, CONNECTED_SCOPE)
+                && let Some(result) = self
+                    .connected
+                    .call(user.id, &request.name, request.arguments)
+                    .await?
+            {
+                return Ok(result.into());
+            }
 
-        if !TOOL_SCOPES.iter().any(|(tool, scope)| {
-            request.name == *tool && user.scopes.iter().any(|granted| granted == scope)
-        }) {
             return Err(Error::OutOfScope.into());
         }
 
         let user = user.id;
 
-        let call_id = parts
+        let call_id = context
+            .extensions
+            .get::<Parts>()
             .and_then(|parts| parts.headers.get(TOOL_CALL_ID))
             .and_then(|value| value.to_str().ok())
             .filter(|id| !id.is_empty())
@@ -341,7 +392,7 @@ pub(crate) fn router(
     let mcp = Mcp {
         search: Arc::clone(&state.search),
         schedules: state.schedules.clone(),
-        marketplace: state.marketplace.clone(),
+        connected: state.connected.clone(),
         pool: state.pool.clone(),
         tool_router,
         tasks,

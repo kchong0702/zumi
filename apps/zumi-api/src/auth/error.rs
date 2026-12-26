@@ -8,6 +8,8 @@ use keycloak_auth::VerifyError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::vault::SealError;
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ErrorCode {
@@ -89,8 +91,8 @@ pub(crate) enum Error {
     Keycloak(#[from] KeycloakError),
     #[error("Keycloak's app token did not verify: {0}")]
     AppToken(VerifyError),
-    #[error("could not encrypt the offline token")]
-    Seal,
+    #[error("the offline token could not be stored: {0}")]
+    Seal(#[from] SealError),
     #[error("the database failed: {0}")]
     Database(#[from] sqlx::Error),
 }
@@ -132,7 +134,7 @@ impl IntoResponse for Error {
                 tracing::warn!(error = %self, "sign-in is unavailable");
                 (StatusCode::BAD_GATEWAY, ErrorCode::KeycloakUnavailable)
             }
-            Self::Seal | Self::Database(_) => {
+            Self::Seal(_) | Self::Database(_) => {
                 tracing::warn!(error = %self, "the auth module is unavailable");
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
             }

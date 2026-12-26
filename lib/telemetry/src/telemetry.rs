@@ -5,7 +5,7 @@ use opentelemetry_sdk::{
 };
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::{config::Config, error::Error, logging, metrics, trace};
+use crate::{config::Config, error::Error, logging, metrics, tls, trace};
 
 pub struct Service<'a> {
     pub version: &'static str,
@@ -20,6 +20,10 @@ pub struct Telemetry {
 
 impl Telemetry {
     pub fn init(config: &Config, service: &Service<'_>) -> Result<Self, Error> {
+        if config.tracing_enabled || config.metrics_enabled {
+            tls::install_provider();
+        }
+
         let resource = Resource::builder()
             .with_service_name(config.service_name.clone())
             .with_attributes([

@@ -4,7 +4,7 @@ The Zumi API needs Keycloak to sign users in and to check, exchange and issue to
 
 ## Locally
 
-1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/zumi-api/.env.example` to `apps/zumi-api/.env`, which holds the development secrets of the `zumi-api` and `zumi-app` clients, a development `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` for the offline tokens, the Exa, Tavily and Brave keys and the SearXNG URL, empty, the local Gitea admin's password, the source bucket's address and empty keys, and the database URL, `ZUMI_API_DATABASE__URL`. An `.env` copied before the sign-in change lacks `ZUMI_API_SIGN_IN__CLIENT_SECRET` and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`; copy them from `.env.example`. An `.env` copied before the search providers and the reranker got their own tables has names the config refuses as unknown: give each search provider's variable the prefix `ZUMI_API_SEARCH__PROVIDERS__`, as in `.env.example`, and rename `ZUMI_API_SEARCH__RERANK__*` to `ZUMI_API_RERANK__*`. An older `.env` also has the encryption key as `ZUMI_API_SIGN_IN__TOKEN_KEY`; rename it to `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`. Anywhere but a laptop, set a real key: `openssl rand -base64 32`. With them empty, `web_search` asks only the public sites, which need no key.
+1. From the repository root, run `pnpm run bootstrap` once. It copies `apps/zumi-api/.env.example` to `apps/zumi-api/.env`, which holds the development secrets of the `zumi-api` and `zumi-app` clients, a development `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY` for the offline tokens, the Exa, Tavily and Brave keys and the SearXNG URL, empty, the local Gitea admin's password, the source bucket's address and empty keys, the Google client's id and secret, empty, and the database URL, `ZUMI_API_DATABASE__URL`. An `.env` copied before the sign-in change lacks `ZUMI_API_SIGN_IN__CLIENT_SECRET` and `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`; copy them from `.env.example`. An `.env` copied before the search providers and the reranker got their own tables has names the config refuses as unknown: give each search provider's variable the prefix `ZUMI_API_SEARCH__PROVIDERS__`, as in `.env.example`, and rename `ZUMI_API_SEARCH__RERANK__*` to `ZUMI_API_RERANK__*`. An older `.env` also has the encryption key as `ZUMI_API_SIGN_IN__TOKEN_KEY`; rename it to `ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY`. Anywhere but a laptop, set a real key: `openssl rand -base64 32`. With them empty, `web_search` asks only the public sites, which need no key.
 2. Run `pnpm run infra:up`. It starts the collector, Postgres on `127.0.0.1:5433` (`POSTGRES_HOST_PORT`) and Keycloak on `http://localhost:8180`. Postgres creates the `zumi_api` schema the first time its volume is made. When `POSTGRES_HOST_PORT` differs, set `ZUMI_API_DATABASE__URL` in `.env`.
 3. Run `pnpm exec nx run zumi-api:migrate`. It runs `cargo run -p zumi-api migrate`, which creates the `zumi_api` schema when missing and applies the embedded migrations, keeping their versions in `zumi_api._sqlx_migrations`. `cargo run -p zumi-api migrate down` reverts every migration.
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`).
@@ -54,6 +54,27 @@ ZUMI_API_SOURCES__SECRET_ACCESS_KEY=...
 
 Any S3-compatible server works the same way, with its own `ZUMI_API_SOURCES__REGION`.
 
+### Google accounts
+
+Gmail, Google Calendar and Google Drive on the Skills & MCP page need an OAuth client of your own at Google. Until you set one, they show as not set up and everything else works. Google's [Personal mode](https://developers.google.com/workspace/guides/configure-mcp-servers) makes one for a single Google account, for your own use:
+
+1. Open Google's guide, go to its section on creating the OAuth client, and open the Personal mode link for a **Desktop app**. If the page opens with another **Application type**, change it to **Desktop app**. Zumi's app receives Google's answer on a port of your own computer, so a **Web application** client doesn't work.
+2. Under **Select Project**, choose a project or create a new one, and give the client a name, such as Zumi.
+3. Check that **Use this client for an AI-powered agent** is selected. Without it, Google refuses every tool call with `invalid token`.
+4. Accept the policy and select **Continue**. Google turns on the Gmail, Calendar and Drive APIs and their MCP services, and makes the client.
+5. Copy the client's id and secret into `apps/zumi-api/.env`, and restart the service:
+
+```bash
+ZUMI_API_CONNECTIONS__GOOGLE__CLIENT_ID=...
+ZUMI_API_CONNECTIONS__GOOGLE__CLIENT_SECRET=...
+```
+
+To let other Google accounts connect, make the client by hand as the same guide describes: turn on `gmail.googleapis.com`, `calendar-json.googleapis.com`, `drive.googleapis.com`, `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com` and `drivemcp.googleapis.com`, set up the consent screen with those accounts as test users, add the scopes that `catalog.yaml` lists, and create a **Desktop app** client with the AI-powered agent setting on.
+
+The `connections` scope is new in the realm. Import the realm again (below), or no sign-in is accepted. Migration `create_connected_accounts` ends every app session, because an offline token from before the scope gets no run token, so the app asks each user to sign in once.
+
+A dev database that already ran `create_wiki_tokens` or an earlier version of `create_schedules` or `create_connected_accounts` refuses to migrate, because the files changed. Run `cargo run -p zumi-api migrate down` with the version that applied it, then migrate again. This empties the service's tables.
+
 ### Reranker
 
 Search results are reranked only while `[rerank] url` is set (see [reranking](../architecture/overview.md#reranking)). To rerank with Novita's hosted `bge-reranker-v2-m3`, set these in `apps/zumi-api/.env`:
@@ -81,7 +102,7 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 docker compose up -d --wait keycloak
 ```
 
-To try it without the app, sign in to `zumi-app` in a browser with PKCE and `scope=openid offline_access app search browse schedule`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
+To try it without the app, sign in to `zumi-app` in a browser with PKCE and `scope=openid offline_access app search browse schedule connections`, and send the code to the service. It answers a session token and an app token (`$TOKEN`):
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8500/api/auth/session \
@@ -142,7 +163,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p zumi-api` run
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p zumi-api`, on the database in `ZUMI_API_DATABASE__URL` unless `DATABASE_URL` names another.
 
-Tests need no Keycloak, harness, Gitea, S3 bucket or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. `tests/integration/common/gitea.rs` is a Gitea that takes only the admin and keeps repos, accounts, who reaches what, tokens and files, and `tests/integration/common/bucket.rs` a bucket that takes only signed requests. The marketplace tests write their own catalogs. The schema, auth, MCP, wiki, sources, schedules and marketplace tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
+Tests need no Keycloak, harness, Gitea, S3 bucket or search provider. `tests/integration/common.rs` serves a fake realm, which signs app, run and service-account tokens with the RSA key in `lib/keycloak-auth/tests/fixtures`, answers exchanges with a token for the requested audience, redeems the codes a test hands out, refreshes offline tokens narrowed to the asked scope, refuses a disabled user's with `invalid_grant` and records revocations, a fake harness that keeps threads and preferences per user and records each request and its token, and fake search providers, Tavily and a TEI reranker among them, that answer each one's real request paths with its real answer shape, fail with any status a test scripts or never answer, and record what they were asked. The fake reranker scores each text by its position, so the last scores highest and a reranked list comes back reversed. `tests/integration/common/gitea.rs` is a Gitea that takes only the admin and keeps repos, accounts, who reaches what, tokens and files, and `tests/integration/common/bucket.rs` a bucket that takes only signed requests. The marketplace and connections tests write their own catalogs. `tests/integration/common/accounts.rs` is Google's token and revocation endpoints, a second provider's adapter and MCP servers over HTTP that take only live access tokens. The schema, auth, MCP, wiki, sources, schedules, marketplace and connections tests need Postgres: `#[sqlx::test]` reads `DATABASE_URL` from the environment and creates a database per test.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p zumi-api

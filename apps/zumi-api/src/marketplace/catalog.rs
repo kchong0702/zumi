@@ -1,5 +1,6 @@
 use std::{collections::HashSet, fs, path::Path};
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -28,6 +29,17 @@ pub(super) struct Permission {
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub(super) enum Kind {
     Skill,
+    Mcp,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Server {
+    pub(super) url: Url,
+    pub(super) provider: String,
+    #[serde(default)]
+    pub(super) scopes: Vec<String>,
+    pub(super) tools: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +56,7 @@ struct Entry {
     built_in: bool,
     instruction: Option<String>,
     digest: Option<String>,
+    server: Option<Server>,
     permissions: Vec<Permission>,
 }
 
@@ -56,6 +69,7 @@ pub(super) enum Content {
         digest: String,
         files: SkillFiles,
     },
+    Server(Server),
 }
 
 pub(super) struct Item {
@@ -70,8 +84,59 @@ pub(super) struct Item {
     pub(super) content: Content,
 }
 
+fn server(entry: &mut Entry, providers: &[&str]) -> Result<Content, Problem> {
+    let server = entry
+        .server
+        .take()
+        .filter(|_| !entry.built_in && entry.instruction.is_none() && entry.digest.is_none())
+        .ok_or(Problem::NotAServer)?;
+
+    if server.url.scheme() != "https" && server.url.host_str() != Some("127.0.0.1") {
+        return Err(Problem::ServerUrl);
+    }
+
+    if !providers.contains(&server.provider.as_str()) {
+        return Err(Problem::Provider(server.provider));
+    }
+
+    if server.tools.is_empty() {
+        return Err(Problem::Empty("tools"));
+    }
+
+    Ok(Content::Server(server))
+}
+
+fn skill(entry: &mut Entry, skills: &Path) -> Result<Content, Problem> {
+    if entry.server.is_some() {
+        return Err(Problem::SkillServer);
+    }
+
+    let instruction = entry.instruction.take().ok_or(Problem::NoInstruction)?;
+
+    if entry.built_in {
+        return match entry.digest {
+            Some(_) => Err(Problem::BuiltInDigest),
+            None => Ok(Content::BuiltIn { instruction }),
+        };
+    }
+
+    let files = SkillFiles::read(&skills.join(&entry.id)).map_err(SkillError::from)?;
+    files.manifest(&entry.id)?;
+    let digest = files.digest();
+
+    match entry.digest.take() {
+        None => Err(Problem::NoDigest(digest)),
+        Some(pinned) if pinned != digest => Err(Problem::Digest(digest)),
+        Some(_) => Ok(Content::Skill {
+            instruction,
+            digest,
+            files,
+        }),
+    }
+}
+
 impl Item {
-    fn new(entry: Entry, skills: &Path) -> Result<Self, Problem> {
+    fn new(mut entry: Entry, skills: &Path, providers: &[&str]) -> Result<Self, Problem> {
         for (field, text) in [
             ("id", &entry.id),
             ("name", &entry.name),
@@ -89,26 +154,9 @@ impl Item {
             return Err(Problem::Empty("permissions"));
         }
 
-        let instruction = entry.instruction.ok_or(Problem::NoInstruction)?;
-
-        let content = match (entry.built_in, entry.digest) {
-            (true, Some(_)) => return Err(Problem::BuiltInDigest),
-            (true, None) => Content::BuiltIn { instruction },
-            (false, pinned) => {
-                let files = SkillFiles::read(&skills.join(&entry.id)).map_err(SkillError::from)?;
-                files.manifest(&entry.id)?;
-                let digest = files.digest();
-
-                match pinned {
-                    None => return Err(Problem::NoDigest(digest)),
-                    Some(pinned) if pinned != digest => return Err(Problem::Digest(digest)),
-                    Some(_) => Content::Skill {
-                        instruction,
-                        digest,
-                        files,
-                    },
-                }
-            }
+        let content = match entry.kind {
+            Kind::Skill => skill(&mut entry, skills)?,
+            Kind::Mcp => server(&mut entry, providers)?,
         };
 
         Ok(Self {
@@ -123,24 +171,49 @@ impl Item {
             content,
         })
     }
+
+    pub(super) fn exposed(&self, tool: &str) -> String {
+        format!("{}_{tool}", self.id.replace('-', "_"))
+    }
 }
 
 pub(crate) struct Catalog(Vec<Item>);
 
 impl Catalog {
-    pub(crate) fn load(path: &Path) -> Result<Self, CatalogError> {
+    pub(crate) fn load(
+        path: &Path,
+        providers: &[&str],
+        own_tools: &[&str],
+    ) -> Result<Self, CatalogError> {
         let entries: Vec<Entry> = yaml_serde::from_str(&fs::read_to_string(path)?)?;
         let skills = path.with_file_name("catalog").join("skills");
         let mut ids = HashSet::new();
+        let mut exposed = HashSet::new();
         let mut items = Vec::new();
         for entry in entries {
             let id = entry.id.clone();
 
             let item = if ids.insert(id.clone()) {
-                Item::new(entry, &skills)
+                Item::new(entry, &skills, providers)
             } else {
                 Err(Problem::Repeated)
             };
+
+            let item = item.and_then(|item| {
+                if let Content::Server(server) = &item.content {
+                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                        if own_tools.contains(&tool.as_str()) {
+                            return Err(Problem::OwnTool(tool));
+                        }
+
+                        if !exposed.insert(tool.clone()) {
+                            return Err(Problem::Tool(tool));
+                        }
+                    }
+                }
+
+                Ok(item)
+            });
 
             items.push(item.map_err(|problem| CatalogError::Item { id, problem })?);
         }

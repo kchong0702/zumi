@@ -419,9 +419,51 @@ async fn a_malformed_catalog_stops_the_service_from_starting(
             .map_or_else(|error| error.to_string(), |_| "ok".into())
     };
 
+    let mail = "- id: mail
+  kind: mcp
+  name: Mail
+  description: Reads mail.
+  category: Email
+  version: \"1.0\"
+  publisher: Google
+  server:
+    url: https://mail.example.com/mcp
+    provider: google
+    scopes: [mail.read]
+    tools: [search]
+  permissions:
+    - kind: writes
+      text: Nothing
+";
+
     assert_eq!(start(&good), "ok");
+    assert_eq!(start(mail), "ok");
 
     for (catalog, problem) in [
+        (
+            mail.replace("provider: google", "provider: nobody"),
+            "item mail is invalid: there is no provider nobody",
+        ),
+        (
+            mail.replace("https:", "http:"),
+            "item mail is invalid: its server's address must start with https://",
+        ),
+        (
+            mail.replace("tools: [search]", "tools: []"),
+            "item mail is invalid: tools is empty",
+        ),
+        (
+            mail.replace("tools: [search]", "tools: [search, search]"),
+            "item mail is invalid: another item has a tool named mail_search",
+        ),
+        (
+            mail.replace("id: mail", "id: web"),
+            "item web is invalid: Zumi has a tool named web_search",
+        ),
+        (
+            mail.replace("kind: mcp", "kind: skill"),
+            "item mail is invalid: a skill has no server",
+        ),
         (
             entry("1.0", &digest("Say goodbye.")),
             "item greet is invalid: its files have the digest sha256:",

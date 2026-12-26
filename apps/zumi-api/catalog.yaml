@@ -3,10 +3,10 @@
   name: Daily plan
   description: Reads your calendar for the day and puts your events and tasks in an order that fits.
   category: Planning
-  version: "1.0"
+  version: "1.1"
   publisher: Zumi
   instruction: Plan my day around what's in my calendar.
-  digest: sha256:17d7c5fccf9a5c1149fd62da710283cf3cd096819b4953e61ab50af3f794fc18
+  digest: sha256:62124b3c476d308781e67b46118303481b6cb32a5d74ba63018156ca2afe5563
   permissions:
     - kind: reads
       text: Your calendar events, when a calendar is connected
@@ -17,10 +17,10 @@
   name: Email triage
   description: Sorts your recent email into reply, read later and ignore, and drafts the replies in the chat.
   category: Email
-  version: "1.0"
+  version: "1.1"
   publisher: Zumi
   instruction: Sort my recent email and draft the replies for me to send.
-  digest: sha256:4d3d31ac88b028f2791796545df4ca45c6f444796456aca179457e8066537d1a
+  digest: sha256:f850d5c8f007182cd5a73d720bf18a5a4c9f7682c77e2cf87c266db9fdcf6033
   permissions:
     - kind: reads
       text: Your recent email, when a mailbox is connected
@@ -40,6 +40,79 @@
       text: The transcript you paste into the chat
     - kind: writes
       text: Nothing
+- id: gmail
+  kind: mcp
+  name: Gmail
+  description: Lets Zumi search and read your mail when you ask about it.
+  category: Email
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://gmailmcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/gmail.readonly
+    tools:
+      - search_threads
+      - get_thread
+      - get_message
+      - list_labels
+  permissions:
+    - kind: reads
+      text: Your mail and labels in Gmail
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
+- id: google-calendar
+  kind: mcp
+  name: Google Calendar
+  description: Lets Zumi look up your calendars and events when you ask about them.
+  category: Planning
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://calendarmcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/calendar.calendarlist.readonly
+      - https://www.googleapis.com/auth/calendar.events.readonly
+    tools:
+      - list_calendars
+      - list_events
+      - search_events
+      - get_event
+  permissions:
+    - kind: reads
+      text: Your list of calendars and their events
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
+- id: google-drive
+  kind: mcp
+  name: Google Drive
+  description: Lets Zumi find and read your files when you ask about them.
+  category: Files
+  version: "1.0"
+  publisher: Google
+  server:
+    url: https://drivemcp.googleapis.com/mcp/v1
+    provider: google
+    scopes:
+      - https://www.googleapis.com/auth/drive.readonly
+    tools:
+      - search_files
+      - list_recent_files
+      - get_file_metadata
+      - read_file_content
+  permissions:
+    - kind: reads
+      text: The names, details and text of your files in Drive
+    - kind: writes
+      text: Nothing
+    - kind: keys
+      text: Access to your Google account, kept encrypted until you disconnect
 - id: web-research
   kind: skill
   name: Web research

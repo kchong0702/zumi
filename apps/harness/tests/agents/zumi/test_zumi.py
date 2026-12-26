@@ -430,7 +430,9 @@ def _mcp_server(found: McpServer) -> FastMCP:
     ran = found.ran
     server = FastMCP("mcp")
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    @server.tool(
+        annotations=ToolAnnotations(readOnlyHint=True), structured_output=False
+    )
     def list_events(day: str) -> str:
         """Lists the user's calendar events on a day"""
         ran.append("list_events")
@@ -953,7 +955,9 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert mcp.ran == ["list_events"]
     assert set(mcp.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
-    assert json.loads(str(result["content"])) == EVENTS
+    assert result["content"] == (
+        f"<list_events untrusted private>\n{json.dumps(EVENTS)}\n</list_events>"
+    )
     assert api.issued == [mcp.seen[0]]
     assert set(mcp.seen) == set(api.issued)
     assert set(mcp.run_ids) == {run_id}
@@ -966,6 +970,27 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert (claims["sub"], claims["scope"]) == (USER, "openid search browse")
     assert _text(events) == "You see the dentist at 9."
     assert api.ended == {run_id}
+
+
+def test_the_research_agent_cannot_use_the_users_accounts_in_zumis_run(
+    database: Engine, realm: Realm, browser: BrowserServer, mcp: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("ask_research_agent", task="What do my events say?"),
+            AIMessage("It can't see them."),
+        ]
+    )
+    research = ScriptedChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("I can't read events.")]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, "Research my events")
+
+    assert "list_events" in zumi.offered_tools[0]
+    assert not any("list_events" in offered for offered in research.offered_tools)
+    assert mcp.ran == []
 
 
 def test_an_mcp_tool_named_like_one_of_zumis_is_left_out(
@@ -2023,6 +2048,41 @@ def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_inval
     assert "Nomad" not in _system(research, 4)
 
 
+def test_what_a_connected_account_answers_is_left_out_of_the_runs_traces(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    mlflow_experiment: str,
+):
+    runs = [str(uuid4()), str(uuid4())]
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("One thing at 9."),
+            AIMessage("You're welcome."),
+        ]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        _run(client, realm, "What's on today?", runs[0])
+        _run(client, realm, "Thanks", runs[1])
+
+    mlflow.flush_trace_async_logging()
+    traces = [
+        trace.to_json()
+        for run_id in runs
+        for trace in mlflow.search_traces(
+            filter_string=f"trace.client_request_id = '{run_id}'", return_type="list"
+        )
+    ]
+    assert any("Dentist" in message.text for message in zumi.requests[-1])
+    assert len(traces) == 2
+    for trace in traces:
+        assert "Dentist" not in trace
+        assert "<list_events untrusted private>" in trace
+
+
 def test_the_research_agents_checks_in_a_zumi_run_are_feedback_on_its_trace(
     database: Engine, realm: Realm, browser: BrowserServer, mlflow_experiment: str
 ):
@@ -2322,6 +2382,14 @@ def test_zumi_schedules_jobs_and_the_research_agent_cannot(
     }
     assert not any(schedule_tools & offered for offered in research.offered_tools)
     assert schedule_mcp.ran == ["create_schedule"]
+    assert (
+        next(
+            m.text
+            for m in zumi.requests[-1]
+            if m.type == "tool" and m.name == "create_schedule"
+        )
+        == "Scheduled."
+    )
     assert _text(events).endswith("You get a brief every day at 08:00.")
 
 

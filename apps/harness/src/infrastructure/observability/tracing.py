@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from typing import override
+
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from src.core.config import Settings, get_settings
@@ -11,6 +13,16 @@ from src.infrastructure.observability.otlp import (
     build_resource,
     parse_headers,
 )
+from src.infrastructure.observability.private_answers import without_private_answers
+
+
+class _PrivateSpanProcessor(BatchSpanProcessor):
+    @override
+    def on_end(self, span: ReadableSpan) -> None:
+        """Exports the span without what the user's connected accounts answered"""
+        span._attributes = without_private_answers(dict(span.attributes or {}))
+        super().on_end(span)
+
 
 _configured: bool = False
 _provider: TracerProvider | None = None
@@ -41,7 +53,7 @@ def configure_tracing(settings: Settings | None = None, *, force: bool = False) 
         endpoint=build_endpoint(obs, "traces"),
         headers=parse_headers(obs),
     )
-    provider.add_span_processor(BatchSpanProcessor(exporter))
+    provider.add_span_processor(_PrivateSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
 
     _provider = provider

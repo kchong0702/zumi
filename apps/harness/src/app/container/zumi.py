@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 from typing import Protocol
@@ -10,9 +10,13 @@ from dependency_injector import containers, providers
 from langchain.agents import create_agent
 from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
+from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
+from langgraph.types import Command
+from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import Agent, described
@@ -24,6 +28,7 @@ from src.agents.memory import (
 )
 from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
+from src.agents.untrusted import untrusted_results
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
@@ -42,6 +47,7 @@ from src.core.config import (
     SummarizationSettings,
 )
 from src.features.runs.enums import ThreadKind
+from src.infrastructure import PRIVATE
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 
 
@@ -57,6 +63,27 @@ class OpenSothoth(Protocol):
         """Opens the research agent's graph for run_id of user_id with the run's
         tokens, keeping what the user said only when it retains"""
         ...
+
+
+SCHEDULE_TOOLS = {
+    "list_schedules",
+    "create_schedule",
+    "update_schedule",
+    "delete_schedule",
+}
+
+
+async def _untrusted_accounts(
+    request: MCPToolCallRequest,
+    handler: Callable[
+        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
+    ],
+) -> CallToolResult | ToolMessage | Command:
+    """The MCP tool's answer, marked untrusted and private unless the tool is about the
+    user's own jobs"""
+    if request.name in SCHEDULE_TOOLS:
+        return await handler(request)
+    return await untrusted_results(request, handler, PRIVATE)
 
 
 @asynccontextmanager
@@ -82,9 +109,10 @@ async def open_zumi(
     deep_research: DeepResearchSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
-    nothing of the user's, the MCP server's read-only tools but web_search and its tools
-    that schedule jobs, both with the run's tokens, the skills the user installed, the
-    time where the user is, the user's memories, recalled and kept, deep research as
+    nothing of the user's, the MCP server's read-only tools but web_search, whose
+    answers are untrusted unless they are about the user's jobs, and its tools that
+    schedule jobs, both with the run's tokens, the skills the user installed, the time
+    where the user is, the user's memories, recalled and kept, deep research as
     background tasks and the user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
@@ -96,7 +124,8 @@ async def open_zumi(
             mcp,
             run_tokens,
             {"read_file", *(tool.name for tool in [*own_tools, *tasks.tools])},
-            writes={"create_schedule", "update_schedule", "delete_schedule"},
+            [_untrusted_accounts],
+            writes=SCHEDULE_TOOLS,
         ),
         load_skills(mcp, run_tokens),
     )
