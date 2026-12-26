@@ -7,11 +7,13 @@ from typing import Literal, override
 
 from dotenv import load_dotenv
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
     HttpUrl,
     SecretStr,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import (
@@ -34,6 +36,9 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["json", "console"]
 
 Instrumentation = Literal["langchain"]
+
+Family = Literal["claude", "glm", "openai"]
+"""A model family, which picks the provider its models run on"""
 
 
 class AppSettings(BaseModel):
@@ -188,6 +193,31 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
 
+class AgentSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str
+    """Agent name, such as sothoth"""
+
+    path: Path
+    """The agent's profile.yaml, relative to the app folder; its folder holds
+    system.md and skills/"""
+
+    family: Family
+    """Model family the model belongs to, such as openai, which picks its provider"""
+
+    model: str
+    """Exact model the agent runs on, such as gpt-6-luna; one [models] offers"""
+
+    @field_validator("path")
+    @classmethod
+    def _from_app_folder(cls, path: Path) -> Path:
+        """Reads a relative path from the app folder"""
+        return path if path.is_absolute() else _ROOT_PATH / path
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ZUMI_HARNESS_",
@@ -211,6 +241,33 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     """The Postgres that keeps threads, runs, transcripts and checkpoints"""
+
+    models: dict[Family, tuple[str, ...]] = {}
+    """The models agents can run on, by family, read from config.toml's [models]"""
+
+    agents: tuple[AgentSettings, ...] = ()
+    """Every agent the app builds, read from config.toml's [[agents]] tables"""
+
+    reasoning_effort: Literal["low", "medium", "high"] = "low"
+    """How hard claude and openai models reason before answering"""
+
+    max_tokens: int = Field(default=32_000, gt=0)
+    """Most tokens one model call may write, its reasoning included; an answer that
+    reaches it is cut there"""
+
+    recursion_limit: int = Field(default=350, gt=0)
+    """Most graph steps one run may take before it fails; each model call and each
+    tool call is a step"""
+
+    gateway_url: HttpUrl | None = Field(
+        default=None, validation_alias=AliasChoices("AIGW_BASE_URL", "gateway_url")
+    )
+    """OpenAI-compatible gateway that serves the glm model family"""
+
+    gateway_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("AIGW_API_KEY", "gateway_key")
+    )
+    """Key for the model gateway"""
 
     @classmethod
     @override
