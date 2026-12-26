@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ApprovalDecision } from "../api/approvals";
 import type { AgentEvent, Mode, PlanDecision, RunMessage } from "../api/socket";
 
 export type Part =
@@ -27,6 +28,8 @@ export interface Run {
   mode: Mode | null;
   openNote?: string;
   answer?: { interruptId: string; decision: PlanDecision };
+  approval?: { interruptId: string; decision: ApprovalDecision };
+  waitingFor?: string;
   sentAt: string;
   state: RunState;
   parts: Part[];
@@ -42,6 +45,13 @@ export const isOpen = ({ state }: Run) =>
   state.status === "sending" ||
   state.status === "queued" ||
   state.status === "running";
+
+export const isBusy = (runs: Run[], threadId: string) =>
+  runs.some(
+    (run) =>
+      run.threadId === threadId &&
+      (run.state.status === "sending" || run.state.status === "running"),
+  );
 
 const updatePart = (run: Run, id: string, update: (part: Part) => Part) => ({
   ...run,
@@ -177,7 +187,15 @@ interface ChatState {
   add: (
     runs: Pick<
       Run,
-      "id" | "threadId" | "text" | "mode" | "answer" | "sentAt" | "state"
+      | "id"
+      | "threadId"
+      | "text"
+      | "mode"
+      | "answer"
+      | "approval"
+      | "waitingFor"
+      | "sentAt"
+      | "state"
     >[],
   ) => void;
   edit: (runId: string, text: string) => void;

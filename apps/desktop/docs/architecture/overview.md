@@ -90,8 +90,10 @@ flowchart LR
   hooks --> store["state/chatStore.ts: live runs"]
   hooks --> quizzes["queries/quizzes.ts: its quizzes"]
   hooks --> experiments["queries/experiments.ts: its experiments"]
+  hooks --> approvals["queries/approvals.ts: its approvals, and when to ask"]
   quizzes --> http
   experiments --> http
+  approvals --> http
   messages --> http
   queries --> http["shared/api/http.ts, Tauri's HTTP plugin"]
   http --> api["Zumi API"]
@@ -137,6 +139,15 @@ sequenceDiagram
 
 History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
+**Approvals** are what Zumi stops to ask before it changes something, such as sending an email. They come from `GET /api/approvals?threadId=<id>`, one page for each page of messages the chat has loaded (`fetchLoadedPages` in `queries/messages.ts`), so scrolling up brings older cards with their messages and one that waits is on the newest page. They load again whenever a run starts, ends or is answered, so a card is the same after a restart and on another device. They also load every 30 seconds, for what a scheduled job asks.
+
+- `ApprovalCard` shows under the reply of the run that asked, with everything the action would do. A waiting card whose run isn't in the chat, such as one another card's answer led to, shows at the end. No card takes an answer while Zumi is working in the chat, and a message sent meanwhile answers none. `lib/approvalFields.ts` orders its fields, and any field it doesn't know is shown too. `chat.approval.actions` in `en.json` names each tool; one without a name asks with the tool's own name, such as "Let Zumi do “notion archive”?".
+- **Allow once**, **Always allow**, **Edit** and **Deny** send `decide_approval` on the socket, as a run of its own. **Always allow** shows only where the API says it can.
+- A message sent while exactly one action waits carries its id as `interruptId`, so a typed "yes" allows it. With two waiting it carries none, and Zumi asks which.
+- An action Zumi did without asking, because the user had already said yes or always allows it, shows the same card with what was done.
+- `ApprovalModeSelect`, in the box of Zumi's chat and on Home, picks when to ask: when it matters, or always. The choice is the `approvals` of `/api/preferences`, so it holds on every device and for scheduled jobs. It doesn't show until it has loaded.
+- `ModeSelect` and `ApprovalModeSelect` share `MenuSelect`, a menu with a heading and an icon and a line of text for each choice.
+
 **Quizzes** come from `GET /api/quizzes?threadId=<id>`, with what the user has answered, so a card is the same after a restart. The app doesn't read them from the live run: when a run's `write_quiz` or `mark_quiz` step ends, it asks for the list again, and for the topics' levels.
 
 - `QuizCard` shows under the reply of the run that wrote the quiz, one question at a time. A check question after an answer is a quiz of one optional question.
@@ -145,7 +156,7 @@ History holds only the text of messages, so an answer from an earlier session sh
 - The topic's level moves with the last answer, and the card says what it did to the level.
 - Questions and options come from the agent and show as plain text.
 
-**Experiments** come from `GET /api/experiments?threadId=<id>`, a page for each page of messages the chat has loaded (`fetchLoadedPages` in `queries/messages.ts`), so a card is the same after a restart. The app asks for the list again when a run's `declare_experiment` or `run_experiment` step ends, and once more when that run ends, because only then is the code in the user's notes.
+**Experiments** come from `GET /api/experiments?threadId=<id>`, a page for each loaded page of messages as approvals do, so a card is the same after a restart. The app asks for the list again when a run's `declare_experiment` or `run_experiment` step ends, and once more when that run ends, because only then is the code in the user's notes.
 
 - `ExperimentCard` shows under the reply of the run that did the experiment: whether the result supports the claim, the claim, the numbers it gave, what the claim needed, how long it took and where the code is. The API records no sentence for the result, so the card makes one from the numbers.
 - **Add to note** sends `POST /api/experiments/{name}/note`. In a subject's chat the result goes in the open note. The general chat has no open note and an experiment doesn't say which note it is about, so `NotePicker` lets the user choose. A failed experiment has no result to add, so it has no button. `AddToNote` is shared with the experiment's page.
@@ -290,6 +301,8 @@ The user asks Zumi in chat for a job, so the page has no form that adds one. Eve
 | `PUT /api/marketplace/{id}`                | Installs, connects or updates, at the version the user approved |
 | `DELETE /api/marketplace/{id}`             | Uninstalls or disconnects, without asking                       |
 | `POST /api/marketplace/{id}/authorization` | Gives the address of the provider's consent page                |
+
+**Always allowed.** Below the items, `AlwaysAllowed` lists what the user chose "Always allow" for in the chat, from `GET /api/approvals/always-allowed`. **Ask me again** sends `DELETE /api/approvals/always-allowed/{tool}`. The list doesn't show while it is empty.
 
 **Approval** comes before every install, update, connect and reconnect, and lists the item's permissions. The dialog keeps the item as it was when it opened, so the version sent is the one the user read. When the item changed since, the API answers `item_changed` and the card asks the user to look again.
 

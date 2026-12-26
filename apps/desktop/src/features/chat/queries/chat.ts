@@ -1,7 +1,9 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { openThread } from "../api/chat";
 import type { Mode } from "../api/socket";
+import { isBusy, useChatStore } from "../state/chatStore";
 import { sendMessage } from "../state/connection";
+import { approvalsQueryOptions } from "./approvals";
 
 export const threadQueryOptions = (subject?: string) =>
   queryOptions({
@@ -21,11 +23,17 @@ export const sendMessageMutationOptions = mutationOptions({
     { client },
   ) => {
     const thread = await client.ensureQueryData(threadQueryOptions(subject));
+    const waiting = client
+      .getQueryData(approvalsQueryOptions(thread.id).queryKey)
+      ?.filter(({ status }) => status === "waiting");
     sendMessage(
       thread.id,
       text,
       subject === undefined ? mode : "normal",
       openNote,
+      waiting?.length === 1 && !isBusy(useChatStore.getState().runs, thread.id)
+        ? waiting[0]?.id
+        : undefined,
     );
   },
 });

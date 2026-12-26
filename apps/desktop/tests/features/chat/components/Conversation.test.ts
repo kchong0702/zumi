@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Message } from "@/features/chat/api/chat";
 import Conversation from "@/features/chat/components/Conversation";
+import { preferencesQueryOptions } from "@/features/chat/queries/approvals";
 import { threadQueryOptions } from "@/features/chat/queries/chat";
 import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { queryClient } from "@/shared/api/queryClient";
@@ -66,4 +67,19 @@ test("a job's message is shown as from the schedule", () => {
 
   expect(show()).toMatch(/From your schedule.*Send me a brief/);
   expect(show("Kubernetes")).not.toContain("From your schedule");
+});
+
+test("only Zumi's chat lets the user pick when to be asked first", () => {
+  queryClient.setQueryData(preferencesQueryOptions.queryKey, {
+    followUp: "queue",
+    approvals: "manual",
+  });
+  const control = "When should Zumi ask you first? Always ask";
+
+  expect(show()).toContain(control);
+  expect(show("Kubernetes")).not.toContain("When should Zumi ask");
+});
+
+test("when to be asked isn't shown before it is known", () => {
+  expect(show()).not.toContain("When should Zumi ask");
 });
