@@ -724,6 +724,45 @@ A saved image is an `image` snapshot with no text, whose id is `img_` and its fi
 
 Search results count as read but partial. `SnippetsMiddleware` records each result `web_search` returns, in the `task` subagent too, as a read of a `snippet` snapshot of its text, which the agent is never shown an id of and no check counts as a source read. Before that it leaves out of the answer each result whose normalized address is one of the run's reads in the ledger, the key `fetch_source` reads again by, so the agent isn't shown a page it already read: it cuts that result's block from the MCP server's text where the MCP server writes it, `\n<n>. <title>\nURL: <url>\n`, numbers the rest again, drops it from the structured content, records no snippet for it and adds a line after the tag saying how many it left out. When a result's block isn't where the MCP server writes it, the answer stays whole.
 
+### Page notes
+
+A source longer than one page isn't shown whole: the agent gets a list of its pages, each a line range with a short note, and opens only the pages it needs, the way ReadAgent (DeepMind, 2024) reads long documents through gists of their pages. The list shows at most the first `[sources] max_listed_pages` pages and then says at which line the rest start, which the agent opens with `start` or searches with `search_source`. `line_ranges` in `src/infrastructure/sources/lines.py` cuts the snapshot's lines into pages of at most `[sources] page_chars` characters, as many whole lines as fit, a longer line a page of its own; it is the same rule `numbered_lines` shows a page by, so opening a page by its first line as `start` shows exactly that page, with its real line numbers.
+
+`SourceReader.read` notes the pages once, when it records the snapshot: only the first `[sources] max_noted_pages`, so a very long source costs at most that many note calls, and the rest are listed as `(no note)` for `search_source` to find lines in. Each page's lines, cut to `page_chars` characters when one line makes the page longer, go to `write_page_note` (`src/agents/sothoth/write_page_note.py`), which asks a new chat model from the container's `note_model` factory, `[sources] note_family` and `note_model`, at most `note_max_tokens`, with `write_page_note.md`: say what the page covers and what it states, from the page alone, with the page inside `<page untrusted>`; the note is kept on one line. The pages are noted in parallel, at most `[sources] max_concurrent_notes` at once. The notes go into the snapshot's `page_notes` column, a JSONB list of `{start, end, note}`, empty for a source that fits one page. When a model call fails or writes nothing, `write_page_note` logs it and that page keeps its line range with no note, listed as `(no note)`; a source read before notes existed is listed the same way. The call is an internal one, so it never reaches the client. It runs under the config of the read that started the noting, so `SpendCounter` counts its tokens toward the user's daily spend live, as it does every model call under the run (see [Research limits](#research-limits)).
+
+The notes are written once per text in a run, never per question. The reader keeps one task per text's SHA-256 that notes its pages, so reads of the same text at once, such as parallel tool calls or `task` subagents, wait on the same notes, and a read cancelled while they are written leaves them to finish for the others; two runs that fetch the same new text at the same time each note it. A snapshot is stored once, so its notes are too: a reuse shows them, and a fetch of a text read before, in a later run, a deep research subagent or a refresh run, takes the stored snapshot's notes (`get_snapshot_notes`) and asks the model only for the pages it has no note on. A run that asks for the same address again gets its earlier read.
+
+`search_source` (`src/agents/sothoth/tools/search_source.py`) finds lines on a term or a name without opening every page. It takes a snapshot id the run read and a query, cuts the snapshot into passages of at most `[sources] passage_chars` characters by the same rule, and ranks them with SQLite FTS5's BM25 in an in-memory table, any word of the query matching (`best_passages` in `src/infrastructure/sources/passages.py`). It shows the best `[sources] search_results` passages, best first, with their numbered lines inside `<search_source untrusted>`. It needs no new dependency, since Python's `sqlite3` has FTS5, and it reads only the ledger, so it isn't a page read. An id the run didn't read is refused, so it can't read another user's snapshot.
+
+Notes are never citable: they sit inside the untrusted tag, the system prompt says to cite only lines read, and the completion gate checks citations against the snapshot's lines as before. The wiki's snapshot files hold no notes, so they stay a function of the text.
+
+```mermaid
+sequenceDiagram
+  participant A as Research agent
+  participant F as fetch_source
+  participant S as search_source
+  participant R as SourceReader
+  participant L as Ledger
+  participant N as Note model
+  A->>F: fetch_source(url)
+  F->>R: read(url)
+  R->>L: an earlier fetch of the same text by the user?
+  alt notes on record
+    L-->>R: its pages and notes
+  else none
+    R->>N: one call per page, in parallel
+    N-->>R: a note, or none on failure
+  end
+  R->>L: record the read with its pages
+  F-->>A: id, length, each page's lines and note
+  A->>F: fetch_source(url, start)
+  F-->>A: that page's numbered lines, a page read
+  A->>S: search_source(id, query)
+  S->>L: the run's snapshot
+  S-->>A: the best passages with their line numbers, not a page read
+  A->>A: cite [src_…:line], never a note
+```
+
 ### Duplicates
 
 Within one run, an address asked again isn't fetched again: when its normalized form matches the normalized form of an address the run read, that read is the answer and no read is added. The normalized form drops the fragment, sorts the query, and drops the user, the default port and every parameter whose name starts with `utm_` or is exactly one of `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `yclid`, `igshid`, `mc_cid`, `mc_eid`, `_ga` and `_gl`. An upload's normalized form is its reference, `asset:<sha256>`. Any other address is fetched, and a snapshot is reused only when the fetched text has the same hash: different addresses with the same text, such as a redirect to a page read earlier or a video asked for by another form of its link, get the same id and share one snapshot file, and within one run one read. A page's `rel=canonical` isn't used, since many sites name one page, such as their home page, as every page's canonical, and a page that stood in for another would put words in its citations that the other never had. Reads are scoped by run: when Zumi asks the research agent twice in one run, both calls share the run's reads, so the second doesn't fetch a page again and may cite one the first read; the completion gate still checks each citation against the real text. The `task` subagent runs in the same run, so its reads are the run's too.
@@ -731,6 +770,46 @@ Within one run, an address asked again isn't fetched again: when its normalized 
 ### From you
 
 A link in a message that started one of the thread's research calls counts as given by the user: `SourcesMiddleware`'s `before_agent` adds the normalized addresses in it, and every `asset:<sha256>` reference to a file the user uploaded, to those it noted from the thread's earlier messages in `pasted_links`, and `fetch_source` records a read of one with `found_by` `user` in the ledger. It notes them only from the message that starts a research call, so a reference in a tool's result, a fetched page, a message a hook adds, such as the completion gate's, or an answer the user saves, which reaches the research agent in its system prompt (see [Saving an answer](#saving-an-answer)), never counts. Its raw file is kept private. Zumi's `ResearchModeMiddleware` notes the links of each of its thread's messages from the user the same way, in every mode, and in research mode hands them all to the research agent with the turn's message, so a later turn reads a file uploaded earlier. Deep research mode hands them to its task's first run as `forwardedProps.pasted_links`, which `ag-ui-langgraph` puts into the research agent's state, so the task reads a file uploaded earlier too. A task Zumi's model starts with `start_async_task` gets none, so only the links and uploads its description names count. In Zumi's `normal` mode, the research agent's message is the task Zumi wrote, so a link the user gave counts only when Zumi passes it on.
+
+### Uploads
+
+A user gives the research agent a file they have, such as a PDF of lecture slides or a paper behind a login, by uploading it to the Zumi API, which keeps it privately in R2 by its SHA-256 and hands the message a reference to it, `asset:<sha256>`, in place of the file. `fetch_source` reads that reference the way it reads a link: the same snapshot in `sources/`, the same ledger row, marked `from_user`, the same paging with `start`, and the same citations, which the completion gate checks.
+
+- **Only files the user's messages name.** `fetch_source` reads an `asset:` reference only when it is noted with the user's links (see [From you](#from-you)): one in any of the thread's messages from the user, not only the latest, so "what does slide 5 say?" reads slides uploaded earlier in the thread. It refuses any other reference, "asset:… isn't a file the user gave in this conversation, so it can't be read", before it asks the Zumi API, so a web page, a tool result or a saved answer that names a hash can't make the research agent read the user's other files. In Zumi's `normal` mode the research agent's message is the task Zumi's model wrote, so Zumi's `system.md` tells it to copy the reference into the task exactly, and the model can name any of the user's own uploads there, not only this conversation's; the Zumi API's per-user `404` keeps every other user's files out.
+- **Fetching.** `SourceReader` fetches the file through `RunTokenAuth.read_upload`, which sends `GET /api/uploads/<sha256>` to the Zumi API at `[mcp] api_url` with the run's token, the same `httpx.Auth` that signs the MCP server's requests (see [Run tokens](#run-tokens)). The harness holds no credential for the file, and the run token says whose run it is, so the model can't name another user. A run without run tokens can't read uploads.
+- **Limits.** The Zumi API checks a file's kind and size when the user uploads it. The harness checks again: it stops reading a file bigger than `[sources] upload_max_bytes`, and the sandbox counts a PDF's pages with pypdfium2 before Docling reads it, so a PDF of more than `[sources] upload_max_pages` pages is refused without being converted. It also checks that the bytes it got hash to the reference.
+- **Kinds.** A PDF goes to Docling in the extraction sandbox, a web page to trafilatura, and code or plain text (`text/*`, JSON, JavaScript or XML) is read line by line. Any other media type is refused, such as "asset:… is image/png, which can't be read: only web pages, PDFs, code and plain text can". An uploaded page that shows no text is refused; it is never rendered, since it has no address to open.
+- **Refusals.** Every failure reaches the model as `fetch_source`'s error, as a link that can't be read does, and leaves no row: `403` or `404`, "asset:… isn't a file this user uploaded, or it was deleted"; a refused or missing run token, "asset:… could not be fetched:" and the run token's fixed reason; anything else, "The Zumi API could not hand over asset:…", with no URL or text from the Zumi API; too big, too many pages, a hash that doesn't match, or a kind it doesn't read, each with its own reason.
+
+The Zumi API's side of the contract, which #60 and #101 build there:
+
+```http
+GET /api/uploads/<sha256>
+Authorization: Bearer <the run's token>
+Run-Id: <runId>
+```
+
+It takes the run token as the MCP server does and checks that the run is registered, running and the token's user's; a run that isn't gets `403`. It answers `200` with the file's bytes and its media type in `Content-Type` only when the token's user uploaded a file with that hash, and `404` for anything else, the same as no file: a file another user uploaded, or a raw file the harness kept with `PUT /api/sources/<sha256>` (see [Raw files](#raw-files)) that the user never uploaded, even one read from a link they gave. Uploads and kept raw files have separate paths, so a file the harness kept never counts as an upload. It refuses an upload bigger than its own limits or of a kind the harness doesn't read, with a clear reason, before any run starts. `tests/clients/test_zumi_api.py` checks the call against a stand-in.
+
+What the app and the Zumi API still need: the app's attach button in research and deep research modes and in subject chats, the Zumi API's upload endpoint with its type and size checks, R2 storage by user and hash (#60), and putting `asset:<sha256>` in the message it sends the harness.
+
+```mermaid
+sequenceDiagram
+  participant U as App
+  participant A as Zumi API
+  participant H as Harness
+  participant S as Sandbox
+  U->>A: upload a PDF (not built)
+  A->>A: check kind and size, keep it in R2 by user and hash (not built)
+  A->>H: the message, with asset:sha256 in place of the file
+  H->>H: fetch_source(asset:sha256), named in the user's messages?
+  H->>A: GET /api/uploads/sha256, Bearer run token, Run-Id
+  A-->>H: 200 the bytes, or 403 or 404
+  H->>H: at most upload_max_bytes, hash matches
+  H->>S: the PDF and upload_max_pages
+  S-->>H: page count, Docling's blocks
+  H->>H: snapshot in sources/, read found_by user
+```
 
 ### Raw files
 
