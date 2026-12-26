@@ -72,9 +72,9 @@ test("a job's message is shown as from the schedule", () => {
 test("only Zumi's chat lets the user pick when to be asked first", () => {
   queryClient.setQueryData(preferencesQueryOptions.queryKey, {
     followUp: "queue",
-    approvals: "manual",
+    approvals: "always_approve",
   });
-  const control = "When should Zumi ask you first? Always ask";
+  const control = "When should Zumi ask you first? Always approve";
 
   expect(show()).toContain(control);
   expect(show("Kubernetes")).not.toContain("When should Zumi ask");

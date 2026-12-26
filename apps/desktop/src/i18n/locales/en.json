@@ -173,13 +173,17 @@
     "approval": {
       "mode": "When should Zumi ask you first?",
       "modes": {
-        "auto": {
-          "name": "Ask when it matters",
-          "description": "Small things just happen. Sending or deleting waits for your OK."
-        },
-        "manual": {
-          "name": "Always ask",
+        "ask": {
+          "name": "Ask",
           "description": "Every change waits for your OK."
+        },
+        "auto": {
+          "name": "Auto",
+          "description": "Zumi does what you clearly asked for, and asks about the rest."
+        },
+        "always_approve": {
+          "name": "Always approve",
+          "description": "Zumi doesn't wait for you, even if it misread you. Deleting an event still asks, and Google may too."
         }
       },
       "actions": {
@@ -231,7 +235,7 @@
       "status": {
         "waiting": "Needs your OK",
         "allowed": "You allowed this",
-        "auto": "Done without asking, because you had already said yes",
+        "auto": "Done without asking",
         "always": "Done without asking, because you always allow this",
         "denied": "You said no",
         "replaced": "Not done, because you sent a new message",
@@ -515,7 +519,7 @@
     "title": "Notes",
     "show": "Show notes",
     "hide": "Hide notes",
-    "search": "Search and commands",
+    "search": "Search notes",
     "all": "All notes",
     "recent": "Recent notes",
     "empty": "No notes yet. Ask Zumi to save something as a note, and it shows up here.",
@@ -707,8 +711,11 @@
       "actions": {
         "gmail_send_message": "Send emails",
         "gmail_forward": "Forward emails",
-        "google_calendar_create_event": "Add events other people can see",
-        "google_calendar_update_event": "Change events other people can see"
+        "gmail_create_draft": "Save email drafts",
+        "gmail_send_draft": "Send saved drafts",
+        "google_calendar_create_event": "Add events",
+        "google_calendar_update_event": "Change events",
+        "delete_schedule": "Delete jobs"
       }
     }
   }

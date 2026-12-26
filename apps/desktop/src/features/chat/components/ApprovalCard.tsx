@@ -15,7 +15,8 @@ import ApprovalFields from "./ApprovalFields";
 export default function ApprovalCard({ approval }: { approval: Approval }) {
   const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const { tool, args, target, question, status, canAlwaysAllow } = approval;
+  const { tool, args, target, reason, question, status, canAlwaysAllow } =
+    approval;
   const { busy, failed } = useApprovalActions(approval);
   const waiting = status === "waiting";
   const done = status === "allowed" || status === "auto" || status === "always";
@@ -73,6 +74,7 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
         {t(`chat.approval.status.${status}`)}
       </p>
       <p className={styles.title}>{title}</p>
+      {reason && (waiting || done) && <p className={styles.note}>{reason}</p>}
       {!waiting && !done ? null : waiting && draft ? (
         <form onSubmit={save}>
           {editable.map(({ name, long }) => (
