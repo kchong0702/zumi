@@ -426,7 +426,7 @@ class SandboxSettings(BaseModel):
     """The E2B template a run's browser sandbox starts from"""
 
     extract_template: str = "zumi-extract"
-    """The E2B template a run reads PDFs and renders pages that need JavaScript in"""
+    """The E2B template a run reads documents and renders JavaScript pages in"""
 
     draw_template: str = "zumi-draw"
     """The E2B template a run draws its draw.io diagrams in"""
@@ -680,7 +680,7 @@ class SourcesSettings(BaseModel):
     reads the page"""
 
     pdf_timeout_s: int = Field(default=900, gt=0)
-    """Longest Docling may take to read one PDF in the sandbox"""
+    """Longest Docling may take to read one PDF or Word document in the sandbox"""
 
     pdf_formulas: bool = True
     """Whether Docling reads a PDF's formulas into LaTeX, which is slower"""
@@ -716,6 +716,18 @@ class SourcesSettings(BaseModel):
 
     upload_max_pages: int = Field(default=300, gt=0)
     """Most pages a PDF the user uploads may have"""
+
+
+class PicturesSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_bytes: int = Field(default=3_000_000, gt=0)
+    """Largest picture the user may attach for the agents to look at"""
+
+    max_shown: int = Field(default=10, gt=0)
+    """Most pictures an agent's model is shown at once, the newest first"""
 
 
 class VisualsSettings(BaseModel):
@@ -1312,6 +1324,9 @@ class Settings(BaseSettings):
 
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     """How the research agent fetches and reads its sources"""
+
+    pictures: PicturesSettings = Field(default_factory=PicturesSettings)
+    """How the agents look at the pictures the user attaches"""
 
     visuals: VisualsSettings = Field(default_factory=VisualsSettings)
     """How the research agent draws plots and maths animations"""

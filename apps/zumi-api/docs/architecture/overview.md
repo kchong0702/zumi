@@ -11,7 +11,7 @@ flowchart LR
   harness -- "POST /api/wiki-tokens" --> wiki
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
-  app -- "POST /api/uploads, app token" --> uploads
+  app -- "/api/uploads, app token" --> uploads
   harness -- "GET /api/uploads/{sha256}, run token and Run-Id" --> uploads
   app -- "GET /api/wiki/notes, /api/wiki/files, GET, PUT /api/experiments/{name}/files, app token" --> wiki
   app -- "GET /api/experiments, /api/experiments/{name}, POST /api/experiments/{name}/runs, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
@@ -85,7 +85,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                                     |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
-| `uploads`       | The files users attach in the chat: keeping one, and handing it to a run of its user                                                     |
+| `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                               |
 | `storage`       | The private S3 bucket that `sources` and `uploads` keep files in                                                                         |
 | `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
 | `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
@@ -435,23 +435,25 @@ The raw file of each source a run reads, such as the PDF behind a citation, is k
 
 ## Uploads
 
-A file the user attaches in the chat goes to the same bucket, and the research agent reads it from there (see [the harness's uploads](../../../harness/docs/architecture/overview.md#uploads)).
+A file or picture the user attaches in the chat goes to the same bucket. The research agent reads files from there, and Zumi and the research agent look at pictures (see [the harness's uploads](../../../harness/docs/architecture/overview.md#uploads)).
 
-| Route                       | Caller and credential                       | Does                                                     |
-| --------------------------- | ------------------------------------------- | -------------------------------------------------------- |
-| `POST /api/uploads`         | The app, with its app token, `Content-Type` | Keeps the body, answers `{"sha256": "<its SHA-256>"}`    |
-| `GET /api/uploads/{sha256}` | The harness, with a run token and `Run-Id`  | 200 with the file's bytes and its kind in `Content-Type` |
+| Route                               | Caller and credential                       | Does                                                                                             |
+| ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `POST /api/uploads`                 | The app, with its app token, `Content-Type` | Keeps the body, answers `{"sha256": "<its SHA-256>", "mediaType": "<its kind>"}`                 |
+| `GET /api/uploads/{sha256}/content` | The app, with its app token                 | 200 with the file's bytes and its kind in `Content-Type`; `HEAD` tells whether it is still there |
+| `DELETE /api/uploads/{sha256}`      | The app, with its app token                 | Deletes the file, answers `{"sha256": "<its SHA-256>"}`                                          |
+| `GET /api/uploads/{sha256}`         | The harness, with a run token and `Run-Id`  | 200 with the file's bytes and its kind in `Content-Type`                                         |
 
-- **Kinds.** The bytes decide, not the file's name or the app's `Content-Type`: a file that starts with `%PDF-` is `application/pdf`, and one that is UTF-8 text without a zero byte is `text/plain`, or `text/html` when the app says so. Anything else, such as a picture, a Word document or an empty file, is refused, because the harness can't read it.
-- **Size.** At most `[uploads] max_bytes` (20 MB), the harness's own `[sources] upload_max_bytes`.
+- **Kinds.** The bytes decide, not the file's name or the app's `Content-Type`: a file that starts with `%PDF-` is `application/pdf`, a ZIP archive that holds `word/document.xml` is a Word document (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`), one with the first bytes of a PNG, JPEG, GIF or WebP is that picture, and one that is UTF-8 text without a zero byte is `text/plain`, or `text/html` when the app says so. Anything else, such as a spreadsheet, an old `.doc` or an empty file, is refused, because the harness can't read it.
+- **Size.** At most `[uploads] max_bytes` (20 MB), the harness's own `[sources] upload_max_bytes`, and for a picture `[uploads] max_picture_bytes` (3 MB), the harness's own `[pictures] max_bytes`. The app makes a bigger picture smaller before it uploads it. An upload also has to finish within `[app] request_timeout` (2 minutes), so 20 MB needs about 1.5 Mbit/s.
 - **Private to one user.** The object's key is `uploads/<user id>/<sha256>`, apart from the source files, so a file a run kept never counts as an upload. A run gets only the files of its own user, after the same check of its token and run as a MCP call.
-- **Kept until deleted by hand.** Uploading the same file again replaces it with itself. There is no route to delete one yet.
+- **Kept until the user deletes it.** Uploading the same file again replaces it with itself. A run never keeps a second copy of an upload as a source, so deleting it leaves none, and a source with the same bytes that a run read from a link stays. What a run already read stays as text in the user's wiki. Deleting a file that is already gone answers 200 too.
 
 | Status | `code`                | When                                                                     |
 | ------ | --------------------- | ------------------------------------------------------------------------ |
 | 403    | `forbidden`           | A `GET` without a run of the token's user                                |
 | 403    | `run_ended`           | A `GET` for a run that ended                                             |
-| 404    | `not_found`           | A `GET` for a file the run's user didn't upload                          |
+| 404    | `not_found`           | A `GET` for a file the user didn't upload or deleted                     |
 | 413    | `file_too_large`      | A `POST` over the limit                                                  |
 | 415    | `unsupported_file`    | A `POST` of a kind the harness can't read                                |
 | 422    | `invalid_request`     | A `POST` whose body broke off                                            |

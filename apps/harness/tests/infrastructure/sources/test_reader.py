@@ -2,7 +2,9 @@ import hashlib
 import json
 import os
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from youtube_transcript_api import FetchedTranscript, FetchedTranscriptSnippet
 
 from src.clients.errors import UploadUnreadable
 from src.core.config import SourcesSettings
+from src.features.sources.enums import SourceKind
 from src.infrastructure.sources import (
     PublicTransport,
     SourceReader,
@@ -21,7 +24,7 @@ from src.infrastructure.sources import (
 from src.infrastructure.sources.fetch import download
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.reader import WriteNote
-from src.infrastructure.sources.sandboxed import pdf_lines, rendered_page
+from src.infrastructure.sources.sandboxed import document_lines, rendered_page
 from tests.conftest import DATABASE_URL
 from tests.infrastructure.sources.conftest import DockerSandbox, FakeSandbox, started
 
@@ -66,6 +69,8 @@ ARTICLE_LINES = [
 ]
 
 CODE = "import os\n\n\ndef main():\n    return os.sep\n"
+
+WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 BLOCKS = {
     "pages": 1,
@@ -368,6 +373,33 @@ async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
             "found_by": "user",
         }
     ]
+
+
+async def test_a_word_document_is_read_by_docling_with_no_page_limit(
+    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+):
+    essay = b"PK\x03\x04 essay"
+    sha256 = hashlib.sha256(essay).hexdigest()
+    sandbox = FakeSandbox(
+        {"blocks.json": json.dumps({**BLOCKS, "pages": None}).encode()}
+    )
+    reader = _reader(
+        sessions,
+        run_id,
+        tmp_path,
+        {},
+        sandbox=sandbox,
+        settings=SourcesSettings(upload_max_pages=1),
+        uploads=Uploads({sha256: (WORD, essay)}),
+    )
+
+    read = await reader.read(f"asset:{sha256}", True)
+
+    front, body = _snapshot(tmp_path, str(read.snapshot_id))
+    assert front["kind"] == "word"
+    assert front["machine_read"] == []
+    assert body[2] == "[3] $$\\mathrm{softmax}(QK^T)V$$"
+    assert "docling_blocks.py source.docx blocks.json text" in sandbox.commands[0]
 
 
 @pytest.mark.parametrize(
@@ -1055,12 +1087,74 @@ async def test_docling_in_a_sandbox_refuses_a_real_pdf_with_more_pages_than_allo
     sandbox = DockerSandbox(DOCLING_CONTAINER)
 
     with pytest.raises(SourceUnreadable, match="has 1 pages, more than the 0"):
-        await pdf_lines(
+        await document_lines(
             started(sandbox),
+            SourceKind.pdf,
             _pdf(["Pods run containers."]),
             SourcesSettings(pdf_formulas=False),
             0,
         )
+
+
+def _docx(body: str) -> bytes:
+    """The smallest Word document with body as its paragraphs and tables"""
+    office = "http://schemas.openxmlformats.org"
+    written = BytesIO()
+    with ZipFile(written, "w") as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            f'<Types xmlns="{office}/package/2006/content-types">'
+            '<Default Extension="rels" ContentType='
+            '"application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Override PartName="/word/document.xml" '
+            f'ContentType="{WORD}.main+xml"/></Types>',
+        )
+        archive.writestr(
+            "_rels/.rels",
+            f'<Relationships xmlns="{office}/package/2006/relationships">'
+            '<Relationship Id="r1" Target="word/document.xml" Type='
+            f'"{office}/officeDocument/2006/relationships/officeDocument"/>'
+            "</Relationships>",
+        )
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{office}/wordprocessingml/2006/main">'
+            f"<w:body>{body}</w:body></w:document>",
+        )
+    return written.getvalue()
+
+
+@pytest.mark.skipif(
+    not DOCLING_CONTAINER,
+    reason="ZUMI_HARNESS_TEST_DOCLING_CONTAINER names no container with Docling",
+)
+async def test_docling_in_a_sandbox_reads_a_real_word_document():
+    def paragraph(text: str) -> str:
+        return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    cells = "".join(f"<w:tc>{paragraph(cell)}</w:tc>" for cell in ("Friday", "Release"))
+
+    read = await document_lines(
+        started(DockerSandbox(DOCLING_CONTAINER)),
+        SourceKind.word,
+        _docx(
+            paragraph("Pods run containers. Nodes run pods.")
+            + "<w:p><w:r><w:t xml:space='preserve'>Pods are </w:t></w:r>"
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>very</w:t></w:r>"
+            "<w:r><w:t xml:space='preserve'> small.</w:t></w:r></w:p>"
+            + f"<w:tbl><w:tr>{cells}</w:tr></w:tbl>"
+        ),
+        SourcesSettings(),
+        1,
+    )
+
+    assert read.kind == SourceKind.word
+    assert read.lines == (
+        "Pods run containers.",
+        "Nodes run pods.",
+        "Pods are very small.",
+        "Friday | Release",
+    )
 
 
 @pytest.mark.skipif(

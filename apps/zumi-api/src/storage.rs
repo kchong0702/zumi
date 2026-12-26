@@ -72,6 +72,17 @@ impl Storage {
         Ok(())
     }
 
+    pub(crate) async fn delete(&self, key: &str) -> Result<(), Error> {
+        let delete = self
+            .bucket
+            .delete_object(Some(&self.credentials), key)
+            .sign(self.link_ttl);
+
+        found(self.http.delete(delete).send().await?)?;
+
+        Ok(())
+    }
+
     fn signed(&self, key: &str) -> Url {
         self.bucket
             .get_object(Some(&self.credentials), key)

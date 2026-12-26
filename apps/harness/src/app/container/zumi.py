@@ -26,6 +26,7 @@ from src.agents.memory import (
     MemoryRetainMiddleware,
     MemoryStore,
 )
+from src.agents.pictures import PicturesMiddleware
 from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
@@ -50,6 +51,7 @@ from src.core.config import (
     DeepResearchSettings,
     LearnerSettings,
     McpSettings,
+    PicturesSettings,
     Settings,
     SummarizationSettings,
 )
@@ -109,6 +111,7 @@ async def open_zumi(
     checkpointer: Callable[[], BaseCheckpointSaver],
     open_research_agent: OpenSothoth,
     summarization: SummarizationSettings,
+    pictures: PicturesSettings,
     mcp: McpSettings,
     memory: MemoryStore | None,
     learner_store: Callable[[], BaseStore],
@@ -125,9 +128,9 @@ async def open_zumi(
     nothing of the user's, the MCP server's tools but web_search, whose answers are
     untrusted unless they are about the user's jobs, with the run's tokens, the user's
     OK before one that changes something as they chose and what their account's provider
-    asks them about a call, the skills the user installed, the time where the user is,
-    the user's memories, recalled and kept, deep research as background tasks and the
-    user's messages sent to steer the run"""
+    asks them about a call, the pictures the user attached, the skills the user
+    installed, the time where the user is, the user's memories, recalled and kept, deep
+    research as background tasks and the user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -156,6 +159,11 @@ async def open_zumi(
             SteerMiddleware(sessions, event_stream, agent.name),
             ScheduledJobMiddleware(),
             tell_time,
+            *(
+                []
+                if run_tokens is None
+                else [PicturesMiddleware(run_tokens.read_upload, pictures)]
+            ),
             SummarizationMiddleware(
                 chat_model,
                 trigger=("tokens", summarization.trigger_tokens),
@@ -262,6 +270,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             checkpointer=checkpointer.provider,
             open_research_agent=open_research_agent,
             summarization=settings.provided.summarization,
+            pictures=settings.provided.pictures,
             mcp=settings.provided.mcp,
             memory=memory,
             learner_store=learner_store.provider,

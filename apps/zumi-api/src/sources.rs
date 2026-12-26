@@ -27,6 +27,10 @@ use crate::{
 
 use error::Error;
 
+fn key(user: Uuid, hash: &str) -> String {
+    format!("{user}/{hash}")
+}
+
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
@@ -56,7 +60,7 @@ async fn keep_source(
 
     storage
         .put(
-            &format!("{user}/{hash}"),
+            &key(user, &hash),
             header(&headers, CONTENT_TYPE.as_str()).unwrap_or("application/octet-stream"),
             content,
         )
@@ -77,7 +81,7 @@ async fn open_source(
     }
 
     let link = storage
-        .link(&format!("{}/{hash}", user.id))
+        .link(&key(user.id, &hash))
         .await?
         .ok_or(Error::NotFound)?;
 

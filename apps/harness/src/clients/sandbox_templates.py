@@ -60,7 +60,7 @@ EXTRACT = (
     )
     .set_envs({"DOCLING_ARTIFACTS_PATH": DOCLING_MODELS, "HF_HUB_OFFLINE": "1"})
 )
-"""Docling with its models, which reads PDFs, and headless Chromium, which renders
+"""Docling with its models, which reads documents, and headless Chromium, which renders
 pages that need JavaScript"""
 
 VISUALS = (

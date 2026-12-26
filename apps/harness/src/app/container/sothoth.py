@@ -22,6 +22,7 @@ from src.agents.memory import (
     MemoryRetainMiddleware,
     MemoryStore,
 )
+from src.agents.pictures import PicturesMiddleware
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
@@ -100,6 +101,7 @@ from src.core.config import (
     LearnerSettings,
     MathsSettings,
     McpSettings,
+    PicturesSettings,
     QuickResearchSettings,
     QuizSettings,
     SandboxSettings,
@@ -172,6 +174,7 @@ async def open_sothoth(
     drawer: Agent,
     drawer_model: Callable[[], BaseChatModel],
     diagrams: DiagramSettings,
+    pictures: PicturesSettings,
     visuals: VisualsSettings,
     maths: MathsSettings,
     refresh: SourceRefreshSettings,
@@ -281,6 +284,11 @@ async def open_sothoth(
             None if run_tokens is None else run_tokens.read_upload,
             None if checkout is None else checkout.path,
             partial(write_page_note, note_model),
+        )
+        shows_pictures = (
+            []
+            if run_tokens is None
+            else [PicturesMiddleware(run_tokens.read_upload, pictures)]
         )
         tool_calls = [
             ToolErrorMiddleware(
@@ -404,6 +412,7 @@ async def open_sothoth(
                 ),
                 tell_subject,
                 tell_earlier_answer,
+                *shows_pictures,
                 *tool_calls,
                 FindingsMiddleware(reader, gate.max_cited_lines),
                 *(
@@ -492,17 +501,20 @@ async def open_sothoth(
                 QuickSearchLimitMiddleware(quick_research),
                 SpendLimitMiddleware(sessions, user_id, spend),
             ],
-            subagent_middleware=tool_calls,
+            subagent_middleware=[*shows_pictures, *tool_calls],
             subagents=[
                 researcher_subagent(
                     model(),
                     research_tools,
                     [
-                        middleware
-                        for middleware in tool_calls
-                        if not isinstance(
-                            middleware, (WikiFirstMiddleware, NotePlanMiddleware)
-                        )
+                        *shows_pictures,
+                        *(
+                            middleware
+                            for middleware in tool_calls
+                            if not isinstance(
+                                middleware, (WikiFirstMiddleware, NotePlanMiddleware)
+                            )
+                        ),
                     ],
                     deep_research,
                     gate.max_cited_lines,
@@ -680,6 +692,7 @@ class SothothContainer(containers.DeclarativeContainer):
             drawer=registry.provided["drawer"],
             drawer_model=drawer_model.provider,
             diagrams=settings.provided.diagrams,
+            pictures=settings.provided.pictures,
             visuals=settings.provided.visuals,
             maths=settings.provided.maths,
             refresh=settings.provided.source_refresh,
