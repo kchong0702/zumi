@@ -13,6 +13,7 @@ x-harness: &harness
     ZUMI_HARNESS_AUTH__JWKS_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/certs
     ZUMI_HARNESS_AUTH__TOKEN_URL: http://keycloak:8080/realms/zumi/protocol/openid-connect/token
     ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
+    ZUMI_HARNESS_NATS__URL: nats://nats:4222
 
 services:
   harness-migrate:
