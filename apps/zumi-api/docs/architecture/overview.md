@@ -30,21 +30,23 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves           |
-| `lib.rs`        | The module list and the public names                                                                         |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                        |
-| `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`           |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks         |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                             |
-| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                   |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                     |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                |
-| `rerank`        | The reranker, which scores texts against a query; web search uses it                                         |
-| `search`        | Web search: one file per provider, the order they are asked in and the results' text                         |
-| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness |
+| Module          | Holds                                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `migrate`, `migrate down` or nothing from its arguments, then migrates or serves                           |
+| `lib.rs`        | The module list and the public names                                                                                         |
+| `server`        | Builds the state and the router, listens on `[app]`, serves and stops cleanly, giving open requests up to `shutdown_timeout` |
+| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                           |
+| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                     |
+| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                           |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                         |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                             |
+| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                   |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                |
+| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                                     |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                |
+| `rerank`        | The reranker, which scores texts against a query; web search uses it                                                         |
+| `search`        | Web search: one file per provider, the order they are asked in and the results' text                                         |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                 |
 
 ## Libraries
 
@@ -285,7 +287,7 @@ The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format 
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and gives open requests up to `[app] shutdown_timeout` to finish, then cancels the ones still open. It waits up to `shutdown_timeout` again for the tool calls still running, which `rmcp` runs apart from their requests. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 30 seconds. Raise it together with `shutdown_timeout`.
 
 ## Postgres
 
