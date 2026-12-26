@@ -13,4 +13,5 @@ mod notes;
 mod schedules;
 mod schema;
 mod sources;
+mod uploads;
 mod wiki;

@@ -17,7 +17,7 @@ use crate::{
     rerank::Reranker,
     schedules::Schedules,
     search::Search,
-    sources::Sources,
+    storage::Storage,
     vault::Vault,
     wiki::Wiki,
 };
@@ -33,7 +33,7 @@ pub(crate) struct AppState {
     pub(crate) marketplace: Marketplace,
     pub(crate) connected: ConnectedTools,
     pub(crate) wiki: Wiki,
-    pub(crate) sources: Sources,
+    pub(crate) storage: Arc<Storage>,
     pub(crate) stopping: CancellationToken,
 }
 
@@ -135,8 +135,7 @@ impl AppState {
 
         let wiki = Wiki::new(auth.clone(), history.clone(), http.clone(), gitea);
 
-        let sources =
-            Sources::new(auth.clone(), http, sources).context("sources.url is invalid")?;
+        let storage = Arc::new(Storage::new(http, sources).context("sources.url is invalid")?);
 
         Ok(Self {
             keycloak,
@@ -148,7 +147,7 @@ impl AppState {
             marketplace,
             connected,
             wiki,
-            sources,
+            storage,
             stopping: background.stopping.clone(),
         })
     }

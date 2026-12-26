@@ -16,7 +16,9 @@ mod search;
 pub mod server;
 mod sources;
 mod state;
+mod storage;
 mod tls;
+mod uploads;
 mod vault;
 mod wiki;
 

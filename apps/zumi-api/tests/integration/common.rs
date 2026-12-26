@@ -36,7 +36,7 @@ use zumi_api::{
     config::{
         App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
         Mcp, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi,
-        Runs, Schedules, Search, SignIn, Site, Sources,
+        Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
     },
 };
 
@@ -875,6 +875,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             link_ttl: Duration::from_mins(5),
             upload_timeout: Duration::from_secs(5),
         },
+        uploads: Uploads { max_bytes: 64 },
     }
 }
 

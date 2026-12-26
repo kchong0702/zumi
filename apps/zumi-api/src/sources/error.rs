@@ -7,7 +7,7 @@ use axum::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::auth;
+use crate::{auth, storage};
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,16 +39,8 @@ pub(crate) enum Error {
     NotFound,
     #[error("{0}")]
     Auth(#[from] auth::Error),
-    #[error("the storage call failed: {0}")]
-    Storage(reqwest::Error),
-    #[error("the storage answered {0}")]
-    Refused(StatusCode),
-}
-
-impl From<reqwest::Error> for Error {
-    fn from(error: reqwest::Error) -> Self {
-        Self::Storage(error.without_url())
-    }
+    #[error("{0}")]
+    Storage(#[from] storage::Error),
 }
 
 impl From<PathRejection> for Error {
@@ -69,7 +61,7 @@ impl IntoResponse for Error {
             Self::Auth(error) => return error.into_response(),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
-            Self::Storage(_) | Self::Refused(_) => {
+            Self::Storage(_) => {
                 tracing::warn!(error = %self, "source files are unavailable");
                 (StatusCode::BAD_GATEWAY, ErrorCode::SourcesUnavailable)
             }
