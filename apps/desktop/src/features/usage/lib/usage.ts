@@ -1,6 +1,6 @@
 import type { DayUsage, ModelCost } from "@/shared/api/usage";
 
-export const AGENTS = ["researchAgent", "zumi"] as const;
+export const AGENTS = ["researchAgent", "zumi", "memory"] as const;
 
 interface AgentModel extends Omit<ModelCost, "agent"> {
   agent: (typeof AGENTS)[number];
@@ -15,7 +15,7 @@ export function modelsByAgent(models: ModelCost[]) {
   const merged = new Map<string, AgentModel>();
 
   for (const { agent: name, model, tokens, cost } of models) {
-    const agent = name === "zumi" ? "zumi" : "researchAgent";
+    const agent = name === "zumi" || name === "memory" ? name : "researchAgent";
     const key = `${agent} ${model}`;
     const row = merged.get(key);
     merged.set(key, {

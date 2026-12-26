@@ -31,6 +31,7 @@ const used: UsageSummary = {
     { agent: "sothoth", model: "gpt-6-luna", tokens: 9_000_000, cost: 24 },
     { agent: "researcher", model: "gpt-6-luna", tokens: 600_000, cost: 0.6 },
     { agent: "zumi", model: "glm-5.3", tokens: 3_600_000, cost: 0 },
+    { agent: "memory", model: "gpt-6-luna", tokens: 400_000, cost: 0.05 },
   ],
   tools: [
     { tool: "web_search", provider: "exa", calls: 96, failures: 1, cost: 0.48 },
@@ -150,7 +151,9 @@ test("it shows what was spent today, in 7 and 30 days, and the tokens of each ag
 
   expect(page.textContent).toMatch(/Today\$1\.20 of \$5\.00 limitResets at/);
   expect(page.textContent).toContain("Last 7 days$1.205 runs");
-  expect(page.textContent).toContain("13.2M9.6M Research agent · 3.6M Zumi");
+  expect(page.textContent).toContain(
+    "13.6M9.6M Research agent · 3.6M Zumi · 400K Memory",
+  );
 });
 
 test("every amount is in the currency the API gives", async () => {
@@ -168,6 +171,7 @@ test("the research agent's helpers count as it, and a cost without a price shows
 
   expect(rows()).toEqual([
     ["Research agent", "gpt-6-luna", "9.6M", "$24.60"],
+    ["Memory", "gpt-6-luna", "400K", "$0.05"],
     ["Zumi", "glm-5.3", "3.6M", "—"],
     ["Web search · Exa", "96", "1", "$0.48"],
     ["Browser navigate", "1,240", "38", "—"],

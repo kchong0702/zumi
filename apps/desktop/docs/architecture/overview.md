@@ -413,7 +413,7 @@ The Usage page shows what Zumi spent in the last 30 UTC days and sets the two li
 | `GET /api/preferences` | The limits, `runLimit` and `dailyLimit`                                                                                                      |
 | `PUT /api/preferences` | Saves both limits                                                                                                                            |
 
-- **Agents.** The API names every agent that called a model. The app shows Zumi as "Zumi" and every other one, such as the helpers of the research agent, as "Research agent", in one row per model.
+- **Agents.** The API names every agent that called a model. The app shows Zumi as "Zumi", `memory`, the model that keeps what Zumi remembers, as "Memory", and every other one, such as the helpers of the research agent, as "Research agent", in one row per model.
 - **No price.** A model, run or tool without a price shows "—" as its cost. For models and runs the API answers 0 then.
 - **Days** are UTC days, so today ends at midnight UTC, which the app shows in the user's time.
 - **The chart** is plain CSS. Each day's cost and runs show when it is pointed at, or with the arrow keys once the chart has the focus.
