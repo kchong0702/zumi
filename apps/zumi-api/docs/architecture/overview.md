@@ -11,8 +11,8 @@ flowchart LR
   harness -- "POST /api/wiki-tokens" --> wiki
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
-  app -- "GET /api/wiki/notes, /api/wiki/files, app token" --> wiki
-  app -- "GET /api/experiments, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
+  app -- "GET /api/wiki/notes, /api/wiki/files, GET, PUT /api/experiments/{name}/files, app token" --> wiki
+  app -- "GET /api/experiments, /api/experiments/{name}, POST /api/experiments/{name}/runs, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   subgraph api[Zumi API]
     auth[auth]
@@ -29,7 +29,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /experiments, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -58,11 +58,11 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                          |
 | `history`       | The thread, chat history, deep research and preferences routes, their wire types, and the calls to the harness         |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `history`                                    |
-| `experiments`   | The experiment list, add to note and undo routes, sent to the harness through `history`                                |
+| `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `history`                |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                          |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                   |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                   |
-| `wiki`          | Runs' tokens for their user's wiki, its notes and files for the app, and the calls to Gitea                            |
+| `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea         |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                               |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness           |
 
@@ -153,27 +153,64 @@ Errors are those of [chat history](#chat-history), with these besides:
 
 ## Experiments
 
-The harness runs the experiments and changes the wiki's notes. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
+The harness runs the experiments and changes the wiki's notes. The service checks, exchanges and sends each request on as for chat history, and keeps no copy. The code is in the user's wiki, so the `wiki` module reads and saves it on Gitea without the harness.
 
-| Route                                 | Query or body                 | Harness route                     |
-| ------------------------------------- | ----------------------------- | --------------------------------- |
-| `GET /api/experiments`                | `threadId`, `before`, `limit` | `GET /experiments`                |
-| `POST /api/experiments/{name}/note`   | `{"run","note"}`              | `POST /experiments/{name}/note`   |
-| `DELETE /api/experiments/{name}/note` | `run`, `note`                 | `DELETE /experiments/{name}/note` |
+| Route                                      | Query or body                 | Goes to                                   |
+| ------------------------------------------ | ----------------------------- | ----------------------------------------- |
+| `GET /api/experiments`                     | `threadId`, `before`, `limit` | `GET /experiments`                        |
+| `GET /api/experiments/{name}`              | none                          | `GET /experiments/{name}`                 |
+| `POST /api/experiments/{name}/runs`        | none                          | `POST /experiments/{name}/runs`           |
+| `GET /api/experiments/{name}/files`        | none                          | Gitea: the tree, then the files' contents |
+| `PUT /api/experiments/{name}/files/{path}` | `{"content","sha"}`           | Gitea: `PUT contents/{path}`              |
+| `POST /api/experiments/{name}/note`        | `{"run","note"}`              | `POST /experiments/{name}/note`           |
+| `DELETE /api/experiments/{name}/note`      | `run`, `note`                 | `DELETE /experiments/{name}/note`         |
 
 - **Experiments.** Each time the research agent ran an experiment in the runs that belong to one page of a chat's messages, which `before` and `limit` name as for the [messages](#chat-history), oldest first: `[{"runId","name","claim","prediction":{"metric","operator","threshold"},"run","verdict","result","durationMs","codePath"}]`. `runId` is the run whose reply it belongs under. `verdict` is `supported`, `refuted` or `failed`, and null with `run` and `durationMs` while the experiment goes on. `result` maps each metric to its value as text. `codePath` is the code's folder in the wiki, null until the run ends, since its save puts the code there. Which notes show a result is in [the notes' list](#notes).
+- **One experiment.** `{"runs":[{"run","claim","verdict","result","startedBy","startedAt","durationMs","exitCode","changedFiles"}],"scriptPath","output","edited","editedFiles"}`, with the runs newest first. `startedBy` is `agent` or `user`. `changedFiles` are the files that differ from the run before's, compared by the harness from the code each run kept. `scriptPath` and `output` are the latest run's. `edited` is true while the code differs from what ran last because the user changed it, and `editedFiles` are the files the user changed last. The harness clones the wiki for it, so it may take up to `[harness] answer_timeout`.
+- **Code.** `[{"path","sha","content"}]`, with paths from the experiment's folder. `content` is null for a file that isn't UTF-8 text or is too big for Gitea to send. Hidden files are left out.
+- **Saving a file.** Commits `content` to a file that exists and answers `{"sha"}`, its new one. `sha` is the one the app read: when the file has another by now, Gitea refuses the commit and the app gets 409 `file_changed`. The service asks Gitea to act as the user's own account, with the `Sudo` header, so the commit's author is `<user id>@zumi.invalid`. The harness counts any author but the research agent as the user, so the save marks the experiment edited, and the agent can't declare over it. The repo is the caller's own and an empty or hidden part, `..` included, is 404, so no save leaves the experiment's folder or reaches another user.
+- **Running again.** Streams the harness's `text/event-stream` untouched: `started`, `output` with what the code prints, then `finished` with the result or `failed` with a `code`: `not_run`, `result_edited` (it ran, but the user had changed the result in a note, so that note keeps the old one) or `wiki_unavailable`. The `message` beside it is the harness's own and not for the user. When the app leaves, the service drops the harness's response, which stops the run. A run may last up to `[harness] run_timeout`, 10 minutes. When too many experiments run, the harness's 429 and its `Retry-After` pass through.
 - **Add to note.** Puts the result `run` in the note at `note`, a path from the wiki's root, in place of the experiment's earlier result there. Other notes stay as they are. Sending it again changes nothing.
 - **Undo.** Takes the result `run` out of the note at `note` and keeps everything else there. When the note showed an earlier result of the experiment before, that one comes back. When the note doesn't show `run`, nothing changes.
-- **Both changes** answer `{"edited"}`, true while the code differs from what ran last because the user changed it, and may take up to `[harness] answer_timeout`, since the harness clones and pushes the user's wiki. A name with anything but small letters, digits and `-` is 404 before the harness is called, because it goes in the harness's path.
+- **Both changes** answer the experiment, as `GET /api/experiments/{name}` does, and may take up to `[harness] answer_timeout`, since the harness clones and pushes the user's wiki. A name with anything but small letters, digits and `-` is 404 before the harness is called, because it goes in the harness's path.
 
 Errors are those of [chat history](#chat-history), with these besides:
 
-| Status | `code`                   | When                                                            |
-| ------ | ------------------------ | --------------------------------------------------------------- |
-| 404    | `not_found`              | An unknown experiment, result or note, or another user's        |
-| 409    | `result_edited`          | The user changed the result in the note, so nothing was changed |
-| 502    | `experiments_not_loaded` | The exchange or the harness failed on the experiments           |
-| 502    | `note_not_changed`       | The exchange, the harness or the wiki failed on the change      |
+| Status | `code`                   | When                                                                                             |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| 404    | `not_found`              | An unknown experiment, result or note, or another user's                                         |
+| 404    | `not_found`              | A save to a file that doesn't exist or outside the experiment's folder                           |
+| 409    | `result_edited`          | The user changed the result in the note, so nothing was changed                                  |
+| 409    | `file_changed`           | The file changed since the app read it, so nothing was saved                                     |
+| 429    | `too_many_runs`          | The user or the harness runs as many experiments as it may; `Retry-After` says when to try again |
+| 502    | `experiments_not_loaded` | The exchange or the harness failed on the experiments                                            |
+| 502    | `experiment_not_run`     | The exchange or the harness failed before the run started                                        |
+| 502    | `note_not_changed`       | The exchange, the harness or the wiki failed on the change                                       |
+| 502    | `wiki_unavailable`       | Gitea failed on the code                                                                         |
+
+```mermaid
+sequenceDiagram
+  participant A as Tauri app
+  participant P as Zumi API
+  participant G as Gitea
+  participant H as Harness
+  A->>P: GET /api/experiments/hits/files
+  P->>G: the tree, then the contents
+  P-->>A: score.py with its sha
+  A->>P: PUT /api/experiments/hits/files/score.py {content, sha}
+  P->>G: PUT contents, Sudo: the user
+  alt the file has another sha by now
+    G-->>P: 422
+    P-->>A: 409 file_changed
+  else
+    G-->>P: committed as the user
+    P-->>A: the new sha
+  end
+  A->>P: POST /api/experiments/hits/runs
+  P->>H: POST /experiments/hits/runs
+  H-->>A: started, output, finished, through the Zumi API
+  Note over A,H: when the app leaves, the run stops
+```
 
 ## Sign-in and run tokens
 
@@ -474,7 +511,7 @@ The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format 
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The service then waits up to `shutdown_timeout` for the tool calls and the other tasks still running. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The stream of a code run ends as soon as the service is asked to stop, and the app says the run was lost. The service then waits up to `shutdown_timeout` for the tool calls and the other tasks still running. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
 
 ## Postgres
 

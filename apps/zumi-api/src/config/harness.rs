@@ -15,4 +15,7 @@ pub struct HarnessServer {
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]
     pub answer_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    #[validate(custom(function = "validate_positive"))]
+    pub run_timeout: Duration,
 }

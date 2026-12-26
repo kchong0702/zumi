@@ -3,6 +3,7 @@ mod gitea;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    convert::Infallible,
     num::NonZeroU16,
     sync::{
         Arc, Mutex,
@@ -13,12 +14,16 @@ use std::{
 
 use axum::{
     Form, Json, Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode, Uri, header::CONTENT_TYPE},
+    http::{
+        HeaderMap, StatusCode, Uri,
+        header::{CONTENT_TYPE, RETRY_AFTER},
+    },
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::{StreamExt, stream};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -408,6 +413,7 @@ pub struct FakeHarness {
     messages: Vec<Value>,
     preferences: Mutex<HashMap<Uuid, Value>>,
     pub answer: Mutex<Option<(StatusCode, &'static str)>>,
+    pub run_stopped: AtomicBool,
     requests: Mutex<Vec<Request>>,
 }
 
@@ -616,6 +622,35 @@ async fn learner_or_sources(
         .unwrap_or_else(|| Json(json!([])).into_response())
 }
 
+struct Running(Arc<FakeHarness>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.run_stopped.store(true, Ordering::SeqCst);
+    }
+}
+
+async fn run_experiment(
+    State(harness): State<Arc<FakeHarness>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    harness.record(uri.path().to_owned(), None, &headers, None);
+
+    if let Some(answer) = harness.scripted() {
+        return ([(RETRY_AFTER, "5")], answer).into_response();
+    }
+
+    let running = Running(harness);
+    let started = stream::once(async { Ok::<_, Infallible>("event: started\n\n") });
+
+    let events = started.chain(stream::pending()).inspect(move |_| {
+        let _ = &running;
+    });
+
+    Body::from_stream(events).into_response()
+}
+
 impl FakeHarness {
     pub async fn start(threads: Vec<(Uuid, Value)>, messages: Vec<Value>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -626,6 +661,7 @@ impl FakeHarness {
             messages,
             preferences: Mutex::default(),
             answer: Mutex::default(),
+            run_stopped: AtomicBool::new(false),
             requests: Mutex::default(),
         });
 
@@ -641,6 +677,8 @@ impl FakeHarness {
                 post(learner_or_sources),
             )
             .route("/experiments", get(learner_or_sources))
+            .route("/experiments/{name}", get(learner_or_sources))
+            .route("/experiments/{name}/runs", post(run_experiment))
             .route(
                 "/experiments/{name}/note",
                 post(learner_or_sources).delete(learner_or_sources),
@@ -737,6 +775,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             url: harness_url.parse().unwrap(),
             audience: "zumi-harness".into(),
             answer_timeout: Duration::from_secs(5),
+            run_timeout: Duration::from_secs(5),
         },
         mcp: Mcp {
             audience: "zumi-mcp".into(),

@@ -126,6 +126,11 @@ class Experiments:
     """How the maths of a note an experiment is filed into is checked"""
 
 
+class ExperimentRunView(ExperimentCard):
+    changed_files: list[str]
+    """The files whose code differs from the run before's, none for the first run"""
+
+
 class ExperimentView(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -135,12 +140,21 @@ class ExperimentView(BaseModel):
         populate_by_name=True,
     )
 
-    runs: list[ExperimentCard]
+    runs: list[ExperimentRunView]
     """Every run of the experiment, newest first"""
+
+    script_path: str
+    """The file the latest run ran"""
+
+    output: str
+    """The last of what the latest run printed"""
 
     edited: bool
     """Whether the user edited its code since its last run, so its notes show Edited
     by you, run again to update"""
+
+    edited_files: list[str]
+    """The code's files in the wiki that the user changed last"""
 
 
 class AddToNote(BaseModel):
@@ -252,6 +266,46 @@ async def _edited(
     except ExperimentUnrunnable:
         return True
     return code_sha256(experiment.script_path, files) != experiment.code_sha256
+
+
+async def _view(
+    setup: Experiments, checkout: Checkout, runs: list[ExperimentRunRead]
+) -> ExperimentView:
+    """The experiment as its runs, newest first, and the checkout show it"""
+    latest = runs[0]
+    folder = checkout.path / EXPERIMENTS / latest.experiment.name
+    files = [
+        path.relative_to(folder).as_posix()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    ]
+    return ExperimentView(
+        runs=[
+            ExperimentRunView(
+                **experiment_card(run).model_dump(),
+                changed_files=sorted(
+                    path
+                    for path in {**before.experiment.files, **run.experiment.files}
+                    if before.experiment.files.get(path)
+                    != run.experiment.files.get(path)
+                ),
+            )
+            for run, before in zip(runs, [*runs[1:], runs[-1]], strict=True)
+        ],
+        script_path=latest.experiment.script_path,
+        output=latest.output,
+        edited=await _edited(setup.wiki, checkout, latest),
+        edited_files=[
+            path
+            for path in files
+            if await last_author(
+                setup.wiki,
+                checkout,
+                f"{EXPERIMENTS}/{latest.experiment.name}/{path}",
+            )
+            not in (None, setup.wiki.author_email)
+        ],
+    )
 
 
 def _notes_with(wiki: FilePath, name: str) -> list[str]:
@@ -375,17 +429,16 @@ async def experiment(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     setup: Annotated[Experiments, Depends(experiments)],
 ) -> ExperimentView:
-    """The caller's experiment: its runs and whether they edited its code since the
-    last one; 503 when their wiki can't be reached"""
+    """The caller's experiment: its runs and which of its code they edited; 503 when
+    their wiki can't be reached"""
     runs = await _runs(setup, claims, name)
     try:
         async with _users_wiki(
             setup, claims, credentials.credentials, str(uuid4())
         ) as (checkout, _):
-            edited = await _edited(setup.wiki, checkout, runs[0])
+            return await _view(setup, checkout, runs)
     except WikiFailed as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
-    return ExperimentView(runs=[experiment_card(run) for run in runs], edited=edited)
 
 
 async def latest_experiment(
@@ -528,7 +581,17 @@ async def run_experiment(
         ExperimentUnrunnable,
         ExperimentBlockEdited,
     ) as error:
-        yield ServerSentEvent(event="failed", data={"message": str(error)})
+        yield ServerSentEvent(
+            event="failed",
+            data={
+                "code": "result_edited"
+                if isinstance(error, ExperimentBlockEdited)
+                else "not_run"
+                if isinstance(error, ExperimentUnrunnable)
+                else "wiki_unavailable",
+                "message": str(error),
+            },
+        )
 
 
 @router.post("/{name}/note")
@@ -562,12 +625,11 @@ async def add_to_note(
                 {added.note: note_block(run)},
                 f"Add experiment {name} to {added.note}",
             )
-            edited = await _edited(setup.wiki, checkout, runs[0])
+            return await _view(setup, checkout, runs)
     except ExperimentBlockEdited as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     except (WikiFailed, PagesFailedChecks) as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
-    return ExperimentView(runs=[experiment_card(run) for run in runs], edited=edited)
 
 
 @router.delete("/{name}/note")
@@ -603,12 +665,8 @@ async def undo_add_to_note(
                     {note: earlier["block"] if earlier else None},
                     f"Undo adding experiment {name} to {note}",
                 )
-            edited = await _edited(setup.wiki, checkout, runs[0])
+            return await _view(setup, checkout, runs)
     except ExperimentBlockEdited as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     except (WikiFailed, PagesFailedChecks) as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
-    return ExperimentView(
-        runs=[experiment_card(logged) for logged in runs],
-        edited=edited,
-    )

@@ -72,7 +72,7 @@ async def _ran(
     try:
         async with asyncio.timeout(settings.timeout_s):
             await sandbox.commands.run(
-                f"cd {shlex.quote(folder)} && python {shlex.quote(experiment.script_path)}",
+                f"cd {shlex.quote(folder)} && python -u {shlex.quote(experiment.script_path)}",
                 on_stdout=printed,
                 on_stderr=printed,
                 timeout=0,
