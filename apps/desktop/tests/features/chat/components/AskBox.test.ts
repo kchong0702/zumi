@@ -250,6 +250,29 @@ test("a file that is too big, or one too many, is never uploaded", async () => {
   expect(uploaded()).toHaveLength(9);
 });
 
+test("Home suggests research only while Research is on", async () => {
+  await act(async () =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(AskBox, { variant: "home" }),
+      ),
+    ),
+  );
+  const placeholder = () => page.querySelector("textarea")?.placeholder;
+  expect(placeholder()).toContain("research a topic");
+
+  await act(async () => {
+    queryClient.setQueryData(preferencesQueryOptions.queryKey, {
+      ...preferences,
+      capabilitiesOff: ["research"],
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(placeholder()).toBe("Ask anything, plan your day, or add a task...");
+});
+
 test("with Research off the modes are gone and a mode chosen before is not used", async () => {
   const input = page.querySelector("textarea");
   const modes = () => page.textContent?.includes("Deep research");

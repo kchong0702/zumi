@@ -58,7 +58,7 @@
       "research": {
         "name": "Research",
         "description": "Searches the web, writes your notes, quizzes you and runs experiments.",
-        "off": "Zumi won't research, quiz you or run experiments. Your notes stay."
+        "off": "Zumi won't research, write new quizzes or start experiments. Your notes stay."
       }
     }
   },
@@ -90,7 +90,8 @@
     "generalChat": "General chat",
     "ask": "Ask",
     "askLabel": "Ask Zumi",
-    "askPlaceholder": "Ask anything, plan your day, add a task, or research a topic..."
+    "askPlaceholder": "Ask anything, plan your day, add a task, or research a topic...",
+    "askPlaceholderResearchOff": "Ask anything, plan your day, or add a task..."
   },
   "chat": {
     "title": "Chat",

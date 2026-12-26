@@ -109,7 +109,13 @@ function Box({
           }
           placeholder={
             subject === undefined
-              ? t(home ? "home.askPlaceholder" : "chat.messagePlaceholder")
+              ? t(
+                  home
+                    ? researchOn
+                      ? "home.askPlaceholder"
+                      : "home.askPlaceholderResearchOff"
+                    : "chat.messagePlaceholder",
+                )
               : t("chat.askAbout", { subject })
           }
           maxLength={MAX_TEXT_LENGTH}

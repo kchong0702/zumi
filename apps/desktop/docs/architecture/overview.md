@@ -398,7 +398,7 @@ sequenceDiagram
 
 `changeCapabilityMutationOptions` in `src/shared/api/preferences.ts` saves a switch. Each save sends the whole list, so a mutation `scope` runs them one after another, each on the list it reads fresh from the server, so it keeps what another device changed. `useCapabilities` shows the saves that still run on top of what is saved. When one fails, only its own switch goes back, and its row says so.
 
-**With Research off** the ask box has no mode menu and sends in `normal` mode, whatever was chosen before. On the Research page and in a note's chat, `ResearchOff` takes the place of the box and opens the dialog, a waiting plan can only be discarded, and **Quiz me** is gone. Notes, results, past chats and research that already runs stay. The backend refuses research too, so the app only has to say it early.
+**With Research off** the ask box has no mode menu, doesn't suggest research on Home and sends in `normal` mode, whatever was chosen before. On the Research page and in a note's chat, `ResearchOff` takes the place of the box and opens the dialog, a waiting plan can only be discarded, and **Quiz me** is gone. Notes, results, past chats and research that already runs stay. The backend refuses research too, so the app only has to say it early.
 
 Home shows the first four that are on, Core first. Its Research card opens the Research page, and the others and **All capabilities** open the dialog.
 

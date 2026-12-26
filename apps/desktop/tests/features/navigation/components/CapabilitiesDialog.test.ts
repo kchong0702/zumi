@@ -144,7 +144,7 @@ test("what is off says what Zumi no longer does", async () => {
     "Acme Mail": true,
   });
   expect(text()).toContain(
-    "Zumi won't research, quiz you or run experiments. Your notes stay.",
+    "Zumi won't research, write new quizzes or start experiments. Your notes stay.",
   );
   expect(text()).toContain("Zumi won't use it. It stays installed.");
 });
