@@ -105,7 +105,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 ## Postgres
 
 - Write queries in `src` with sqlx's `query!` macros, which check them against the schema when compiling. After you change a query or a table, run `pnpm exec nx run channel-service:prepare` and commit `.sqlx/`.
-- Write each migration as a pair, up and down, and embed them with `sqlx::migrate!`. `build.rs` is the one `sqlx migrate build-script` writes.
+- Create each migration with `cargo sqlx migrate add <name>`, never by hand. It makes a pair, up and down, named after the date and time. Add `-r` for a service's first migration, or it makes only the up file. Write the SQL in both files in place of the comment it puts there.
+- Embed the migrations with `sqlx::migrate!`. `build.rs` is the one `sqlx migrate build-script` writes.
 - Apply migrations with the service's `migrate` command, which its one-shot `channel-service-migrate` container runs in Docker Compose. The server never migrates.
 
 ## Docker

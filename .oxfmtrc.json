@@ -10,6 +10,7 @@
     "*.lock",
     "*.toml",
     ".nx",
+    ".sqlx",
     ".venv",
     ".python",
     ".agents",
