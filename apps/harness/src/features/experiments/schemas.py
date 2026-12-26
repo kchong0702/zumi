@@ -92,3 +92,18 @@ class ExperimentRunRead(BaseModel):
 
     error: str | None
     """Why the run failed, none unless the verdict is failed"""
+
+
+class ThreadExperiment(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: ExperimentRead
+    """The experiment"""
+
+    run: ExperimentRunRead | None
+    """One of its runs, none until one ended"""
+
+    active: bool
+    """Whether the research agent's run that declared it is still going"""

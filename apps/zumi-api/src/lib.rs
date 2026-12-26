@@ -1,6 +1,7 @@
 mod auth;
 pub mod background;
 pub mod config;
+mod experiments;
 mod history;
 mod learner;
 mod mcp;

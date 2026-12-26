@@ -640,6 +640,11 @@ impl FakeHarness {
                 "/learner/quizzes/{quiz_id}/answers",
                 post(learner_or_sources),
             )
+            .route("/experiments", get(learner_or_sources))
+            .route(
+                "/experiments/{name}/note",
+                post(learner_or_sources).delete(learner_or_sources),
+            )
             .route("/sources", get(learner_or_sources))
             .with_state(Arc::clone(&harness));
 

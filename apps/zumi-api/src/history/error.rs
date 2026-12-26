@@ -22,6 +22,9 @@ pub(crate) enum ErrorCode {
     QuizzesNotLoaded,
     AlreadyAnswered,
     AnswersNotRecorded,
+    ExperimentsNotLoaded,
+    ResultEdited,
+    NoteNotChanged,
     NoteSourcesNotLoaded,
 }
 
@@ -29,7 +32,7 @@ impl ErrorCode {
     fn message(self) -> &'static str {
         match self {
             Self::Unauthorized => "Your session has ended. Sign in again.",
-            Self::NotFound => "There is no such thread or quiz.",
+            Self::NotFound => "There is no such thread, quiz, experiment or note.",
             Self::InvalidRequest => "The request is not valid.",
             Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
             Self::ResearchNotLoaded => "Unable to load your research right now. Try again.",
@@ -39,6 +42,9 @@ impl ErrorCode {
             Self::QuizzesNotLoaded => "Unable to load your quizzes right now. Try again.",
             Self::AlreadyAnswered => "You already answered this question.",
             Self::AnswersNotRecorded => "Unable to record your answer right now. Try again.",
+            Self::ExperimentsNotLoaded => "Unable to load your experiments right now. Try again.",
+            Self::ResultEdited => "You changed this result in the note, so it was left as it is.",
+            Self::NoteNotChanged => "Unable to change the note right now. Try again.",
             Self::NoteSourcesNotLoaded => {
                 "Unable to load this note's sources right now. Try again."
             }
@@ -52,12 +58,14 @@ impl ErrorCode {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("no such thread or quiz")]
+    #[error("no such thread, quiz, experiment or note")]
     NotFound,
     #[error("the request is invalid")]
     Invalid,
     #[error("the quiz is already answered")]
     AlreadyAnswered,
+    #[error("the user changed the result in the note")]
+    ResultEdited,
     #[error("could not exchange the app's token: {0}")]
     Exchange(#[from] ExchangeError),
     #[error("the harness call failed: {0}")]
@@ -114,6 +122,23 @@ impl Error {
         }
     }
 
+    pub(crate) fn loading_experiments(self) -> Self {
+        Self::Unavailable {
+            error: Box::new(self),
+            code: ErrorCode::ExperimentsNotLoaded,
+        }
+    }
+
+    pub(crate) fn changing_note(self) -> Self {
+        match self {
+            Self::Refused(StatusCode::CONFLICT) => Self::ResultEdited,
+            error => Self::Unavailable {
+                error: Box::new(error),
+                code: ErrorCode::NoteNotChanged,
+            },
+        }
+    }
+
     pub(crate) fn loading_note_sources(self) -> Self {
         Self::Unavailable {
             error: Box::new(self),
@@ -160,6 +185,7 @@ impl IntoResponse for Error {
             }
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::AlreadyAnswered => (StatusCode::CONFLICT, ErrorCode::AlreadyAnswered),
+            Self::ResultEdited => (StatusCode::CONFLICT, ErrorCode::ResultEdited),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
             Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) | Self::Unavailable { .. } => {
                 tracing::warn!(%error, "the harness is unavailable");

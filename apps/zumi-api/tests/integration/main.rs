@@ -2,6 +2,7 @@ mod common;
 
 mod auth;
 mod background;
+mod experiments;
 mod history;
 mod learner;
 mod mcp;

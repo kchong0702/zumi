@@ -125,7 +125,7 @@ struct ThreadsQuery {
 }
 
 #[derive(Serialize, Deserialize)]
-struct MessagesQuery {
+pub(crate) struct MessagesQuery {
     #[serde(default, with = "time::serde::rfc3339::option")]
     before: Option<OffsetDateTime>,
     limit: Option<u32>,

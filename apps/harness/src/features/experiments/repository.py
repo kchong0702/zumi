@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, insert, select
+from sqlalchemy import Select, and_, insert, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import contains_eager
 
@@ -10,7 +10,11 @@ from src.features.experiments.enums import Comparison, Verdict
 from src.features.experiments.schemas import (
     ExperimentRead,
     ExperimentRunRead,
+    ThreadExperiment,
 )
+from src.features.runs.enums import RunStatus
+from src.features.runs.models import Run
+from src.features.runs.selects import page_start
 from src.shared.author.enums import Author
 
 
@@ -164,3 +168,53 @@ async def list_run_results(
             )
         )
     return {row.id: row.metrics for row in rows}
+
+
+async def list_thread_experiments(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    thread_id: UUID,
+    before: datetime | None,
+    limit: int,
+) -> list[ThreadExperiment]:
+    """The user's experiments that the runs of a page of the thread's messages declared,
+    once for each time the research agent ran one and once for one it didn't, in order"""
+    async with sessions() as session:
+        rows = await session.execute(
+            select(
+                models.Experiment,
+                models.ExperimentRun,
+                Run.status,
+            )
+            .select_from(models.Experiment)
+            .join(Run, Run.id == models.Experiment.run_id)
+            .outerjoin(
+                models.ExperimentRun,
+                and_(
+                    models.ExperimentRun.experiment_id == models.Experiment.id,
+                    models.ExperimentRun.started_by == Author.agent,
+                ),
+            )
+            .where(
+                Run.thread_id == thread_id,
+                models.Experiment.user_id == user_id,
+                Run.created_at >= page_start(thread_id, before, limit),
+                true() if before is None else Run.created_at < before,
+            )
+            .order_by(models.Experiment.id, models.ExperimentRun.id)
+            .options(contains_eager(models.ExperimentRun.experiment))
+        )
+        return [
+            ThreadExperiment(
+                experiment=ExperimentRead.model_validate(
+                    row.Experiment, from_attributes=True
+                ),
+                run=None
+                if row.ExperimentRun is None
+                else ExperimentRunRead.model_validate(
+                    row.ExperimentRun, from_attributes=True
+                ),
+                active=row.status == RunStatus.running,
+            )
+            for row in rows
+        ]
