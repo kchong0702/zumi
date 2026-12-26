@@ -1,10 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
-from pydantic.alias_generators import to_camel
 
-from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
+from src.features.sources.enums import SourceKind
 from src.shared.enums import Author
 
 
@@ -23,7 +22,7 @@ class PageNote(BaseModel):
     """What a model wrote the page covers and states, none when it couldn't"""
 
 
-class NewSnapshot(BaseModel):
+class Snapshot(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -151,7 +150,7 @@ class SourceVersion(BaseModel):
     """When the source gave it"""
 
 
-class CheckedSource(BaseModel):
+class SourceToCheck(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -161,58 +160,3 @@ class CheckedSource(BaseModel):
 
     snapshot_id: str
     """The snapshot of its newest text version"""
-
-
-class ResearchSourceCheck(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    source_id: UUID
-    """The source checked"""
-
-    check_every: timedelta
-    """The gap from one check of the source to the next"""
-
-    status: ResearchSourceCheckStatus | None
-    """What the last check found, none before the first"""
-
-    snapshot_id: str | None
-    """The snapshot the source had when it last sent etag and last_modified"""
-
-    etag: str | None
-    """The ETag the source last sent, which the next check asks with"""
-
-    last_modified: str | None
-    """The Last-Modified the source last sent, which the next check asks with"""
-
-
-class ResearchRefresh(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    user_id: UUID
-    """The user whose notes the refresh is of"""
-
-    source_id: UUID
-    """The changed source"""
-
-    attempts: int
-    """How many times the refresh was sent again"""
-
-
-class Refresh(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    user_id: UUID
-    """The user whose cited reads point to an older version of the source"""
-
-    source_id: UUID
-    """The source that has a new version"""

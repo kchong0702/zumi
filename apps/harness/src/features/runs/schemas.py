@@ -220,34 +220,6 @@ class ThreadOwner(BaseModel):
     """The user it belongs to"""
 
 
-class Wake(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    thread_id: UUID
-    """The thread whose agent started the task, which the wake runs on"""
-
-    run_id: str
-    """The task's run that ended"""
-
-
-class RunStarted(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_attribute_docstrings=True,
-        alias_generator=to_camel,
-        populate_by_name=True,
-    )
-
-    run_id: str
-    """The run that started"""
-
-    user_id: UUID
-    """The user whose thread the run is on"""
-
-
 class LatestRun(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
