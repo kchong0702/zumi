@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useChatStore, type Run } from "../state/chatStore";
+import { splitAttachments, withAttachments } from "../lib/attachments";
 import { deleteQueued, editQueued, sendNow } from "../state/connection";
 import Bubble from "./Bubble";
 import styles from "./UserMessage.module.css";
+import UserText from "./UserText";
 
 export default function UserMessage({ run }: { run: Run }) {
   const { t } = useTranslation();
@@ -13,10 +15,12 @@ export default function UserMessage({ run }: { run: Run }) {
   const connected = useChatStore((state) => state.connection === "connected");
   const queued = run.state.status === "queued";
 
+  const { text, attachments } = splitAttachments(run.text);
+
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!draft?.trim()) return;
-    editQueued(run.id, draft.trim());
+    editQueued(run.id, withAttachments(draft.trim(), attachments));
     setDraft(null);
   };
 
@@ -73,7 +77,7 @@ export default function UserMessage({ run }: { run: Run }) {
                 type="button"
                 className={styles.action}
                 disabled={!connected}
-                onClick={() => setDraft(run.text)}
+                onClick={() => setDraft(text)}
               >
                 {t("chat.edit")}
               </button>
@@ -98,7 +102,7 @@ export default function UserMessage({ run }: { run: Run }) {
         </>
       }
     >
-      {run.text}
+      <UserText>{run.text}</UserText>
     </Bubble>
   );
 }

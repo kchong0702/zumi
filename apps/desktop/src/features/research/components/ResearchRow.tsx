@@ -1,7 +1,12 @@
 import { LoaderCircle, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cancelResearch, decidePlan, type PlanDecision } from "@/features/chat";
+import {
+  cancelResearch,
+  decidePlan,
+  withFileNames,
+  type PlanDecision,
+} from "@/features/chat";
 import button from "@/shared/components/button.module.css";
 import { timeAgo } from "@/shared/lib/dates";
 import type { DeepResearch } from "../api/research";
@@ -17,8 +22,8 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
   const [stop, setStop] = useState<"asking" | "stopping" | null>(null);
   const { connected, deciding, failed, stopFailed } =
     useResearchActions(research);
-  const { threadId, runId, interruptId, question, steps, round, maxRounds } =
-    research;
+  const { threadId, runId, interruptId, steps, round, maxRounds } = research;
+  const question = withFileNames(research.question);
   const busy = !connected || !!deciding;
   const waiting = research.status === "awaiting_approval";
   const started = !waiting && !!round;
