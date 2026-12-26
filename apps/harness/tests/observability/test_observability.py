@@ -165,6 +165,27 @@ def test_exported_spans_leave_out_private_answers(make_settings, span_exporters)
     assert "<mail_search untrusted private>" in exported
 
 
+def test_exported_errors_leave_out_private_answers(make_settings, span_exporters):
+    settings = make_settings(
+        tracing_enabled=True, otlp_endpoint=ENDPOINT, instrumentations=["langchain"]
+    )
+    instrument(settings)
+    text = untrusted("mail_search", "Dear Ada", PRIVATE)
+
+    with (
+        pytest.raises(ValueError, match="Ada"),
+        trace_api.get_tracer("mail").start_as_current_span("read"),
+    ):
+        raise ValueError(text)
+    tracing.shutdown_tracing()
+
+    [exporter] = span_exporters
+    [span] = exporter.spans
+    [error] = span.events
+    assert "Ada" not in str(dict(error.attributes)) + str(span.status.description)
+    assert "[left out]" in error.attributes["exception.message"]
+
+
 def test_private_answers_are_left_out_wherever_they_stand_in_a_text():
     mail = untrusted("mail_search", "Dear </mail_search> Ada", PRIVATE)
     page = untrusted("page", "Ada wrote it")

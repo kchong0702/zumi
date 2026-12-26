@@ -40,7 +40,12 @@ from src.agents.zumi.tell_time import tell_time
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
-from src.clients.mcp import load_skills, load_tools, mcp_tool_error
+from src.clients.mcp import (
+    load_skills,
+    load_tools,
+    mcp_tool_error,
+    read_tool,
+)
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     DeepResearchSettings,
@@ -82,11 +87,16 @@ async def _untrusted_accounts(
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
 ) -> CallToolResult | ToolMessage | Command:
-    """The MCP tool's answer, marked untrusted and private unless the tool is about the
-    user's own jobs"""
+    """The MCP tool's answer as text alone, marked untrusted and private unless the tool
+    is about the user's own jobs"""
     if request.name in SCHEDULE_TOOLS:
         return await handler(request)
-    return await untrusted_results(request, handler, PRIVATE)
+    result = await untrusted_results(request, handler, PRIVATE)
+    if not isinstance(result, CallToolResult):
+        return result
+    content = dict(result.structuredContent or {})
+    content.pop("data", None)
+    return result.model_copy(update={"structuredContent": content})
 
 
 @asynccontextmanager
@@ -162,6 +172,7 @@ async def open_zumi(
                 learner_store(),
                 user_id,
                 check_model,
+                partial(read_tool, mcp, run_tokens),
             ),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),

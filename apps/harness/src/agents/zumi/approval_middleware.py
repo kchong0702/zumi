@@ -1,4 +1,3 @@
-import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from enum import StrEnum
@@ -32,10 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents.zumi.approval_actions import action
 from src.agents.zumi.approval_check import approves_rewrite
 from src.agents.zumi.approval_choices import get_approval_mode, list_always_allowed
+from src.agents.zumi.approval_target import ReadTool, read_target
+from src.agents.zumi.errors import UnreadableTarget
 from src.features.approvals.constants import ACTION_RAN
 from src.features.approvals.enums import ApprovalMode, ApprovalStatus
 from src.features.approvals.repository import get_approval
 from src.features.approvals.schemas import Approval
+from src.features.approvals.target import dump_target
 
 
 class Ruling(StrEnum):
@@ -51,13 +53,16 @@ class Ruling(StrEnum):
     always = "always"
     """It runs, since the user always allows its tool"""
 
+    unreadable = "unreadable"
+    """It doesn't run, since what it acts on can't be shown to the user"""
+
 
 class Ruled(TypedDict):
     ruling: Ruling
     """Whether the call runs or the user is asked first"""
 
-    details: str
-    """What the call is about when its arguments don't say, else empty"""
+    target: str
+    """What the call acts on, from dump_target, or why that couldn't be read"""
 
 
 class ApprovalState(AgentState):
@@ -99,13 +104,14 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         store: BaseStore,
         user_id: UUID,
         check_model: Callable[[], BaseChatModel],
+        read_tool: ReadTool,
     ) -> None:
         """Asks user_id before a tool of tools that changes something runs, as they
-        chose to be asked; check_model makes the model that judges a typed reply"""
+        chose; check_model judges a typed reply, read_tool reads what a call acts on"""
         config = InterruptOnConfig(
             allowed_decisions=["approve", "edit", "reject"],
             description=lambda call, state, runtime: state["rulings"][call["id"]][
-                "details"
+                "target"
             ],
             when=lambda request: (
                 request.state["rulings"][request.tool_call["id"]]["ruling"]
@@ -120,35 +126,12 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             },
             interrupt_mode="per_call",
         )
-        self._list_schedules = next(
-            (tool for tool in tools if tool.name == "list_schedules"), None
-        )
         self._sessions = sessions
         self._expires_after = expires_after
         self._store = store
         self._user_id = user_id
         self._check_model = check_model
-
-    async def _details(self, call: ToolCall) -> str:
-        """What the job a call changes or deletes by its id does and when, else empty"""
-        if (
-            call["name"] not in ("update_schedule", "delete_schedule")
-            or self._list_schedules is None
-        ):
-            return ""
-        try:
-            listed = await self._list_schedules.ainvoke({})
-        except Exception:
-            structlog.stdlib.get_logger().warning(
-                "the job to ask about could not be read", exc_info=True
-            )
-            return ""
-        job = re.search(
-            rf"^id: {re.escape(str(call['args'].get('id')))}\ntask: (.*?)\nwhen: (.*?)$",
-            AIMessage(listed).text,
-            re.DOTALL | re.MULTILINE,
-        )
-        return "" if job is None else f"{job[1]}\n{job[2]}"
+        self._read_tool = read_tool
 
     async def _said_yes(
         self, call: ToolCall, messages: Sequence[AnyMessage], shown: Approval
@@ -204,9 +187,26 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         spent: dict[str, str] = {}
         for call in calls:
             known = action(call["name"])
+            try:
+                target = await read_target(call["name"], call["args"], self._read_tool)
+            except UnreadableTarget as error:
+                rulings[call["id"]] = {
+                    "ruling": Ruling.unreadable,
+                    "target": str(error),
+                }
+                continue
+            except Exception:
+                structlog.stdlib.get_logger().warning(
+                    "what an action acts on could not be read", exc_info=True
+                )
+                rulings[call["id"]] = {
+                    "ruling": Ruling.unreadable,
+                    "target": "The account didn't answer",
+                }
+                continue
             if asks_all:
                 ruling = Ruling.ask
-            elif not known.asks(call["args"]):
+            elif not known.asks(call["args"], target):
                 ruling = Ruling.minor
             elif known.can_always_allow and call["name"] in allowed:
                 ruling = Ruling.always
@@ -222,7 +222,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
                 ruling = Ruling.ask
             rulings[call["id"]] = {
                 "ruling": ruling,
-                "details": await self._details(call) if ruling == Ruling.ask else "",
+                "target": dump_target(target),
             }
         return {"rulings": rulings, **spent}
 
@@ -234,14 +234,22 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
     ) -> ToolMessage | Command[Any]:
         """Asks the user first when ruled so, without the tool since LangGraph can't
         describe nested arguments, and tells of one they had already allowed"""
+        call = request.tool_call
+        if call["name"] not in self.interrupt_on:
+            return await handler(request)
+        ruled: Ruled = request.state["rulings"][call["id"]]
+        ruling, target = ruled["ruling"], ruled["target"]
+        if ruling == Ruling.unreadable:
+            return ToolMessage(
+                f"This wasn't done, since what it acts on couldn't be read: {target}",
+                name=call["name"],
+                tool_call_id=call["id"],
+                status="error",
+            )
         result = await super().awrap_tool_call(
             request.override(tool=None),
             lambda allowed: handler(allowed.override(tool=request.tool)),
         )
-        call = request.tool_call
-        if call["name"] not in self.interrupt_on:
-            return result
-        ruling = request.state["rulings"][call["id"]]["ruling"]
         if ruling in (Ruling.auto, Ruling.always) and not (
             isinstance(result, ToolMessage) and result.status == "error"
         ):
@@ -251,7 +259,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
                     "tool_call_id": call["id"],
                     "name": call["name"],
                     "args": call["args"],
-                    "description": "",
+                    "description": target,
                     "status": ApprovalStatus(ruling),
                 },
             )

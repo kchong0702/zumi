@@ -522,7 +522,10 @@ impl Marketplace {
                             (
                                 item.exposed(tool),
                                 Offered {
-                                    name: tool.clone(),
+                                    name: write
+                                        .and_then(|write| write.tool.as_ref())
+                                        .unwrap_or(tool)
+                                        .clone(),
                                     write: write.cloned(),
                                 },
                             )

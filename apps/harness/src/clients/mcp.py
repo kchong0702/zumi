@@ -2,20 +2,21 @@ import hashlib
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
 from typing import Literal
+from uuid import uuid4
 
 import httpx
 import structlog
 from langchain.agents.middleware import ToolCallRequest
 from langchain.tools import ToolRuntime
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest, ToolCallInterceptor
 from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_session
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp import ClientSession
 from mcp.types import CallToolResult, TextResourceContents
-from pydantic import AnyUrl, BaseModel, ConfigDict
+from pydantic import AnyUrl, BaseModel, ConfigDict, JsonValue
 
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpSettings
@@ -111,6 +112,22 @@ async def load_tools(
     return [
         tool for tool in tools if tool.name not in withheld and tool.name not in taken
     ]
+
+
+async def read_tool(
+    mcp: McpSettings,
+    run_tokens: RunTokenAuth | None,
+    tool: str,
+    args: dict[str, JsonValue],
+) -> CallToolResult:
+    """What the MCP server's read-only tool answers the harness itself, not a model"""
+    if mcp.url is None or run_tokens is None:
+        raise ToolException("There is no MCP server")
+    connection = _connection(mcp, mcp.url, run_tokens)
+    connection["headers"] = {"Idempotency-Key": uuid4().hex}
+    async with create_session(connection) as session:
+        await session.initialize()
+        return await session.call_tool(tool, args)
 
 
 class _ListSkills(BaseModel):

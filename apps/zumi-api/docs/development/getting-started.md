@@ -71,7 +71,7 @@ ZUMI_API_CONNECTIONS__GOOGLE__CLIENT_SECRET=...
 
 To let other Google accounts connect, make the client by hand as the same guide describes: turn on `gmail.googleapis.com`, `calendar-json.googleapis.com`, `drive.googleapis.com`, `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com` and `drivemcp.googleapis.com`, set up the consent screen with those accounts as test users, add the scopes that `catalog.yaml` lists, and create a **Desktop app** client with the AI-powered agent setting on.
 
-An account connected before Gmail and Calendar could write shows **Update** on the page, then **Reconnect**, where Google asks for the new access.
+An account connected before Gmail or Calendar needed more access shows **Update** on the page, then **Reconnect**, where Google asks for the new access.
 
 The `connections` scope is new in the realm. Import the realm again (below), or no sign-in is accepted. Migration `create_connected_accounts` ends every app session, because an offline token from before the scope gets no run token, so the app asks each user to sign in once.
 
