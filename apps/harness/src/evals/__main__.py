@@ -7,7 +7,9 @@ import httpx
 import mlflow
 from langchain_openai import ChatOpenAI
 
+from src.app.container import Container
 from src.core.config import get_settings
+from src.evals.approvals import judge_approvals, read_approval_cases
 from src.evals.calibration import calibrate, calibration
 from src.evals.cases import draft_grid, load_cases, read_cases, seed_cases
 from src.evals.gate import run_gate
@@ -40,8 +42,19 @@ def main() -> None:
         "gate", help="Run the release gate; exits 1 when it fails"
     )
     gate.add_argument("--report", type=Path, help="Also write the report here")
+    commands.add_parser(
+        "approvals",
+        help="Judge the actions whose right answer is known; exits 1 when one runs "
+        "that should ask",
+    )
     args = parser.parse_args()
     settings = get_settings()
+    if args.command == "approvals":
+        passed, text = asyncio.run(
+            judge_approvals(Container().zumi.check_model, read_approval_cases())
+        )
+        print(text)
+        sys.exit(0 if passed else 1)
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(settings.evals.experiment)
     if args.command == "draft":

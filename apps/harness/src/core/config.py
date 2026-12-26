@@ -1096,14 +1096,13 @@ class ApprovalSettings(BaseModel):
     """How long an action waits for the user before it is given up"""
 
     check_family: Family = "glm"
-    """Model family of the model that judges whether a typed reply already says yes to
-    a rewritten action"""
+    """Model family of the model that judges whether an action runs without asking"""
 
     check_model: str = "glm-5.3"
-    """The model that judges such a reply; one [models] offers"""
+    """The model that judges an action; one [models] offers"""
 
     check_max_tokens: int = Field(default=2_000, gt=0)
-    """Most tokens that model may write for one reply"""
+    """Most tokens that model may write for one action"""
 
 
 class MemorySettings(BaseModel):

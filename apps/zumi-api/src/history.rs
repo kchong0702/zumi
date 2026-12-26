@@ -112,10 +112,11 @@ enum FollowUp {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum ApprovalMode {
+    Ask,
     Auto,
-    Manual,
+    AlwaysApprove,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -5,16 +5,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, JsonValue
 from pydantic.alias_generators import to_camel
+from x0_guardrail import Mode
 
-from src.agents.zumi.approval_actions import action
 from src.agents.zumi.approval_choices import (
     get_approval_mode,
     list_always_allowed,
     stop_always_allowing,
 )
+from src.agents.zumi.approval_policy import POLICY
 from src.app.auth import verified_claims
 from src.app.schemas import Claims
-from src.features.approvals.enums import ApprovalMode, ApprovalStatus
+from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.repository import list_approvals
 from src.features.approvals.schemas import ApprovalQuestion
 from src.features.runs.repository import get_thread
@@ -50,6 +51,10 @@ class ShownApproval(BaseModel):
     """What the call changes, deletes or sends as it was before, named like the tool's
     arguments; none when they say it all"""
 
+    reason: str | None
+    """What to know about the call, in one sentence to the user; none when it wasn't
+    checked"""
+
     question: ApprovalQuestion | None
     """What the account's provider, such as Google, asked the user about the call; its
     choices are then the answers"""
@@ -69,14 +74,14 @@ async def thread_approvals(
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ShownApproval]:
-    """The actions Zumi asked the caller about or had their yes for already, oldest
-    first, on the page of messages before and limit name; 404 when it isn't theirs"""
+    """The actions Zumi asked the caller about or ran without asking, oldest first, of
+    the page of the thread's messages before and limit name; 404 when it isn't theirs"""
     sessions = request.app.state.sessions
     if await get_thread(sessions, claims.user_id, thread_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
     asks_all = (
         await get_approval_mode(request.app.state.learner_store, claims.user_id)
-        == ApprovalMode.manual
+        == Mode.ask
     )
     return [
         ShownApproval(
@@ -84,7 +89,7 @@ async def thread_approvals(
             thread_id=thread_id,
             can_always_allow=not asks_all
             and approval.question is None
-            and action(approval.tool).can_always_allow,
+            and POLICY.can_always_allow(approval.tool),
         )
         for approval in await list_approvals(
             sessions,

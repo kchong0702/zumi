@@ -1,10 +1,9 @@
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import timedelta
-from enum import StrEnum
 from typing import Any, NotRequired, TypedDict, override
 from uuid import UUID
 
-import structlog
 from langchain.agents.middleware import (
     AgentState,
     HumanInTheLoopMiddleware,
@@ -13,84 +12,39 @@ from langchain.agents.middleware import (
 )
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import (
-    AIMessage,
-    AnyMessage,
-    HumanMessage,
-    ToolCall,
-    ToolMessage,
-    get_notification_metadata,
-)
+from langchain_core.messages import AnyMessage, ToolCall, ToolMessage
 from langchain_core.tools import BaseTool
-from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pydantic import JsonValue
+from x0_guardrail import Decision, Guardrail, Mode, Reason, Verdict
 
-from src.agents.zumi.approval_actions import action
-from src.agents.zumi.approval_check import approves_rewrite
 from src.agents.zumi.approval_choices import get_approval_mode, list_always_allowed
+from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.approval_target import ReadTool, read_target
 from src.agents.zumi.errors import UnreadableTarget
+from src.agents.zumi.tell_time import user_time
 from src.features.approvals.constants import ACTION_RAN
-from src.features.approvals.enums import ApprovalMode, ApprovalStatus
-from src.features.approvals.repository import get_approval
-from src.features.approvals.schemas import Approval
-from src.features.approvals.target import dump_target
+from src.features.approvals.enums import ApprovalStatus
+from src.features.approvals.shown import Shown, dump_shown
+from src.infrastructure import PRIVATE
 
 
-class Ruling(StrEnum):
-    ask = "ask"
-    """The user is asked first"""
+class CheckedCall(TypedDict):
+    verdict: dict[str, JsonValue]
+    """The guardrail's verdict without its message, or Zumi's own deny of a call on
+    something it can't read"""
 
-    minor = "minor"
-    """It runs, since it doesn't matter enough to ask"""
-
-    auto = "auto"
-    """It runs, since the user already said yes to it"""
-
-    always = "always"
-    """It runs, since the user always allows its tool"""
-
-    unreadable = "unreadable"
-    """It doesn't run, since what it acts on can't be shown to the user"""
-
-
-class Ruled(TypedDict):
-    ruling: Ruling
-    """Whether the call runs or the user is asked first"""
-
-    target: str
-    """What the call acts on, from dump_target, or why that couldn't be read"""
+    shown: str
+    """What the user is shown with the call, from dump_shown, or what Zumi is told when
+    it is denied for good"""
 
 
 class ApprovalState(AgentState):
-    rulings: NotRequired[dict[str, Ruled]]
-    """The ruling on each call of the latest model message that changes something, by
-    tool call id"""
-
-    spent_approval: NotRequired[str]
-    """The approval whose reply already let a rewritten action run"""
-
-
-def _replies(messages: Sequence[AnyMessage], tool_call_id: str) -> str:
-    """What the user typed since the model made the call"""
-    called = next(
-        (
-            index
-            for index, message in enumerate(messages)
-            if isinstance(message, AIMessage)
-            and any(call["id"] == tool_call_id for call in message.tool_calls)
-        ),
-        len(messages),
-    )
-    return "\n\n".join(
-        message.text
-        for message in messages[called:]
-        if isinstance(message, HumanMessage)
-        and get_notification_metadata(message) is None
-    )
+    checked_calls: NotRequired[dict[str, CheckedCall]]
+    """What was decided on each call of the latest model message that changes something,
+    by tool call id"""
 
 
 class ApprovalMiddleware(HumanInTheLoopMiddleware):
@@ -99,23 +53,23 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
     def __init__(
         self,
         tools: Sequence[BaseTool],
-        sessions: async_sessionmaker[AsyncSession],
-        expires_after: timedelta,
         store: BaseStore,
         user_id: UUID,
         check_model: Callable[[], BaseChatModel],
         read_tool: ReadTool,
     ) -> None:
-        """Asks user_id before a tool of tools that changes something runs, as they
-        chose; check_model judges a typed reply, read_tool reads what a call acts on"""
+        """Has the guardrail decide on user_id's calls of the tools not marked
+        read-only, and asks the user about those that need approval; read_tool reads
+        what a call acts on"""
         config = InterruptOnConfig(
             allowed_decisions=["approve", "edit", "reject"],
-            description=lambda call, state, runtime: state["rulings"][call["id"]][
-                "target"
+            description=lambda call, state, runtime: state["checked_calls"][call["id"]][
+                "shown"
             ],
             when=lambda request: (
-                request.state["rulings"][request.tool_call["id"]]["ruling"]
-                == Ruling.ask
+                Verdict.model_validate(
+                    request.state["checked_calls"][request.tool_call["id"]]["verdict"]
+                ).needs_approval
             ),
         )
         super().__init__(
@@ -126,105 +80,71 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             },
             interrupt_mode="per_call",
         )
-        self._sessions = sessions
-        self._expires_after = expires_after
+        self._guardrail = Guardrail(POLICY, check_model, self.interrupt_on, PRIVATE)
         self._store = store
         self._user_id = user_id
-        self._check_model = check_model
         self._read_tool = read_tool
 
-    async def _said_yes(
-        self, call: ToolCall, messages: Sequence[AnyMessage], shown: Approval
-    ) -> bool:
-        """Whether call is the action the user was shown, changed only as the reply
-        that said yes to it asked"""
-        rewritable = action(call["name"]).rewritable
-        if shown.tool != call["name"] or not rewritable:
-            return False
-        kept, fixed = (
-            {key: value for key, value in args.items() if key not in rewritable}
-            for args in (call["args"], shown.args)
-        )
-        reply = _replies(messages, shown.tool_call_id)
-        return (
-            kept == fixed
-            and bool(reply)
-            and await approves_rewrite(
-                self._check_model, shown.args, reply, call["args"]
+    async def _check(
+        self,
+        call: ToolCall,
+        messages: Sequence[AnyMessage],
+        now: str,
+        mode: Mode,
+        always_allowed: Sequence[str],
+    ) -> CheckedCall:
+        """What the guardrail decides on the call of the last message, and what the user
+        is shown with it"""
+        try:
+            target = await read_target(call["name"], call["args"], self._read_tool)
+        except UnreadableTarget as error:
+            why = str(error)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "what an action acts on could not be read", exc_info=True
             )
+            why = "It couldn't be looked up just now"
+        else:
+            verdict = await self._guardrail.evaluate(
+                call, messages, now, target, mode, always_allowed
+            )
+            return CheckedCall(
+                verdict=verdict.model_dump(mode="json", exclude={"message"}),
+                shown=dump_shown(Shown(target or None, verdict.message)),
+            )
+        return CheckedCall(
+            verdict=Verdict(decision=Decision.deny, reason="unreadable").model_dump(
+                mode="json"
+            ),
+            shown=f"This wasn't done, since what it acts on couldn't be read: {why}",
         )
 
     @override
     async def aafter_model(
         self, state: ApprovalState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Rules on each call of the model's message that changes something: whether it
-        runs or the user is asked first"""
+        """Checks each call of the model's message that changes something"""
+        messages = state["messages"]
         calls = [
             call
-            for call in getattr(state["messages"][-1], "tool_calls", [])
+            for call in getattr(messages[-1], "tool_calls", [])
             if call["name"] in self.interrupt_on
         ]
         if not calls:
             return None
-        asks_all = (
-            await get_approval_mode(self._store, self._user_id) == ApprovalMode.manual
+        timezone = state.get("timezone")
+        now, known = user_time(timezone)
+        now = f"{now} {timezone if known else 'UTC'}"
+        mode = await get_approval_mode(self._store, self._user_id)
+        always_allowed = await list_always_allowed(self._store, self._user_id)
+        checked = await asyncio.gather(
+            *(self._check(call, messages, now, mode, always_allowed) for call in calls)
         )
-        allowed = await list_always_allowed(self._store, self._user_id)
-        config = get_config()
-        answered = config["metadata"].get("approval")
-        shown = (
-            None
-            if answered is None or answered == state.get("spent_approval")
-            else await get_approval(
-                self._sessions,
-                UUID(config["configurable"]["thread_id"]),
-                answered,
-                self._expires_after,
-            )
-        )
-        rulings: dict[str, Ruled] = {}
-        spent: dict[str, str] = {}
-        for call in calls:
-            known = action(call["name"])
-            try:
-                target = await read_target(call["name"], call["args"], self._read_tool)
-            except UnreadableTarget as error:
-                rulings[call["id"]] = {
-                    "ruling": Ruling.unreadable,
-                    "target": str(error),
-                }
-                continue
-            except Exception:
-                structlog.stdlib.get_logger().warning(
-                    "what an action acts on could not be read", exc_info=True
-                )
-                rulings[call["id"]] = {
-                    "ruling": Ruling.unreadable,
-                    "target": "The account didn't answer",
-                }
-                continue
-            if asks_all:
-                ruling = Ruling.ask
-            elif not known.asks(call["args"], target):
-                ruling = Ruling.minor
-            elif known.can_always_allow and call["name"] in allowed:
-                ruling = Ruling.always
-            elif (
-                shown is not None
-                and shown.status == ApprovalStatus.replaced
-                and not spent
-                and await self._said_yes(call, state["messages"], shown)
-            ):
-                ruling = Ruling.auto
-                spent = {"spent_approval": shown.id}
-            else:
-                ruling = Ruling.ask
-            rulings[call["id"]] = {
-                "ruling": ruling,
-                "target": dump_target(target),
+        return {
+            "checked_calls": {
+                call["id"]: check for call, check in zip(calls, checked, strict=True)
             }
-        return {"rulings": rulings, **spent}
+        }
 
     @override
     async def awrap_tool_call(
@@ -232,16 +152,17 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        """Asks the user first when ruled so, without the tool since LangGraph can't
-        describe nested arguments, and tells of one they had already allowed"""
+        """Runs, refuses or asks the user about the call as was decided, asking without
+        the tool since LangGraph can't describe nested arguments, and tells of one that
+        ran without asking"""
         call = request.tool_call
         if call["name"] not in self.interrupt_on:
             return await handler(request)
-        ruled: Ruled = request.state["rulings"][call["id"]]
-        ruling, target = ruled["ruling"], ruled["target"]
-        if ruling == Ruling.unreadable:
+        checked: CheckedCall = request.state["checked_calls"][call["id"]]
+        verdict = Verdict.model_validate(checked["verdict"])
+        if verdict.decision == Decision.deny and not verdict.needs_approval:
             return ToolMessage(
-                f"This wasn't done, since what it acts on couldn't be read: {target}",
+                checked["shown"],
                 name=call["name"],
                 tool_call_id=call["id"],
                 status="error",
@@ -250,7 +171,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             request.override(tool=None),
             lambda allowed: handler(allowed.override(tool=request.tool)),
         )
-        if ruling in (Ruling.auto, Ruling.always) and not (
+        if verdict.decision == Decision.allow and not (
             isinstance(result, ToolMessage) and result.status == "error"
         ):
             await adispatch_custom_event(
@@ -259,8 +180,10 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
                     "tool_call_id": call["id"],
                     "name": call["name"],
                     "args": call["args"],
-                    "description": target,
-                    "status": ApprovalStatus(ruling),
+                    "description": checked["shown"],
+                    "status": ApprovalStatus.always
+                    if verdict.reason == Reason.always_allowed
+                    else ApprovalStatus.auto,
                 },
             )
         return result

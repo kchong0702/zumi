@@ -44,11 +44,13 @@ def test_saving_when_zumi_asks_first_leaves_the_other_preferences_as_they_are(
     with TestClient(create_app(Container())) as client:
         client.put("/preferences", headers=realm.headers(), json={"followUp": "steer"})
         saved = client.put(
-            "/preferences", headers=realm.headers(), json={"approvals": "manual"}
+            "/preferences",
+            headers=realm.headers(),
+            json={"approvals": "always_approve"},
         )
         refused = client.put(
             "/preferences", headers=realm.headers(), json={"approvals": "never"}
         )
 
-    assert saved.json() == {"followUp": "steer", "approvals": "manual"}
+    assert saved.json() == {"followUp": "steer", "approvals": "always_approve"}
     assert refused.status_code == 422

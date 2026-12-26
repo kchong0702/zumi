@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.features.approvals.constants import ACTION_RAN
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.schemas import Approval
-from src.features.approvals.target import load_target
+from src.features.approvals.shown import load_shown
 from src.features.runs.models import Run, RunEvent
 from src.features.runs.selects import COUNTS_AS_LATEST, page_start
 
@@ -46,7 +46,7 @@ def _told(
             tool_call_id=action["tool_call_id"],
             tool=action["name"],
             args=action["args"],
-            target=load_target(action["description"]),
+            **load_shown(action["description"])._asdict(),
             question=action.get("question"),
             status=status,
             expires_at=run.finished_at + expires_after
@@ -237,27 +237,3 @@ async def list_waiting_approvals(
         )
         if approval.status == ApprovalStatus.waiting
     }
-
-
-async def get_approval(
-    sessions: async_sessionmaker[AsyncSession],
-    thread_id: UUID,
-    approval_id: str,
-    expires_after: timedelta,
-) -> Approval | None:
-    """The thread's approval approval_id as its latest run that wasn't an answer left
-    it, none when it isn't from just before that run"""
-    async with sessions() as session:
-        approvals = await _list(
-            session,
-            thread_id,
-            select(Run.created_at)
-            .where(Run.thread_id == thread_id, _STARTS)
-            .order_by(Run.created_at.desc())
-            .offset(1)
-            .limit(1)
-            .scalar_subquery(),
-            _NEVER,
-            expires_after,
-        )
-    return next((found for found in approvals if found.id == approval_id), None)

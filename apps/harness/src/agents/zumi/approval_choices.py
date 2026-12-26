@@ -1,22 +1,19 @@
 from uuid import UUID
 
 from langgraph.store.base import BaseStore
-
-from src.features.approvals.enums import ApprovalMode
-
-
-async def get_approval_mode(store: BaseStore, user_id: UUID) -> ApprovalMode:
-    """When the user wants to be asked first, when it matters until they set it"""
-    item = await store.aget(("users", str(user_id), "preferences"), "approvals")
-    return ApprovalMode.auto if item is None else ApprovalMode(item.value["value"])
+from x0_guardrail import Mode
 
 
-async def set_approval_mode(
-    store: BaseStore, user_id: UUID, mode: ApprovalMode
-) -> None:
+async def get_approval_mode(store: BaseStore, user_id: UUID) -> Mode:
+    """When the user wants to be asked first, auto until they set it"""
+    item = await store.aget(("users", str(user_id), "preferences"), "approval_mode")
+    return Mode.auto if item is None else Mode(item.value["value"])
+
+
+async def set_approval_mode(store: BaseStore, user_id: UUID, mode: Mode) -> None:
     """Saves when the user wants to be asked first"""
     await store.aput(
-        ("users", str(user_id), "preferences"), "approvals", {"value": mode}
+        ("users", str(user_id), "preferences"), "approval_mode", {"value": mode}
     )
 
 

@@ -1,16 +1,12 @@
-import re
 from collections.abc import Awaitable, Callable
 
 from langchain_core.messages import ToolMessage
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
+from x0_guardrail import untrusted
 
-
-def untrusted(tag: str, text: str, mark: str = "untrusted") -> str:
-    """text inside <tag mark>, with any closing tag in it escaped"""
-    escaped = re.sub(f"</({tag})", r"&lt;/\1", text, flags=re.IGNORECASE)
-    return f"<{tag} {mark}>\n{escaped}\n</{tag}>"
+__all__ = ["untrusted", "untrusted_results"]
 
 
 async def untrusted_results(

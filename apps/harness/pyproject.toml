@@ -46,7 +46,11 @@ dependencies = [
     "fsrs>=6",
     "mlflow-skinny>=3.18.1",
     "nats-py>=2.17.0",
+    "x0-guardrail",
 ]
+
+[tool.uv.sources]
+x0-guardrail = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -63,8 +67,6 @@ markers = [
 known-first-party = ["src"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/agents/zumi/approval_check.py" = ["BLE001"]
-"src/agents/zumi/approval_middleware.py" = ["BLE001"]
 "src/agents/zumi/research_mode_middleware.py" = ["BLE001"]
 "src/clients/mcp.py" = ["BLE001"]
 "src/app/agui/events.py" = ["BLE001"]
