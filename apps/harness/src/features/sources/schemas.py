@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from src.features.sources.enums import SourceKind
-from src.shared.enums import Author
+from src.shared.author.enums import Author
 
 
 class PageNote(BaseModel):

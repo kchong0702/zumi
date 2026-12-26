@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
 from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
-from src.shared.enums import Author
+from src.shared.author.enums import Author
 
 
 class ResearchSnapshot(AuditMixin, Base):

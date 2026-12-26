@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from src.features.experiments.enums import Comparison, Verdict
-from src.shared.enums import Author
+from src.shared.author.enums import Author
 
 
 class ExperimentRead(BaseModel):

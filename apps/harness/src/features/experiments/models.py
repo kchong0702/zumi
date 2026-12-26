@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.db.base import Base, EnumText
 from src.db.mixins import AuditMixin
 from src.features.experiments.enums import Comparison, Verdict
-from src.shared.enums import Author
+from src.shared.author.enums import Author
 
 
 class Experiment(AuditMixin, Base):
