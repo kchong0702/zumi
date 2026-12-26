@@ -73,6 +73,7 @@ known-first-party = ["src"]
 "src/jobs/sources.py" = ["BLE001"]
 "src/shared/outbox/worker.py" = ["BLE001"]
 "src/agents/sothoth/tools/draw_diagram.py" = ["BLE001"]
+"sandbox/matplotlib_plot.py" = ["BLE001", "S102"]
 
 [dependency-groups]
 dev = [
