@@ -2,10 +2,10 @@
 
 The app has two sides in one process group:
 
-| Side                             | Does                                                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Rust, in `src-tauri/`            | Opens the window, signs the user in, keeps their session in the OS keychain and hands out app tokens |
-| React, in `src/`, in the webview | Everything the user sees                                                                             |
+| Side                             | Does                                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rust, in `src-tauri/`            | Opens the window, signs the user in, keeps their session in the OS keychain, hands out app tokens and takes the user through a provider's consent page |
+| React, in `src/`, in the webview | Everything the user sees                                                                                                                               |
 
 The webview reaches the Rust side only through Tauri commands. `src-tauri/capabilities/default.json` lists what else it may use, and `src-tauri/src/lib.rs` adds the HTTP plugin for the Zumi API's address alone.
 
@@ -19,6 +19,7 @@ src/
     chat/         the chat page, the conversation every chat shows, the ask box, the socket and the run store
     experiments/  the page of an experiment's code, its runs, and adding a result to a note
     home/         the first page
+    marketplace/  the skills and MCP servers: approving, installing, connecting an account and removing them
     navigation/   the capabilities, their pins, the dialog that lists them and the command palette
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
@@ -32,7 +33,10 @@ src/
 src-tauri/
   src/
     auth.rs       the commands: sign_in, cancel_sign_in, access_token and sign_out
-    auth/         the authorization, the session at the Zumi API, the keychain and their errors
+    auth/         the session at the Zumi API, the keychain and their errors
+    authorization.rs  one trip through the system browser: PKCE, state, the loopback port and the time limit
+    authorization/    its errors and the page the browser ends on
+    marketplace.rs    the commands: start_connection, finish_connection and cancel_connection
   capabilities/   what the webview may call
   tauri.conf.json the window, the bundle and the content security policy
 tests/            Vitest tests, laid out as src/
@@ -68,7 +72,7 @@ sequenceDiagram
 - **App tokens last minutes.** The webview keeps the current one in memory, in the `session` query of `src/shared/api/session.ts`, and asks `access_token` for the next one a minute before it ends. The Rust side gets it from `POST /api/auth/token`.
 - **A refused session signs the user out.** When the Zumi API answers 401 for the session token, the Rust side deletes it and the webview shows the sign-in page. When the API can't be reached, the session stays and the page offers to try again.
 - **Sign-out** calls `POST /api/auth/logout`, then deletes the keychain item. When the API can't be reached the user stays signed in and is told so, because the session would live on at the server. It doesn't sign the browser out of Keycloak, so signing in again may not ask for a password.
-- **One sign-in at a time.** Starting another or pressing Cancel stops the one that waits. It gives up after five minutes.
+- **One trip through the browser at a time.** Signing in and [connecting an account](#marketplace) share `src-tauri/src/authorization.rs`. Starting another or pressing Cancel stops the one that waits. It gives up after five minutes.
 
 `tauri-plugin-oauth` listens for the callback, `oauth2` makes the PKCE pair and the state, and `keyring` uses Keychain, Credential Manager or Secret Service.
 
@@ -276,6 +280,48 @@ The user asks Zumi in chat for a job, so the page has no form that adds one. Eve
 - **Changing a job** sends the `version` the app read. When the job changed since, the API answers 409, nothing is saved and the page says so. The edit form keeps the version it opened with, so it never saves over a change made meanwhile.
 - **A 422** means the time has passed, since the form lets nothing else wrong through.
 - **A one-off** that has run stays listed as done until the user deletes it, and one that couldn't start says so. A new time turns either on again.
+
+## Marketplace
+
+"Skills & MCP" lists what `GET /api/marketplace` answers: skills, and MCP servers with the tools Zumi may use. The list loads again when the window gets the focus and after every change.
+
+| Request                                    | Does                                                            |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| `PUT /api/marketplace/{id}`                | Installs, connects or updates, at the version the user approved |
+| `DELETE /api/marketplace/{id}`             | Uninstalls or disconnects, without asking                       |
+| `POST /api/marketplace/{id}/authorization` | Gives the address of the provider's consent page                |
+
+**Approval** comes before every install, update, connect and reconnect, and lists the item's permissions. The dialog keeps the item as it was when it opened, so the version sent is the one the user read. When the item changed since, the API answers `item_changed` and the card asks the user to look again.
+
+**Connecting an account** is for any item with a `provider`. The provider's name and page come from the API, and nothing in the app is about one provider.
+
+```mermaid
+sequenceDiagram
+  participant W as Webview
+  participant R as Rust side
+  participant B as Browser
+  participant P as Provider
+  participant A as Zumi API
+  W->>R: start_connection
+  R->>R: listen on a free port, make the state and the PKCE verifier
+  R-->>W: redirect address, challenge, state
+  W->>A: POST /api/marketplace/{id}/authorization
+  A-->>W: the consent page's address
+  W->>R: finish_connection with the state and the address
+  R->>R: refuse an address that isn't https
+  R->>B: open the consent page
+  B->>P: the user allows it
+  P-->>B: redirect to 127.0.0.1 with the code and state
+  B->>R: the callback
+  R->>R: check the state, focus the window
+  R-->>W: code, verifier, redirect address
+  W->>A: PUT /api/marketplace/{id} with them and the version
+```
+
+- While the browser is open the card says so and offers Cancel. That lives in `state/connectionStore.ts`, and each change is a mutation under the item's own key, so leaving the page and coming back shows the same.
+- An update sends no authorization, because the account stays connected.
+- The Zumi API redeems the code and keeps the access. The app never gets a provider's token.
+- `lib/problem.ts` turns the codes of the API and the Rust side into the messages under `marketplace.problems`. Cancelling shows none.
 
 ## Navigation
 
