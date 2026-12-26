@@ -25,6 +25,27 @@ class RunStatus(StrEnum):
     """The run stopped to wait for the user's decision, ending with RUN_FINISHED's
     interrupt outcome; a run that resumes the thread carries the decision"""
 
+    queued = "queued"
+    """The user sent the run while another run held its thread, and it waits for that
+    run to end"""
+
+    steered = "steered"
+    """The run's message joined the thread's running run before one of its model
+    calls, ending it with RUN_FINISHED without running it"""
+
+
+class Delivery(StrEnum):
+    queue = "queue"
+    """The queued run runs once the thread's run ends"""
+
+    steer = "steer"
+    """The queued run's message joins the thread's running run before its next model
+    call, or runs once that run ends when it never makes one"""
+
+    now = "now"
+    """The user asked to send the queued run now: the thread's run is cancelled and
+    this run goes before every other queued one"""
+
 
 class ThreadKind(StrEnum):
     general = "general"

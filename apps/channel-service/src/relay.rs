@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     config,
-    harness::{self, EventId, Events, Harness},
+    harness::{self, EventId, Events, Harness, RunAction},
     runs::{Run, RunId, RunStatus, Runs, Source},
     socket::{ErrorCode, ServerMessage, StreamState},
     users::Users,
@@ -230,10 +230,10 @@ impl Relays {
         }
     }
 
-    pub(crate) async fn cancel(&self, run: &Run) -> Result<(), Error> {
+    pub(crate) async fn act(&self, run: &Run, action: &RunAction) -> Result<(), Error> {
         let token = self.token(run.user_id).await?;
 
-        Ok(self.harness.cancel(&token, run).await?)
+        Ok(self.harness.act(&token, run, action).await?)
     }
 
     async fn fail(&self, relay: &mut Relay, code: &str, message: &str, stop: &CancellationToken) {
@@ -263,7 +263,10 @@ impl Relays {
             Err(error) => error!(%error, "could not encode a RUN_ERROR"),
         }
 
-        let cancelled = timeout(self.cancel_timeout, self.cancel(&relay.run));
+        let cancelled = timeout(
+            self.cancel_timeout,
+            self.act(&relay.run, &RunAction::Cancel),
+        );
 
         match stop.run_until_cancelled(cancelled).await {
             Some(Ok(Err(error))) => warn!(%error, "could not cancel the run at the harness"),

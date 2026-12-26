@@ -1,11 +1,11 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, serves the user's chat history, read from the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, serves the user's chat history and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
-  app -- "GET /api/..., app token" --> history
+  app -- "GET /api/..., PUT /api/preferences, app token" --> history
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
   subgraph api[Zumi API]
@@ -18,7 +18,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET /threads..." --> harness
+  history -- "GET /threads..., GET, PUT /preferences" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
@@ -42,7 +42,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                             |
 | `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                                   |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                                     |
+| `history`       | The chat history and preferences routes, their wire types, and the calls to the harness                                      |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                                |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                         |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                         |
@@ -71,17 +71,20 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Chat history
 
-The harness is the only store of threads and messages. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
+The harness is the only store of threads, messages and preferences. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
-| Route                                   | Query                                     | Harness route                       |
+| Route                                   | Query or body                             | Harness route                       |
 | --------------------------------------- | ----------------------------------------- | ----------------------------------- |
 | `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
+| `GET /api/preferences`                  | none                                      | `GET /preferences`                  |
+| `PUT /api/preferences`                  | `{"followUp"}`                            | `PUT /preferences`                  |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is `general`, `subject` or `deep_research`. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","createdAt"}]`, where `role` is `user` or `assistant`. To page back, send the oldest message's `createdAt` as `before`.
-- **Query.** The service parses the query into types and sends only the fields the app sent. A query it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
+- **Preferences.** The user's preferences, one set for every chat: `{"followUp"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `PUT` saves them and answers what it saved.
+- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
 
@@ -90,13 +93,14 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 - While the realm's keys can't be fetched, every request that carries a bearer token gets `WWW-Authenticate: Bearer` and an `{"error":...}` body, so a Keycloak outage asks every user to sign in again.
 - A session that has ended gets `WWW-Authenticate: Bearer error="invalid_token"` and the `unauthorized` body below.
 
-| Status | `code`                | When                                                                                                |
-| ------ | --------------------- | --------------------------------------------------------------------------------------------------- |
-| 401    | none                  | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
-| 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
-| 404    | `not_found`           | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
-| 422    | `invalid_request`     | A query the service or the harness can't accept                                                     |
-| 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| Status | `code`                                        | When                                                                                                |
+| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 401    | none                                          | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
+| 401    | `unauthorized`                                | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
+| 404    | `not_found`                                   | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
+| 422    | `invalid_request`                             | A query or body the service or the harness can't accept                                             |
+| 502    | `harness_unavailable`                         | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
 
 ## Sign-in and run tokens
 

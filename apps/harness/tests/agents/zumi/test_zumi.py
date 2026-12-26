@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from typing import Any, override
@@ -50,7 +51,16 @@ from src.db import create_engine
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.stores import create_pool
-from tests.app.agui.test_router import Event, _events, _rows, _text, _thread
+from tests.app.agui.test_router import (
+    RUN_1,
+    RUN_2,
+    RUN_3,
+    Event,
+    _events,
+    _rows,
+    _text,
+    _thread,
+)
 from tests.conftest import (
     DATABASE_URL,
     HARNESS_ACCOUNT,
@@ -59,6 +69,7 @@ from tests.conftest import (
     Realm,
     RememberingStore,
     ScriptedChatModel,
+    WaitingChatModel,
     event_stream_on,
     support_verdict,
     topic_tags,
@@ -2118,3 +2129,146 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
         for request in tagger.requests
         for message in request
     )
+
+
+def _until(condition: Callable[[], bool]) -> None:
+    """Waits up to 5 seconds for condition to hold"""
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def _queued(client: TestClient, realm: Realm, run_id: str) -> None:
+    """Waits until the caller's run is recorded as queued"""
+    _until(
+        lambda: (
+            client.get(f"/runs/{run_id}", headers=realm.headers()).json().get("status")
+            == "queued"
+        )
+    )
+
+
+def test_a_queued_message_is_registered_when_queued_and_ended_once_deleted_or_run(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    zumi = WaitingChatModel(
+        replies=[
+            AIMessage("Hi!"),
+            _call("list_events", day="today"),
+            AIMessage("You see the dentist at 9."),
+        ]
+    )
+
+    with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
+        running = pool.submit(_run, client, realm, "Hi", RUN_1)
+        assert zumi.called.wait(5)
+        queued = pool.submit(_run, client, realm, "What's on today?", RUN_2)
+        _queued(client, realm, RUN_2)
+        dropped = pool.submit(_run, client, realm, "Never mind", RUN_3)
+        _queued(client, realm, RUN_3)
+        deleted = client.delete(f"/runs/{RUN_3}", headers=realm.headers())
+        _until(lambda: RUN_3 in api.ended)
+        ended_while_running = set(api.ended)
+        zumi.answers.set()
+        running.result(10)
+        later = queued.result(10)
+        dropped.result(10)
+        _until(lambda: api.ended == {RUN_1, RUN_2, RUN_3})
+
+    assert deleted.status_code == 204
+    assert [run for run, _ in api.registered] == [RUN_1, RUN_2, RUN_3]
+    assert ended_while_running == {RUN_3}
+    assert _text(later) == "You see the dentist at 9."
+    assert mcp.ran == ["list_events"]
+    assert set(mcp.run_ids) == {RUN_1, RUN_2}
+
+
+def test_a_message_steered_into_a_run_is_ended_at_the_zumi_api(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    zumi = WaitingChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("You see the dentist at 9. Bye!"),
+        ]
+    )
+
+    with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
+        client.put(
+            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
+        ).raise_for_status()
+        running = pool.submit(_run, client, realm, "What's on today?", RUN_1)
+        assert zumi.called.wait(5)
+        steering = pool.submit(_run, client, realm, "Then say bye", RUN_2)
+        _queued(client, realm, RUN_2)
+        zumi.answers.set()
+        events = running.result(10)
+        joined = steering.result(10)
+        _until(lambda: api.ended == {RUN_1, RUN_2})
+
+    assert [run for run, _ in api.registered] == [RUN_1, RUN_2]
+    assert _humans(zumi, 1)[-1] == "Then say bye"
+    assert _text(events) == "You see the dentist at 9. Bye!"
+    assert joined[-1]["result"] == {"steeredInto": RUN_1}
+    assert set(mcp.run_ids) == {RUN_1}
+
+
+class _HeldAfterSteerModel(WaitingChatModel):
+    stalled: threading.Event = Field(default_factory=threading.Event)
+    released: threading.Event = Field(default_factory=threading.Event)
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Answers as WaitingChatModel does, the second request only once released is
+        set"""
+        if len(self.requests) == 1:
+            self.stalled.set()
+            assert self.released.wait(10)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+def test_a_message_steered_into_a_run_cancelled_after_it_joined_is_ended_at_the_zumi_api(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    zumi = _HeldAfterSteerModel(
+        replies=[_call("list_events", day="today"), AIMessage("Bye!")]
+    )
+
+    with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
+        client.put(
+            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
+        ).raise_for_status()
+        running = pool.submit(_run, client, realm, "What's on today?", RUN_1)
+        assert zumi.called.wait(5)
+        steering = pool.submit(_run, client, realm, "Then say bye", RUN_2)
+        _queued(client, realm, RUN_2)
+        zumi.answers.set()
+        assert zumi.stalled.wait(5)
+        client.post(f"/runs/{RUN_1}/cancel", headers=realm.headers())
+        events = running.result(10)
+        joined = steering.result(10)
+        _until(lambda: api.ended == {RUN_1, RUN_2})
+        zumi.released.set()
+
+    assert events[-1]["outcome"] == {"type": "cancelled"}
+    assert joined[-1]["result"] == {"steeredInto": RUN_1}
+    assert _humans(zumi, 1)[-1] == "Then say bye"

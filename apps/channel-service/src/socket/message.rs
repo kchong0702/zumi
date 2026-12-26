@@ -12,6 +12,7 @@ pub(crate) enum ErrorCode {
     Unauthorized,
     NotFound,
     RunInProgress,
+    NotQueued,
     RunEnded,
     HarnessError,
     Internal,
@@ -24,6 +25,7 @@ impl ErrorCode {
             Self::Unauthorized => "The app's token was refused. Sign in again.",
             Self::NotFound => "There is no such run.",
             Self::RunInProgress => "Another run is still going.",
+            Self::NotQueued => "This message has left the queue, so it can't be changed.",
             Self::RunEnded => "This run has ended. Send a new message with a new id.",
             Self::HarnessError => "The assistant could not take the request. Try again.",
             Self::Internal => "Something went wrong in the channel service. Try again.",
@@ -61,6 +63,17 @@ pub(crate) enum ClientMessage {
     Cancel {
         run_id: RunId,
     },
+    Edit {
+        run_id: RunId,
+        #[serde(default)]
+        text: String,
+    },
+    Delete {
+        run_id: RunId,
+    },
+    SendNow {
+        run_id: RunId,
+    },
 }
 
 impl ClientMessage {
@@ -71,7 +84,9 @@ impl ClientMessage {
                 "auth" => "auth needs a token.".to_owned(),
                 "message" => "A message's id must be a UUID.".to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
-                "cancel" => "cancel needs a runId.".to_owned(),
+                "cancel" | "edit" | "delete" | "send_now" => {
+                    format!("{} needs a runId.", tagged.kind)
+                }
                 other => format!("Unknown message type {other:?}."),
             },
         })

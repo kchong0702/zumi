@@ -1,15 +1,27 @@
+import time
 from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import structlog
-from ag_ui.core import BaseEvent, EventType, RunAgentInput, RunStartedEvent
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    EventType,
+    RunAgentInput,
+    RunFinishedCancelledOutcome,
+    RunFinishedEvent,
+    RunStartedEvent,
+    UserMessage,
+)
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import (
     Row,
     and_,
     case,
+    delete,
+    exists,
     false,
     func,
     insert,
@@ -24,15 +36,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import SYSTEM_ACTOR
 from src.features.runs import models
-from src.features.runs.constants import ACTIVE_STATUSES
+from src.features.runs.constants import ACTIVE_STATUSES, OPEN_STATUSES, RUN_QUEUED
 from src.features.runs.enums import (
+    Delivery,
     MessageRole,
     RunErrorCode,
     RunSignal,
     RunStatus,
     ThreadKind,
 )
-from src.features.runs.errors import RunExists, RunLost, ThreadBusy
+from src.features.runs.errors import RunExists, RunLost, RunNotQueued, ThreadBusy
 from src.features.runs.schemas import (
     DeepResearchProgress,
     LeasedRun,
@@ -59,6 +72,18 @@ class Heartbeat(BaseModel):
     cancel_requested: frozenset[str]
     """The owner's running runs someone asked to cancel"""
 
+
+_COUNTS_AS_LATEST = or_(
+    models.Run.started_at.is_not(None),
+    models.Run.status.in_(ACTIVE_STATUSES),
+    ~exists().where(
+        models.RunEvent.run_id == models.Run.id,
+        models.RunEvent.type == EventType.CUSTOM,
+        models.RunEvent.event["name"].astext == RUN_QUEUED,
+    ),
+)
+"""Whether a run can be its thread's latest: it was never queued, or it left the
+queue and started or waits to start"""
 
 _THREAD_READ = (
     models.Thread.id,
@@ -199,7 +224,8 @@ async def get_spend(
 async def get_latest_run(
     sessions: async_sessionmaker[AsyncSession], thread_id: UUID
 ) -> RunRead:
-    """The latest run of a thread that has one, but a refused resume"""
+    """The latest run of a thread that has one, but a refused resume or a queued run
+    that never started"""
     async with sessions() as session:
         row = (
             await session.execute(
@@ -207,6 +233,7 @@ async def get_latest_run(
                 .where(
                     models.Run.thread_id == thread_id,
                     models.Run.error_code.is_distinct_from(RunErrorCode.invalid_resume),
+                    _COUNTS_AS_LATEST,
                 )
                 .order_by(models.Run.created_at.desc())
                 .limit(1)
@@ -231,12 +258,13 @@ async def get_thread_by_id(
 async def list_deep_research_progress(
     sessions: async_sessionmaker[AsyncSession], user_id: UUID
 ) -> list[DeepResearchProgress]:
-    """The user's research threads whose latest run waits for them, waits to start or is
-    running, newest first, each with its latest question, asked by the latest run with
-    the user's text, and the progress the runs since sent last"""
+    """The user's research threads whose latest run, but a queued run that never
+    started, waits for them, waits to start or is running, newest first, each with its
+    latest question, asked by the latest such run with the user's text, and the progress
+    the runs since sent last"""
     latest = (
         select(models.Run.id, models.Run.status)
-        .where(models.Run.thread_id == models.Thread.id)
+        .where(models.Run.thread_id == models.Thread.id, _COUNTS_AS_LATEST)
         .order_by(models.Run.created_at.desc())
         .limit(1)
         .lateral()
@@ -248,6 +276,7 @@ async def list_deep_research_progress(
         .where(
             models.Message.thread_id == models.Thread.id,
             models.Message.role == MessageRole.user,
+            _COUNTS_AS_LATEST,
         )
         .order_by(models.Message.created_at.desc())
         .limit(1)
@@ -345,6 +374,27 @@ async def list_threads(
     return [ThreadRead.model_validate(row._asdict()) for row in rows]
 
 
+async def _lock_thread(session: AsyncSession, thread_id: UUID) -> None:
+    """Locks the thread until the transaction ends, against every other transaction
+    that locks it"""
+    await session.execute(
+        select(models.Thread.id)
+        .where(models.Thread.id == thread_id)
+        .with_for_update(key_share=True)
+    )
+
+
+async def _lock_run_thread(session: AsyncSession, run_id: str) -> UUID | None:
+    """Locks the run's thread as _lock_thread does and returns it, none without the
+    run"""
+    return await session.scalar(
+        select(models.Thread.id)
+        .join(models.Run, models.Run.thread_id == models.Thread.id)
+        .where(models.Run.id == run_id)
+        .with_for_update(of=models.Thread, key_share=True)
+    )
+
+
 async def create_run(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
@@ -356,12 +406,38 @@ async def create_run(
     agent: str,
     started: RunStartedEvent,
     announced: RunStartedPayload | None = None,
-) -> None:
+    queued: CustomEvent | None = None,
+    delivery: Delivery = Delivery.queue,
+) -> RunStatus:
     """Records client_id's turn as a run with status, registering or pending, with its
-    first event, its user text, if any, and announced, when given, in the outbox;
-    raises RunExists for a known run id and ThreadBusy for a busy thread"""
+    first event, its user text, if any, and announced, when given, in the outbox; with
+    queued, as queued for delivery behind the thread's active or queued runs, with
+    queued as its second event, when the thread has any. Returns the status it
+    recorded; raises RunExists for a known run id and ThreadBusy for a busy thread or,
+    without queued, for a turn with user text on a thread with queued runs"""
     try:
         async with sessions.begin() as session:
+            if queued is not None:
+                await _lock_thread(session, thread)
+                if not await session.scalar(
+                    select(
+                        exists().where(
+                            models.Run.thread_id == thread,
+                            models.Run.status.in_(OPEN_STATUSES),
+                        )
+                    )
+                ):
+                    queued = None
+            elif user_text is not None and await session.scalar(
+                select(
+                    exists().where(
+                        models.Run.thread_id == thread,
+                        models.Run.status == RunStatus.queued,
+                    )
+                )
+            ):
+                raise ThreadBusy(None, None)
+            status = status if queued is None else RunStatus.queued
             await session.execute(
                 insert(models.Run).values(
                     id=turn.run_id,
@@ -369,6 +445,7 @@ async def create_run(
                     client_id=client_id,
                     status=status,
                     input=turn.model_dump(mode="json", by_alias=True),
+                    delivery=delivery,
                 )
             )
             if announced is not None:
@@ -384,6 +461,9 @@ async def create_run(
                     )
                 )
             await event_stream.append(session, turn.run_id, agent, started)
+            if queued is not None:
+                await event_stream.append(session, turn.run_id, agent, queued)
+        return status
     except IntegrityError as error:
         async with sessions() as session:
             existing = await session.scalar(
@@ -405,6 +485,205 @@ async def create_run(
                 None if running is None else running.id,
                 None if running is None else running.client_id,
             ) from error
+
+
+async def list_queued_runs(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID
+) -> list[str]:
+    """The ids of the thread's queued runs"""
+    async with sessions() as session:
+        return list(
+            await session.scalars(
+                select(models.Run.id).where(
+                    models.Run.thread_id == thread_id,
+                    models.Run.status == RunStatus.queued,
+                )
+            )
+        )
+
+
+async def _start_next_queued(
+    session: AsyncSession, event_stream: RunEventStream, thread_id: UUID
+) -> None:
+    """Moves the thread's next queued run, sent now first, then oldest, to pending from
+    now, and tells every process it waits"""
+    await _lock_thread(session, thread_id)
+    started = await session.scalar(
+        update(models.Run)
+        .where(
+            models.Run.id
+            == select(models.Run.id)
+            .where(
+                models.Run.thread_id == thread_id, models.Run.status == RunStatus.queued
+            )
+            .order_by(
+                (models.Run.delivery == Delivery.now).desc(),
+                models.Run.created_at,
+                models.Run.id,
+            )
+            .limit(1)
+            .with_for_update()
+            .scalar_subquery()
+        )
+        .values(status=RunStatus.pending, created_at=func.now())
+        .returning(models.Run.id)
+    )
+    if started is not None:
+        await event_stream.signal(session, RunSignal.pending, started)
+
+
+async def update_steered_runs(
+    sessions: async_sessionmaker[AsyncSession],
+    event_stream: RunEventStream,
+    run_id: str,
+    agent: str,
+) -> list[RunAgentInput]:
+    """Ends the queued runs on run_id's thread sent to steer as steered into run_id and
+    returns their turns, oldest first"""
+    async with sessions.begin() as session:
+        rows = (
+            await session.execute(
+                update(models.Run)
+                .where(
+                    models.Run.id.in_(
+                        select(models.Run.id)
+                        .where(
+                            models.Run.thread_id
+                            == select(models.Run.thread_id)
+                            .where(models.Run.id == run_id)
+                            .scalar_subquery(),
+                            models.Run.status == RunStatus.queued,
+                            models.Run.delivery == Delivery.steer,
+                        )
+                        .with_for_update(skip_locked=True)
+                    )
+                )
+                .values(status=RunStatus.steered, finished_at=func.now())
+                .returning(
+                    models.Run.id,
+                    models.Run.thread_id,
+                    models.Run.input,
+                    models.Run.created_at,
+                )
+            )
+        ).all()
+        steered = sorted(rows, key=lambda row: (row.created_at, row.id))
+        for row in steered:
+            await event_stream.append(
+                session,
+                row.id,
+                agent,
+                RunFinishedEvent(
+                    thread_id=str(row.thread_id),
+                    run_id=row.id,
+                    result={"steeredInto": run_id},
+                    timestamp=round(time.time() * 1000),
+                    metadata={"agent": agent},
+                ),
+            )
+    return [RunAgentInput.model_validate(row.input) for row in steered]
+
+
+async def update_queued_message(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    message: UserMessage,
+    text: str,
+) -> None:
+    """Replaces the queued run's message with message and its transcript text with
+    text; raises RunNotQueued once it isn't queued"""
+    async with sessions.begin() as session:
+        await _lock_run_thread(session, run_id)
+        stored = await session.scalar(
+            select(models.Run.input)
+            .where(models.Run.id == run_id, models.Run.status == RunStatus.queued)
+            .with_for_update()
+        )
+        if stored is None:
+            raise RunNotQueued(run_id)
+        turn = RunAgentInput.model_validate(stored)
+        await session.execute(
+            update(models.Run)
+            .where(models.Run.id == run_id)
+            .values(
+                input=turn.model_copy(
+                    update={
+                        "messages": [UserMessage(id=run_id, content=message.content)]
+                    }
+                ).model_dump(mode="json", by_alias=True)
+            )
+        )
+        await session.execute(
+            update(models.Message)
+            .where(
+                models.Message.run_id == run_id, models.Message.role == MessageRole.user
+            )
+            .values(content=text)
+        )
+
+
+async def delete_queued_message(
+    sessions: async_sessionmaker[AsyncSession],
+    event_stream: RunEventStream,
+    run_id: str,
+    agent: str,
+) -> None:
+    """Deletes the queued run's message from the transcript and ends the run of agent
+    as cancelled with a RUN_FINISHED; raises RunNotQueued once it isn't queued"""
+    async with sessions.begin() as session:
+        thread_id = await session.scalar(
+            update(models.Run)
+            .where(models.Run.id == run_id, models.Run.status == RunStatus.queued)
+            .values(status=RunStatus.cancelled, finished_at=func.now())
+            .returning(models.Run.thread_id)
+        )
+        if thread_id is None:
+            raise RunNotQueued(run_id)
+        await session.execute(
+            delete(models.Message).where(models.Message.run_id == run_id)
+        )
+        await event_stream.append(
+            session,
+            run_id,
+            agent,
+            RunFinishedEvent(
+                thread_id=str(thread_id),
+                run_id=run_id,
+                outcome=RunFinishedCancelledOutcome(),
+                timestamp=round(time.time() * 1000),
+                metadata={"agent": agent},
+            ),
+        )
+
+
+async def update_run_sent_now(
+    sessions: async_sessionmaker[AsyncSession],
+    event_stream: RunEventStream,
+    run_id: str,
+) -> str | None:
+    """Marks the queued run sent now and returns its thread's active run, or starts it
+    when there is none; raises RunNotQueued once it isn't queued"""
+    async with sessions.begin() as session:
+        thread_id = await _lock_run_thread(session, run_id)
+        if (
+            await session.scalar(
+                update(models.Run)
+                .where(models.Run.id == run_id, models.Run.status == RunStatus.queued)
+                .values(delivery=Delivery.now)
+                .returning(models.Run.id)
+            )
+            is None
+        ):
+            raise RunNotQueued(run_id)
+        active = await session.scalar(
+            select(models.Run.id).where(
+                models.Run.thread_id == thread_id,
+                models.Run.status.in_(ACTIVE_STATUSES),
+            )
+        )
+        if active is None:
+            await _start_next_queued(session, event_stream, thread_id)
+        return active
 
 
 async def update_run_registered(
@@ -487,9 +766,11 @@ async def update_run_end(
 ) -> LeasedRun | None:
     """Ends the run in one transaction with its terminal event and answer, what on_end
     does with the session and the run's id, and, when its thread has a parent thread and
-    LangGraph didn't refuse its resume, a wake of the parent, which it tells every
-    process of: only while owner holds the run and it is running, or, with no owner,
-    while it is registering or pending. Returns the run as it was before it ended, or
+    LangGraph didn't refuse its resume and it held its thread, a wake of the parent,
+    which it tells every process of: only while owner holds the run and it is running,
+    or, with no owner, while it is registering, pending or queued. A run that held its
+    thread and didn't stop to wait for the user moves the thread's next queued run, sent
+    now first, then oldest, to pending. Returns the run as it was before it ended, or
     None when it ended none"""
     run = (
         select(
@@ -511,7 +792,8 @@ async def update_run_end(
             )
         ).first()
         if ended is None or (
-            ended.status not in (RunStatus.registering, RunStatus.pending)
+            ended.status
+            not in (RunStatus.registering, RunStatus.pending, RunStatus.queued)
             if owner is None
             else ended.status != RunStatus.running
         ):
@@ -530,6 +812,7 @@ async def update_run_end(
         if (
             ended.parent_thread_id is not None
             and result.error_code != RunErrorCode.invalid_resume
+            and ended.status != RunStatus.queued
         ):
             await create_outbox_messages(
                 session, [WakePayload(thread_id=ended.parent_thread_id, run_id=run_id)]
@@ -547,6 +830,8 @@ async def update_run_end(
                 )
             )
         await event_stream.append(session, run_id, agent, result.event)
+        if ended.status != RunStatus.queued and result.status != RunStatus.interrupted:
+            await _start_next_queued(session, event_stream, ended.thread_id)
         return _leased_run(ended, leased=False)
 
 

@@ -347,6 +347,26 @@ class KeptUsage(RunUsage):
         return self._spent_before + sum(call.usd for call in self.calls)
 
 
+class WaitingChatModel(ScriptedChatModel):
+    called: threading.Event = Field(default_factory=threading.Event)
+    answers: threading.Event = Field(default_factory=threading.Event)
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Answers as ScriptedChatModel does, the first request only once answers is
+        set"""
+        if not self.requests:
+            self.called.set()
+            assert self.answers.wait(10)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
 def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
     """A support checker's reply giving verdict, as the completion gate asks for it"""
     return AIMessage(
