@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../api/chat";
+import type { Quiz } from "../api/quizzes";
 import {
   messagesQueryOptions,
   sendMessageMutationOptions,
@@ -8,15 +9,18 @@ import {
 } from "../queries/chat";
 import { useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
+import { useQuizzes } from "./useQuizzes";
 
 export type Entry =
   | { kind: "message"; message: Message }
-  | { kind: "run"; run: Run };
+  | { kind: "run"; run: Run }
+  | { kind: "quiz"; quiz: Quiz };
 
 export function conversationOf(
   threadId: string | undefined,
   messages: Message[],
   allRuns: Run[],
+  quizzes: Quiz[],
 ) {
   const runs = allRuns.filter((run) => run.threadId === threadId);
   const byRun = new Map<string, Entry[]>();
@@ -30,6 +34,8 @@ export function conversationOf(
     else if (run.state.status !== "unknown")
       byRun.set(run.id, [{ kind: "run", run }]);
   }
+  for (const quiz of quizzes)
+    byRun.get(quiz.runId)?.push({ kind: "quiz", quiz });
   return {
     entries: [...byRun.values()].flat(),
     running: runs.find(({ state }) => state.status === "running"),
@@ -53,6 +59,7 @@ export function useConversation(subject?: string) {
     enabled: threadId !== undefined,
   });
   const runs = useChatStore((state) => state.runs);
+  const quizzes = useQuizzes(threadId, runs);
   const newest = history.data?.pages[0];
   const conversation = useMemo(
     () =>
@@ -60,8 +67,9 @@ export function useConversation(subject?: string) {
         threadId,
         [...(history.data?.pages ?? [])].reverse().flat(),
         runs,
+        quizzes.data ?? [],
       ),
-    [history.data, runs, threadId],
+    [history.data, quizzes.data, runs, threadId],
   );
 
   useEffect(() => {
@@ -71,6 +79,7 @@ export function useConversation(subject?: string) {
   return {
     ...conversation,
     history,
+    quizzes,
     error: thread.error ?? history.error,
     retry: () => void (thread.error ? thread : history).refetch(),
   };

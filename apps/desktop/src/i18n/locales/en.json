@@ -150,6 +150,26 @@
       "timeout": "Zumi took too long to answer. Send your message again.",
       "failed": "Something went wrong. Send your message again."
     },
+    "quiz": {
+      "name": "Quiz on {{topic}}",
+      "position": "question {{number}} of {{count}}",
+      "check": "Quick check on {{topic}} · optional",
+      "right": "Right.",
+      "wrong": "Not quite.",
+      "checkLevels": {
+        "known": "That counts like a quiz answer, so this marked the topic Known.",
+        "new": "This marked the topic New."
+      },
+      "levels": {
+        "known": "You got {{right}} of {{count}} right, so this marked the topic Known.",
+        "new": "You got {{right}} of {{count}} right. That wasn't enough to pass, so this marked the topic New."
+      },
+      "answerLabel": "Your answer",
+      "answer": "Answer",
+      "marking": "Marking your answer…",
+      "notSaved": "Your answer couldn't be saved. Try again.",
+      "loadFailed": "Your quizzes couldn't be loaded."
+    },
     "steps": {
       "ask_research_agent": "Asking the research agent",
       "start_async_task": "Starting the research",
@@ -260,6 +280,8 @@
     "chatScope": "One chat for every note in {{subject}}",
     "openChat": "Open chat",
     "closeChat": "Close chat",
+    "quizMe": "Quiz me",
+    "quizMeOnThis": "Quiz me on this note.",
     "levelsFailed": "Your levels couldn't be loaded.",
     "source": "Source {{number}}",
     "sources": "Sources",

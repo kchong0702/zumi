@@ -1,12 +1,6 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import type { ThemeMode } from "@/shared/theme/themeStore";
-import {
-  fetchFile,
-  fetchNote,
-  fetchNotes,
-  fetchTopics,
-  openSavedCopy,
-} from "../api/notes";
+import { fetchFile, fetchNote, fetchNotes, openSavedCopy } from "../api/notes";
 import { firstFrame } from "../lib/firstFrame";
 
 export const notesQueryOptions = queryOptions({
@@ -23,12 +17,6 @@ export const noteQueryOptions = (path: string) =>
     refetchOnWindowFocus: "always",
     refetchInterval: 30_000,
   });
-
-export const topicsQueryOptions = queryOptions({
-  queryKey: ["topics"],
-  queryFn: ({ signal }) => fetchTopics(signal),
-  refetchOnWindowFocus: "always",
-});
 
 export const fileQueryOptions = (path: string) =>
   queryOptions({

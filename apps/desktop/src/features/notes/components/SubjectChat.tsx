@@ -1,7 +1,8 @@
-import { X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Conversation } from "@/features/chat";
+import { Conversation, useSendMessage } from "@/features/chat";
 import button from "@/shared/components/button.module.css";
+import { cn } from "@/shared/lib/cn";
 import NoteAnswer from "./NoteAnswer";
 import styles from "./SubjectChat.module.css";
 
@@ -15,6 +16,7 @@ export default function SubjectChat({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const send = useSendMessage();
   return (
     <aside className={styles.panel} aria-label={t("notes.chat", { subject })}>
       <div className={styles.head}>
@@ -22,6 +24,22 @@ export default function SubjectChat({
           <h2 className={styles.title}>{t("notes.chat", { subject })}</h2>
           <p className={styles.scope}>{t("notes.chatScope", { subject })}</p>
         </div>
+        <button
+          type="button"
+          className={cn(button.outline, styles.quiz)}
+          disabled={send.isPending}
+          onClick={() =>
+            send.mutate({
+              text: t("notes.quizMeOnThis"),
+              mode: "normal",
+              subject,
+              openNote,
+            })
+          }
+        >
+          <Sparkles size={14} />
+          {t("notes.quizMe")}
+        </button>
         <button
           type="button"
           className={button.icon}
