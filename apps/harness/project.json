@@ -20,6 +20,13 @@
         "cwd": "apps/harness"
       }
     },
+    "migrate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "uv run alembic upgrade head",
+        "cwd": "apps/harness"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "inputs": ["default", "uv"],
