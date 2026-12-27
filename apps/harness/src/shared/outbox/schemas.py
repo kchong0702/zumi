@@ -52,8 +52,8 @@ class RunStartedPayload(OutboxPayload):
     """The user whose thread the run is on"""
 
 
-class SourceRefreshPayload(OutboxPayload):
-    subject = Subject.refreshes
+class CitationRefreshPayload(OutboxPayload):
+    subject = Subject.citations_refresh
 
     user_id: UUID
     """The user whose cited reads point to an older version of the source"""
@@ -62,8 +62,8 @@ class SourceRefreshPayload(OutboxPayload):
     """The source that has a new version"""
 
 
-class WakePayload(OutboxPayload):
-    subject = Subject.wakes
+class ThreadWakePayload(OutboxPayload):
+    subject = Subject.threads_wake
 
     thread_id: UUID
     """The thread whose agent started the task, which the wake runs on"""
