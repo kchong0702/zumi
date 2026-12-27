@@ -141,18 +141,6 @@ class RunResult(RunOutcome):
     """The terminal event the run sent"""
 
 
-class RunEventRead(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    id: int
-    """The event's row id, which orders a run's events"""
-
-    data: str
-    """The AG-UI event as JSON"""
-
-
 class RunRead(RunOutcome):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -164,6 +152,18 @@ class RunRead(RunOutcome):
 
     created_at: datetime
     """When the run was created"""
+
+
+class RunEventRead(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: int
+    """The event's row id, which orders a run's events"""
+
+    data: str
+    """The AG-UI event as JSON"""
 
 
 class DeepResearchProgress(BaseModel):
