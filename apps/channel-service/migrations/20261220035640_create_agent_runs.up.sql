@@ -1,7 +1,7 @@
 CREATE TABLE agent_runs (
     id uuid PRIMARY KEY,
     user_id uuid NOT NULL,
-    source text NOT NULL CHECK (source IN ('app', 'channel', 'schedule')),
+    source text NOT NULL CHECK (source IN ('app', 'whatsapp')),
     channel_id uuid,
     status text NOT NULL CHECK (status IN ('running', 'finished', 'cancelled', 'error')),
     last_event_id bigint NOT NULL DEFAULT 0,
@@ -10,7 +10,7 @@ CREATE TABLE agent_runs (
     created_at timestamptz NOT NULL DEFAULT now(),
     active_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
-    CHECK ((source = 'channel') = (channel_id IS NOT NULL))
+    CHECK ((source = 'app') = (channel_id IS NULL))
 );
 
 CREATE INDEX agent_runs_user_id_created_at_idx ON agent_runs (user_id, created_at);

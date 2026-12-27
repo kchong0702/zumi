@@ -27,8 +27,7 @@ impl fmt::Display for RunId {
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Source {
     App,
-    Channel,
-    Schedule,
+    Whatsapp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
