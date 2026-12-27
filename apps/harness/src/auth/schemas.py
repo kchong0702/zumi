@@ -4,12 +4,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class Claims(BaseModel):
+class User(BaseModel):
     model_config = ConfigDict(
         extra="ignore", frozen=True, use_attribute_docstrings=True
     )
 
-    user_id: UUID = Field(alias="sub")
+    id: UUID = Field(alias="sub")
     """The user the token speaks for, its sub claim"""
 
     client_id: str = Field(alias="azp")

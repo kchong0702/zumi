@@ -1,5 +1,7 @@
 from uuid import UUID
 
+from src.core.exceptions import Conflict
+
 
 class RunExists(Exception):
     def __init__(self, thread_id: UUID) -> None:
@@ -21,3 +23,11 @@ class ThreadBusy(Exception):
         super().__init__(f"run {running_run_id} is already running on this thread")
         self.running_run_id = running_run_id
         self.client_id = client_id
+
+
+class RunRefused(Conflict):
+    def __init__(self, message: str, run_id: str | None) -> None:
+        """Says why the run was refused and names the run already running on its
+        thread, none when no run holds it"""
+        super().__init__(message)
+        self.run_id = run_id

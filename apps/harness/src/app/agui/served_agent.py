@@ -6,7 +6,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.clients.zumi_api import RunTokenAuth
-from src.features.runs.enums import ThreadKind
+from src.features.threads.enums import ThreadKind
 
 
 class ServedAgent(BaseModel):

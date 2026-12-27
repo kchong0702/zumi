@@ -6,14 +6,7 @@ from src.features.quizzes.models import (
     QuizQuestion,
     QuizResponse,
 )
-from src.features.runs.models import (
-    Message,
-    Run,
-    RunEvent,
-    RunModelUsage,
-    RunToolUsage,
-    Thread,
-)
+from src.features.runs.models import Run, RunEvent, RunModelUsage, RunToolUsage
 from src.features.sources.models import (
     OutdatedCitation,
     ResearchRead,
@@ -22,6 +15,7 @@ from src.features.sources.models import (
     ResearchSourceCheck,
     ResearchSourceVersion,
 )
+from src.features.threads.models import Message, Thread
 from src.shared.outbox.models import OutboxMessage
 
 __all__ = [

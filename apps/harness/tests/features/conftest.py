@@ -1,0 +1,234 @@
+import asyncio
+import json
+import threading
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractAsyncContextManager, nullcontext
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from dependency_injector import providers
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from langchain_core.tools import StructuredTool, ToolException, tool
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
+from sqlalchemy import Engine, text
+
+from src.agents import Agent, build_agent
+from src.app.agui import ServedAgent
+from src.app.app import create_app
+from src.app.container import Container
+from src.core.config import AgentSettings
+from src.features.threads.enums import ThreadKind
+from tests.conftest import Realm, ScriptedChatModel
+
+GREETER = AgentSettings(
+    name="greeter",
+    path=Path(__file__).parents[1] / "agents/fixtures/greeter/profile.yaml",
+    family="openai",
+    model="gpt-6-luna",
+)
+
+
+Event = dict[str, object]
+
+
+OpenGraph = Callable[
+    [CompiledStateGraph], AbstractAsyncContextManager[CompiledStateGraph]
+]
+
+
+REGISTRY_CALLED = threading.Event()
+"""Set once wait_for_registry starts waiting"""
+
+
+REGISTRY_ANSWERS = threading.Event()
+"""Lets wait_for_registry answer"""
+
+
+@tool(response_format="content_and_artifact")
+def look_up_name(person: str) -> tuple[str, dict[str, object]]:
+    """Looks up a person's first name, naming the registry as its provider the way an
+    MCP tool's structured content does"""
+    return "Ada", {"structured_content": {"provider": "registry"}}
+
+
+@tool
+async def look_up_slowly(person: str) -> str:
+    """Looks up a person's name slowly"""
+    await asyncio.sleep(0.5)
+    return "Ada"
+
+
+@tool
+async def wait_for_registry(person: str) -> str:
+    """Looks up a person's name once the registry answers"""
+    REGISTRY_CALLED.set()
+    while not REGISTRY_ANSWERS.is_set():
+        await asyncio.sleep(0.01)
+    return "Ada"
+
+
+@tool
+def ask_before_greeting(person: str) -> str:
+    """Asks the user whether to greet a person"""
+    return f"The user said: {interrupt({'greet': person})}"
+
+
+def _no_title(person: str) -> str:
+    raise ToolException("No title on record")
+
+
+look_up_title = StructuredTool.from_function(
+    _no_title,
+    name="look_up_title",
+    description="Looks up a person's title",
+    handle_tool_error=True,
+)
+
+
+@tool
+def write_quiz(question: str, correct: str) -> str:
+    """Saves a quiz question with its correct answer"""
+    return "Quiz 1 is ready: what is the capital of France?"
+
+
+@tool
+def look_up_age(person: str) -> str:
+    """Looks up a person's age"""
+    raise RuntimeError("Registry is down")
+
+
+@tool
+def look_up_address(person: str) -> str:
+    """Looks up a person's address"""
+    raise TimeoutError("Registry took too long")
+
+
+def _served(
+    container: Container,
+    name: str,
+    model: ScriptedChatModel,
+    open_graph: OpenGraph,
+    kinds: frozenset[ThreadKind] = frozenset(ThreadKind),
+) -> ServedAgent:
+    return ServedAgent(
+        name=name,
+        model_provider="openai",
+        thread_kinds=kinds,
+        open_graph=lambda *_: open_graph(
+            build_agent(
+                Agent.load(GREETER),
+                model=model,
+                recursion_limit=15,
+                tools=(
+                    look_up_name,
+                    look_up_title,
+                    look_up_age,
+                    look_up_address,
+                    look_up_slowly,
+                    wait_for_registry,
+                    write_quiz,
+                    ask_before_greeting,
+                ),
+                checkpointer=container.checkpointer(),
+            )
+        ),
+    )
+
+
+def _app(model: ScriptedChatModel, open_graph: OpenGraph = nullcontext) -> FastAPI:
+    container = Container()
+    container.agents.override(
+        providers.List(
+            providers.Object(_served(container, "greeter", model, open_graph))
+        )
+    )
+    return create_app(container)
+
+
+def _sse(lines: Iterable[str]) -> Iterator[tuple[int, Event]]:
+    """The id and AG-UI event of each SSE event in lines, as its lines arrive"""
+    fields: dict[str, str] = {}
+    for line in lines:
+        if line and not line.startswith(":"):
+            key, value = line.split(": ", 1)
+            fields[key] = value
+        elif not line and fields:
+            yield int(fields["id"]), json.loads(fields["data"])
+            fields = {}
+
+
+def _events(response: httpx.Response) -> list[tuple[int, Event]]:
+    """The id and AG-UI event of each SSE event in the response"""
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return list(_sse(response.text.splitlines()))
+
+
+def _open(
+    client: httpx.Client,
+    realm: Realm,
+    kind: str = "general",
+    subject: str | None = None,
+    **claims: object,
+) -> httpx.Response:
+    """Asks for the caller's thread of kind, on subject when given"""
+    return client.post(
+        "/threads",
+        headers=realm.headers(**claims),
+        json={"kind": kind} if subject is None else {"kind": kind, "subject": subject},
+    )
+
+
+def _thread(
+    client: httpx.Client,
+    realm: Realm,
+    kind: str = "general",
+    subject: str | None = None,
+    **claims: object,
+) -> str:
+    """The id of the caller's thread of kind, on subject when given"""
+    response = _open(client, realm, kind, subject, **claims)
+    assert response.status_code == 200
+    return response.json()["id"]
+
+
+def _body(thread: str, run_id: str, text: str = "Greet Lovelace") -> dict[str, object]:
+    """A RunAgentInput body asking for the run on the thread with the user's text"""
+    return {
+        "threadId": thread,
+        "runId": run_id,
+        "messages": [{"id": "m", "role": "user", "content": text}],
+    }
+
+
+def _run(
+    client: TestClient,
+    realm: Realm,
+    text: str,
+    run_id: str = "",
+    thread: str = "",
+    **claims: object,
+) -> list[Event]:
+    """Runs text on the thread, the caller's general thread unless given"""
+    response = client.post(
+        "/runs",
+        headers=realm.headers(**claims),
+        json=_body(
+            thread or _thread(client, realm, **claims),
+            run_id or str(uuid4()),
+            text,
+        ),
+    )
+    return [event for _, event in _events(response)]
+
+
+def _human(model: ScriptedChatModel, request: int) -> list[str]:
+    return [m.text for m in model.requests[request] if m.type == "human"]
+
+
+def _rows(database: Engine, query: str, **params: object) -> list[dict[str, object]]:
+    with database.connect() as connection:
+        return [dict(row._mapping) for row in connection.execute(text(query), params)]

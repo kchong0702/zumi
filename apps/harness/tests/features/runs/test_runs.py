@@ -13,18 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.app.agui.events import run_started
 from src.core.config import get_settings
 from src.db import create_engine
-from src.features.runs.enums import RunStatus, ThreadKind
-from src.features.runs.repository import (
-    create_run,
-    get_or_create_thread,
-    lease_pending,
-    list_deep_research_progress,
-    update_run_end,
-)
+from src.features.runs.enums import RunStatus
+from src.features.runs.repository import create_run, lease_pending, update_run_end
 from src.features.runs.schemas import RunResult
 from src.features.sources.repository import (
     create_research_source_checks,
     update_cited_reads,
+)
+from src.features.threads.enums import ThreadKind
+from src.features.threads.repository import (
+    get_or_create_thread,
+    list_deep_research_progress,
 )
 from src.infrastructure.sources import record_cited_sources
 from tests.conftest import DATABASE_URL, event_stream_on

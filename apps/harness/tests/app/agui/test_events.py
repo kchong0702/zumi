@@ -16,8 +16,8 @@ from langgraph.types import interrupt
 from src.app.agui import ServedAgent
 from src.app.agui.events import _agent_events, _SharedState
 from src.core.config import SpendSettings
-from src.features.runs.enums import ThreadKind
 from src.features.runs.errors import RunLost
+from src.features.threads.enums import ThreadKind
 from tests.conftest import KeptUsage
 
 Event = dict[str, object]

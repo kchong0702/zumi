@@ -11,8 +11,8 @@ from src.features.runs.enums import RunErrorCode, RunStatus
 from src.features.runs.repository import update_run_end
 from src.features.runs.schemas import RunResult
 from src.infrastructure.sources import record_cited_sources
-from tests.app.agui.test_router import _rows
 from tests.conftest import DATABASE_URL, event_stream_on
+from tests.features.conftest import _rows
 
 pytestmark = [
     pytest.mark.postgres,

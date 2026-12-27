@@ -4,11 +4,12 @@ The harness will serve Zumi's agents over HTTP. For now it is the app that start
 
 ## Layers
 
-| Folder               | Holds                                                 |
-| -------------------- | ----------------------------------------------------- |
-| `src/app`            | The FastAPI app                                       |
-| `src/core`           | Settings, read from `config.toml` and the environment |
-| `src/infrastructure` | Logging, tracing and metrics in `observability/`      |
+| Folder               | Holds                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app`            | The FastAPI app, `routers.py`, which mounts each feature's routes, `handlers/exception.py`, which turns the services' errors into responses |
+| `src/auth`           | The token check: `current_user`, the `User` it gives the routes, and `bearer`                                                               |
+| `src/core`           | Settings, read from `config.toml` and the environment, and the errors the services raise in `exceptions.py`                                 |
+| `src/infrastructure` | Logging, tracing and metrics in `observability/`                                                                                            |
 
 ## Agents
 
@@ -28,7 +29,7 @@ An agent is a folder under `src/agents/<name>/` with:
 
 ## Serving agents
 
-`src/app/agui/router.py` serves the container's `agents`, each a `ServedAgent(name, model_provider, thread_kinds, open_graph, shared_state, answer_name)`, at one set of paths. No request names an agent: the kind of its thread decides which one runs:
+Each feature's `router.py` parses the request and calls the feature's service, such as `RunService` in `src/features/runs/service.py`, which raises the errors of `src/core/exceptions.py` that `src/app/handlers/exception.py` turns into responses. The routes of `src/features/runs/`, `src/features/threads/` and `src/features/feedback/` serve the container's `agents`, each a `ServedAgent(name, model_provider, thread_kinds, open_graph, shared_state, answer_name)`, at one set of paths. No request names an agent: the kind of its thread decides which one runs:
 
 | Route                           | Does                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -64,7 +65,7 @@ flowchart LR
 
 ### Tokens
 
-Every route but `/health` needs `Authorization: Bearer <token>`, a Keycloak access token from the `zumi` realm. `verified_claims` in `src/app/auth.py` checks it locally with PyJWT: the signature against the realm's keys, with only the algorithms in `[auth] algorithms` (`RS256`), the issuer (`[auth] issuer`), that `aud` names `zumi-harness` (`[auth] audience`), `exp` and `nbf` with `[auth] leeway_s` seconds of clock skew, that `exp`, `iss`, `aud`, `sub`, `azp` and `typ` are present, and that `typ` is `Bearer`, as on a Keycloak access token, so an ID token (`typ: ID`) is refused. The app keeps the `[auth]` settings on `app.state` with the keys, so the check never reads the settings itself. A request without a valid token gets 401 with `WWW-Authenticate: Bearer`, and 503 when the keys can't be fetched. The caller is the token's `azp`, such as `zumi-channel`, and the user is its `sub`.
+Every route but `/health` needs `Authorization: Bearer <token>`, a Keycloak access token from the `zumi` realm. `current_user` in `src/auth/dependencies.py` checks it locally with PyJWT: the signature against the realm's keys, with only the algorithms in `[auth] algorithms` (`RS256`), the issuer (`[auth] issuer`), that `aud` names `zumi-harness` (`[auth] audience`), `exp` and `nbf` with `[auth] leeway_s` seconds of clock skew, that `exp`, `iss`, `aud`, `sub`, `azp` and `typ` are present, and that `typ` is `Bearer`, as on a Keycloak access token, so an ID token (`typ: ID`) is refused. The app keeps the `[auth]` settings on `app.state` with the keys, so the check never reads the settings itself. A request without a valid token gets 401 with `WWW-Authenticate: Bearer`, and 503 when the keys can't be fetched. The caller is the token's `azp`, such as `zumi-channel`, and the user is its `sub`.
 
 The harness never stores the caller's token. It uses it once, when the run starts, to register the run with the Zumi API, and the run then calls the MCP server with run tokens (see [Run tokens](#run-tokens)). A run another process takes over has no caller's token and needs none.
 

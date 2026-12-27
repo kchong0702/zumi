@@ -1,0 +1,151 @@
+from uuid import UUID
+
+from ag_ui.core import RunAgentInput, UserMessage
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.agents.enums import Mode
+from src.app.agui.events import user_text
+from src.app.agui.runner import Runner
+from src.app.agui.served_agent import ServedAgent
+from src.auth.schemas import User
+from src.core.exceptions import Conflict, InvalidInput, NotFound
+from src.features.runs.errors import RunExists, RunRefused, ThreadBusy
+from src.features.runs.repository import get_answer_text, get_run
+from src.features.runs.schemas import ForwardedProps, RunRead
+from src.features.threads.enums import ThreadKind
+from src.features.threads.schemas import ThreadRead
+from src.features.threads.service import ThreadService
+from src.shared.background_work.enums import BackgroundWork
+
+
+class RunService:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        runner: Runner,
+        agents: dict[ThreadKind, ServedAgent],
+        threads: ThreadService,
+    ) -> None:
+        """Holds the sessions on the harness's tables, this process's runner, the agent
+        serving each thread kind and the thread service"""
+        self._sessions = sessions
+        self._runner = runner
+        self._agents = agents
+        self._threads = threads
+
+    async def _answer_to_save(
+        self,
+        message: UserMessage | None,
+        props: ForwardedProps,
+        thread: ThreadRead,
+        served: ServedAgent,
+    ) -> str | None:
+        """The text of the answer forwardedProps.save names, none without it; 422 for a
+        save the thread or mode doesn't take, or naming no answer in the thread"""
+        if props.save is None:
+            return None
+        if (
+            message is None
+            or props.mode == Mode.deep_research
+            or thread.kind not in (ThreadKind.general, ThreadKind.note)
+        ):
+            raise InvalidInput(
+                "Only a new message on a general or note thread, outside deep research "
+                "mode, saves an answer"
+            )
+        answer = (
+            None
+            if served.answer_name is None
+            else await get_answer_text(
+                self._sessions, thread.id, served.answer_name, props.save
+            )
+        )
+        if answer is None:
+            raise InvalidInput(f"No answer {props.save} in this thread to save")
+        return answer
+
+    async def _agent(self, user_id: UUID, run: RunRead) -> ServedAgent:
+        """The agent that runs on the run's thread"""
+        thread = await self._threads.get(user_id, str(run.thread_id))
+        return self._agents[thread.kind]
+
+    async def get(self, user_id: UUID, run_id: str) -> RunRead:
+        """One of the user's runs; 404 when they have none by that id"""
+        found = await get_run(self._sessions, user_id, run_id)
+        if found is None:
+            raise NotFound(f"No run {run_id}")
+        return found
+
+    async def start(
+        self,
+        user: User,
+        run: RunAgentInput,
+        message: UserMessage | None,
+        props: ForwardedProps,
+        token: str,
+    ) -> str:
+        """Queues the message or the resume as a run on the user's thread, or finds it;
+        422 for a non-UUID id or a misplaced refresh, 409 for a taken id or busy thread"""
+        thread = await self._threads.get(user.id, run.thread_id)
+        served = self._agents[thread.kind]
+        saving = await self._answer_to_save(message, props, thread, served)
+        try:
+            canonical = str(UUID(run.run_id)) == run.run_id
+        except ValueError:
+            canonical = False
+        if not canonical:
+            raise InvalidInput("A run id must be a UUID, lowercase with hyphens")
+        found = await get_run(self._sessions, user.id, run.run_id)
+        if found is not None and found.thread_id == thread.id:
+            return run.run_id
+        if found is not None:
+            raise RunRefused("The run id is taken", None)
+        if (
+            thread.subject == BackgroundWork.source_refresh
+            and thread.kind == ThreadKind.background
+        ) != (props.refresh is not None):
+            raise InvalidInput(
+                "A run on a source refresh thread needs forwardedProps.refresh, and no "
+                "other run takes it"
+            )
+        turn = RunAgentInput(
+            thread_id=str(thread.id),
+            run_id=run.run_id,
+            messages=[]
+            if message is None
+            else [UserMessage(id=run.run_id, content=message.content)],
+            resume=run.resume or None,
+            forwarded_props={
+                **props.model_dump(mode="json", exclude_none=True),
+                **({} if saving is None else {"mode": Mode.research}),
+                "deep_research": thread.kind == ThreadKind.research,
+                "subject": thread.subject if thread.kind == ThreadKind.note else None,
+                "answer_to_save": saving,
+            },
+        )
+        try:
+            await self._runner.start(
+                served,
+                thread.id,
+                user.id,
+                user.client_id,
+                turn,
+                None if message is None else user_text(message),
+                token,
+            )
+        except RunExists as error:
+            if error.thread_id == thread.id:
+                return run.run_id
+            raise RunRefused("The run id is taken", None) from error
+        except ThreadBusy as error:
+            raise RunRefused(
+                "Another run is running on this thread", error.running_run_id
+            ) from error
+        return run.run_id
+
+    async def cancel(self, user_id: UUID, run: RunRead) -> None:
+        """Ends the user's run that waits to start as cancelled, or asks the process
+        working on it to cancel it; 409 when it already ended"""
+        served = await self._agent(user_id, run)
+        if not await self._runner.cancel(served.name, str(run.thread_id), run.id):
+            raise Conflict(f"Run {run.id} already ended")

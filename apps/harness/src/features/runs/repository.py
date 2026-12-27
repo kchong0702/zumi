@@ -18,31 +18,23 @@ from sqlalchemy import (
     true,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import SYSTEM_ACTOR
 from src.features.runs import models
 from src.features.runs.constants import ACTIVE_STATUSES
-from src.features.runs.enums import (
-    MessageRole,
-    RunErrorCode,
-    RunSignal,
-    RunStatus,
-    ThreadKind,
-)
+from src.features.runs.enums import RunErrorCode, RunSignal, RunStatus
 from src.features.runs.errors import RunExists, RunLost, ThreadBusy
 from src.features.runs.schemas import (
-    DeepResearchProgress,
     LeasedRun,
-    MessageRead,
     ModelUsage,
     RunRead,
     RunResult,
-    ThreadRead,
     ToolUsage,
 )
+from src.features.threads.enums import MessageRole, ThreadKind
+from src.features.threads.models import Message, Thread
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, ThreadWakePayload
@@ -60,25 +52,16 @@ class Heartbeat(BaseModel):
     """The owner's running runs someone asked to cancel"""
 
 
-_THREAD_READ = (
-    models.Thread.id,
-    models.Thread.user_id,
-    models.Thread.kind,
-    models.Thread.subject,
-    models.Thread.created_at,
-)
-"""The columns a ThreadRead reads"""
-
 _RUN_READ = (
     models.Run.id,
     models.Run.thread_id,
     models.Run.status,
     models.Run.error_code,
     models.Run.error,
-    select(models.Message.content)
+    select(Message.content)
     .where(
-        models.Message.run_id == models.Run.id,
-        models.Message.role == MessageRole.assistant,
+        Message.run_id == models.Run.id,
+        Message.role == MessageRole.assistant,
     )
     .scalar_subquery()
     .label("answer"),
@@ -88,10 +71,11 @@ _RUN_READ = (
 )
 """The columns a RunRead reads"""
 
+
 _LEASED_RUN = (
     models.Run.id,
-    models.Thread.kind,
-    models.Thread.user_id,
+    Thread.kind,
+    Thread.user_id,
     models.Run.client_id,
     models.Run.status,
     models.Run.input,
@@ -99,70 +83,6 @@ _LEASED_RUN = (
     models.Run.cancel_requested_at.is_not(None).label("cancel_requested"),
 )
 """The columns a LeasedRun reads, but started_at and resumable"""
-
-
-async def get_or_create_thread(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: UUID,
-    kind: ThreadKind,
-    subject: str | None,
-    parent_thread_id: UUID | None = None,
-    thread_id: UUID | None = None,
-) -> ThreadRead:
-    """The user's general, note or background thread, made on first use; for a
-    research thread, the one with thread_id, made on first use, or else a new one,
-    started from parent_thread_id when given"""
-    async with sessions.begin() as session:
-        thread = (
-            await session.execute(
-                upsert(models.Thread)
-                .values(
-                    id=thread_id or func.gen_random_uuid(),
-                    user_id=user_id,
-                    kind=kind,
-                    subject=subject,
-                    parent_thread_id=parent_thread_id,
-                )
-                .on_conflict_do_nothing()
-                .returning(*_THREAD_READ)
-            )
-        ).first() or (
-            await session.execute(
-                select(*_THREAD_READ).where(
-                    models.Thread.user_id == user_id,
-                    models.Thread.kind == kind,
-                    models.Thread.subject.is_not_distinct_from(subject),
-                    true() if thread_id is None else models.Thread.id == thread_id,
-                )
-            )
-        ).one()
-    return ThreadRead.model_validate(thread._asdict())
-
-
-async def get_thread(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID, thread_id: UUID
-) -> ThreadRead | None:
-    """The thread, when it is the user's"""
-    async with sessions() as session:
-        thread = (
-            await session.execute(
-                select(*_THREAD_READ).where(
-                    models.Thread.id == thread_id,
-                    models.Thread.user_id == user_id,
-                )
-            )
-        ).first()
-    return None if thread is None else ThreadRead.model_validate(thread._asdict())
-
-
-async def get_thread_user(
-    sessions: async_sessionmaker[AsyncSession], thread_id: UUID
-) -> UUID:
-    """The user the thread belongs to"""
-    async with sessions() as session:
-        return await session.scalar(
-            select(models.Thread.user_id).where(models.Thread.id == thread_id)
-        )
 
 
 async def create_usage(
@@ -222,136 +142,6 @@ async def get_latest_run(
     return RunRead.model_validate(row._asdict())
 
 
-async def get_thread_by_id(
-    sessions: async_sessionmaker[AsyncSession], thread_id: UUID
-) -> ThreadRead | None:
-    """The thread, whoever's it is, none once it is gone"""
-    async with sessions() as session:
-        thread = (
-            await session.execute(
-                select(*_THREAD_READ).where(models.Thread.id == thread_id)
-            )
-        ).first()
-    return None if thread is None else ThreadRead.model_validate(thread._asdict())
-
-
-async def list_deep_research_progress(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID
-) -> list[DeepResearchProgress]:
-    """The user's research threads whose latest run waits for them, waits to start or is
-    running, newest first, each with its latest question, asked by the latest run with
-    the user's text, and the progress the runs since sent last"""
-    latest = (
-        select(models.Run.id, models.Run.status)
-        .where(models.Run.thread_id == models.Thread.id)
-        .order_by(models.Run.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
-    asked = (
-        select(models.Message.content, models.Run.created_at)
-        .select_from(models.Message)
-        .join(models.Run, models.Run.id == models.Message.run_id)
-        .where(
-            models.Message.thread_id == models.Thread.id,
-            models.Message.role == MessageRole.user,
-        )
-        .order_by(models.Message.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
-    progress = (
-        select(models.RunEvent.event["value"])
-        .select_from(models.RunEvent)
-        .join(models.Run, models.Run.id == models.RunEvent.run_id)
-        .where(
-            models.Run.thread_id == models.Thread.id,
-            models.Run.created_at >= asked.c.created_at,
-            models.RunEvent.type == EventType.CUSTOM,
-            models.RunEvent.event["name"].astext == "deep_research_progress",
-        )
-        .order_by(models.RunEvent.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    async with sessions() as session:
-        rows = (
-            await session.execute(
-                select(
-                    models.Thread.id,
-                    latest.c.id.label("run_id"),
-                    latest.c.status,
-                    asked.c.content.label("question"),
-                    func.extract("epoch", func.now() - asked.c.created_at).label(
-                        "elapsed_s"
-                    ),
-                    progress.label("progress"),
-                )
-                .select_from(models.Thread)
-                .join(latest, true())
-                .join(asked, true())
-                .where(
-                    models.Thread.user_id == user_id,
-                    models.Thread.kind == ThreadKind.research,
-                    latest.c.status.in_(
-                        [
-                            RunStatus.registering,
-                            RunStatus.pending,
-                            RunStatus.running,
-                            RunStatus.interrupted,
-                        ]
-                    ),
-                )
-                .order_by(models.Thread.created_at.desc())
-            )
-        ).all()
-    return [
-        DeepResearchProgress(
-            thread_id=row.id,
-            run_id=row.run_id,
-            status="awaiting_approval"
-            if row.status == RunStatus.interrupted
-            else row.status,
-            question=row.question,
-            elapsed_s=float(row.elapsed_s),
-            steps=None if row.progress is None else len(row.progress["steps"]),
-            steps_done=None
-            if row.progress is None
-            else sum(step["status"] != "open" for step in row.progress["steps"]),
-            round=None if row.progress is None else row.progress["round"],
-            max_rounds=None if row.progress is None else row.progress["maxRounds"],
-            note=None if row.progress is None else row.progress["note"],
-        )
-        for row in rows
-    ]
-
-
-async def list_threads(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: UUID,
-    kind: ThreadKind | None,
-    subject: str | None,
-    limit: int,
-    offset: int,
-) -> list[ThreadRead]:
-    """A page of the user's threads, newest first: limit of them after skipping offset,
-    only of kind and on subject when given"""
-    query = (
-        select(*_THREAD_READ)
-        .where(models.Thread.user_id == user_id)
-        .order_by(models.Thread.created_at.desc(), models.Thread.id.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    if kind is not None:
-        query = query.where(models.Thread.kind == kind)
-    if subject is not None:
-        query = query.where(models.Thread.subject == subject)
-    async with sessions() as session:
-        rows = (await session.execute(query)).all()
-    return [ThreadRead.model_validate(row._asdict()) for row in rows]
-
-
 async def create_run(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
@@ -382,7 +172,7 @@ async def create_run(
                 await create_outbox_messages(session, [announced])
             if user_text is not None:
                 await session.execute(
-                    insert(models.Message).values(
+                    insert(Message).values(
                         id=uuid4(),
                         thread_id=thread,
                         run_id=turn.run_id,
@@ -504,9 +294,9 @@ async def update_run_end(
             models.Run.started_at,
             false().label("resumable"),
             models.Run.thread_id,
-            models.Thread.parent_thread_id,
+            Thread.parent_thread_id,
         )
-        .join(models.Thread, models.Thread.id == models.Run.thread_id)
+        .join(Thread, Thread.id == models.Run.thread_id)
         .where(models.Run.id == run_id)
     )
     async with session.begin():
@@ -546,7 +336,7 @@ async def update_run_end(
         await on_end(session, run_id)
         if result.answer:
             await session.execute(
-                insert(models.Message).values(
+                insert(Message).values(
                     id=uuid4(),
                     thread_id=ended.thread_id,
                     run_id=run_id,
@@ -658,9 +448,9 @@ async def lease_pending(
     only one of two racing processes gets it"""
     pending = (
         select(models.Run.id)
-        .join(models.Thread, models.Thread.id == models.Run.thread_id)
+        .join(Thread, Thread.id == models.Run.thread_id)
         .where(
-            models.Thread.kind.in_(kinds),
+            Thread.kind.in_(kinds),
             models.Run.status == RunStatus.pending,
             models.Run.created_at >= func.now() - timedelta(seconds=pending_timeout_s),
         )
@@ -672,9 +462,7 @@ async def lease_pending(
         rows = (
             await session.execute(
                 update(models.Run)
-                .where(
-                    models.Run.thread_id == models.Thread.id, models.Run.id.in_(pending)
-                )
+                .where(models.Run.thread_id == Thread.id, models.Run.id.in_(pending))
                 .values(
                     status=RunStatus.running,
                     started_at=func.now(),
@@ -702,9 +490,9 @@ async def list_expired_runs(
         rows = (
             await session.execute(
                 select(*_RUN_READ)
-                .join(models.Thread, models.Thread.id == models.Run.thread_id)
+                .join(Thread, Thread.id == models.Run.thread_id)
                 .where(
-                    models.Thread.kind.in_(kinds),
+                    Thread.kind.in_(kinds),
                     models.Run.status == status,
                     models.Run.created_at < func.now() - timedelta(seconds=timeout_s),
                 )
@@ -729,9 +517,9 @@ async def lease_stale(
     started_at = func.coalesce(models.Run.started_at, models.Run.created_at)
     stale = (
         select(models.Run.id)
-        .join(models.Thread, models.Thread.id == models.Run.thread_id)
+        .join(Thread, Thread.id == models.Run.thread_id)
         .where(
-            models.Thread.kind.in_(kinds),
+            Thread.kind.in_(kinds),
             models.Run.status == RunStatus.running,
             or_(
                 models.Run.heartbeat_at.is_(None),
@@ -745,9 +533,7 @@ async def lease_stale(
         rows = (
             await session.execute(
                 update(models.Run)
-                .where(
-                    models.Run.thread_id == models.Thread.id, models.Run.id.in_(stale)
-                )
+                .where(models.Run.thread_id == Thread.id, models.Run.id.in_(stale))
                 .values(
                     owner=owner,
                     heartbeat_at=func.now(),
@@ -761,7 +547,7 @@ async def lease_stale(
                         >= func.now()
                         - case(
                             (
-                                models.Thread.kind == ThreadKind.research,
+                                Thread.kind == ThreadKind.research,
                                 timedelta(seconds=deep_research_resume_within_s),
                             ),
                             else_=timedelta(seconds=resume_within_s),
@@ -791,38 +577,11 @@ async def get_run(
         row = (
             await session.execute(
                 select(*_RUN_READ)
-                .join(models.Thread, models.Thread.id == models.Run.thread_id)
+                .join(Thread, Thread.id == models.Run.thread_id)
                 .where(
                     models.Run.id == run_id,
-                    models.Thread.user_id == user_id,
+                    Thread.user_id == user_id,
                 )
             )
         ).first()
     return None if row is None else RunRead.model_validate(row._asdict())
-
-
-async def list_thread_messages(
-    sessions: async_sessionmaker[AsyncSession],
-    thread_id: UUID,
-    before: datetime | None,
-    limit: int,
-) -> list[MessageRead]:
-    """The latest limit messages of the thread, written before before when given,
-    oldest first"""
-    query = (
-        select(
-            models.Message.id,
-            models.Message.run_id,
-            models.Message.role,
-            models.Message.content,
-            models.Message.created_at,
-        )
-        .where(models.Message.thread_id == thread_id)
-        .order_by(models.Message.created_at.desc())
-        .limit(limit)
-    )
-    if before is not None:
-        query = query.where(models.Message.created_at < before)
-    async with sessions() as session:
-        rows = (await session.execute(query)).all()
-    return [MessageRead.model_validate(row._asdict()) for row in reversed(rows)]

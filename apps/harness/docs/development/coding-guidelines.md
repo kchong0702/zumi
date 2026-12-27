@@ -70,11 +70,11 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 
 ## Database
 
-- Give each area of the tables a folder in `src/features/`, such as `runs` or `quizzes`: `enums.py` for enums only, `constants.py` for fixed values that several modules import, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries and `errors.py` when it has its own exceptions.
+- Give each feature a folder in `src/features/` with the files it needs, such as `runs`, `quizzes` or `feedback`, which keeps no tables: `enums.py` for enums only, `constants.py` for fixed values that several modules import, `models.py` for the tables, `schemas.py` for the pydantic models, `repository.py` for the queries, `service.py` for a service class holding the feature's rules, which never imports FastAPI and raises the errors of `src/core/exceptions.py`, `router.py` for its routes, the only file that deals with HTTP, and `errors.py` when it has its own exceptions. `src/app/routers.py` mounts each feature's router, and `src/app/handlers/exception.py` turns the services' errors into responses.
 - Give what more than one feature uses, such as `Author` or the outbox, a folder of its own in `src/shared/`, with the same file names as a feature: `src/shared/author/enums.py`.
 - Give each outbox `Subject` one subclass of `OutboxPayload` ending in `Payload` for what its messages hold, in `src/shared/outbox/schemas.py`.
 - Define each table as a SQLAlchemy ORM model in its feature's `models.py`, with `Mapped` types, and import it in `src/db/models.py`, which is how Alembic finds it. Don't use `Table` objects.
-- Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin` and `EnumText`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
+- Keep `src/db/` to what every feature shares: the engine, the ORM `Base`, `AuditMixin`, `EnumText` and the routes' `database` dependency in `session.py`. `src/infrastructure/stores/` is only for what LangGraph keeps in Postgres.
 - Record and follow a run's events, and signal other processes about a run, only through the `RunEventStream` protocol in `src/infrastructure/event_streams/run_event_stream/`. What Postgres needs for that, such as its channels and its waiting readers, stays inside `PostgresRunEventStream`. A signal that isn't an event of the run is a `RunSignal`.
 - Read and write the tables through an `AsyncSession`, with queries on the models. Use `EnumText` for a column that holds an enum.
 - Leave primary keys, foreign keys and unique constraints unnamed: `Base`'s naming convention names them. Give a check only its own part, such as `subject`, which becomes `ck_threads_subject`.

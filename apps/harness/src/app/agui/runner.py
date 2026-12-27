@@ -33,7 +33,6 @@ from src.features.runs.errors import ThreadBusy
 from src.features.runs.repository import (
     create_run,
     get_run,
-    get_thread_by_id,
     lease_pending,
     lease_stale,
     list_expired_runs,
@@ -42,6 +41,7 @@ from src.features.runs.repository import (
     update_heartbeats,
     update_run_registered,
 )
+from src.features.threads.repository import get_thread_by_id
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.infrastructure.message_queues import MessageQueue
 from src.shared.outbox.constants import QUEUE_SUBJECTS

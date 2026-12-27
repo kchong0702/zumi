@@ -26,20 +26,6 @@ class RunStatus(StrEnum):
     interrupt outcome; a run that resumes the thread carries the decision"""
 
 
-class ThreadKind(StrEnum):
-    general = "general"
-    """The user's one lifelong chat with Zumi"""
-
-    note = "note"
-    """The user's one chat with the research agent about a wiki folder, its subject"""
-
-    research = "research"
-    """One deep research job of the research agent, a new thread each time"""
-
-    background = "background"
-    """The user's one hidden thread for each work done without them, its subject"""
-
-
 class RunErrorCode(StrEnum):
     recursion_limit = "recursion_limit"
     """The run took more graph steps than its recursion limit"""
@@ -79,11 +65,3 @@ class RunSignal(StrEnum):
     wake = "run_wakes"
     """The task run ended, so a process wakes the agent of the thread that started the
     task"""
-
-
-class MessageRole(StrEnum):
-    user = "user"
-    """The user's text"""
-
-    assistant = "assistant"
-    """The agent's final answer"""
