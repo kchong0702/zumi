@@ -20,20 +20,21 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: loads the config, then serves                                                                      |
-| `lib.rs`        | The module list, nothing else                                                                                  |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
-| `router`        | The routes, `/health` and `/ws`                                                                                |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks           |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                               |
-| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
-| `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes  |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                |
-| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                         |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                  |
+| Module          | Holds                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `main.rs`       | The binary: loads the config, then serves                                                                                |
+| `lib.rs`        | The module list, nothing else                                                                                            |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                             |
+| `router`        | The routes, `/health` and `/ws`                                                                                          |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                     |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                         |
+| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events               |
+| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations |
+| `runs`          | `Runs`: the `agent_runs` queries; `RunId`, `Source` and `RunStatus`                                                      |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes            |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                          |
+| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                   |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                            |
 
 `Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `Source`, such as WhatsApp, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
