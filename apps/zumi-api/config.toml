@@ -18,7 +18,7 @@ url = "postgresql://zumi:zumi@localhost:5433/zumi"
 schema_name = "zumi_api"
 acquire_timeout = "2s"
 
-[auth]
+[keycloak]
 url = "http://localhost:8180"
 public_url = "http://localhost:8180"
 realm = "zumi"
@@ -67,7 +67,7 @@ api = "tei"
 max_chars = 2000
 timeout = "5s"
 
-[sign_in]
+[auth]
 client_id = "zumi-app"
 app_scope = "openid app"
 session_idle = "30d"
