@@ -23,7 +23,7 @@ impl<'de> Deserialize<'de> for OfflineTokenEncryptionKey {
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-pub struct SignIn {
+pub struct Auth {
     #[validate(length(min = 1, message = "must not be empty"))]
     pub client_id: String,
     #[serde(deserialize_with = "deserialize_non_empty_secret")]

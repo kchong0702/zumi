@@ -1,11 +1,11 @@
 mod app;
+mod auth;
 mod database;
 mod harness;
 mod mcp;
 mod rerank;
 mod runs;
 mod search;
-mod sign_in;
 mod validation;
 
 use anyhow::Context;
@@ -17,13 +17,13 @@ use serde::Deserialize;
 use validator::Validate;
 
 pub use app::{App, Environment};
+pub use auth::{Auth, OfflineTokenEncryptionKey};
 pub use database::Database;
 pub use harness::HarnessServer;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
 pub use search::{Provider, ProviderSettings, Search, Site};
-pub use sign_in::{OfflineTokenEncryptionKey, SignIn};
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +35,7 @@ pub struct Config {
     #[validate(nested)]
     pub database: Database,
     #[validate(nested)]
-    pub auth: keycloak_auth::Config,
+    pub keycloak: keycloak_auth::Config,
     #[validate(nested)]
     pub harness: HarnessServer,
     #[validate(nested)]
@@ -45,7 +45,7 @@ pub struct Config {
     #[validate(nested)]
     pub rerank: Rerank,
     #[validate(nested)]
-    pub sign_in: SignIn,
+    pub auth: Auth,
     #[validate(nested)]
     pub runs: Runs,
 }
@@ -115,13 +115,13 @@ mod tests {
         ),
         (
             "an encryption key that isn't 32 bytes",
-            ("ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY", "c2hvcnQ="),
+            ("ZUMI_API_AUTH__OFFLINE_TOKEN_ENCRYPTION_KEY", "c2hvcnQ="),
             "must be 32 bytes in standard base64",
         ),
         (
             "a zero session idle time",
-            ("ZUMI_API_SIGN_IN__SESSION_IDLE", "0s"),
-            "sign_in.session_idle",
+            ("ZUMI_API_AUTH__SESSION_IDLE", "0s"),
+            "auth.session_idle",
         ),
         (
             "a zero run age",
@@ -181,11 +181,11 @@ mod tests {
     ];
 
     fn set_secrets(jail: &mut Jail) {
-        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
-        jail.set_env("ZUMI_API_SIGN_IN__CLIENT_SECRET", "app-secret");
+        jail.set_env("ZUMI_API_KEYCLOAK__CLIENT_SECRET", "secret");
+        jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "app-secret");
 
         jail.set_env(
-            "ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY",
+            "ZUMI_API_AUTH__OFFLINE_TOKEN_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         );
     }
@@ -200,7 +200,7 @@ mod tests {
             jail.clear_env();
             jail.create_file("config.toml", CONFIG)?;
             set_secrets(jail);
-            jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "from-env");
+            jail.set_env("ZUMI_API_KEYCLOAK__CLIENT_SECRET", "from-env");
 
             let config = load()?;
 
@@ -209,12 +209,12 @@ mod tests {
                 config.observability.log_format,
                 telemetry::LogFormat::Json
             ));
-            assert_eq!(config.auth.client_id, "zumi-api");
-            assert_eq!(config.auth.client_secret.expose_secret(), "from-env");
+            assert_eq!(config.keycloak.client_id, "zumi-api");
+            assert_eq!(config.keycloak.client_secret.expose_secret(), "from-env");
             assert_eq!(config.database.schema_name, "zumi_api");
             assert_eq!(config.mcp.audience, "zumi-mcp");
-            assert_eq!(config.sign_in.client_id, "zumi-app");
-            assert_eq!(config.sign_in.offline_token_encryption_key.0, [0; 32]);
+            assert_eq!(config.auth.client_id, "zumi-app");
+            assert_eq!(config.auth.offline_token_encryption_key.0, [0; 32]);
             assert_eq!(config.runs.client_id, "zumi-harness");
             assert_eq!(config.runs.scopes, ["search", "browse"]);
 
@@ -231,7 +231,7 @@ mod tests {
             let example_lines: Vec<&str> = ENV_EXAMPLE
                 .lines()
                 .filter(|line| {
-                    line.starts_with("ZUMI_API_SEARCH__") || line.starts_with("ZUMI_API_SIGN_IN__")
+                    line.starts_with("ZUMI_API_SEARCH__") || line.starts_with("ZUMI_API_AUTH__")
                 })
                 .collect();
 
@@ -241,12 +241,12 @@ mod tests {
                 jail.set_env(key, value);
             }
 
-            jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
+            jail.set_env("ZUMI_API_KEYCLOAK__CLIENT_SECRET", "secret");
 
             let config = load()?;
 
             assert_eq!(
-                &config.sign_in.offline_token_encryption_key.0,
+                &config.auth.offline_token_encryption_key.0,
                 b"dev-zumi-api-token-key-32-bytes!"
             );
             for provider in [Provider::Exa, Provider::Tavily, Provider::Brave] {
