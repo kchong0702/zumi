@@ -25,6 +25,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--raise);
 }
 
 .empty {

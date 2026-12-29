@@ -4,6 +4,7 @@
   border: 1px solid var(--line2);
   border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--raise);
   overflow-wrap: anywhere;
 }
 
