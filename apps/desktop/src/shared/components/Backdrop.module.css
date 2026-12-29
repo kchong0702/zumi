@@ -8,6 +8,10 @@
   height: 300px;
 }
 
+:global(:root[data-theme="light"]) .backdrop {
+  opacity: 0.5;
+}
+
 .indigo,
 .sky,
 .violet {
