@@ -1,9 +1,14 @@
 use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
-use tokio::{sync::broadcast, time::sleep};
+use tokio::{
+    sync::broadcast::{self, Receiver, error::RecvError},
+    time::sleep,
+};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::warn;
+
+use crate::domain::RunId;
 
 const SIGNAL_BUFFER: usize = 1024;
 
@@ -48,6 +53,23 @@ pub(crate) async fn notify(
     .await?;
 
     Ok(())
+}
+
+pub(crate) async fn next(
+    receiver: &mut Receiver<Signal>,
+    wanted: Channel,
+    matches: impl Fn(&str) -> bool,
+) {
+    loop {
+        match receiver.recv().await {
+            Ok(Signal::Notified { channel, payload }) if channel == wanted && matches(&payload) => {
+                return;
+            }
+            Ok(Signal::Missed) | Err(RecvError::Lagged(_)) => return,
+            Ok(Signal::Notified { .. }) => {}
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
 }
 
 async fn forward(
@@ -128,7 +150,16 @@ impl Signals {
         Ok(Self { sender })
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Signal> {
+    pub(crate) fn subscribe(&self) -> Receiver<Signal> {
         self.sender.subscribe()
+    }
+
+    pub(crate) fn wake(&self, run_id: RunId) {
+        self.sender
+            .send(Signal::Notified {
+                channel: Channel::Events,
+                payload: run_id.to_string(),
+            })
+            .ok();
     }
 }

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id AS \"id: RunId\", graph_id, input\n            FROM runs\n            WHERE id IN (\n                SELECT id FROM runs\n                WHERE thread_id = $1 AND status = 'queued' AND multitask_strategy = 'steer'\n                ORDER BY id\n                FOR NO KEY UPDATE\n            )\n            ORDER BY created_at, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "graph_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "input",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "input"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d1486f521960c70d84d213e105a3c26df6cedc17baced7155e98f6aa039b53ac"
+}

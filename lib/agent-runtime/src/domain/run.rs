@@ -53,6 +53,14 @@ impl RunStatus {
     pub fn is_active(self) -> bool {
         matches!(self, Self::Pending | Self::Running)
     }
+
+    #[must_use]
+    pub fn is_ended(self) -> bool {
+        matches!(
+            self,
+            Self::Success | Self::Error | Self::Interrupted | Self::Cancelled
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]

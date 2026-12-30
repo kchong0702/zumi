@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.status AS \"status: RunStatus\", r.attempt,\n                coalesce((SELECT max(e.id) FROM run_events e WHERE e.run_id = r.id), 0)\n                    AS \"last_event_id!\",\n                coalesce(r.ended_at < now() - make_interval(secs => $2), false) AS \"pruned!\"\n            FROM runs r\n            JOIN threads t ON t.id = r.thread_id\n            WHERE r.id = $1 AND t.status <> 'deleted'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: RunStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_event_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "pruned!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "57ef6512733333c245625cb62931a61683596a89e3a079894863cf505e965cbc"
+}

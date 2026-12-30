@@ -3,12 +3,13 @@ use std::time::{Duration, Instant};
 use agent_runtime::proto::{
     CancelRunRequest, DeleteThreadRequest, MultitaskStrategy, Run, RunStatus, SettleEndsRequest,
     TakeEndsRequest,
+    lease_request::{self, Finish},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::sleep;
 use tonic::Code;
 
-use crate::common::{GRAPH, RETRY_AFTER, Runtime, WAIT, id, new_run};
+use crate::common::{GRAPH, Lessee, RETRY_AFTER, Runtime, WAIT, id, new_run};
 
 fn take(wait: Duration) -> TakeEndsRequest {
     TakeEndsRequest {
@@ -185,6 +186,61 @@ async fn settling_the_last_end_of_a_deleted_thread_purges_it(
 
     assert_eq!(ended.len(), 1);
     assert_eq!(threads, 0);
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_its_worker_finished_is_handed_out_with_its_result(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let runtime = Runtime::start(options).await;
+    let run = runtime
+        .create(new_run(&id(), MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    let mut worker = Lessee::acquire(&runtime).await;
+    worker.leased().await;
+    worker
+        .send(lease_request::Frame::Finish(Finish {
+            status: RunStatus::Error.into(),
+            error_code: Some("daily_limit".into()),
+            error: Some("the daily limit was reached".into()),
+            result: Some(b"refusal".to_vec()),
+        }))
+        .await;
+    worker.done().await;
+
+    let ended = taken(&runtime, WAIT).await;
+
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].run_id, run.run_id);
+    assert_eq!(ended[0].status(), RunStatus::Error);
+    assert_eq!(ended[0].error_code.as_deref(), Some("daily_limit"));
+    assert_eq!(ended[0].result.as_deref(), Some(&b"refusal"[..]));
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_the_runtime_ended_itself_is_handed_out(_: PgPoolOptions, options: PgConnectOptions) {
+    let runtime = Runtime::start_with(options, |config| config.leases.max_attempts = 1).await;
+    let run = runtime
+        .create(new_run(&id(), MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    let mut worker = Lessee::acquire(&runtime).await;
+    worker.leased().await;
+    drop(worker);
+
+    let ended = taken(&runtime, WAIT).await;
+
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].run_id, run.run_id);
+    assert_eq!(ended[0].error_code.as_deref(), Some("attempts_exhausted"));
 
     runtime.stop().await;
 }

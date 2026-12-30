@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO run_events (run_id, attempt, type, payload)\n            SELECT $1, $2, e.type, e.payload\n            FROM unnest($3::text[], $4::bytea[]) WITH ORDINALITY AS e (type, payload, n)\n            ORDER BY e.n\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "TextArray",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5aa46bbc3b26d53bd21fd0f3df30080bb1c7b8a4b407a21f4c0e1b5e519388c8"
+}

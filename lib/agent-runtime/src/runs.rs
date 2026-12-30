@@ -3,33 +3,42 @@ mod end;
 mod error;
 mod list;
 mod queue;
+mod stream;
 
-use std::{pin::Pin, time::SystemTime};
+use std::time::SystemTime;
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
-use tokio_stream::Stream;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tonic::{Request, Response, Status};
 
 use crate::{
+    config::Streams,
     domain,
     proto::{
         self, CancelRunRequest, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
         ListRunsRequest, ListRunsResponse, Run, SendNowRequest, StreamFrame, StreamRunRequest,
         UpdateRunRequest, parse_id, runs_server,
     },
+    signals::Signals,
 };
 
 pub use error::RunsError;
 
 pub(crate) use end::{Ending, end};
-pub(crate) use queue::{ensure_thread, lock_thread, lock_unended_runs, promote, request_stop};
+pub(crate) use list::find;
+pub(crate) use queue::{
+    LockedRun, ensure_thread, lock_thread, lock_unended_runs, promote, request_stop, step_aside,
+};
 
 use create::NewRun;
 use list::{Cursor, Filter};
 
 const DEFAULT_PAGE_SIZE: u16 = 100;
 const MAX_PAGE_SIZE: u16 = 1000;
+const STREAM_FRAMES_BUFFER: usize = 64;
 
 fn new_run(request: CreateRunRequest, traceparent: Option<String>) -> Result<NewRun, Status> {
     let multitask_strategy = domain::MultitaskStrategy::from(request.multitask_strategy());
@@ -117,20 +126,37 @@ fn filter(request: &ListRunsRequest) -> Result<Filter, Status> {
     })
 }
 
+#[derive(Clone)]
 pub struct RunsService {
     pool: PgPool,
+    signals: Signals,
+    streams: Streams,
+    tasks: TaskTracker,
+    stopping: CancellationToken,
 }
 
 impl RunsService {
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(
+        pool: PgPool,
+        signals: Signals,
+        streams: Streams,
+        tasks: TaskTracker,
+        stopping: CancellationToken,
+    ) -> Self {
+        Self {
+            pool,
+            signals,
+            streams,
+            tasks,
+            stopping,
+        }
     }
 }
 
 #[tonic::async_trait]
 impl runs_server::Runs for RunsService {
-    type StreamStream = Pin<Box<dyn Stream<Item = Result<StreamFrame, Status>> + Send>>;
+    type StreamStream = ReceiverStream<Result<StreamFrame, Status>>;
 
     async fn create(
         &self,
@@ -210,8 +236,26 @@ impl runs_server::Runs for RunsService {
 
     async fn stream(
         &self,
-        _request: Request<StreamRunRequest>,
+        request: Request<StreamRunRequest>,
     ) -> Result<Response<Self::StreamStream>, Status> {
-        Err(Status::unimplemented("Runs.Stream is not served yet"))
+        let request = request.into_inner();
+        let run_id = parse_id("run_id", &request.run_id)?;
+
+        if request.after_event_id < 0 {
+            return Err(Status::invalid_argument(
+                "after_event_id must not be negative",
+            ));
+        }
+
+        let (outbound, frames) = mpsc::channel(STREAM_FRAMES_BUFFER);
+
+        self.tasks.spawn(stream::follow(
+            self.clone(),
+            run_id,
+            request.after_event_id,
+            outbound,
+        ));
+
+        Ok(Response::new(ReceiverStream::new(frames)))
     }
 }
