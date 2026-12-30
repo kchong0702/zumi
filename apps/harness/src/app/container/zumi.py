@@ -30,6 +30,7 @@ from src.agents.memory import (
 from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
+from src.agents.zumi.account_question import ask_account_question
 from src.agents.zumi.approval_middleware import ApprovalMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.installed_skills import installed_skills
@@ -115,9 +116,10 @@ async def open_zumi(
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's tools but web_search, whose answers are
     untrusted unless they are about the user's jobs, with the run's tokens, the user's
-    OK before one that changes something as they chose, the skills the user installed,
-    the time where the user is, the user's memories, recalled and kept, deep research as
-    background tasks and the user's messages sent to steer the run"""
+    OK before one that changes something as they chose and what their account's provider
+    asks them about a call, the skills the user installed, the time where the user is,
+    the user's memories, recalled and kept, deep research as background tasks and the
+    user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -128,7 +130,7 @@ async def open_zumi(
             mcp,
             run_tokens,
             {"read_file", *(tool.name for tool in [*own_tools, *tasks.tools])},
-            [_untrusted_accounts],
+            [_untrusted_accounts, ask_account_question],
             writes=True,
         ),
         load_skills(mcp, run_tokens),

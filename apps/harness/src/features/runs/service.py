@@ -25,6 +25,7 @@ from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.features.approvals.errors import ApprovalNotWaiting
 from src.features.approvals.repository import list_waiting_approvals
+from src.features.approvals.schemas import ApprovalChoice
 from src.features.runs.enums import Delivery
 from src.features.runs.errors import (
     InvalidAnswer,
@@ -38,6 +39,7 @@ from src.features.runs.schemas import (
     Allow,
     AllowEdited,
     Answers,
+    Choose,
     Deny,
     ForwardedProps,
     RunRead,
@@ -47,10 +49,18 @@ from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
 from src.shared.background_work.enums import BackgroundWork
 
-_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
-    Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
+_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny | Choose] = TypeAdapter(
+    Annotated[Allow | AllowEdited | Deny | Choose, Field(discriminator="type")]
 )
 """How a user answers an action that waits for them"""
+
+
+def _chosen(choice: ApprovalChoice) -> dict[str, str]:
+    """The answer the graph takes for the provider's choice the user picked"""
+    return {
+        "type": "reject" if choice.kind == "deny" else "approve",
+        "choice": choice.value,
+    }
 
 
 class RunService:
@@ -132,13 +142,23 @@ class RunService:
             )
             if shown is None:
                 return Answers(resume=[])
+            yes = (
+                ApproveDecision(type="approve")
+                if shown.question is None
+                else next(
+                    (
+                        _chosen(choice)
+                        for choice in shown.question.choices
+                        if choice.kind == "once"
+                    ),
+                    None,
+                )
+            )
+            if yes is None:
+                return Answers(resume=[])
             return Answers(
                 resume=[
-                    ResumeEntry(
-                        interrupt_id=shown.id,
-                        status="resolved",
-                        payload=ApproveDecision(type="approve"),
-                    )
+                    ResumeEntry(interrupt_id=shown.id, status="resolved", payload=yes)
                 ]
             )
         resume: list[ResumeEntry] = []
@@ -151,6 +171,19 @@ class RunService:
                 answer = _APPROVAL_ANSWER.validate_python(entry.payload)
             except ValidationError as error:
                 raise InvalidAnswer(error.errors()) from error
+            if isinstance(answer, Choose) or shown.question is not None:
+                picked = next(
+                    (
+                        choice
+                        for choice in (shown.question.choices if shown.question else ())
+                        if isinstance(answer, Choose) and choice.value == answer.choice
+                    ),
+                    None,
+                )
+                if picked is None:
+                    raise InvalidInput(f"{shown.tool} doesn't wait for that answer")
+                resume.append(entry.model_copy(update={"payload": _chosen(picked)}))
+                continue
             if isinstance(answer, Allow) and answer.always:
                 if not action(shown.tool).can_always_allow:
                     raise InvalidInput(f"{shown.tool} asks every time")

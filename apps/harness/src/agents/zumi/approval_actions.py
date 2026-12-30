@@ -30,7 +30,7 @@ ACTIONS = {
     "update_schedule": Action(minor=True),
     "gmail_create_draft": Action(minor=True),
     "gmail_send_message": Action(
-        can_always_allow=True, rewritable=frozenset({"subject", "body", "htmlBody"})
+        can_always_allow=True, rewritable=frozenset({"subject", "body"})
     ),
     "google_calendar_create_event": Action(
         minor=True, major_with="attendees", can_always_allow=True

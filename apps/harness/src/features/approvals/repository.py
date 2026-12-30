@@ -46,6 +46,7 @@ def _told(
             tool=action["name"],
             args=action["args"],
             details=action["description"] or None,
+            question=action.get("question"),
             status=status,
             expires_at=run.finished_at + expires_after
             if status == ApprovalStatus.waiting
@@ -87,6 +88,31 @@ def _settled(
             }
         )
     return approval
+
+
+def _added(approvals: list[Approval], told: Approval) -> list[Approval]:
+    """approvals with told, unless it is there already: a provider's question joins the
+    call the user allowed, and a call they were asked about isn't told of again"""
+    if any(approval.id == told.id for approval in approvals):
+        return approvals
+    same_call = [
+        approval
+        for approval in approvals
+        if (approval.tool_call_id, approval.args) == (told.tool_call_id, told.args)
+    ]
+    if told.status != ApprovalStatus.waiting:
+        return approvals if same_call else [*approvals, told]
+    allowed = [
+        approval for approval in same_call if approval.status == ApprovalStatus.allowed
+    ]
+    if told.question is None or not allowed:
+        return [*approvals, told]
+    return [
+        told.model_copy(update={"run_id": approval.run_id})
+        if approval is allowed[-1]
+        else approval
+        for approval in approvals
+    ]
 
 
 async def _list(
@@ -140,8 +166,7 @@ async def _list(
         ]
         for event in run.events or []:
             for told in _told(run, event, expires_after):
-                if all(approval.id != told.id for approval in approvals):
-                    approvals.append(told)
+                approvals = _added(approvals, told)
     now = datetime.now(UTC)
     return [
         approval.model_copy(update={"status": ApprovalStatus.expired})
