@@ -120,13 +120,13 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
     assert_eq!(
         posts[0].body,
         Some(json!({
-            "threadId": user,
+            "threadId": THREAD,
             "runId": run_id,
             "messages": [{ "id": run_id, "role": "user", "content": "Hi Zumi" }],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": {},
+            "forwardedProps": { "mode": "normal" },
         }))
     );
     assert_eq!(
@@ -153,6 +153,70 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
     );
 
     assert_eq!(env.keycloak.exchanges(), vec![exchange]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    for mode in ["normal", "research", "deep_research"] {
+        let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
+
+        client
+            .send(json!({
+                "type": "message",
+                "id": run_id,
+                "threadId": thread_id,
+                "mode": mode,
+                "text": "Hi",
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+        let body = posts.last().unwrap().body.as_ref().unwrap();
+
+        assert_eq!(
+            (&body["runId"], &body["threadId"], &body["forwardedProps"]),
+            (&json!(run_id), &json!(thread_id), &json!({ "mode": mode })),
+            "{mode} mode"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_message_to_another_users_thread(_: PgPoolOptions, options: PgConnectOptions) {
+    let others_thread = Uuid::new_v4();
+
+    let harness = FakeHarness::start(Script {
+        others_thread: Some(others_thread),
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    let run_id = Uuid::new_v4();
+    let mut message = user_message(run_id, "Hi");
+    message["threadId"] = json!(others_thread);
+    client.send(message).await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("not_found"), &json!(run_id))
+    );
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, 0);
 }
 
 #[sqlx::test(migrations = false)]

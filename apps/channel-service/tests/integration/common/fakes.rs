@@ -176,6 +176,7 @@ pub struct Script {
     pub post_status: Option<StatusCode>,
     pub post_sends: Option<usize>,
     pub post_then: Vec<Chunk>,
+    pub others_thread: Option<Uuid>,
     pub events_failures: usize,
     pub events_replay: bool,
     pub events_answer: Option<Vec<Chunk>>,
@@ -272,6 +273,8 @@ async fn post_run(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    let thread = body["threadId"].clone();
+
     record(
         &harness,
         "POST",
@@ -279,6 +282,20 @@ async fn post_run(
         &headers,
         Some(body),
     );
+
+    if harness
+        .script
+        .lock()
+        .unwrap()
+        .others_thread
+        .is_some_and(|others| thread == json!(others))
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": format!("No thread {thread}") })),
+        )
+            .into_response();
+    }
 
     let (status, chunks) = {
         let script = harness.script.lock().unwrap();

@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use tokio::time::Instant;
+use uuid::Uuid;
 
-use crate::domain::{AgentRunId, EventId};
+use crate::domain::{AgentRunId, EventId, Mode};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -59,6 +60,9 @@ pub(crate) enum ClientMessage {
     },
     Message {
         id: AgentRunId,
+        thread_id: Uuid,
+        #[serde(default)]
+        mode: Mode,
         #[serde(default)]
         text: String,
     },
@@ -89,7 +93,7 @@ impl ClientMessage {
             Err(_) => "A message must be a JSON object.".to_owned(),
             Ok(tagged) => match tagged.kind.as_str() {
                 "auth" => "auth needs a token.".to_owned(),
-                "message" => "A message's id must be a UUID.".to_owned(),
+                "message" => "message needs a UUID id and threadId, and a known mode.".to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "cancel" | "edit" | "delete" | "send_now" => {
                     format!("{} needs a runId.", tagged.kind)

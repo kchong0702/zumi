@@ -267,6 +267,18 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
             user_message(Uuid::new_v4(), "  ").to_string(),
         ),
         (
+            "a message without a threadId",
+            message_with("threadId", Value::Null),
+        ),
+        (
+            "a message whose threadId isn't a UUID",
+            message_with("threadId", json!("1")),
+        ),
+        (
+            "a message in an unknown mode",
+            message_with("mode", json!("fast")),
+        ),
+        (
             "a resume without a runId",
             r#"{"type":"resume","lastEventId":3}"#.to_owned(),
         ),
