@@ -80,7 +80,7 @@
     - kind: reads
       text: Your mail, drafts and labels in Gmail
     - kind: writes
-      text: Drafts, and emails it sends or forwards after you allow them. Google's permission also covers sorting and binning mail, which Zumi never does
+      text: Drafts, and emails it sends or forwards. You choose in the chat when it asks you first. Google's permission also covers sorting and binning mail, which Zumi never does
     - kind: keys
       text: Access to your Google account, kept encrypted until you disconnect
 - id: google-calendar
@@ -135,7 +135,7 @@
     - kind: reads
       text: Your list of calendars and their events
     - kind: writes
-      text: New and changed events. It asks before it deletes one, or does anything other people can see
+      text: New and changed events, also ones other people can see. You choose in the chat when it asks you first. It always asks before it deletes one
     - kind: keys
       text: Access to your Google account, kept encrypted until you disconnect
 - id: google-drive
