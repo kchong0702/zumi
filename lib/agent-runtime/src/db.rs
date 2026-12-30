@@ -1,3 +1,5 @@
+mod types;
+
 use std::collections::HashMap;
 
 use anyhow::{Context, bail};
