@@ -497,7 +497,7 @@ async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend
     assert [
         (call["model"], call["inputTokens"], call["outputTokens"])
         for call in usage.agent_usage()
-    ] == [("glm-5.3", 300, 15)]
+    ] == [("gpt-6-luna", 0, 0), ("glm-5.3", 300, 15)]
 
 
 async def test_search_source_shows_the_best_passages_with_their_line_numbers(
