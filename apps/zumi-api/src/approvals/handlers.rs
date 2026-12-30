@@ -6,6 +6,7 @@ use axum::{
         Path, Query, State,
         rejection::{PathRejection, QueryRejection},
     },
+    http::HeaderMap,
     routing::{delete, get},
 };
 use keycloak_auth::User;
@@ -22,6 +23,8 @@ use crate::{
 
 use super::domain::Approval;
 
+const RENDERER_CAPABILITIES: &str = "a2ui-renderer-capabilities";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApprovalsQuery {
@@ -31,16 +34,21 @@ struct ApprovalsQuery {
 async fn approvals(
     State(harness): State<Arc<Harness>>,
     user: User,
+    headers: HeaderMap,
     query: Result<Query<ApprovalsQuery>, QueryRejection>,
     page: Result<Query<MessagesQuery>, QueryRejection>,
 ) -> Result<Json<Vec<Approval>>, Error> {
     let Query(query) = query?;
     let Query(page) = page?;
 
-    let request = harness
+    let mut request = harness
         .request(Method::GET, "approvals")
         .query(&[("thread_id", query.thread_id)])
         .query(&page);
+
+    if let Some(capabilities) = headers.get(RENDERER_CAPABILITIES) {
+        request = request.header(RENDERER_CAPABILITIES, capabilities);
+    }
 
     Ok(Json(
         harness
