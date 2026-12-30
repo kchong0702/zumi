@@ -552,7 +552,13 @@ async def test_a_page_the_user_wrote_in_is_listed_and_not_refreshed_again(
     assert not _retried(database, source)
 
 
-async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_call(
+@pytest.mark.parametrize(
+    ("limit", "value"),
+    [("SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "100"), ("SPEND__RUN_LIMIT", "0.00001")],
+)
+async def test_a_repair_run_that_reaches_a_limit_stops_before_its_next_model_call(
+    limit: str,
+    value: str,
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -561,7 +567,7 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
-    monkeypatch.setenv("ZUMI_HARNESS_SOURCE_REFRESH__DAILY_REPAIR_TOKENS", "100")
+    monkeypatch.setenv(f"ZUMI_HARNESS_{limit}", value)
     get_settings.cache_clear()
     wiki = WikiSettings(dir=tmp_path / "runs")
     source, old = await _cited(sessions, database, wiki_api.access, wiki)

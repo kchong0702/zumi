@@ -333,15 +333,36 @@ async def test_a_refresh_run_has_no_research_limits():
     assert events == []
 
 
-async def test_saving_an_earlier_answer_has_no_research_limits():
+async def test_saving_an_earlier_answer_has_no_limit_under_its_runs_cost():
     state, ran, events, model = await _research(
-        [_calls(*["fetch_source"] * 6, tokens=2_000), ANSWER],
+        [_calls(*["fetch_source"] * 6, tokens=200), ANSWER],
+        QuickResearchSettings(max_s=1e-6),
+        spent_before="2",
         answer_to_save="Pods run containers.",
     )
 
     assert ran == ["fetch_source"] * 6
     assert "quick research" not in model.requests[0][0].text
     assert state["research_limit"] is None
+    assert events == []
+
+
+async def test_saving_an_earlier_answer_at_its_runs_cost_only_finishes_the_note():
+    state, ran, events, model = await _research(
+        [_calls("fetch_source", "write_file", tokens=150), ANSWER],
+        spend=SPEND.model_copy(update={"run_limit": 0.15}),
+        answer_to_save="Pods run containers.",
+    )
+
+    assert ran == ["write_file"]
+    assert _failed(state) == ["fetch_source"]
+    assert "Saving the answer reached" not in model.requests[0][0].text
+    assert (
+        "Saving the answer reached the user's cost limit for one run"
+        in model.requests[1][0].text
+    )
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] == "run_spend"
     assert events == []
 
 
