@@ -5,6 +5,7 @@ from uuid import UUID
 
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.learner.errors import (
@@ -12,12 +13,16 @@ from src.agents.learner.errors import (
     QuizAnswersInvalid,
     QuizNotFound,
 )
-from src.agents.learner.learner_model import record_quiz
+from src.agents.learner.learner_model import Level, record_quiz
 from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
-from src.features.quizzes.enums import QuestionFormat
-from src.features.quizzes.repository import create_quiz_responses, get_quiz
-from src.features.quizzes.schemas import QuizQuestionWrite, QuizResponseWrite, QuizWrite
+from src.features.quizzes.enums import QuestionFormat, QuizType
+from src.features.quizzes.repository import (
+    create_quiz_responses,
+    get_quiz,
+    list_quizzes,
+)
+from src.features.quizzes.schemas import QuizQuestionWrite, QuizRead, QuizResponseWrite
 
 WRITE_QUIZ = "write_quiz"
 """The name of the tool that writes a quiz, whose arguments hold its answers"""
@@ -104,6 +109,67 @@ class Mark(BaseModel):
     """Why, with the right answer when it was wrong"""
 
 
+class ShownAnswer(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    choice: int | None
+    """The option picked, numbered from 1, for a choice question"""
+
+    text: str | None
+    """The answer in the user's words, for an open question"""
+
+    right: bool
+    """Whether the answer was right"""
+
+    reason: str
+    """Why, with the right answer when it was wrong"""
+
+
+class ShownQuestion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    question: str
+    """The question"""
+
+    options: list[str]
+    """A choice question's options, numbered from 1, none for an open question"""
+
+    answer: ShownAnswer | None
+    """The user's answer as marked, none before they gave one"""
+
+
+class ShownQuiz(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    id: UUID
+    """The quiz's id"""
+
+    run_id: str | None
+    """The run that wrote it"""
+
+    topic: str
+    """The topic it tests"""
+
+    check: bool
+    """Whether it is one optional question after an answer"""
+
+    questions: list[ShownQuestion]
+    """Its questions, numbered from 1, without the right answers"""
+
+    level: Level | None
+    """The level its result gave the topic, none until every question is answered"""
+
+
 def sound_failures(questions: Sequence[Question], check: bool) -> list[str]:
     """Why questions don't make a sound quiz: a choice question needs exactly one
     correct option and no repeated options, and a check is one choice question"""
@@ -127,7 +193,7 @@ def sound_failures(questions: Sequence[Question], check: bool) -> list[str]:
 
 async def find_quiz(
     sessions: async_sessionmaker[AsyncSession], user_id: UUID, quiz_id: str
-) -> QuizWrite:
+) -> QuizRead:
     """The user's quiz quiz_id; raises when there is none"""
     try:
         parsed = UUID(quiz_id)
@@ -153,37 +219,87 @@ def mark_choice(number: int, question: QuizQuestionWrite, answer: Answer) -> Mar
         right=answer.choice == right,
         reason="Right."
         if answer.choice == right
-        else f"The right option is {right}: {question.options[right - 1].text}",
+        else f"The right answer is “{question.options[right - 1].text}”.",
     )
 
 
-def answers_by_question(quiz: QuizWrite, answers: Sequence[Answer]) -> list[Answer]:
-    """answers in the quiz's question order; raises unless each question has one"""
-    if sorted(answer.question for answer in answers) != list(
-        range(1, len(quiz.questions) + 1)
-    ):
+def answers_by_question(quiz: QuizRead, answers: Sequence[Answer]) -> list[Answer]:
+    """answers in the quiz's question order; raises when there are none, two are to one
+    question or one is to a question the quiz doesn't have"""
+    numbers = {answer.question for answer in answers}
+    if not numbers or len(numbers) < len(answers) or max(numbers) > len(quiz.questions):
         raise QuizAnswersInvalid(
-            f"Give one answer to each of the {len(quiz.questions)} questions, "
-            "numbered from 1."
+            "Give at most one answer to each question, numbered from 1 to "
+            f"{len(quiz.questions)}."
         )
     return sorted(answers, key=lambda answer: answer.question)
+
+
+def _passed(quiz: QuizRead, right: Sequence[bool], pass_share: float) -> bool | None:
+    """Whether at least pass_share of the quiz's answers are right, none while a
+    question has no answer"""
+    if len(right) < len(quiz.questions):
+        return None
+    return sum(right) >= pass_share * len(right)
+
+
+async def list_shown_quizzes(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    thread_id: UUID,
+    pass_share: float,
+) -> list[ShownQuiz]:
+    """The quizzes the thread's runs wrote for the user, oldest first, with their marked
+    answers and without the right ones"""
+    shown = []
+    for quiz in await list_quizzes(sessions, user_id, thread_id):
+        answers = {
+            response.question_number: ShownAnswer(
+                choice=response.option_number,
+                text=response.text,
+                right=response.correct,
+                reason=response.reason,
+            )
+            for response in quiz.responses
+        }
+        passed = _passed(
+            quiz, [response.correct for response in quiz.responses], pass_share
+        )
+        shown.append(
+            ShownQuiz(
+                id=quiz.id,
+                run_id=quiz.run_id,
+                topic=quiz.topic,
+                check=quiz.type == QuizType.quick,
+                questions=[
+                    ShownQuestion(
+                        question=question.question,
+                        options=[option.text for option in question.options],
+                        answer=answers.get(number),
+                    )
+                    for number, question in enumerate(quiz.questions, 1)
+                ],
+                level=None if passed is None else Level.known if passed else Level.new,
+            )
+        )
+    return shown
 
 
 async def record_marks(
     sessions: async_sessionmaker[AsyncSession],
     store: BaseStore,
     user_id: UUID,
-    quiz: QuizWrite,
+    quiz: QuizRead,
     answers: Sequence[Answer],
     marks: Sequence[Mark],
     at: datetime,
     pass_share: float,
     settings: LearnerSettings,
     memory: MemoryStore | None,
-) -> bool:
-    """Keeps the quiz's answers, in question order, with their marks and records it in
-    the learner model as passed when at least pass_share of its answers were right;
-    whether it passed. Raises when its answers were marked before"""
+) -> bool | None:
+    """Keeps answers with their marks and, once every question has one, records in the
+    learner model whether the quiz passed, which it returns, else none. Raises when one
+    of the questions was answered before"""
     right = await create_quiz_responses(
         sessions,
         quiz.id,
@@ -200,12 +316,24 @@ async def record_marks(
                 reason=mark.reason,
             )
             for question, answer, mark in zip(
-                quiz.questions, answers, marks, strict=True
+                (quiz.questions[answer.question - 1] for answer in answers),
+                answers,
+                marks,
+                strict=True,
             )
         ],
     )
     if right is None:
-        raise QuizAlreadyMarked(quiz.id.hex)
-    passed = right >= pass_share * len(marks)
-    await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
+        answered = {response.question_number for response in quiz.responses}
+        raise QuizAlreadyMarked(
+            quiz.id.hex,
+            [
+                number
+                for number in range(1, len(quiz.questions) + 1)
+                if number not in answered
+            ],
+        )
+    passed = _passed(quiz, right, pass_share)
+    if passed is not None:
+        await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
     return passed

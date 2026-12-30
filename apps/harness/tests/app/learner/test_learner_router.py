@@ -56,6 +56,18 @@ def snapshot(database: Engine) -> None:
         )
 
 
+CHOICE = QuizQuestionWrite(
+    format=QuestionFormat.multiple_choice,
+    question="What does a pod run?",
+    reference_answer=None,
+    options=(
+        QuizOptionWrite(text="Containers", correct=True),
+        QuizOptionWrite(text="VMs", correct=False),
+    ),
+    citations=CITATIONS,
+)
+
+
 def _check(quiz_id: UUID) -> QuizWrite:
     return QuizWrite(
         id=quiz_id,
@@ -63,18 +75,7 @@ def _check(quiz_id: UUID) -> QuizWrite:
         run_id=None,
         topic="Pods",
         type=QuizType.quick,
-        questions=(
-            QuizQuestionWrite(
-                format=QuestionFormat.multiple_choice,
-                question="What does a pod run?",
-                reference_answer=None,
-                options=(
-                    QuizOptionWrite(text="Containers", correct=True),
-                    QuizOptionWrite(text="VMs", correct=False),
-                ),
-                citations=CITATIONS,
-            ),
-        ),
+        questions=(CHOICE,),
     )
 
 
@@ -134,7 +135,7 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
     assert again.status_code == 409
     assert missing.status_code == 404
     assert opened.status_code == 422
-    assert "only a run can mark" in opened.json()["detail"]
+    assert "Only a run can mark" in opened.json()["detail"]
     assert unanswered.status_code in (401, 403)
 
 
@@ -172,3 +173,83 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
             connection.execute(text("SELECT count(*) FROM quiz_responses")).scalar_one()
             == 1
         )
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_that(
+    database: Engine, realm: Realm, run_id: str
+):
+    quiz = QuizWrite(
+        id=uuid4(),
+        user_id=UUID(USER),
+        run_id=run_id,
+        topic="Pods",
+        type=QuizType.full,
+        questions=(CHOICE, CHOICE),
+    )
+    with database.connect() as connection:
+        thread = connection.execute(text("SELECT thread_id FROM runs")).scalar_one()
+    with TestClient(create_app(Container())) as client:
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+
+        def listed(**claims: object) -> httpx.Response:
+            return client.get(
+                f"/learner/quizzes?thread_id={thread}", headers=realm.headers(**claims)
+            )
+
+        def answer(question: int, choice: int) -> httpx.Response:
+            return client.post(
+                f"/learner/quizzes/{quiz.id}/answers",
+                headers=realm.headers(),
+                json=[{"question": question, "choice": choice}],
+            )
+
+        before = listed()
+        first = answer(1, 2)
+        partly = listed()
+        topics_partly = client.get("/learner/topics", headers=realm.headers())
+        second = answer(2, 1)
+        done = listed()
+        topics_done = client.get("/learner/topics", headers=realm.headers())
+        someone_elses = listed(sub=str(uuid4()))
+
+    question = {
+        "question": "What does a pod run?",
+        "options": ["Containers", "VMs"],
+        "answer": None,
+    }
+    shown = {
+        "id": str(quiz.id),
+        "runId": run_id,
+        "topic": "Pods",
+        "check": False,
+        "questions": [question, question],
+        "level": None,
+    }
+    wrong = {
+        "choice": 2,
+        "text": None,
+        "right": False,
+        "reason": "The right answer is “Containers”.",
+    }
+    right = {"choice": 1, "text": None, "right": True, "reason": "Right."}
+    assert before.json() == [shown]
+    assert first.json() == [
+        {"question": 1, "right": False, "reason": "The right answer is “Containers”."}
+    ]
+    assert partly.json() == [
+        shown | {"questions": [question | {"answer": wrong}, question]}
+    ]
+    assert topics_partly.json() == []
+    assert second.status_code == 200
+    assert done.json() == [
+        shown
+        | {
+            "questions": [question | {"answer": wrong}, question | {"answer": right}],
+            "level": "new",
+        }
+    ]
+    assert [(topic["topic"], topic["level"]) for topic in topics_done.json()] == [
+        ("Pods", "new")
+    ]
+    assert someone_elses.json() == []
