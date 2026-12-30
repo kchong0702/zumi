@@ -17,6 +17,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.agents.sothoth.spend_limit_middleware import daily_limit_answer
+from src.app.preferences import get_preferences
 from src.auth.dependencies import bearer, current_user
 from src.auth.schemas import User
 from src.clients.sandbox import open_sandbox
@@ -466,6 +468,20 @@ def e2b_api_key(setup: Annotated[Experiments, Depends(experiments)]) -> SecretSt
     return setup.e2b_api_key
 
 
+async def under_daily_limit(
+    request: Request,
+    user: Annotated[User, Depends(current_user)],
+    setup: Annotated[Experiments, Depends(experiments)],
+) -> None:
+    """Refuses the caller's run with 402 once they reached their daily limit"""
+    preferences = await get_preferences(request.app.state.learner_store, user.id)
+    refusal = await daily_limit_answer(
+        setup.sessions, user.id, preferences.limited(setup.spend)
+    )
+    if refusal is not None:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
+
+
 async def experiment_slot(
     user: Annotated[User, Depends(current_user)],
     setup: Annotated[Experiments, Depends(experiments)],
@@ -490,7 +506,8 @@ async def run_experiment(
     name: Name,
     latest: Annotated[ExperimentRead, Depends(latest_experiment)],
     key: Annotated[SecretStr, Depends(e2b_api_key)],
-    _: Annotated[None, Depends(experiment_slot)],
+    _limit: Annotated[None, Depends(under_daily_limit)],
+    _slot: Annotated[None, Depends(experiment_slot)],
     user: Annotated[User, Depends(current_user)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     setup: Annotated[Experiments, Depends(experiments)],

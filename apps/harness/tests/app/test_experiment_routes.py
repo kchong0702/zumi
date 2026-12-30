@@ -14,6 +14,7 @@ from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from langgraph.store.memory import InMemoryStore
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -29,6 +30,7 @@ from src.features.experiments.schemas import ExperimentRunRead
 from src.infrastructure.experiments import code_sha256, execute_experiment, write_code
 from src.infrastructure.wiki import open_checkout, save_checkout
 from src.shared.author.enums import Author
+from tests.agents.zumi.test_capabilities import _spent
 from tests.agents.zumi.test_zumi import _claims, _harness, _serve
 from tests.clients.local_e2b import LocalE2B
 from tests.conftest import DATABASE_URL, USER, Realm, unbilled
@@ -107,6 +109,13 @@ def api(
         monkeypatch.setenv("ZUMI_HARNESS_WIKI__DIR", str(tmp_path / "checkouts"))
         get_settings.cache_clear()
         yield found
+
+
+def _app() -> FastAPI:
+    """The harness, with a store for the user's preferences"""
+    app = create_app(Container())
+    app.state.learner_store = InMemoryStore()
+    return app
 
 
 def _git(clone: Path, *args: str) -> str:
@@ -218,7 +227,7 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     headers = realm.headers()
 
     viewed = client.get("/experiments/modulo-hits", headers=headers)
@@ -312,7 +321,7 @@ async def test_an_experiment_is_added_only_to_a_note_of_the_users_wiki(
     status: int,
 ):
     await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
 
     response = client.post(
         "/experiments/modulo-hits/note", headers=realm.headers(), json=body
@@ -329,13 +338,36 @@ async def test_another_users_experiment_is_not_found(
     local_e2b: LocalE2B,
 ):
     await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     other = realm.headers(sub="0b7e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4")
 
     assert client.get("/experiments/modulo-hits", headers=other).status_code == 404
     assert (
         client.post("/experiments/modulo-hits/runs", headers=other).status_code == 404
     )
+
+
+async def test_a_rerun_at_the_daily_limit_is_refused_before_a_sandbox_starts(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    database: Engine,
+):
+    await _ran_by_the_agent(sessions, run_id, api)
+    _spent(database, "5")
+    client = TestClient(_app())
+
+    refused = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+
+    assert refused.status_code == 402
+    assert refused.json()["detail"] == (
+        "You've reached your daily limit of $5.00. You can raise it in Usage, or carry "
+        "on after it resets."
+    )
+    assert len(local_e2b.sandboxes) == 1
+    assert api.registered == []
 
 
 async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
@@ -347,7 +379,7 @@ async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
     tmp_path: Path,
 ):
     await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     clone = _clone(api, tmp_path, "slow")
     (clone / "experiments/modulo-hits/score.py").write_text(
         "import time\nprint('first', flush=True)\ntime.sleep(1)\n" + SCORE
@@ -383,7 +415,7 @@ async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
     monkeypatch: pytest.MonkeyPatch,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
 
     async def refused(**kwargs: object) -> object:
         raise RateLimitException("Rate limit exceeded <!-- /experiment x -->")
@@ -420,7 +452,7 @@ async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_cod
     monkeypatch: pytest.MonkeyPatch,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     other = _clone(api, tmp_path, "other")
 
     async def after_another_edit(*args: Any, **asked: Any) -> None:
@@ -463,7 +495,7 @@ async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
     tmp_path: Path,
 ):
     await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     clone = _clone(api, tmp_path, "removed")
     _git(clone, "rm", "-q", "experiments/modulo-hits/score.py")
     _git(
@@ -551,7 +583,7 @@ async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
     registered = len(api.registered)
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(Container())),
+        transport=httpx.ASGITransport(app=_app()),
         base_url="http://harness",
     ) as client:
 
@@ -614,7 +646,7 @@ async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
             printed.set()
 
     async with asyncio.timeout(30):
-        await create_app(Container())(
+        await _app()(
             {
                 "type": "http",
                 "asgi": {"version": "3.0"},
@@ -677,7 +709,7 @@ async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_n
     clone = _clone(api, tmp_path, "mine")
     written = f"# Hits\n\nMy own line.{ending}"
     _commit_as_ada(clone, "k8s/hits.md", written)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     run = f"run_{first.id}"
 
     added = _add(client, realm, run, "k8s/hits.md")
@@ -704,7 +736,7 @@ async def test_undo_puts_the_earlier_result_back_and_keeps_later_edits(
     first = await _ran_by_the_agent(sessions, run_id, api)
     second = await _ran_again(sessions, first)
     one, two = f"run_{first.id}", f"run_{second.id}"
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     clone = _clone(api, tmp_path, "mine")
 
     _add(client, realm, one, "k8s/pods.md")
@@ -737,7 +769,7 @@ async def test_undo_keeps_a_result_the_user_wrote_in(
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     run = f"run_{first.id}"
     _add(client, realm, run, "k8s/pods.md")
     clone = _clone(api, tmp_path, "mine")
@@ -762,7 +794,7 @@ async def test_a_rerun_says_it_left_a_result_the_user_wrote_in(
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     _add(client, realm, f"run_{first.id}", "k8s/pods.md")
     clone = _clone(api, tmp_path, "mine")
     mine = (
@@ -794,7 +826,7 @@ async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     one = f"run_{first.id}"
     _add(client, realm, one, "k8s/pods.md")
     before = (_clone(api, tmp_path, "before") / "k8s/pods.md").read_text()
@@ -828,7 +860,7 @@ async def test_undo_of_a_newer_result_the_user_moved_puts_the_earlier_one_back(
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
     second = await _ran_again(sessions, first)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     _add(client, realm, f"run_{first.id}", "k8s/pods.md")
     before = (_clone(api, tmp_path, "before") / "k8s/pods.md").read_text()
     _add(client, realm, f"run_{second.id}", "k8s/pods.md")
@@ -854,7 +886,7 @@ async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     clone = _clone(api, tmp_path, "mine")
     _commit_as_ada(clone, "k8s/hits.md", "# Hits\n")
     _add(client, realm, f"run_{first.id}", "k8s/pods.md")
@@ -883,7 +915,7 @@ async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     clone = _clone(api, tmp_path, "mine")
     _commit_as_ada(clone, "k8s/hits.md", "# Hits\n")
     _add(client, realm, f"run_{first.id}", "k8s/pods.md")
@@ -914,7 +946,7 @@ async def test_undo_takes_a_result_out_when_the_user_deleted_the_earlier_one(
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
     second = await _ran_again(sessions, first)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     _add(client, realm, f"run_{first.id}", "k8s/pods.md")
     clone = _clone(api, tmp_path, "mine")
     mine = f"{PODS}\nMy new paragraph.\n"
@@ -939,7 +971,7 @@ async def test_adding_a_result_saves_its_code_when_the_run_never_did(
     clone = _clone(api, tmp_path, "mine")
     _git(clone, "rm", "-rq", "experiments/modulo-hits")
     _commit_as_ada(clone, "k8s/other.md", "# Other\n")
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
 
     added = _add(client, realm, f"run_{first.id}", "k8s/pods.md")
     landed = _clone(api, tmp_path, "landed")
@@ -957,7 +989,7 @@ async def test_a_threads_experiments_are_listed_with_their_results(
     local_e2b: LocalE2B,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
     with database.begin() as connection:
         thread_id = connection.execute(
             text("SELECT thread_id FROM runs WHERE id = :id"), {"id": run_id}
@@ -1046,7 +1078,7 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
         name="later-one",
         run_id="later",
     )
-    client = TestClient(create_app(Container()))
+    client = TestClient(_app())
 
     def listed(path: str, **page: object) -> list[dict]:
         return client.get(path, headers=realm.headers(), params=page).json()
