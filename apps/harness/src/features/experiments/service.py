@@ -10,10 +10,13 @@ from uuid import UUID
 
 import anyio
 from agent_runtime import RunStatus
+from langgraph.store.base import BaseStore
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 
+from src.agents.sothoth.spend_limit_middleware import daily_limit_answer
+from src.app.preferences import get_preferences
 from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth, WikiAccessUnavailable, ZumiApi
 from src.core.config import (
@@ -255,6 +258,14 @@ class ExperimentService:
         if self._e2b_api_key is None:
             raise ServiceUnavailable("The harness has no sandbox")
         return self._e2b_api_key
+
+    async def daily_limit_refusal(self, store: BaseStore, user_id: UUID) -> str | None:
+        """Why the user may not run an experiment once they reached their daily limit,
+        with their preferences in store, none before that"""
+        preferences = await get_preferences(store, user_id)
+        return await daily_limit_answer(
+            self._sessions, user_id, preferences.limited(self._spend)
+        )
 
     def slot(self, user_id: UUID) -> AbstractContextManager[None]:
         """Holds a slot for the user's run; raises ExperimentUnrunnable when the process
