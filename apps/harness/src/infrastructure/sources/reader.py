@@ -46,7 +46,7 @@ from src.infrastructure.sources.lines import (
     text_sha256,
 )
 from src.infrastructure.sources.pages import page_lines
-from src.infrastructure.sources.sandboxed import Sandbox, pdf_lines, rendered_page
+from src.infrastructure.sources.sandboxed import Sandbox, document_lines, rendered_page
 from src.infrastructure.sources.schemas import (
     Downloaded,
     Extracted,
@@ -88,6 +88,14 @@ couldn't be written"""
 
 _HTML = ("text/html", "application/xhtml+xml")
 """The media types of a web page"""
+
+_DOCUMENTS: dict[str, Literal[SourceKind.pdf, SourceKind.word]] = {
+    "application/pdf": SourceKind.pdf,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (
+        SourceKind.word
+    ),
+}
+"""The media types Docling reads, and the kind of source each is"""
 
 _TEXT = ("application/json", "application/javascript", "application/xml")
 """The media types besides text/* that are read as plain text, line by line"""
@@ -192,12 +200,16 @@ class SourceReader:
     ) -> Extracted:
         """The text of a file of media_type from url, read by its kind, a PDF only
         when it has at most max_pages pages"""
-        if media_type == "application/pdf":
+        document = _DOCUMENTS.get(media_type)
+        if document is not None:
             if self._sandbox is None:
                 raise SourceUnreadable(
-                    f"{url} is a PDF, and this run has no sandbox to read it in"
+                    f"{url} is a PDF or Word document, and this run has no sandbox to "
+                    "read it in"
                 )
-            return await pdf_lines(self._sandbox, content, self._settings, max_pages)
+            return await document_lines(
+                self._sandbox, document, content, self._settings, max_pages
+            )
         if media_type.startswith("text/") or media_type in _TEXT:
             return Extracted(
                 kind=SourceKind.code,
@@ -205,7 +217,7 @@ class SourceReader:
             )
         raise SourceUnreadable(
             f"{url} is {media_type or 'of no media type'}, which can't be read: only "
-            "web pages, PDFs, code and plain text can"
+            "web pages, PDFs, Word documents, code and plain text can"
         )
 
     async def _upload(self, url: str, sha256: str) -> _Fetched:

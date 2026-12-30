@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import json
 import threading
 import time
@@ -164,6 +166,11 @@ class ZumiApiStandIn:
     refusal: str | None = None
     registration_refused: bool = False
     registration_failures: int = 0
+    uploads: dict[tuple[str, str], tuple[str, bytes] | int] = field(
+        default_factory=dict
+    )
+    """The files users uploaded, by user and SHA-256, or the status answered in place
+    of one"""
 
 
 def _claims(realm: Realm, request: Request) -> dict[str, str] | None:
@@ -246,6 +253,26 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
                 "scope": api.scope,
             }
         )
+
+    @app.get("/api/uploads/{sha256}")
+    async def upload(sha256: str, request: Request) -> Response:
+        try:
+            claims = jwt.decode(
+                request.headers.get("authorization", "").removeprefix("Bearer "),
+                api.realm.key.public_key(),
+                algorithms=["RS256"],
+                audience="zumi-mcp",
+            )
+        except jwt.PyJWTError:
+            return Response(status_code=401)
+        run = api.runs.get(request.headers.get("Run-Id", ""))
+        if run is None or run != claims["sub"]:
+            return Response(status_code=403)
+        kept = api.uploads.get((claims["sub"], sha256), 404)
+        if isinstance(kept, int):
+            return JSONResponse({"code": "refused", "message": "No"}, kept)
+        media_type, content = kept
+        return Response(content, media_type=media_type)
 
     return app
 
@@ -630,6 +657,42 @@ def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose
     assert not any(e["type"] == "CUSTOM" for e in events)
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace, in 1843."}
+    ]
+
+
+def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
+    database: Engine,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+    browser: BrowserServer,
+):
+    picture = b"\x89PNG a cat"
+    sha256 = hashlib.sha256(picture).hexdigest()
+    api.uploads[USER, sha256] = ("image/png", picture)
+    link = f"![cat.png](asset:{sha256})"
+    zumi = HandingOverChatModel(
+        replies=[
+            _call("ask_research_agent", task=f"Which breed is this cat? {link}"),
+            AIMessage("A Bengal."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("A Bengal.")])
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, f"Which breed?\n\n{link}")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    shown = {
+        "type": "image",
+        "base64": base64.b64encode(picture).decode(),
+        "mime_type": "image/png",
+    }
+    for asked in (zumi.requests[0], zumi.requests[1], research.requests[0]):
+        [message] = [message for message in asked if message.type == "human"]
+        assert message.content[1] == shown
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
+        {"content": f"Which breed?\n\n{link}"}
     ]
 
 
@@ -1649,6 +1712,7 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
             drawer=load_agents(settings.agents)["drawer"],
             drawer_model=lambda: research,
             diagrams=settings.diagrams,
+            pictures=settings.pictures,
             visuals=settings.visuals,
             maths=settings.maths,
             refresh=settings.source_refresh,
@@ -1742,6 +1806,7 @@ async def test_the_researcher_records_search_results_and_browses_only_with_brows
             drawer=load_agents(settings.agents)["drawer"],
             drawer_model=lambda: research,
             diagrams=settings.diagrams,
+            pictures=settings.pictures,
             visuals=settings.visuals,
             maths=settings.maths,
             refresh=settings.source_refresh,

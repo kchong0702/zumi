@@ -344,6 +344,7 @@ async def _prove_in_sothoth(
         drawer=load_agents(settings.agents)["drawer"],
         drawer_model=lambda: model,
         diagrams=settings.diagrams,
+        pictures=settings.pictures,
         visuals=settings.visuals,
         maths=settings.maths,
         refresh=settings.source_refresh,
