@@ -1,12 +1,15 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
+use clap::Parser;
 use telemetry::{Service, Telemetry};
 use tracing::error;
-use zumi_api::{config::Config, server};
+use zumi_api::{cli::Cli, config::Config};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
+    let cli = Cli::parse();
+
     if let Err(error) = dotenvy::from_path(".env")
         && !error.not_found()
     {
@@ -24,7 +27,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         },
     )?;
 
-    let code = match server::serve(config).await {
+    let code = match cli.run(config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error:#}");
