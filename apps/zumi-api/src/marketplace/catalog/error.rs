@@ -20,6 +20,16 @@ pub enum Problem {
     Repeated,
     #[error("{0} is empty")]
     Empty(&'static str),
+    #[error("a skill has no server")]
+    SkillServer,
+    #[error("an MCP server needs its server, and has no instruction, digest or built_in")]
+    NotAServer,
+    #[error("its server's address must start with https://")]
+    ServerUrl,
+    #[error("there is no provider {0}")]
+    Provider(String),
+    #[error("another item has a tool named {0}")]
+    Tool(String),
     #[error("a skill needs an instruction")]
     NoInstruction,
     #[error("a built-in has no digest, since its files aren't served")]

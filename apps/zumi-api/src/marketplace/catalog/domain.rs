@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, io};
 
+use reqwest::Url;
 use rmcp::model::{
     SKILL_MD, Skill, SkillFrontmatter, SkillResource, SkillResources, sha256_digest,
 };
@@ -29,6 +30,16 @@ pub(crate) struct Permission {
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum Kind {
     Skill,
+    Mcp,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Server {
+    pub(crate) url: Url,
+    pub(crate) provider: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) tools: Vec<String>,
 }
 
 fn uri(id: &str, path: &str) -> String {
@@ -97,6 +108,7 @@ pub(super) struct Entry {
     built_in: bool,
     instruction: Option<String>,
     digest: Option<String>,
+    server: Option<Server>,
     permissions: Vec<Permission>,
 }
 
@@ -109,6 +121,7 @@ pub(crate) enum Content {
         digest: String,
         files: SkillFiles,
     },
+    Server(Server),
 }
 
 pub(crate) struct Item {
@@ -123,10 +136,69 @@ pub(crate) struct Item {
     pub(crate) content: Content,
 }
 
+fn server(entry: &mut Entry, providers: &[&str]) -> Result<Content, Problem> {
+    let server = entry
+        .server
+        .take()
+        .filter(|_| !entry.built_in && entry.instruction.is_none() && entry.digest.is_none())
+        .ok_or(Problem::NotAServer)?;
+
+    if server.url.scheme() != "https" && server.url.host_str() != Some("127.0.0.1") {
+        return Err(Problem::ServerUrl);
+    }
+
+    if !providers.contains(&server.provider.as_str()) {
+        return Err(Problem::Provider(server.provider));
+    }
+
+    if server.scopes.is_empty() {
+        return Err(Problem::Empty("scopes"));
+    }
+
+    if server.tools.is_empty() {
+        return Err(Problem::Empty("tools"));
+    }
+
+    Ok(Content::Server(server))
+}
+
+fn skill(
+    entry: &mut Entry,
+    read: impl FnOnce(&str) -> io::Result<SkillFiles>,
+) -> Result<Content, Problem> {
+    if entry.server.is_some() {
+        return Err(Problem::SkillServer);
+    }
+
+    let instruction = entry.instruction.take().ok_or(Problem::NoInstruction)?;
+
+    if entry.built_in {
+        return match entry.digest {
+            Some(_) => Err(Problem::BuiltInDigest),
+            None => Ok(Content::BuiltIn { instruction }),
+        };
+    }
+
+    let files = read(&entry.id).map_err(SkillError::from)?;
+    files.manifest(&entry.id)?;
+    let digest = files.digest();
+
+    match entry.digest.take() {
+        None => Err(Problem::NoDigest(digest)),
+        Some(pinned) if pinned != digest => Err(Problem::Digest(digest)),
+        Some(_) => Ok(Content::Skill {
+            instruction,
+            digest,
+            files,
+        }),
+    }
+}
+
 impl Item {
     pub(super) fn new(
-        entry: Entry,
+        mut entry: Entry,
         read: impl FnOnce(&str) -> io::Result<SkillFiles>,
+        providers: &[&str],
     ) -> Result<Self, Problem> {
         for (field, text) in [
             ("id", &entry.id),
@@ -145,26 +217,9 @@ impl Item {
             return Err(Problem::Empty("permissions"));
         }
 
-        let instruction = entry.instruction.ok_or(Problem::NoInstruction)?;
-
-        let content = match (entry.built_in, entry.digest) {
-            (true, Some(_)) => return Err(Problem::BuiltInDigest),
-            (true, None) => Content::BuiltIn { instruction },
-            (false, pinned) => {
-                let files = read(&entry.id).map_err(SkillError::from)?;
-                files.manifest(&entry.id)?;
-                let digest = files.digest();
-
-                match pinned {
-                    None => return Err(Problem::NoDigest(digest)),
-                    Some(pinned) if pinned != digest => return Err(Problem::Digest(digest)),
-                    Some(_) => Content::Skill {
-                        instruction,
-                        digest,
-                        files,
-                    },
-                }
-            }
+        let content = match entry.kind {
+            Kind::Skill => skill(&mut entry, read)?,
+            Kind::Mcp => server(&mut entry, providers)?,
         };
 
         Ok(Self {
@@ -178,5 +233,9 @@ impl Item {
             permissions: entry.permissions,
             content,
         })
+    }
+
+    pub(crate) fn exposed(&self, tool: &str) -> String {
+        format!("{}_{tool}", self.id.replace('-', "_"))
     }
 }

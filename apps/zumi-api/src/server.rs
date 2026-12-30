@@ -1,4 +1,4 @@
-use std::{future::Future, io, net::SocketAddr};
+use std::{future::Future, io, net::SocketAddr, sync::Arc};
 
 use anyhow::Context;
 use axum::{Router, http::StatusCode};
@@ -11,14 +11,26 @@ use tokio::{
 use tower_http::timeout::TimeoutLayer;
 use tracing::{info, warn};
 
-use crate::{background::Background, config::Config, mcp, router::router, state::AppState};
+use crate::{
+    background::Background,
+    config::Config,
+    connections::{Provider, providers},
+    mcp,
+    router::router,
+    state::AppState,
+};
 
-pub fn build(config: Config, pool: PgPool, background: &Background) -> anyhow::Result<Router> {
+pub fn build(
+    config: Config,
+    pool: PgPool,
+    providers: Vec<Arc<dyn Provider>>,
+    background: &Background,
+) -> anyhow::Result<Router> {
     let mcp = config.mcp.clone();
     let run_max_age = config.runs.max_age;
     let max_source_bytes = config.sources.max_bytes;
 
-    let state = AppState::new(config, pool, background)?;
+    let state = AppState::new(config, pool, providers, background)?;
 
     let Background { tasks, stopping } = background;
     tasks.spawn(state.schedules.clone().keep_starting_due(stopping.clone()));
@@ -45,8 +57,11 @@ pub async fn serve(config: Config, pool: PgPool) -> anyhow::Result<()> {
     let request_timeout = config.app.request_timeout;
     let shutdown_timeout = config.app.shutdown_timeout;
 
+    let providers = providers(&config.connections)
+        .context("failed to build the client for connected accounts")?;
+
     let background = Background::default();
-    let router = build(config, pool, &background)?;
+    let router = build(config, pool, providers, &background)?;
 
     let listener = TcpListener::bind(address)
         .await
