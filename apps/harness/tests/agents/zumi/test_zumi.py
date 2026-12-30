@@ -164,6 +164,9 @@ class McpServer:
     results: list[dict[str, str]] = field(default_factory=list)
     """What web_search finds"""
 
+    traceparents: list[str] = field(default_factory=list)
+    """The traceparent of each request that sent one"""
+
 
 class _RunTokenCheck:
     def __init__(self, app: ASGIApp, api: ZumiApiStandIn, mcp: McpServer) -> None:
@@ -182,6 +185,8 @@ class _RunTokenCheck:
         run_id = headers.get(b"run-id", b"").decode()
         self.mcp.seen.append(token)
         self.mcp.run_ids.append(run_id)
+        if b"traceparent" in headers:
+            self.mcp.traceparents.append(headers[b"traceparent"].decode())
         if b"idempotency-key" in headers:
             self.mcp.keys.append(headers[b"idempotency-key"].decode())
         try:
