@@ -380,7 +380,7 @@ async fn answers_502_with_a_plain_message_when_the_harness_fails() {
             body,
             json!({
                 "code": "harness_unavailable",
-                "message": "The harness is unavailable right now. Try again.",
+                "message": "Chat history is unavailable right now. Try again.",
             }),
             "{name}"
         );
@@ -504,5 +504,22 @@ async fn answers_502_for_preferences_when_the_harness_fails() {
     let (status, body) = env.get("/api/preferences").await;
 
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(body["code"], "harness_unavailable");
+    assert_eq!(
+        body,
+        json!({
+            "code": "settings_not_loaded",
+            "message": "Unable to load your settings right now. Try again.",
+        })
+    );
+
+    let (status, body) = env.put("/api/preferences", r#"{"followUp":"steer"}"#).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        body,
+        json!({
+            "code": "settings_not_applied",
+            "message": "Unable to apply your settings right now. Try again.",
+        })
+    );
 }

@@ -8,13 +8,15 @@ use keycloak_auth::ExchangeError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ErrorCode {
+pub(crate) enum ErrorCode {
     Unauthorized,
     NotFound,
     InvalidRequest,
     HarnessUnavailable,
+    SettingsNotLoaded,
+    SettingsNotApplied,
 }
 
 impl ErrorCode {
@@ -23,7 +25,9 @@ impl ErrorCode {
             Self::Unauthorized => "Your session has ended. Sign in again.",
             Self::NotFound => "There is no such thread.",
             Self::InvalidRequest => "The request is not valid.",
-            Self::HarnessUnavailable => "The harness is unavailable right now. Try again.",
+            Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
+            Self::SettingsNotLoaded => "Unable to load your settings right now. Try again.",
+            Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
         }
     }
 
@@ -44,6 +48,24 @@ pub(crate) enum Error {
     Harness(#[from] reqwest::Error),
     #[error("the harness answered {0}")]
     Refused(StatusCode),
+    #[error("{error}")]
+    Settings { error: Box<Error>, code: ErrorCode },
+}
+
+impl Error {
+    pub(crate) fn loading_settings(self) -> Self {
+        Self::Settings {
+            error: Box::new(self),
+            code: ErrorCode::SettingsNotLoaded,
+        }
+    }
+
+    pub(crate) fn applying_settings(self) -> Self {
+        Self::Settings {
+            error: Box::new(self),
+            code: ErrorCode::SettingsNotApplied,
+        }
+    }
 }
 
 impl From<QueryRejection> for Error {
@@ -66,7 +88,12 @@ impl From<PathRejection> for Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let (status, code) = match &self {
+        let (error, unavailable) = match self {
+            Self::Settings { error, code } => (*error, code),
+            error => (error, ErrorCode::HarnessUnavailable),
+        };
+
+        let (status, code) = match &error {
             Self::Exchange(ExchangeError::InvalidToken) => {
                 tracing::info!("the user's session has ended");
 
@@ -79,9 +106,9 @@ impl IntoResponse for Error {
             }
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
-            Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) => {
-                tracing::warn!(error = %self, "chat history is unavailable");
-                (StatusCode::BAD_GATEWAY, ErrorCode::HarnessUnavailable)
+            Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) | Self::Settings { .. } => {
+                tracing::warn!(%error, "the harness is unavailable");
+                (StatusCode::BAD_GATEWAY, unavailable)
             }
         };
 
