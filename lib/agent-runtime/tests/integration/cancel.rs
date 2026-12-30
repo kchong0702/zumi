@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    CancelReason, CancelRunRequest, CreateRunRequest, DeleteThreadRequest, MultitaskStrategy,
-    RunStatus, ThreadStatus,
+    CancelReason, CancelRunRequest, CancelThreadRequest, CreateRunRequest, DeleteThreadRequest,
+    MultitaskStrategy, Run, RunStatus, ThreadStatus,
     lease_request::{self, Requeue},
     lease_response,
 };
@@ -27,6 +27,28 @@ async fn told_to_cancel(worker: &mut Lessee) -> CancelReason {
         lease_response::Frame::Cancel(cancel) => cancel.reason(),
         frame => panic!("expected Cancel, got {frame:?}"),
     }
+}
+
+async fn superseded_while_it_yields(runtime: &Runtime, thread_id: &str) -> (Run, Lessee) {
+    let wake = runtime
+        .create(CreateRunRequest {
+            yields: true,
+            ..new_run(thread_id, MultitaskStrategy::Enqueue)
+        })
+        .await
+        .unwrap();
+
+    let mut worker = Lessee::acquire(runtime).await;
+    worker.leased().await;
+
+    runtime
+        .create(new_run(thread_id, MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    assert_eq!(told_to_cancel(&mut worker).await, CancelReason::Superseded);
+
+    (wake, worker)
 }
 
 #[sqlx::test(migrations = false)]
@@ -211,6 +233,54 @@ async fn a_running_run_that_yields_steps_aside_for_a_person_and_runs_after(
 
     assert_eq!(resumed.run_id, wake.run_id);
     assert_eq!((resumed.attempt, resumed.drains), (2, 1));
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn cancelling_a_superseded_run_that_yields_ends_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let runtime = Runtime::start(options).await;
+    let (wake, mut worker) = superseded_while_it_yields(&runtime, &id()).await;
+
+    cancel(&runtime, &wake.run_id).await;
+
+    let cancelled = worker.finish(RunStatus::Cancelled).await;
+
+    assert_eq!(cancelled.status(), RunStatus::Cancelled);
+    assert_eq!(cancelled.cancel_reason(), CancelReason::Requested);
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn cancelling_the_thread_of_a_superseded_run_that_yields_ends_it(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let runtime = Runtime::start(options).await;
+    let thread_id = id();
+    let (_, mut worker) = superseded_while_it_yields(&runtime, &thread_id).await;
+
+    runtime
+        .threads
+        .clone()
+        .cancel(CancelThreadRequest {
+            thread_id: thread_id.clone(),
+        })
+        .await
+        .unwrap();
+
+    let cancelled = worker.finish(RunStatus::Cancelled).await;
+
+    assert_eq!(cancelled.status(), RunStatus::Cancelled);
+    assert_eq!(cancelled.cancel_reason(), CancelReason::Requested);
+    assert_eq!(
+        runtime.thread(&thread_id).await.status(),
+        ThreadStatus::Idle
+    );
 
     runtime.stop().await;
 }

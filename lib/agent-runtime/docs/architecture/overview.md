@@ -68,7 +68,7 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 
 - On an idle thread the run starts at once.
 - On a busy thread, `reject` is refused with `THREAD_NOT_IDLE`, and `enqueue` and `steer` wait in the queue. `now` waits too and replaces the active run: a `pending` one is cancelled as `superseded` and a `running` one is asked to stop.
-- A run with `yields` is one no person asked for. A person's run replaces an active run that yields, the same way as `now`, except that a run that yields goes back to the queue instead of ending: a pending one at once, a running one when its worker stops. Runs that yield only use `reject` or `enqueue`.
+- A run with `yields` is one no person asked for. A person's run replaces an active run that yields, the same way as `now`, except that a run that yields goes back to the queue instead of ending: a pending one at once, a running one when its worker stops, unless it was cancelled before that. Runs that yield only use `reject` or `enqueue`.
 - A thread is `interrupted` when its last run ended waiting for an answer. A run whose `interrupted_by` names that run is the answer and starts at once. A person's new run starts at once too and replaces the pause. Runs that yield wait until the pause ends, and so do runs that were queued before it. `Threads.Release` ends the pause without an answer.
 
 The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendNow` turns a queued run into a `now` run. `Cancel` ends a queued or pending run at once and asks a running run to stop.
