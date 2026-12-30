@@ -62,6 +62,20 @@ async fn get_object(
     }
 }
 
+async fn delete_object(
+    State(bucket): State<Arc<FakeBucket>>,
+    Path(key): Path<String>,
+    RawQuery(query): RawQuery,
+) -> StatusCode {
+    if !signed(query.as_deref()) {
+        return StatusCode::FORBIDDEN;
+    }
+
+    bucket.objects.lock().unwrap().remove(&key);
+
+    StatusCode::NO_CONTENT
+}
+
 impl FakeBucket {
     pub async fn start() -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -72,7 +86,10 @@ impl FakeBucket {
         });
 
         let router = Router::new()
-            .route("/zumi-sources/{*key}", get(get_object).put(put_object))
+            .route(
+                "/zumi-sources/{*key}",
+                get(get_object).put(put_object).delete(delete_object),
+            )
             .with_state(Arc::clone(&bucket));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

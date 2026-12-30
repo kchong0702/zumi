@@ -10,7 +10,7 @@ use crate::{
     auth::Auth,
     background::Background,
     clients::{harness::Harness, storage::Storage},
-    config::Config,
+    config::{Config, Uploads},
     connections::{Connections, Provider},
     marketplace::{Catalog, Marketplace},
     mcp::{self, ConnectedTools},
@@ -34,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) connected: ConnectedTools,
     pub(crate) wiki: Wiki,
     pub(crate) storage: Arc<Storage>,
+    pub(crate) uploads: Uploads,
     pub(crate) stopping: CancellationToken,
 }
 
@@ -57,6 +58,7 @@ impl AppState {
             connections: connected,
             gitea,
             sources,
+            uploads,
             ..
         } = config;
 
@@ -155,6 +157,7 @@ impl AppState {
             connected,
             wiki,
             storage,
+            uploads,
             stopping: background.stopping.clone(),
         })
     }
