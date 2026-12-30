@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Operator {
@@ -44,6 +45,33 @@ pub(crate) struct Experiment {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Author {
+    Agent,
+    User,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExperimentRun {
+    run: String,
+    claim: String,
+    verdict: Verdict,
+    result: BTreeMap<String, String>,
+    started_by: Author,
+    #[serde(with = "time::serde::rfc3339")]
+    started_at: OffsetDateTime,
+    duration_ms: u64,
+    exit_code: i32,
+    changed_files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ExperimentDetails {
+    runs: Vec<ExperimentRun>,
+    script_path: String,
+    output: String,
     edited: bool,
+    edited_files: Vec<String>,
 }

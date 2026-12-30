@@ -1,7 +1,10 @@
 use axum::{
     Json,
     extract::rejection::{JsonRejection, PathRejection, QueryRejection},
-    http::{StatusCode, header::WWW_AUTHENTICATE},
+    http::{
+        HeaderValue, StatusCode,
+        header::{RETRY_AFTER, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
 use keycloak_auth::ExchangeError;
@@ -21,6 +24,8 @@ pub(crate) enum ErrorCode {
     AlreadyAnswered,
     AnswersNotRecorded,
     ExperimentsNotLoaded,
+    ExperimentNotRun,
+    TooManyRuns,
     ResultEdited,
     NoteNotChanged,
     NoteSourcesNotLoaded,
@@ -39,6 +44,8 @@ impl ErrorCode {
             Self::AlreadyAnswered => "You already answered this question.",
             Self::AnswersNotRecorded => "Unable to record your answer right now. Try again.",
             Self::ExperimentsNotLoaded => "Unable to load your experiments right now. Try again.",
+            Self::ExperimentNotRun => "Unable to run this experiment right now. Try again.",
+            Self::TooManyRuns => "Other experiments are still running. Try again in a moment.",
             Self::ResultEdited => "You changed this result in the note, so it was left as it is.",
             Self::NoteNotChanged => "Unable to change the note right now. Try again.",
             Self::NoteSourcesNotLoaded => {
@@ -62,6 +69,8 @@ pub(crate) enum Error {
     AlreadyAnswered,
     #[error("the user changed the result in the note")]
     ResultEdited,
+    #[error("as many experiments run as may")]
+    Busy(Option<HeaderValue>),
     #[error("could not exchange the app's token: {0}")]
     Exchange(#[from] ExchangeError),
     #[error("the harness call failed: {0}")]
@@ -108,6 +117,13 @@ impl Error {
         Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::ExperimentsNotLoaded,
+        }
+    }
+
+    pub(crate) fn running_experiment(self) -> Self {
+        Self::Unavailable {
+            error: Box::new(self),
+            code: ErrorCode::ExperimentNotRun,
         }
     }
 
@@ -162,6 +178,14 @@ impl IntoResponse for Error {
                     StatusCode::UNAUTHORIZED,
                     [(WWW_AUTHENTICATE, r#"Bearer error="invalid_token""#)],
                     ErrorCode::Unauthorized.body(),
+                )
+                    .into_response();
+            }
+            Self::Busy(retry_after) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    retry_after.clone().map(|after| [(RETRY_AFTER, after)]),
+                    ErrorCode::TooManyRuns.body(),
                 )
                     .into_response();
             }

@@ -8,12 +8,12 @@ use axum::{
     Json, Router,
     extract::{Path, Query, Request, State},
     http::{
-        StatusCode,
+        HeaderMap, StatusCode,
         header::{AUTHORIZATION, CONTENT_TYPE},
     },
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ struct File {
     mode: &'static str,
     content: String,
     committed: &'static str,
+    author: Option<String>,
 }
 
 struct Token {
@@ -42,6 +43,10 @@ struct Kept {
     collaborators: HashSet<(String, String)>,
     tokens: HashMap<String, Token>,
     files: HashMap<String, BTreeMap<String, File>>,
+}
+
+fn sha(content: &str) -> String {
+    BASE64_STANDARD.encode(content)
 }
 
 #[derive(Default)]
@@ -252,6 +257,7 @@ async fn file_contents(
         .map(|path| match kept.files[&repo].get(path.as_str().unwrap()) {
             Some(file) => json!({
                 "path": path,
+                "sha": sha(&file.content),
                 "content": BASE64_STANDARD.encode(&file.content),
                 "last_committer_date": file.committed,
             }),
@@ -260,6 +266,38 @@ async fn file_contents(
         .collect();
 
     Json(found).into_response()
+}
+
+async fn update_file(
+    State(gitea): State<Arc<FakeGitea>>,
+    Path((repo, path)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(change): Json<Value>,
+) -> Response {
+    let mut kept = gitea.kept.lock().unwrap();
+    let user = headers["sudo"].to_str().unwrap().to_owned();
+
+    let Some(file) = kept
+        .files
+        .get_mut(&repo)
+        .filter(|_| repo == user)
+        .and_then(|files| files.get_mut(&path))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if change["sha"] != sha(&file.content) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+
+    let content = BASE64_STANDARD
+        .decode(change["content"].as_str().unwrap())
+        .unwrap();
+
+    file.content = String::from_utf8(content).unwrap();
+    file.author = Some(user);
+
+    Json(json!({ "content": { "sha": sha(&file.content) } })).into_response()
 }
 
 async fn media(
@@ -296,6 +334,10 @@ impl FakeGitea {
                 post(file_contents),
             )
             .route("/api/v1/repos/zumi-admin/{repo}/media/{*path}", get(media))
+            .route(
+                "/api/v1/repos/zumi-admin/{repo}/contents/{*path}",
+                put(update_file),
+            )
             .route(
                 "/api/v1/users/{user}/tokens",
                 get(list_tokens).post(create_token),
@@ -342,12 +384,20 @@ impl FakeGitea {
                     mode,
                     content: content.to_owned(),
                     committed,
+                    author: None,
                 },
             );
     }
 
     pub fn commit(&self, user: Uuid, path: &str, content: &str, committed: &'static str) {
         self.commit_as(user, path, content, committed, "100644");
+    }
+
+    pub fn file(&self, user: Uuid, path: &str) -> (String, Option<String>) {
+        let kept = self.kept.lock().unwrap();
+        let file = &kept.files[&user.to_string()][path];
+
+        (file.content.clone(), file.author.clone())
     }
 
     pub fn repos(&self) -> Vec<Value> {

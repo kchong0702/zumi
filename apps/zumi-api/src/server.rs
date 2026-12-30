@@ -18,7 +18,7 @@ pub fn build(config: Config, pool: PgPool, background: &Background) -> anyhow::R
     let run_max_age = config.runs.max_age;
     let max_source_bytes = config.sources.max_bytes;
 
-    let state = AppState::new(config, pool)?;
+    let state = AppState::new(config, pool, background)?;
 
     let mcp = mcp::router(&state, mcp, run_max_age, background.tasks.clone())?;
 

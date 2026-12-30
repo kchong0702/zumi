@@ -1,13 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use uuid::Uuid;
-use zumi_api::db;
+use zumi_api::{background::Background, db};
 
 use crate::common::{self, FakeHarness, FakeKeycloak};
 
@@ -19,6 +19,7 @@ pub struct Env {
     keycloak: Arc<FakeKeycloak>,
     pub harness: Arc<FakeHarness>,
     address: String,
+    pub background: Background,
 }
 
 impl Env {
@@ -32,7 +33,8 @@ impl Env {
             common::search("http://127.0.0.1:9"),
         );
 
-        let router = common::router(config, unused.clone()).unwrap();
+        let background = Background::default();
+        let router = common::router_with(config, unused.clone(), &background).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -41,6 +43,7 @@ impl Env {
             keycloak,
             harness,
             address,
+            background,
         }
     }
 
@@ -64,12 +67,7 @@ impl Env {
         *self.harness.answer.lock().unwrap() = Some((status, body));
     }
 
-    pub async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
+    pub async fn respond(&self, method: Method, path: &str, body: Option<Value>) -> Response {
         let mut request = reqwest::Client::new()
             .request(method, format!("http://{}{path}", self.address))
             .bearer_auth(self.keycloak.app_token(ME, |_| {}));
@@ -78,7 +76,16 @@ impl Env {
             request = request.json(&body);
         }
 
-        let response = request.send().await.unwrap();
+        request.send().await.unwrap()
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let response = self.respond(method, path, body).await;
 
         (response.status(), response.json().await.unwrap())
     }

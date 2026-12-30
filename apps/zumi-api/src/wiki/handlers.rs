@@ -8,19 +8,19 @@ use axum::{
     },
     http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use keycloak_auth::User;
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{auth::Harness, clients::harness, state::AppState};
 
 use super::{
     domain::{
-        CITATION, EMBED, ListedNote, Note, Source, Visual, WikiToken, citation, cited, is_note,
-        listed, unique, visual,
+        CITATION, CodeFile, EMBED, ListedNote, Note, Source, Visual, WikiToken, citation, cited,
+        is_note, listed, unique, visual,
     },
     error::Error,
     service::Wiki,
@@ -31,6 +31,17 @@ use super::{
 struct WikiTokenRequest {
     run_id: Uuid,
     user_id: Uuid,
+}
+
+#[derive(Deserialize)]
+struct EditedFile {
+    content: String,
+    sha: String,
+}
+
+#[derive(Serialize)]
+struct SavedFile {
+    sha: String,
 }
 
 async fn wiki_token(
@@ -164,10 +175,70 @@ async fn file(
         .into_response())
 }
 
+async fn files(
+    State(wiki): State<Wiki>,
+    user: User,
+    name: Result<Path<String>, PathRejection>,
+) -> Result<Json<Vec<CodeFile>>, Error> {
+    let Path(name) = name?;
+    let folder = format!("experiments/{name}/");
+
+    let paths: Vec<String> = wiki
+        .gitea
+        .files(user.id)
+        .await?
+        .into_iter()
+        .filter(|path| path.starts_with(&folder))
+        .collect();
+
+    if paths.is_empty() {
+        return Err(Error::NotFound);
+    }
+
+    let files = wiki.gitea.code(user.id, &paths).await?;
+
+    Ok(Json(
+        files
+            .into_iter()
+            .map(|file| CodeFile {
+                path: file.path[folder.len()..].to_owned(),
+                ..file
+            })
+            .collect(),
+    ))
+}
+
+async fn save(
+    State(wiki): State<Wiki>,
+    user: User,
+    path: Result<Path<(String, String)>, PathRejection>,
+    edited: Result<Json<EditedFile>, JsonRejection>,
+) -> Result<Json<SavedFile>, Error> {
+    let Path((name, file)) = path?;
+    let Json(edited) = edited?;
+    let path = format!("experiments/{name}/{file}");
+
+    if path
+        .split('/')
+        .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return Err(Error::NotFound);
+    }
+
+    Ok(Json(SavedFile {
+        sha: wiki
+            .gitea
+            .save(user.id, &path, &edited.content, &edited.sha)
+            .await?,
+    }))
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/wiki-tokens", post(wiki_token))
         .route("/api/wiki/notes", get(notes))
         .route("/api/wiki/notes/{*path}", get(note))
         .route("/api/wiki/files/{*path}", get(file))
+        .route("/api/experiments/{name}/files", get(files))
+        .route("/api/experiments/{name}/files/{*path}", put(save))
 }

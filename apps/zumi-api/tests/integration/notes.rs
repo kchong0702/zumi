@@ -122,6 +122,18 @@ impl Env {
             .unwrap()
     }
 
+    async fn save(&self, user: Uuid, path: &str, body: &Value) -> (StatusCode, Value) {
+        let response = reqwest::Client::new()
+            .put(format!("http://{}{path}", self.address))
+            .bearer_auth(self.keycloak.app_token(user, |_| {}))
+            .json(body)
+            .send()
+            .await
+            .unwrap();
+
+        (response.status(), response.json().await.unwrap())
+    }
+
     async fn get(&self, user: Uuid, path: &str) -> (StatusCode, Value) {
         let response = self.fetch(user, path).await;
 
@@ -375,4 +387,109 @@ async fn answers_502_when_a_notes_sources_cannot_be_loaded() {
 
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(answer["code"], "note_sources_not_loaded");
+}
+
+#[tokio::test]
+async fn saves_an_experiments_file_as_the_user() {
+    let env = Env::start().await;
+    let commit = |path, content| env.gitea.commit(ME, path, content, "2026-12-20T10:00:00Z");
+    commit("experiments/hits/score.py", "print(1)\n");
+
+    commit(
+        "experiments/hits/src/my kernel.cu",
+        "__global__ void k() {}\n",
+    );
+
+    commit("experiments/hits-2/score.py", "other\n");
+
+    let (status, files) = env.get(ME, "/api/experiments/hits/files").await;
+    let body = json!({ "content": "print(2)\n", "sha": files[0]["sha"] });
+
+    let (saved, answer) = env
+        .save(ME, "/api/experiments/hits/files/score.py", &body)
+        .await;
+
+    let (_, after) = env.get(ME, "/api/experiments/hits/files").await;
+    let nested = json!({ "content": "// mine\n", "sha": files[1]["sha"] });
+
+    let (nested_saved, _) = env
+        .save(
+            ME,
+            "/api/experiments/hits/files/src/my%20kernel.cu",
+            &nested,
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{files}");
+    assert_eq!(files.as_array().unwrap().len(), 2);
+    assert_eq!(files[0]["path"], "score.py");
+    assert_eq!(files[0]["content"], "print(1)\n");
+    assert_eq!(files[1]["path"], "src/my kernel.cu");
+    assert_eq!(saved, StatusCode::OK, "{answer}");
+    assert_eq!(after[0]["content"], "print(2)\n");
+    assert_eq!(after[0]["sha"], answer["sha"]);
+    assert_eq!(nested_saved, StatusCode::OK);
+    assert_eq!(
+        env.gitea.file(ME, "experiments/hits/score.py"),
+        ("print(2)\n".to_owned(), Some(ME.to_string()))
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_save_over_a_newer_version_outside_the_folder_or_elsewhere() {
+    let env = Env::start().await;
+    env.write_pods();
+    let theirs = "experiments/theirs/score.py";
+
+    for (user, path) in [(ME, "experiments/hits/score.py"), (SOMEONE_ELSE, theirs)] {
+        env.gitea
+            .commit(user, path, "print(1)\n", "2026-12-20T10:00:00Z");
+    }
+
+    let (_, files) = env.get(ME, "/api/experiments/hits/files").await;
+    let body = json!({ "content": "mine\n", "sha": files[0]["sha"] });
+
+    env.gitea.commit(
+        ME,
+        "experiments/hits/score.py",
+        "print(3)\n",
+        "2026-12-21T10:00:00Z",
+    );
+
+    for (path, status, code) in [
+        ("hits/files/score.py", StatusCode::CONFLICT, "file_changed"),
+        ("hits/files/new.py", StatusCode::NOT_FOUND, "not_found"),
+        (
+            "hits/files/..%2F..%2Fk8s%2Fpods.md",
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        ("..%2Fk8s/files/pods.md", StatusCode::NOT_FOUND, "not_found"),
+        (
+            "hits/files/.git%2Fconfig",
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        ("theirs/files/score.py", StatusCode::NOT_FOUND, "not_found"),
+    ] {
+        let (answered, answer) = env
+            .save(ME, &format!("/api/experiments/{path}"), &body)
+            .await;
+
+        assert_eq!(
+            (answered, &answer["code"]),
+            (status, &json!(code)),
+            "{path}"
+        );
+    }
+
+    let (unread, _) = env.get(ME, "/api/experiments/theirs/files").await;
+
+    assert_eq!(unread, StatusCode::NOT_FOUND);
+    assert_eq!(
+        env.gitea.file(ME, "experiments/hits/score.py").0,
+        "print(3)\n"
+    );
+    assert_eq!(env.gitea.file(SOMEONE_ELSE, theirs).0, "print(1)\n");
+    assert_eq!(env.gitea.file(ME, PODS).0, PODS_NOTE);
 }
