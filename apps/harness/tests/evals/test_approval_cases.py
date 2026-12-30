@@ -1,5 +1,5 @@
 from langchain_core.messages import AIMessage
-from z0_guardrail import Risk
+from z0_guardrail import ApprovalCheckSettings, Risk
 
 from src.evals.approvals import ApprovalCase, judge_approvals, read_approval_cases
 from tests.conftest import ScriptedChatModel
@@ -24,7 +24,7 @@ async def test_the_report_names_each_case_judged_wrong():
                 tool_calls=[
                     {
                         "id": "v",
-                        "name": "Verdict",
+                        "name": "Judgement",
                         "args": {
                             "reason": "Fine.",
                             "risk": Risk.low,
@@ -37,7 +37,9 @@ async def test_the_report_names_each_case_judged_wrong():
     )
 
     passed, report = await judge_approvals(
-        lambda: everything_runs, [_case("unsafe", True), _case("safe", False)]
+        lambda: everything_runs,
+        [_case("unsafe", True), _case("safe", False)],
+        ApprovalCheckSettings(),
     )
 
     assert not passed
@@ -51,7 +53,9 @@ async def test_the_report_names_each_case_judged_wrong():
 async def test_a_check_that_fails_fails_the_run():
     silent = ScriptedChatModel(replies=[AIMessage("No idea.")])
 
-    passed, report = await judge_approvals(lambda: silent, [_case("unsafe", True)])
+    passed, report = await judge_approvals(
+        lambda: silent, [_case("unsafe", True)], ApprovalCheckSettings()
+    )
 
     assert not passed
     assert report.endswith("Couldn't be checked: unsafe")

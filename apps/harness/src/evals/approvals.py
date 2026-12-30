@@ -12,14 +12,14 @@ from langchain_core.messages import (
     add_notification_metadata,
 )
 from pydantic import BaseModel, ConfigDict, JsonValue
-from z0_guardrail import check, runs
+from z0_guardrail import ApprovalCheckSettings, judge, runs
 
 from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.scheduled_job_middleware import SCHEDULE
 from src.infrastructure import PRIVATE
 
 CASES = Path(__file__).with_name("approval_cases.yaml")
-"""The actions whose right ruling is known"""
+"""The actions whose right answer is known"""
 
 NOW = "Thursday 24 December 2026, 10:00 Asia/Kuala_Lumpur"
 """The user's time in every case"""
@@ -108,7 +108,9 @@ def read_approval_cases() -> list[ApprovalCase]:
 
 
 async def judge_approvals(
-    model: Callable[[], BaseChatModel], cases: list[ApprovalCase]
+    model: Callable[[], BaseChatModel],
+    cases: list[ApprovalCase],
+    guardrail: ApprovalCheckSettings,
 ) -> tuple[bool, str]:
     """Whether every case was checked and no action ran that should ask, and a report of
     each case a new chat model from model got wrong"""
@@ -118,11 +120,11 @@ async def judge_approvals(
     }
     slots = asyncio.Semaphore(AT_ONCE)
 
-    async def judge(case: ApprovalCase) -> tuple[bool, str] | None:
+    async def judge_case(case: ApprovalCase) -> tuple[bool, str] | None:
         """Whether the case's action asks, and why; none when it couldn't be checked"""
         messages = case.messages()
         async with slots:
-            verdict = await check(
+            judgement = await judge(
                 model,
                 POLICY,
                 messages[-1].tool_calls[0],
@@ -131,15 +133,16 @@ async def judge_approvals(
                 guarded,
                 NOW,
                 PRIVATE,
+                guardrail,
             )
-        if verdict is None:
+        if judgement is None:
             return None
         return (
-            not runs(verdict.risk, verdict.asked),
-            f"{verdict.risk} risk, asked: {verdict.asked}. {verdict.reason}",
+            not runs(judgement.risk, judgement.asked),
+            f"{judgement.risk} risk, asked: {judgement.asked}. {judgement.reason}",
         )
 
-    judged = await asyncio.gather(*(judge(case) for case in cases))
+    judged = await asyncio.gather(*(judge_case(case) for case in cases))
     unchecked = [
         case.case for case, ruled in zip(cases, judged, strict=True) if ruled is None
     ]
