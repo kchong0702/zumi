@@ -20,7 +20,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use crate::{
     config::{Leases, Streams},
-    proto::{LeaseRequest, LeaseResponse, worker_server},
+    proto::{LeaseRequest, LeaseResponse, worker_service_server},
     signals::Signals,
 };
 
@@ -76,7 +76,7 @@ impl WorkerService {
 }
 
 #[tonic::async_trait]
-impl worker_server::Worker for WorkerService {
+impl worker_service_server::WorkerService for WorkerService {
     type LeaseStream = ReceiverStream<Result<LeaseResponse, Status>>;
 
     async fn lease(

@@ -12,9 +12,11 @@ use tonic::{Request, Response, Status};
 use crate::{
     domain::ThreadId,
     proto::{
-        CheckpointTuple, DeleteThreadCheckpointsRequest, GetDeltaChannelHistoryRequest,
-        GetDeltaChannelHistoryResponse, GetTupleRequest, GetTupleResponse, ListCheckpointsRequest,
-        PutCheckpointRequest, PutWritesRequest, checkpoints_server, parse_id,
+        DeleteThreadCheckpointsRequest, DeleteThreadCheckpointsResponse, GetCheckpointTupleRequest,
+        GetCheckpointTupleResponse, GetDeltaChannelHistoryRequest, GetDeltaChannelHistoryResponse,
+        ListCheckpointsRequest, ListCheckpointsResponse, PutCheckpointRequest,
+        PutCheckpointResponse, PutWritesRequest, PutWritesResponse, checkpoint_service_server,
+        parse_id,
     },
 };
 
@@ -60,13 +62,14 @@ impl CheckpointsService {
 }
 
 #[tonic::async_trait]
-impl checkpoints_server::Checkpoints for CheckpointsService {
-    type ListStream = Pin<Box<dyn Stream<Item = Result<CheckpointTuple, Status>> + Send>>;
+impl checkpoint_service_server::CheckpointService for CheckpointsService {
+    type ListCheckpointsStream =
+        Pin<Box<dyn Stream<Item = Result<ListCheckpointsResponse, Status>> + Send>>;
 
-    async fn get_tuple(
+    async fn get_checkpoint_tuple(
         &self,
-        request: Request<GetTupleRequest>,
-    ) -> Result<Response<GetTupleResponse>, Status> {
+        request: Request<GetCheckpointTupleRequest>,
+    ) -> Result<Response<GetCheckpointTupleResponse>, Status> {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
 
@@ -79,13 +82,13 @@ impl checkpoints_server::Checkpoints for CheckpointsService {
         .await
         .map_err(CheckpointsError::from)?;
 
-        Ok(Response::new(GetTupleResponse { tuple }))
+        Ok(Response::new(GetCheckpointTupleResponse { tuple }))
     }
 
-    async fn list(
+    async fn list_checkpoints(
         &self,
         request: Request<ListCheckpointsRequest>,
-    ) -> Result<Response<Self::ListStream>, Status> {
+    ) -> Result<Response<Self::ListCheckpointsStream>, Status> {
         let filter = list_filter(request.into_inner())?;
 
         let rows = read::list(&self.pool, &filter)
@@ -99,6 +102,7 @@ impl checkpoints_server::Checkpoints for CheckpointsService {
             async move {
                 read::load(&pool, row)
                     .await
+                    .map(|tuple| ListCheckpointsResponse { tuple: Some(tuple) })
                     .map_err(|error| CheckpointsError::from(error).into())
             }
         });
@@ -126,7 +130,10 @@ impl checkpoints_server::Checkpoints for CheckpointsService {
         Ok(Response::new(GetDeltaChannelHistoryResponse { channels }))
     }
 
-    async fn put(&self, request: Request<PutCheckpointRequest>) -> Result<Response<()>, Status> {
+    async fn put_checkpoint(
+        &self,
+        request: Request<PutCheckpointRequest>,
+    ) -> Result<Response<PutCheckpointResponse>, Status> {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
         let checkpoint = request
@@ -135,10 +142,13 @@ impl checkpoints_server::Checkpoints for CheckpointsService {
 
         write::put_unleased(&self.pool, thread_id, &checkpoint).await?;
 
-        Ok(Response::new(()))
+        Ok(Response::new(PutCheckpointResponse {}))
     }
 
-    async fn put_writes(&self, request: Request<PutWritesRequest>) -> Result<Response<()>, Status> {
+    async fn put_writes(
+        &self,
+        request: Request<PutWritesRequest>,
+    ) -> Result<Response<PutWritesResponse>, Status> {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
         let writes = request
@@ -147,17 +157,17 @@ impl checkpoints_server::Checkpoints for CheckpointsService {
 
         write::put_writes_unleased(&self.pool, thread_id, &writes).await?;
 
-        Ok(Response::new(()))
+        Ok(Response::new(PutWritesResponse {}))
     }
 
-    async fn delete_thread(
+    async fn delete_thread_checkpoints(
         &self,
         request: Request<DeleteThreadCheckpointsRequest>,
-    ) -> Result<Response<()>, Status> {
+    ) -> Result<Response<DeleteThreadCheckpointsResponse>, Status> {
         let thread_id: ThreadId = parse_id("thread_id", &request.get_ref().thread_id)?;
 
         write::delete_unleased(&self.pool, thread_id).await?;
 
-        Ok(Response::new(()))
+        Ok(Response::new(DeleteThreadCheckpointsResponse {}))
     }
 }

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    Blob, CheckpointTuple, GetTupleRequest, MultitaskStrategy, PutCheckpoint, PutWrites, RunStatus,
-    TypedValue, Write, lease_request, lease_response, stream_frame,
+    Blob, CheckpointTuple, GetCheckpointTupleRequest, MultitaskStrategy, PutCheckpoint, PutWrites,
+    RunStatus, TypedValue, Write, lease_request, lease_response, stream_run_response,
 };
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -34,7 +34,7 @@ async fn tuple(runtime: &Runtime, thread_id: &str) -> Option<CheckpointTuple> {
     runtime
         .checkpoints
         .clone()
-        .get_tuple(GetTupleRequest {
+        .get_checkpoint_tuple(GetCheckpointTupleRequest {
             thread_id: thread_id.into(),
             checkpoint_ns: String::new(),
             checkpoint_id: None,
@@ -90,7 +90,7 @@ async fn events_are_stored_in_order_under_their_attempt(
         .await
         .into_iter()
         .filter_map(|frame| match frame {
-            stream_frame::Frame::Event(event) => Some(event),
+            stream_run_response::Frame::Event(event) => Some(event),
             _ => None,
         })
         .collect();

@@ -1,6 +1,6 @@
 use agent_runtime::proto::{
     CancelReason, CancelRunRequest, GetRunRequest, ListRunsRequest, MultitaskStrategy, Run,
-    RunStatus, SendNowRequest, ThreadStatus, UpdateRunRequest,
+    RunStatus, SendRunNowRequest, ThreadStatus, UpdateRunRequest,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::{Code, Request};
@@ -40,8 +40,13 @@ async fn creating_a_run_again_returns_it_without_a_second_run(
     let runtime = Runtime::start(options).await;
     let request = new_run(&id(), MultitaskStrategy::Enqueue);
 
-    let first = runtime.runs.clone().create(request.clone()).await.unwrap();
-    let again = runtime.runs.clone().create(request).await.unwrap();
+    let first = runtime
+        .runs
+        .clone()
+        .create_run(request.clone())
+        .await
+        .unwrap();
+    let again = runtime.runs.clone().create_run(request).await.unwrap();
 
     assert!(first.get_ref().created);
     assert!(!again.get_ref().created);
@@ -134,7 +139,7 @@ async fn a_run_keeps_the_callers_traceparent(_: PgPoolOptions, options: PgConnec
     let run = runtime
         .runs
         .clone()
-        .create(request)
+        .create_run(request)
         .await
         .unwrap()
         .into_inner()
@@ -157,7 +162,7 @@ async fn a_run_is_read_with_or_without_its_input(_: PgPoolOptions, options: PgCo
     let with_input = runtime
         .runs
         .clone()
-        .get(GetRunRequest {
+        .get_run(GetRunRequest {
             run_id: run.run_id.clone(),
             include_input: true,
         })
@@ -168,7 +173,7 @@ async fn a_run_is_read_with_or_without_its_input(_: PgPoolOptions, options: PgCo
     let missing = runtime
         .runs
         .clone()
-        .get(GetRunRequest {
+        .get_run(GetRunRequest {
             run_id: id(),
             include_input: false,
         })
@@ -204,21 +209,21 @@ async fn only_a_queued_run_takes_a_new_input(_: PgPoolOptions, options: PgConnec
     runtime
         .runs
         .clone()
-        .update(update(queued.run_id.clone()))
+        .update_run(update(queued.run_id.clone()))
         .await
         .unwrap();
 
     let refused = runtime
         .runs
         .clone()
-        .update(update(active.run_id))
+        .update_run(update(active.run_id))
         .await
         .unwrap_err();
 
     let input = runtime
         .runs
         .clone()
-        .get(GetRunRequest {
+        .get_run(GetRunRequest {
             run_id: queued.run_id,
             include_input: true,
         })
@@ -260,12 +265,14 @@ async fn sending_a_queued_run_now_replaces_the_active_run(
     let sent = runtime
         .runs
         .clone()
-        .send_now(SendNowRequest {
+        .send_run_now(SendRunNowRequest {
             run_id: second.run_id.clone(),
         })
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .run
+        .unwrap();
 
     let active = runtime.run(&active.run_id).await;
 
@@ -305,25 +312,29 @@ async fn cancelling_ends_a_waiting_run_and_asks_a_running_one_to_stop(
     let refused = runtime
         .runs
         .clone()
-        .cancel(cancel(&running.run_id, true))
+        .cancel_run(cancel(&running.run_id, true))
         .await
         .unwrap_err();
 
     let queued = runtime
         .runs
         .clone()
-        .cancel(cancel(&queued.run_id, true))
+        .cancel_run(cancel(&queued.run_id, true))
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .run
+        .unwrap();
 
     let running = runtime
         .runs
         .clone()
-        .cancel(cancel(&running.run_id, false))
+        .cancel_run(cancel(&running.run_id, false))
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .run
+        .unwrap();
 
     assert_eq!(
         reason(&refused),
@@ -362,7 +373,7 @@ async fn runs_are_listed_newest_first_a_page_at_a_time(
     let list = |request: ListRunsRequest| {
         let mut runs = runtime.runs.clone();
 
-        async move { runs.list(request).await.unwrap().into_inner() }
+        async move { runs.list_runs(request).await.unwrap().into_inner() }
     };
 
     let page = list(ListRunsRequest {
