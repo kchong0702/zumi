@@ -94,6 +94,8 @@ pub(crate) async fn claim(
         return Err(error);
     }
 
+    registry.confirm(lease);
+
     Ok(Some(Claim {
         lease,
         thread_id: claimed.thread_id,
