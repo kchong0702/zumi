@@ -238,7 +238,7 @@ def mark_quiz_tool(
     learner: LearnerSettings,
 ) -> BaseTool:
     """mark_quiz, which marks user_id's answers to a stored quiz, choice answers
-    by code and open ones with mark_model, keeps them once per quiz and records the
+    by code and open ones with mark_model, keeps each once and records the
     result in the learner model in store"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
