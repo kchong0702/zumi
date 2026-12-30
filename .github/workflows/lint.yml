@@ -25,13 +25,13 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
           uv sync --all-packages --locked --all-groups
-
-      - name: Install the Rust toolchain
-        run: rustup toolchain install
 
       - name: Check formatting (oxfmt + Ruff + rustfmt)
         run: pnpm run format:check
@@ -71,3 +71,6 @@ jobs:
 
       - name: Typecheck (TypeScript + Pyright)
         run: pnpm exec nx run-many -t typecheck
+
+      - name: Check the generated gRPC stubs
+        run: pnpm exec nx run-many -t check-generated
