@@ -353,6 +353,13 @@ class SourceReader:
             for start, end in ranges
         )
 
+    async def aclose(self) -> None:
+        """Stops the noting still going on once the run ended, which no read waits
+        for"""
+        for noting in self._noting.values():
+            noting.cancel()
+        await asyncio.gather(*self._noting.values(), return_exceptions=True)
+
     def _write(self, read: SourceRead) -> None:
         """Writes read's snapshot into the wiki, noting it when it made a new file"""
         if self._wiki is not None and write_snapshot(self._wiki, read):

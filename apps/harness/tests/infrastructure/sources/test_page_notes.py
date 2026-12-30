@@ -173,3 +173,32 @@ async def test_a_read_cancelled_while_its_pages_are_noted_leaves_the_notes_to_ot
         "Covers It.",
         "Covers spec.",
     ]
+
+
+async def test_noting_a_cancelled_read_left_stops_when_the_reader_closes(
+    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+):
+    stopped: list[str] = []
+    started = asyncio.Event()
+
+    async def write_note(page: str) -> str | None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(page.split()[0])
+
+    reader = _reader(
+        sessions, run_id, tmp_path, PAGES, settings=SETTINGS, write_note=write_note
+    )
+    cancelled = asyncio.create_task(reader.read(PODS, from_user=True))
+    await started.wait()
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    left = list(stopped)
+
+    await reader.aclose()
+
+    assert left == []
+    assert sorted(stopped) == ["It", "Pods", "spec"]

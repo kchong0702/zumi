@@ -299,6 +299,7 @@ async def open_sothoth(
             None if checkout is None else checkout.path,
             partial(write_page_note, note_model),
         )
+        stack.push_async_callback(reader.aclose)
         shows_pictures = (
             []
             if run_tokens is None
