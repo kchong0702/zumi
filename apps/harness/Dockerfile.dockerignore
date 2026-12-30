@@ -6,9 +6,11 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !lib/mathjax-check
+!lib/x0-guardrail
 apps/harness/.env
 apps/harness/tests
 lib/mathjax-check/node_modules
+lib/x0-guardrail/tests
 apps/harness/docs
 **/__pycache__
 **/.pytest_cache

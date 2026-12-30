@@ -4,9 +4,9 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent
 from pydantic import JsonValue
+from x0_guardrail import UnreadableTarget
 
 from src.agents.untrusted import untrusted
-from src.agents.zumi.errors import UnreadableTarget
 from src.infrastructure import PRIVATE
 
 type ReadTool = Callable[[str, dict[str, JsonValue]], Awaitable[CallToolResult]]

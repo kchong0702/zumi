@@ -10,6 +10,8 @@ COPY pyproject.toml uv.lock ./
 
 COPY apps/harness/pyproject.toml ./apps/harness/
 
+COPY lib/x0-guardrail ./lib/x0-guardrail
+
 RUN uv sync --frozen --no-dev --package harness
 
 COPY apps/harness ./apps/harness
@@ -40,6 +42,8 @@ RUN apt-get update \
 COPY --from=harness-build /app/.venv /app/.venv
 
 COPY --from=harness-build /app/apps/harness /app/apps/harness
+
+COPY --from=harness-build /app/lib/x0-guardrail /app/lib/x0-guardrail
 
 COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
 

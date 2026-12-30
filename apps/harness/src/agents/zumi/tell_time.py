@@ -28,6 +28,15 @@ def _prompt(name: str) -> Template:
     return Template(read_prompt(Path(__file__).with_name(name)))
 
 
+def user_time(timezone: str | None) -> tuple[str, bool]:
+    """The day and time in timezone, or in UTC when it isn't known, and whether it is"""
+    try:
+        zone = None if timezone is None else ZoneInfo(timezone)
+    except (OSError, ValueError, KeyError):
+        zone = None
+    return f"{datetime.now(zone or UTC):%A %d %B %Y, %H:%M}", zone is not None
+
+
 @wrap_model_call(state_schema=TimeState)
 async def tell_time(
     request: ModelRequest,
@@ -35,15 +44,11 @@ async def tell_time(
 ) -> ModelResponse:
     """Tells the model the time where the user is, in UTC without a known timezone"""
     timezone = request.state.get("timezone")
-    try:
-        zone = None if timezone is None else ZoneInfo(timezone)
-    except (OSError, ValueError, KeyError):
-        zone = None
-    now = f"{datetime.now(zone or UTC):%A %d %B %Y, %H:%M}"
+    now, known = user_time(timezone)
     told = (
-        _prompt("tell_time_unknown.md").substitute(now=now)
-        if zone is None
-        else _prompt("tell_time.md").substitute(now=now, timezone=timezone)
+        _prompt("tell_time.md").substitute(now=now, timezone=timezone)
+        if known
+        else _prompt("tell_time_unknown.md").substitute(now=now)
     )
     return await handler(
         request.override(

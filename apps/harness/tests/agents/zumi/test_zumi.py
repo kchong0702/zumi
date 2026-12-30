@@ -2386,6 +2386,11 @@ def test_zumi_schedules_jobs_and_the_research_agent_cannot(
     schedule_tools = {"list_schedules", "create_schedule"}
 
     with _app(zumi, research, browser) as client:
+        client.put(
+            "/preferences",
+            headers=realm.headers(),
+            json={"approvals": "always_approve"},
+        )
         events = _run(client, realm, "Send me a brief every day at 8")
 
     assert zumi.offered_tools[0] == {
