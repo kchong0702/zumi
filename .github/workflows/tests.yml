@@ -88,7 +88,7 @@ jobs:
           OPENAI_API_KEY: ci-no-calls
           OPENAI_BASE_URL: http://127.0.0.1:9
           ANTHROPIC_BASE_URL: http://127.0.0.1:9
-          AIGW_BASE_URL: http://127.0.0.1:9
-          AIGW_API_KEY: ci-no-calls
+          ZUMI_HARNESS_MODEL_GATEWAY__URL: http://127.0.0.1:9
+          ZUMI_HARNESS_MODEL_GATEWAY__KEY: ci-no-calls
           DATABASE_URL: postgresql://zumi:zumi@localhost:5432/zumi
         run: pnpm exec nx run-many -t test

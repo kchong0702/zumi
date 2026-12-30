@@ -3,7 +3,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import HttpUrl, SecretStr
 
 from src.clients.llm_providers import llm_provider
-from src.core.config import Family
+from src.core.config import Family, ModelGatewaySettings
 
 
 @pytest.mark.parametrize(
@@ -24,8 +24,9 @@ def test_every_model_is_asked_to_write_at_most_max_tokens(
         "a-model",
         reasoning_effort="low",
         max_tokens=1234,
-        gateway_url=HttpUrl("http://gateway.invalid"),
-        gateway_key=SecretStr("key"),
+        gateway=ModelGatewaySettings(
+            url=HttpUrl("http://gateway.invalid"), key=SecretStr("key")
+        ),
     )
 
     assert model._get_request_payload([HumanMessage("Hi")])[limit] == 1234
