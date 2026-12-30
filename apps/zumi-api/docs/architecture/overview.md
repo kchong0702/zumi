@@ -41,7 +41,8 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                          |
 | `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                             |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                                  |
+| `clients`       | `clients::harness`: `Harness`, the client that exchanges the app token and calls the harness, and the `Error` it answers  |
+| `history`       | The chat history routes and the thread and message wire types                                                             |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                    |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                      |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                      |
