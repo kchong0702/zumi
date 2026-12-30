@@ -52,14 +52,22 @@ async def _ask(model: ScriptedChatModel, **build) -> dict:
     )
 
 
-async def test_agent_is_offered_read_tools_and_its_own_tools_only():
+async def test_agent_is_offered_file_tools_and_its_own_tools_only():
     model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
 
     await _ask(model)
 
     offered = model.offered_tools[0]
-    assert {"ls", "read_file", "glob", "grep", "look_up_name"} <= offered
-    assert not offered & {"write_file", "edit_file", "look_up_title"}
+    assert {
+        "ls",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "glob",
+        "grep",
+        "look_up_name",
+    } <= offered
+    assert "look_up_title" not in offered
 
 
 async def test_system_prompt_holds_the_agents_system_md_and_its_skills():

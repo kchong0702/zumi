@@ -8,7 +8,6 @@ from deepagents.backends import (
     FilesystemBackend,
     StateBackend,
 )
-from deepagents.middleware.filesystem import FilesystemMiddleware
 from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
@@ -31,23 +30,6 @@ def described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
 def _skill_tool(tools: Mapping[str, BaseTool], name: str, _: Runtime) -> list[BaseTool]:
     """The skill tool called name, when the agent has one"""
     return [tools[name]] if name in tools else []
-
-
-def _files(
-    backend: BackendProtocol, rules: Sequence[FilesystemPermission]
-) -> FilesystemMiddleware:
-    """The file tools, with write_file and edit_file only when a rule allows a write"""
-    writes = any(rule.mode == "allow" and "write" in rule.operations for rule in rules)
-    return FilesystemMiddleware(
-        backend=backend,
-        tools=[
-            "ls",
-            "read_file",
-            "glob",
-            "grep",
-            *(["write_file", "edit_file"] if writes else []),
-        ],
-    )
 
 
 def build_agent(
@@ -83,7 +65,6 @@ def build_agent(
         tools=[described(tool, descriptions) for tool in tools],
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
-            _files(backend, rules),
             *middleware,
             *(
                 [SkillsMiddleware(backend=skills, sources=["/"], tools=skill_tool)]
@@ -95,7 +76,6 @@ def build_agent(
             {
                 **subagent,
                 "middleware": [
-                    _files(backend, subagent.get("permissions", rules)),
                     *subagent.get("middleware", []),
                     *(
                         [
