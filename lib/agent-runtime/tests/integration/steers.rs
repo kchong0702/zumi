@@ -1,5 +1,5 @@
 use agent_runtime::proto::{
-    CancelReason, CreateRunRequest, MultitaskStrategy, RunStatus, TakenRun,
+    CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, TakenRun,
     lease_request::{self, TakeSteers},
     lease_response,
 };
@@ -120,6 +120,51 @@ async fn a_resumed_attempt_is_given_the_runs_it_took(_: PgPoolOptions, options: 
             run_id: steer.run_id,
             input: b"steer".to_vec(),
         }]
+    );
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_run_asked_to_stop_takes_no_steer_runs(_: PgPoolOptions, options: PgConnectOptions) {
+    let runtime = Runtime::start(options).await;
+    let thread_id = id();
+    let running = runtime
+        .create(new_run(&thread_id, MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    let mut worker = Lessee::acquire(&runtime).await;
+    worker.leased().await;
+
+    runtime
+        .runs
+        .clone()
+        .cancel(CancelRunRequest {
+            run_id: running.run_id,
+            queued_only: false,
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        worker.frame().await,
+        lease_response::Frame::Cancel(_)
+    ));
+
+    let steer = runtime
+        .create(run_with(&thread_id, MultitaskStrategy::Steer, "steer"))
+        .await
+        .unwrap();
+
+    assert_eq!(take_steers(&mut worker).await, Vec::new());
+    assert_eq!(runtime.run(&steer.run_id).await.status(), RunStatus::Queued);
+
+    worker.finish(RunStatus::Cancelled).await;
+
+    assert_eq!(
+        runtime.run(&steer.run_id).await.status(),
+        RunStatus::Pending
     );
 
     runtime.stop().await;
