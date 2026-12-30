@@ -178,6 +178,12 @@ def test_usage_adds_up_days_models_and_tools_of_the_callers_runs_only(
     _used(database, _midnight(29), ("zumi", None, 1, 1, "0"))
     _used(
         database,
+        _midnight(29),
+        ("memory", "glm-5.3", 900, 100, "0.02"),
+        kept=False,
+    )
+    _used(
+        database,
         _midnight(30) + timedelta(hours=23),
         ("old", "gpt-6-luna", 9, 9, "1"),
     )
@@ -197,7 +203,7 @@ def test_usage_adds_up_days_models_and_tools_of_the_callers_runs_only(
         _midnight(29).date().isoformat(): {
             "day": _midnight(29).date().isoformat(),
             "runs": 1,
-            "cost": 0,
+            "cost": pytest.approx(0.02),
         },
         _midnight(2).date().isoformat(): {
             "day": _midnight(2).date().isoformat(),
@@ -222,6 +228,12 @@ def test_usage_adds_up_days_models_and_tools_of_the_callers_runs_only(
             "model": "gpt-6-luna",
             "tokens": 30_000,
             "cost": pytest.approx(0.3),
+        },
+        {
+            "agent": "memory",
+            "model": "glm-5.3",
+            "tokens": 1_000,
+            "cost": pytest.approx(0.02),
         },
         {"agent": "zumi", "model": "unpriced", "tokens": 300, "cost": 0},
         {"agent": "zumi", "model": None, "tokens": 2, "cost": 0},

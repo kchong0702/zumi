@@ -6,9 +6,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import SpendSettings
+from src.features.runs.constants import MEMORY_AGENT
 from src.features.runs.pricing import model_cost, sandbox_cost
-from src.features.runs.repository import create_usage
-from src.features.runs.schemas import ModelUsage, ToolUsage
+from src.features.runs.repository import create_memory_usage, create_usage
+from src.features.runs.schemas import MemoryCall, ModelUsage, ToolUsage
 
 
 def model_usage(
@@ -84,13 +85,34 @@ async def save_sandbox(
 async def save_memory(
     sessions: async_sessionmaker[AsyncSession],
     spend: SpendSettings,
-    model: str,
     user_id: UUID,
-    run_id: str,
-    usage: UsageMetadata,
+    calls: list[MemoryCall],
 ) -> None:
-    """Saves what Hindsight's model used to keep what the user said in their run, at its
-    price in spend, as the agent memory's call"""
-    await save_usage(
-        sessions, user_id, run_id, model_usage(spend, "memory", "gateway", model, usage)
-    )
+    """Saves the calls Hindsight's model made for the user that aren't saved yet, at
+    its price in spend, as the agent memory's; logs it when that fails"""
+    usages: dict[str, ModelUsage] = {}
+    for call in calls:
+        read = call.input_tokens or 0
+        thought = call.thoughts_tokens or 0
+        written = (call.output_tokens or 0) + thought
+        usage = UsageMetadata(
+            input_tokens=read,
+            output_tokens=written,
+            total_tokens=read + written,
+            input_token_details={"cache_read": call.cached_tokens or 0},
+            output_token_details={"reasoning": thought},
+        )
+        usages[call.id] = model_usage(
+            spend, MEMORY_AGENT, "gateway", call.model, usage
+        ).model_copy(update={"created_at": call.ended_at})
+
+    log = structlog.stdlib.get_logger().bind(user_id=str(user_id))
+    try:
+        saved = await create_memory_usage(sessions, user_id, usages)
+    except SQLAlchemyError:
+        log.exception("what the user's memories cost was not saved")
+        return
+
+    for call_id in saved:
+        if usages[call_id].input_tokens == 0:
+            log.warning("Hindsight didn't report what a call used", call_id=call_id)
