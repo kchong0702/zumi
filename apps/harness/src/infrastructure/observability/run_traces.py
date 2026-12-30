@@ -20,6 +20,7 @@ from src.infrastructure.observability.errors import (
     RunsNotTraced,
     TraceNotFound,
 )
+from src.infrastructure.observability.private_answers import without_private_answers
 
 RunSource = Literal["real", "eval"]
 """Whether a run answered a user or a test case"""
@@ -52,6 +53,12 @@ def _submit(call: Callable[[], None]) -> None:
     future.add_done_callback(_pending.discard)
 
 
+def _leave_out_private_answers(span: LiveSpan) -> None:
+    """Leaves what the user's connected accounts answered out of the ended span"""
+    span.set_inputs(without_private_answers(span.inputs))
+    span.set_outputs(without_private_answers(span.outputs))
+
+
 def _connect(settings: Settings, stopping: threading.Event) -> None:
     """Traces runs once MLflow finds or makes the experiment, asking again every
     [evals] reconnect_s and logging only the first failure, until stopping is set"""
@@ -72,6 +79,7 @@ def _connect(settings: Settings, stopping: threading.Event) -> None:
     with _switch:
         if stopping.is_set():
             return
+        mlflow.tracing.configure(span_processors=[_leave_out_private_answers])
         mlflow.langchain.autolog(silent=True, run_tracer_inline=True)
         mlflow.tracing.enable()
         _review_queue = settings.evals.review_queue

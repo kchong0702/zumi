@@ -430,7 +430,9 @@ def _mcp_server(found: McpServer) -> FastMCP:
     ran = found.ran
     server = FastMCP("mcp")
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    @server.tool(
+        annotations=ToolAnnotations(readOnlyHint=True), structured_output=False
+    )
     def list_events(day: str) -> str:
         """Lists the user's calendar events on a day"""
         ran.append("list_events")
@@ -954,7 +956,7 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert set(mcp.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert result["content"] == (
-        f"<list_events untrusted>\n{json.dumps(EVENTS)}\n</list_events>"
+        f"<list_events untrusted private>\n{json.dumps(EVENTS)}\n</list_events>"
     )
     assert api.issued == [mcp.seen[0]]
     assert set(mcp.seen) == set(api.issued)
@@ -2044,6 +2046,41 @@ def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_inval
     assert "Nomad from work" in _system(research, 3)
     assert "Kubernetes" not in _system(research, 3)
     assert "Nomad" not in _system(research, 4)
+
+
+def test_what_a_connected_account_answers_is_left_out_of_the_runs_traces(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    mlflow_experiment: str,
+):
+    runs = [str(uuid4()), str(uuid4())]
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("list_events", day="today"),
+            AIMessage("One thing at 9."),
+            AIMessage("You're welcome."),
+        ]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        _run(client, realm, "What's on today?", runs[0])
+        _run(client, realm, "Thanks", runs[1])
+
+    mlflow.flush_trace_async_logging()
+    traces = [
+        trace.to_json()
+        for run_id in runs
+        for trace in mlflow.search_traces(
+            filter_string=f"trace.client_request_id = '{run_id}'", return_type="list"
+        )
+    ]
+    assert any("Dentist" in message.text for message in zumi.requests[-1])
+    assert len(traces) == 2
+    for trace in traces:
+        assert "Dentist" not in trace
+        assert "<list_events untrusted private>" in trace
 
 
 def test_the_research_agents_checks_in_a_zumi_run_are_feedback_on_its_trace(

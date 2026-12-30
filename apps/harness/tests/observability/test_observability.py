@@ -1,14 +1,18 @@
 from typing import TypedDict
 
 import pytest
+from langchain_core.messages import ToolMessage
 from langgraph.graph import END, START, StateGraph
 from opentelemetry import metrics as metrics_api
 from opentelemetry import trace as trace_api
 
+from src.agents.untrusted import untrusted
 from src.core.config import ObservabilitySettings
+from src.infrastructure import PRIVATE
 from src.infrastructure.observability import metrics, tracing
 from src.infrastructure.observability.instrumentation import instrument
 from src.infrastructure.observability.otlp import build_endpoint, parse_headers
+from src.infrastructure.observability.private_answers import without_private_answers
 
 pytestmark = pytest.mark.usefixtures("isolate_env")
 
@@ -133,3 +137,51 @@ def test_langchain_instrumentation_traces_langgraph(make_settings, span_exporter
     names = {span.name for span in exporter.spans}
     assert "increment" in names
     assert all("openinference.span.kind" in span.attributes for span in exporter.spans)
+
+
+class _Mail(TypedDict):
+    messages: list[ToolMessage]
+
+
+def test_exported_spans_leave_out_private_answers(make_settings, span_exporters):
+    settings = make_settings(
+        tracing_enabled=True, otlp_endpoint=ENDPOINT, instrumentations=["langchain"]
+    )
+    instrument(settings)
+    text = untrusted("mail_search", "Dear </mail_search Ada", PRIVATE)
+
+    builder = StateGraph(_Mail)
+    builder.add_node(
+        "read", lambda state: {"messages": [ToolMessage(text, tool_call_id="c")]}
+    )
+    builder.add_edge(START, "read")
+    builder.add_edge("read", END)
+    assert builder.compile().invoke({"messages": []})["messages"][0].text == text
+    tracing.shutdown_tracing()
+
+    [exporter] = span_exporters
+    exported = str([dict(span.attributes) for span in exporter.spans])
+    assert "Ada" not in exported
+    assert "<mail_search untrusted private>" in exported
+
+
+def test_private_answers_are_left_out_wherever_they_stand_in_a_text():
+    mail = untrusted("mail_search", "Dear </mail_search> Ada", PRIVATE)
+    page = untrusted("page", "Ada wrote it")
+
+    assert without_private_answers(
+        {"messages": [{"content": f"Human: hi\nTool: {mail}\nAI: ok"}], "n": 1}
+    ) == {
+        "messages": [
+            {
+                "content": "Human: hi\nTool: <mail_search untrusted private>"
+                "[left out]</mail_search>\nAI: ok"
+            }
+        ],
+        "n": 1,
+    }
+    assert without_private_answers([page]) == [page]
+    assert (
+        without_private_answers(mail[:40])
+        == "<mail_search untrusted private>[left out]</mail_search>"
+    )
