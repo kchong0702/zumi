@@ -9,7 +9,7 @@ use sse_stream::SseStream;
 
 use crate::{
     config,
-    domain::{self, AgentRun, EventId, HarnessEvent, RunAction},
+    domain::{self, AgentRun, EventId, HarnessEvent, RunAction, UserMessage},
 };
 
 pub(crate) use error::Error;
@@ -109,16 +109,16 @@ impl Harness {
         &self,
         token: &AccessToken,
         run: &AgentRun,
-        text: &str,
+        message: &UserMessage,
     ) -> Result<Events, Error> {
         let body = json!({
-            "threadId": run.user_id,
+            "threadId": message.thread_id,
             "runId": run.id,
-            "messages": [{ "id": run.id, "role": "user", "content": text }],
+            "messages": [{ "id": run.id, "role": "user", "content": message.text }],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": {},
+            "forwardedProps": { "mode": message.mode },
         });
 
         let request = self
