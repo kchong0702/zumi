@@ -33,7 +33,7 @@ use uuid::Uuid;
 use zumi_api::{
     background::Background,
     config::{
-        App, Config, Database, Environment, GiteaServer, HarnessServer, Mcp,
+        App, Config, Database, Environment, GiteaServer, HarnessServer, Marketplace, Mcp,
         OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi, Runs, Schedules,
         Search, SignIn, Site, Sources,
     },
@@ -832,6 +832,9 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             check_every: Duration::from_hours(1),
             start_attempts: 2,
             retry_every: Duration::from_millis(500),
+        },
+        marketplace: Marketplace {
+            catalog: "catalog.yaml".into(),
         },
         gitea: GiteaServer {
             url: "http://127.0.0.1:9".parse().unwrap(),
