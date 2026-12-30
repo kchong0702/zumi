@@ -8,15 +8,14 @@ use agent_runtime::{
     db,
     proto::{
         CreateRunRequest, Event, GetRunRequest, GetThreadRequest, LeaseRequest, LeaseResponse,
-        MultitaskStrategy, Run, RunStatus, StreamFrame, StreamRunRequest, Thread,
-        checkpoints_client::CheckpointsClient,
-        ends_client::EndsClient,
+        MultitaskStrategy, Run, RunStatus, StreamRunRequest, StreamRunResponse, Thread,
+        checkpoint_service_client::CheckpointServiceClient,
         lease_request::{self, Acquire, Events, Finish},
         lease_response::{self, Leased},
-        runs_client::RunsClient,
-        stream_frame,
-        threads_client::ThreadsClient,
-        worker_client::WorkerClient,
+        run_service_client::RunServiceClient,
+        stream_run_response,
+        thread_service_client::ThreadServiceClient,
+        worker_service_client::WorkerServiceClient,
     },
     server,
 };
@@ -270,11 +269,10 @@ impl Lessee {
 
 pub struct Runtime {
     pub pool: PgPool,
-    pub runs: RunsClient<Channel>,
-    pub threads: ThreadsClient<Channel>,
-    pub ends: EndsClient<Channel>,
-    pub checkpoints: CheckpointsClient<Channel>,
-    pub worker: WorkerClient<Channel>,
+    pub runs: RunServiceClient<Channel>,
+    pub threads: ThreadServiceClient<Channel>,
+    pub checkpoints: CheckpointServiceClient<Channel>,
+    pub worker: WorkerServiceClient<Channel>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<anyhow::Result<()>>,
     _socket_dir: TempDir,
@@ -304,12 +302,11 @@ impl Runtime {
 
         Self {
             pool,
-            runs: RunsClient::new(channel.clone()),
-            threads: ThreadsClient::new(channel.clone()),
-            ends: EndsClient::new(channel.clone()),
-            checkpoints: CheckpointsClient::new(channel.clone())
+            runs: RunServiceClient::new(channel.clone()),
+            threads: ThreadServiceClient::new(channel.clone()),
+            checkpoints: CheckpointServiceClient::new(channel.clone())
                 .max_decoding_message_size(MAX_MESSAGE_SIZE),
-            worker: WorkerClient::new(channel)
+            worker: WorkerServiceClient::new(channel)
                 .max_decoding_message_size(MAX_MESSAGE_SIZE)
                 .max_encoding_message_size(MAX_MESSAGE_SIZE),
             stop,
@@ -324,7 +321,7 @@ impl Runtime {
     }
 
     pub async fn create(&self, request: CreateRunRequest) -> Result<Run, Status> {
-        let response = self.runs.clone().create(request).await?.into_inner();
+        let response = self.runs.clone().create_run(request).await?.into_inner();
 
         Ok(response.run.unwrap())
     }
@@ -332,7 +329,7 @@ impl Runtime {
     pub async fn run(&self, run_id: &str) -> Run {
         self.runs
             .clone()
-            .get(GetRunRequest {
+            .get_run(GetRunRequest {
                 run_id: run_id.to_owned(),
                 include_input: false,
             })
@@ -357,10 +354,10 @@ impl Runtime {
         panic!("run {run_id} never became {status:?}");
     }
 
-    pub async fn stream(&self, run_id: &str, after_event_id: i64) -> Streaming<StreamFrame> {
+    pub async fn stream(&self, run_id: &str, after_event_id: i64) -> Streaming<StreamRunResponse> {
         self.runs
             .clone()
-            .stream(StreamRunRequest {
+            .stream_run(StreamRunRequest {
                 run_id: run_id.to_owned(),
                 after_event_id,
             })
@@ -373,7 +370,7 @@ impl Runtime {
         &self,
         run_id: &str,
         after_event_id: i64,
-    ) -> Vec<stream_frame::Frame> {
+    ) -> Vec<stream_run_response::Frame> {
         let mut stream = self.stream(run_id, after_event_id).await;
         let mut frames = Vec::new();
 
@@ -387,12 +384,14 @@ impl Runtime {
     pub async fn thread(&self, thread_id: &str) -> Thread {
         self.threads
             .clone()
-            .get(GetThreadRequest {
+            .get_thread(GetThreadRequest {
                 thread_id: thread_id.to_owned(),
             })
             .await
             .unwrap()
             .into_inner()
+            .thread
+            .unwrap()
     }
 
     pub async fn mark_running(&self, run_id: &str) {

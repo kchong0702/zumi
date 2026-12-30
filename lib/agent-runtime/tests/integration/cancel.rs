@@ -14,7 +14,7 @@ async fn cancel(runtime: &Runtime, run_id: &str) {
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: run_id.to_owned(),
             queued_only: false,
         })
@@ -145,7 +145,7 @@ async fn deleting_the_thread_takes_the_lease_away(_: PgPoolOptions, options: PgC
     runtime
         .threads
         .clone()
-        .delete(DeleteThreadRequest {
+        .delete_thread(DeleteThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await
@@ -267,7 +267,7 @@ async fn cancelling_the_thread_of_a_superseded_run_that_yields_ends_it(
     runtime
         .threads
         .clone()
-        .cancel(CancelThreadRequest {
+        .cancel_thread(CancelThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await

@@ -4,8 +4,8 @@ use agent_runtime::{
     config::Config,
     proto::{
         Blob, CancelReason, CancelRunRequest, CreateRunRequest, DeleteThreadRequest,
-        GetTupleRequest, MultitaskStrategy, PutCheckpoint, RunStatus, ThreadStatus, TypedValue,
-        lease_request, lease_response,
+        GetCheckpointTupleRequest, MultitaskStrategy, PutCheckpoint, RunStatus, ThreadStatus,
+        TypedValue, lease_request, lease_response,
     },
 };
 use serde_json::json;
@@ -42,7 +42,7 @@ async fn has_checkpoint(runtime: &Runtime, thread_id: &str) -> bool {
     runtime
         .checkpoints
         .clone()
-        .get_tuple(GetTupleRequest {
+        .get_checkpoint_tuple(GetCheckpointTupleRequest {
             thread_id: thread_id.into(),
             checkpoint_ns: String::new(),
             checkpoint_id: None,
@@ -118,7 +118,7 @@ async fn a_cancel_during_a_checkpoint_frame_waits_for_it_then_reaches_the_worker
             acting
                 .runs
                 .clone()
-                .cancel(CancelRunRequest {
+                .cancel_run(CancelRunRequest {
                     run_id,
                     queued_only: false,
                 })
@@ -152,7 +152,7 @@ async fn a_delete_during_a_checkpoint_frame_removes_the_checkpoint_it_saved(
             acting
                 .threads
                 .clone()
-                .delete(DeleteThreadRequest { thread_id })
+                .delete_thread(DeleteThreadRequest { thread_id })
                 .await
                 .unwrap();
             acting
@@ -307,7 +307,7 @@ async fn only_one_of_two_answers_to_a_pause_is_taken(_: PgPoolOptions, options: 
             interrupted_by: Some(paused.run_id.clone()),
             ..new_run(&thread_id, MultitaskStrategy::Reject)
         };
-        tokio::spawn(async move { runs.create(answer).await })
+        tokio::spawn(async move { runs.create_run(answer).await })
     });
 
     wait_for_lock_waits(&mut watcher, 2).await;
@@ -371,7 +371,7 @@ async fn a_cancel_committed_right_after_the_lease_reaches_the_worker(
     let mut runs = cancelling.runs.clone();
     let run_id = created.run_id.clone();
     let cancel = tokio::spawn(async move {
-        runs.cancel(CancelRunRequest {
+        runs.cancel_run(CancelRunRequest {
             run_id,
             queued_only: false,
         })

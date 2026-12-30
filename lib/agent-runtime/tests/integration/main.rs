@@ -2,7 +2,7 @@ mod common;
 
 mod cancel;
 mod checkpoints;
-mod ends;
+mod ended_runs;
 mod heartbeat;
 mod lease;
 mod migrations;
