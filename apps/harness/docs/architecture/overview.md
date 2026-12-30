@@ -1,6 +1,6 @@
 # Harness architecture
 
-The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag-ui.com) protocol with server-sent events, one app for every agent. A channel service in front of it, not built yet, will carry each user's desktop app, mobile app, WhatsApp or voice to it. Every request carries a Keycloak token, and the harness keeps each user's threads, runs, events, transcript and usage in Postgres. Read this page before you change how the harness is put together: its layers, agents, tools or how agents are served. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the harness](../development/getting-started.md) to start it.
+The harness serves Zumi's agents over HTTP, speaking the [AG-UI](https://docs.ag-ui.com) protocol with server-sent events, one app for every agent. The channel service in front of it carries each user's desktop app to it. Every request carries a Keycloak token, and the harness keeps each user's threads, runs, events, transcript and usage in Postgres. Read this page before you change how the harness is put together: its layers, agents, tools or how agents are served. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the harness](../development/getting-started.md) to start it.
 
 ## Layers
 
