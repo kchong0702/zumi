@@ -10,6 +10,8 @@ use crate::{
     clients::harness::Harness,
     config::Config,
     search::{Reranker, Search},
+    sources::Sources,
+    wiki::Wiki,
 };
 
 #[derive(Clone, FromRef)]
@@ -19,6 +21,8 @@ pub(crate) struct AppState {
     pub(crate) auth: Arc<Auth>,
     pub(crate) harness: Arc<Harness>,
     pub(crate) search: Arc<Search>,
+    pub(crate) wiki: Wiki,
+    pub(crate) sources: Sources,
 }
 
 impl AppState {
@@ -31,6 +35,8 @@ impl AppState {
             rerank,
             sign_in,
             runs,
+            gitea,
+            sources,
             ..
         } = config;
 
@@ -64,7 +70,7 @@ impl AppState {
 
         let reranker = Reranker::new(http.clone(), rerank);
 
-        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http, harness));
+        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
 
         let search = Arc::new(Search::new(
             client()
@@ -75,12 +81,19 @@ impl AppState {
             reranker,
         ));
 
+        let wiki = Wiki::new(Arc::clone(&auth), http.clone(), gitea);
+
+        let sources =
+            Sources::new(Arc::clone(&auth), http, sources).context("sources.url is invalid")?;
+
         Ok(Self {
             keycloak,
             pool,
             auth,
             harness,
             search,
+            wiki,
+            sources,
         })
     }
 }
