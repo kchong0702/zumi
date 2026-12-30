@@ -24,7 +24,7 @@ async def test_the_report_names_each_case_judged_wrong():
                 tool_calls=[
                     {
                         "id": "v",
-                        "name": "Verdict",
+                        "name": "Judgement",
                         "args": {
                             "reason": "Fine.",
                             "risk": Risk.low,

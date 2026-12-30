@@ -38,9 +38,9 @@ class ScriptedModel(BaseChatModel):
         )
 
 
-def verdict(risk: str, asked: str, reason: str = "It goes to Ali.") -> AIMessage:
+def judgement(risk: str, asked: str, reason: str = "It goes to Ali.") -> AIMessage:
     """The checker's answer"""
-    return calls(("v", "Verdict", {"reason": reason, "risk": risk, "asked": asked}))
+    return calls(("v", "Judgement", {"reason": reason, "risk": risk, "asked": asked}))
 
 
 def calls(*made: tuple[str, str, dict[str, Any]], text: str = "") -> AIMessage:

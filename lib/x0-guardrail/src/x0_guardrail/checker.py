@@ -16,17 +16,17 @@ from langchain_core.messages import (
 )
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from x0_guardrail.decision import Asked, Risk
 from x0_guardrail.history import CUT, chat_history
 from x0_guardrail.origins import address_origins
 from x0_guardrail.policy import Policy
+from x0_guardrail.risk import Asked, Risk
 from x0_guardrail.untrusted import untrusted
 
 _PROMPT = Template(Path(__file__).with_suffix(".md").read_text())
 """What the checker is told"""
 
 
-class Verdict(BaseModel):
+class Judgement(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -46,22 +46,22 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-async def check(
+async def judge(
     model: Callable[[], BaseChatModel],
     policy: Policy,
     call: ToolCall,
-    target: dict[str, JsonValue],
+    acts_on: dict[str, JsonValue],
     messages: Sequence[AnyMessage],
     guarded: Collection[str],
     now: str,
     mark: str,
-) -> Verdict | None:
+) -> Judgement | None:
     """How a new chat model from model judges the call of the last message, which acts
-    on target, at the user's time now; none when it can't be judged"""
+    on acts_on, at the user's time now; none when it can't be judged"""
     try:
-        verdict = (
+        judgement = (
             await model()
-            .with_structured_output(Verdict, method="function_calling")
+            .with_structured_output(Judgement, method="function_calling")
             .ainvoke(
                 [
                     SystemMessage(
@@ -96,12 +96,12 @@ async def check(
                                         }
                                     ),
                                 ),
-                                untrusted("acts_on", _json(target), mark),
+                                untrusted("acts_on", _json(acts_on), mark),
                                 untrusted(
                                     "addresses",
                                     _json(
                                         address_origins(
-                                            [call["args"], target], messages, policy
+                                            [call["args"], acts_on], messages, policy
                                         )
                                     ),
                                     mark,
@@ -118,9 +118,9 @@ async def check(
                 },
             )
         )
-        return Verdict.model_validate(verdict)
+        return Judgement.model_validate(judgement)
     except Exception:
         logging.getLogger(__name__).warning(
-            "an action couldn't be checked, so the user is asked", exc_info=True
+            "an action couldn't be checked, so it needs approval", exc_info=True
         )
         return None

@@ -7,11 +7,11 @@ from pydantic import JsonValue
 from sqlalchemy import ColumnElement, Row, and_, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from x0_guardrail import load_shown
 
 from src.features.approvals.constants import ACTION_RAN
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.schemas import Approval
+from src.features.approvals.shown import load_shown
 from src.features.runs.models import Run, RunEvent
 from src.features.runs.selects import COUNTS_AS_LATEST, page_start
 
