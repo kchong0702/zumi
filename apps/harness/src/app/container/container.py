@@ -82,7 +82,7 @@ class Container(containers.DeclarativeContainer):
 
     store = providers.Singleton(AsyncPostgresStore, pool)
     """LangGraph's Postgres store: what each user knows, one item per topic, each
-    user's preferences; made inside the running event loop"""
+    user's preferences and approval choices; made inside the running event loop"""
 
     label_model = providers.Factory(
         llm_provider,

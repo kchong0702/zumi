@@ -1,0 +1,29 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Status {
+    Waiting,
+    Allowed,
+    Auto,
+    Always,
+    Denied,
+    Replaced,
+    Expired,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Approval {
+    id: String,
+    run_id: String,
+    thread_id: Uuid,
+    tool: String,
+    args: Map<String, Value>,
+    details: Option<String>,
+    reason: Option<String>,
+    can_always_allow: bool,
+    status: Status,
+}

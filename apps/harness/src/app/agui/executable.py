@@ -32,6 +32,10 @@ class Executable(BaseModel):
     research-agent, whose answer a run's forwardedProps.save may name; none when the
     agent saves no answers"""
 
+    asks_approval: bool = False
+    """Whether the agent stops to ask the user before some of its tools run, which a new
+    message from the user turns down"""
+
     open_graph: Callable[
         [UUID, RunTokenAuth | None, UUID],
         AbstractAsyncContextManager[CompiledStateGraph],

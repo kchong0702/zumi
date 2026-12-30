@@ -662,15 +662,25 @@ async fn reads_and_saves_the_users_preferences_with_a_token_exchanged_for_the_ha
     let env = Env::start().await;
 
     let before = env.get("/api/preferences").await;
-    let saved = env.put("/api/preferences", r#"{"followUp":"steer"}"#).await;
+
+    let saved = env
+        .put("/api/preferences", r#"{"approvals":"always_approve"}"#)
+        .await;
+
     let after = env.get("/api/preferences").await;
 
     assert_eq!(before, (StatusCode::OK, json!({ "followUp": "queue" })));
-    assert_eq!(saved, (StatusCode::OK, json!({ "followUp": "steer" })));
-    assert_eq!(after, (StatusCode::OK, json!({ "followUp": "steer" })));
+    assert_eq!(
+        saved,
+        (StatusCode::OK, json!({ "approvals": "always_approve" }))
+    );
+    assert_eq!(
+        after,
+        (StatusCode::OK, json!({ "approvals": "always_approve" }))
+    );
     assert_eq!(
         env.harness.preferences(ME),
-        Some(json!({ "followUp": "steer" }))
+        Some(json!({ "approvals": "always_approve" }))
     );
 
     let requests = env.harness.requests();

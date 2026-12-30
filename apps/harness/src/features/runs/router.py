@@ -11,10 +11,12 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.approvals.router import get_approval_service
 from src.auth.dependencies import bearer, current_user
 from src.auth.schemas import User
 from src.core.runners.runner import Runner
 from src.db.session import database
+from src.features.approvals.service import ApprovalService
 from src.features.runs.schemas import ForwardedProps, RunRead
 from src.features.runs.service import RunService
 from src.features.threads.router import get_thread_service
@@ -32,6 +34,7 @@ def get_run_service(
     sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
     runs: Annotated[Runner, Depends(runner)],
     threads: Annotated[ThreadService, Depends(get_thread_service)],
+    approvals: Annotated[ApprovalService, Depends(get_approval_service)],
     request: Request,
 ) -> RunService:
     """The run service on the harness's tables, the runner and the agents"""
@@ -41,6 +44,7 @@ def get_run_service(
         request.app.state.registry,
         request.app.state.agents,
         threads,
+        approvals,
         lambda: request.app.state.store,
     )
 

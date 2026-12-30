@@ -18,6 +18,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from z0_guardrail import GuardrailSettings
 
 from src.agents import Agent, described
 from src.agents.learner import LearnerMiddleware
@@ -29,6 +30,7 @@ from src.agents.memory import (
 from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
+from src.agents.zumi.approval_middleware import ApprovalMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
@@ -106,12 +108,14 @@ async def open_zumi(
     runner: Callable[[], Runner],
     deep_research: DeepResearchSettings,
     cancel_wait_s: float,
+    check_model: Callable[[], BaseChatModel],
+    guardrail: GuardrailSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
-    nothing of the user's, the MCP server's read-only tools but web_search, whose
-    answers are untrusted unless they are about the user's jobs, and its tools that
-    schedule jobs, both with the run's tokens, the skills the user installed, the time
-    where the user is, the user's memories, recalled and kept, deep research as
+    nothing of the user's, the MCP server's tools but web_search, whose answers are
+    untrusted unless they are about the user's jobs, with the run's tokens, the user's
+    OK before one that changes something as they chose, the skills the user installed,
+    the time where the user is, the user's memories, recalled and kept, deep research as
     background tasks and the user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
@@ -124,7 +128,7 @@ async def open_zumi(
             run_tokens,
             {"read_file", *(tool.name for tool in [*own_tools, *tasks.tools])},
             [_untrusted_accounts],
-            writes=SCHEDULE_TOOLS,
+            writes=True,
         ),
         load_skills(mcp, run_tokens),
     )
@@ -148,6 +152,13 @@ async def open_zumi(
             ),
             *await installed_skills(skill_files),
             PatchToolCallsMiddleware(),
+            ApprovalMiddleware(
+                mcp_tools,
+                store(),
+                user_id,
+                check_model,
+                guardrail,
+            ),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
             LearnerMiddleware(
@@ -206,6 +217,16 @@ class ZumiContainer(containers.DeclarativeContainer):
     )
     """A new chat model for zumi's model"""
 
+    check_model = providers.Factory(
+        llm_provider,
+        settings.provided.approvals.check_model,
+        models=settings.provided.models,
+        reasoning_effort=settings.provided.approvals.check_reasoning_effort,
+        max_tokens=settings.provided.approvals.check_max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that judges Zumi's actions before they run"""
+
     agent_executable = providers.Singleton(
         Executable,
         name="zumi",
@@ -213,6 +234,7 @@ class ZumiContainer(containers.DeclarativeContainer):
         thread_kinds=frozenset({ThreadKind.general}),
         shared_state={"notes": "saved_notes"},
         answer_name="research-agent",
+        asks_approval=True,
         open_graph=providers.Factory(
             partial,
             open_zumi,
@@ -231,6 +253,8 @@ class ZumiContainer(containers.DeclarativeContainer):
             runner=runner,
             deep_research=settings.provided.deep_research,
             cancel_wait_s=settings.provided.runs.cancel_wait_s,
+            check_model=check_model.provider,
+            guardrail=settings.provided.approvals.guardrail,
         ),
     )
     """zumi served over AG-UI, built for each run"""

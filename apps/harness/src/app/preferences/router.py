@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, Request
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
+from z0_guardrail import Mode
 
+from src.agents.zumi.approval_choices import get_approval_mode, set_approval_mode
 from src.auth.dependencies import current_user
 from src.auth.schemas import User
 from src.features.runs.enums import Delivery
@@ -26,11 +28,17 @@ class Preferences(BaseModel):
     """What a message the user sends while a run holds its thread does: waits for the
     run to end, or joins the run before its next model call"""
 
+    approvals: Mode = Mode.auto
+    """When Zumi asks the user before it changes something"""
+
 
 async def get_preferences(store: BaseStore, user_id: UUID) -> Preferences:
     """The user's preferences, with the default for each they never set"""
     item = await store.aget(("users", str(user_id), "preferences"), "follow_up")
-    return Preferences() if item is None else Preferences(follow_up=item.value["value"])
+    return Preferences(
+        follow_up=Delivery.queue if item is None else item.value["value"],
+        approvals=await get_approval_mode(store, user_id),
+    )
 
 
 @router.get("")
@@ -47,11 +55,14 @@ async def set_preferences(
     request: Request,
     user: Annotated[User, Depends(current_user)],
 ) -> Preferences:
-    """Saves the caller's preferences, which apply to the messages they send from now
-    on"""
-    await request.app.state.store.aput(
-        ("users", str(user.id), "preferences"),
-        "follow_up",
-        {"value": preferences.follow_up},
-    )
-    return preferences
+    """Saves the preferences given, which apply from now on, and returns them all"""
+    store = request.app.state.store
+    if "follow_up" in preferences.model_fields_set:
+        await store.aput(
+            ("users", str(user.id), "preferences"),
+            "follow_up",
+            {"value": preferences.follow_up},
+        )
+    if "approvals" in preferences.model_fields_set:
+        await set_approval_mode(store, user.id, preferences.approvals)
+    return await get_preferences(store, user.id)

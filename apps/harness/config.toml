@@ -292,6 +292,17 @@ pass_share = 0.8
 mark_model = "glm-5.3"
 mark_max_tokens = 2000
 
+[approvals]
+expires_after = "PT24H"
+check_model = "glm-5.3"
+check_max_tokens = 2000
+
+[approvals.guardrail]
+max_entries = 40
+max_text_chars = 8000
+max_reply_chars = 1500
+cut = "[cut here]"
+
 [models."glm-5.3"]
 family = "glm"
 provider = "gateway"

@@ -2,6 +2,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import UTC, datetime
+from typing import override
 from uuid import UUID, uuid4
 
 import jsonpatch
@@ -10,10 +11,12 @@ from ag_ui.core import (
     BaseEvent,
     CustomEvent,
     EventType,
+    Interrupt,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     StateDeltaEvent,
     StateSnapshotEvent,
     SubagentFinishedEvent,
@@ -28,10 +31,11 @@ from ag_ui.core import (
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, StateUpdate
 from openai import OpenAIError
 
 from src.agents.learner.quizzes import WRITE_QUIZ
@@ -41,6 +45,12 @@ from src.app.agui.run_registry import RunRegistry
 from src.app.agui.usage import RunUsage
 from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.runs.enums import RunErrorCode
+
+NOT_FINISHED = (
+    "This didn't finish: the user didn't say yes to it, or stopped it while it ran. "
+    "Follow their latest message."
+)
+"""What Zumi hears of an action it asked for once the chat goes on without it"""
 
 
 def user_text(message: UserMessage) -> str:
@@ -94,12 +104,55 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+class _ResumingAgent(LangGraphAgent):
+    @override
+    def _build_command_from_agui_resume(
+        self, entries: list, *, open_interrupts: list[Interrupt] | None = None
+    ) -> Command:
+        """Each answer by the interrupt it is for, since several may wait at once"""
+        return Command(resume={entry.interrupt_id: entry.payload for entry in entries})
+
+
 class SharedState:
     def __init__(self) -> None:
         """The agent's shared state as last saved and as the run's latest state event
         holds it"""
         self.saved: dict[str, object] = {}
         self.sent: dict[str, object] | None = None
+
+
+async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
+    """Closes every unfinished call of a thread that stopped at an action, keeping what
+    the finished ones did, in a checkpoint of no run, so LangGraph takes the turn's input"""
+    state = await graph.aget_state(config)
+    if not state.interrupts:
+        return
+    messages = state.values["messages"]
+    asked = next(
+        message for message in reversed(messages) if isinstance(message, AIMessage)
+    )
+    done = {
+        message.tool_call_id for message in messages if isinstance(message, ToolMessage)
+    }
+    closed = [
+        ToolMessage(
+            NOT_FINISHED, name=call["name"], tool_call_id=call["id"], status="error"
+        )
+        for call in asked.tool_calls
+        if call["id"] not in done
+    ]
+    await graph.abulk_update_state(
+        {**config, "metadata": {"run_id": ""}},
+        [
+            [
+                StateUpdate(values, as_node="tools")
+                for values in (
+                    *(task.result for task in state.tasks if task.result),
+                    {"messages": closed},
+                )
+            ]
+        ],
+    )
 
 
 async def agent_events(
@@ -178,6 +231,8 @@ async def agent_events(
                     else None,
                 )
                 return
+            if served.asks_approval and not turn.resume and goes_on is turn:
+                await _turn_down(graph, config)
             if turn.resume and not resumed:
                 state = await graph.aget_state(config)
                 if {entry.interrupt_id for entry in turn.resume} - {
@@ -189,7 +244,7 @@ async def agent_events(
                         code=RunErrorCode.invalid_resume,
                     )
                     return
-            agent = LangGraphAgent(
+            agent = _ResumingAgent(
                 name=served.name,
                 graph=graph,
                 config={
@@ -202,6 +257,7 @@ async def agent_events(
                     "metadata": {
                         **graph.config.get("metadata", {}),
                         "run_id": turn.run_id,
+                        "approval": (turn.forwarded_props or {}).get("approval"),
                     },
                 },
                 enable_legacy_on_interrupt_event=False,
@@ -270,6 +326,13 @@ async def agent_events(
                         )
                     ):
                         continue
+                    if (
+                        served.asks_approval
+                        and isinstance(event, RunFinishedEvent)
+                        and isinstance(event.outcome, RunFinishedInterruptOutcome)
+                    ):
+                        for interrupt in event.outcome.interrupts:
+                            interrupt.reason = "tool_call"
                     finished = finished or event.type in (
                         EventType.RUN_FINISHED,
                         EventType.RUN_ERROR,

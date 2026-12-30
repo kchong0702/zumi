@@ -1,0 +1,200 @@
+import asyncio
+import operator
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Annotated, Any, NotRequired, TypedDict, override
+from uuid import UUID
+
+from langchain.agents.middleware import (
+    AgentState,
+    HumanInTheLoopMiddleware,
+    InterruptOnConfig,
+    ToolCallRequest,
+)
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AnyMessage, ToolCall, ToolMessage
+from langchain_core.tools import BaseTool
+from langgraph.runtime import Runtime
+from langgraph.store.base import BaseStore
+from langgraph.types import Command, Overwrite
+from pydantic import JsonValue
+from z0_guardrail import Decision, Guardrail, GuardrailSettings, Mode, Reason, Verdict
+
+from src.agents.zumi.approval_choices import get_approval_mode, list_always_allowed
+from src.agents.zumi.approval_policy import POLICY
+from src.agents.zumi.tell_time import user_time
+from src.features.approvals.enums import ApprovalStatus
+from src.features.approvals.shown import Shown, dump_shown
+from src.infrastructure import PRIVATE
+
+
+class CheckedCall(TypedDict):
+    verdict: dict[str, JsonValue]
+    """The guardrail's verdict without its message"""
+
+    shown: str
+    """What the user is shown with the call, from dump_shown"""
+
+
+class ActionRan(TypedDict):
+    tool_call_id: str
+    """The model's call"""
+
+    name: str
+    """The tool called"""
+
+    args: dict[str, JsonValue]
+    """What it was called with"""
+
+    description: str
+    """What the user is shown with the call, from dump_shown"""
+
+    status: ApprovalStatus
+    """always when the user always allows the tool, else auto"""
+
+
+class ApprovalState(AgentState):
+    checked_calls: NotRequired[dict[str, CheckedCall]]
+    """What was decided on each call of the latest model message that changes something,
+    by tool call id"""
+
+    actions_ran: Annotated[NotRequired[list[ActionRan]], operator.add]
+    """The calls that ran without asking since the agent last started"""
+
+
+class ApprovalMiddleware(HumanInTheLoopMiddleware):
+    state_schema = ApprovalState
+
+    def __init__(
+        self,
+        tools: Sequence[BaseTool],
+        store: BaseStore,
+        user_id: UUID,
+        check_model: Callable[[], BaseChatModel],
+        guardrail: GuardrailSettings,
+    ) -> None:
+        """Has the guardrail decide on user_id's calls of the tools not marked
+        read-only, and asks the user about those that need approval"""
+        config = InterruptOnConfig(
+            allowed_decisions=["approve", "edit", "reject"],
+            description=lambda call, state, runtime: state["checked_calls"][call["id"]][
+                "shown"
+            ],
+            when=lambda request: (
+                Verdict.model_validate(
+                    request.state["checked_calls"][request.tool_call["id"]]["verdict"]
+                ).needs_approval
+            ),
+        )
+        super().__init__(
+            {
+                tool.name: config
+                for tool in tools
+                if not (tool.metadata or {}).get("readOnlyHint")
+            },
+            interrupt_mode="per_call",
+        )
+        self._guardrail = Guardrail(
+            POLICY, check_model, self.interrupt_on, guardrail, PRIVATE
+        )
+        self._store = store
+        self._user_id = user_id
+
+    async def _check(
+        self,
+        call: ToolCall,
+        messages: Sequence[AnyMessage],
+        now: str,
+        mode: Mode,
+        always_allowed: Sequence[str],
+    ) -> CheckedCall:
+        """What the guardrail decides on the call of the last message, and what the user
+        is shown with it"""
+        verdict = await self._guardrail.evaluate(
+            call, messages, now, None, mode, always_allowed
+        )
+        return CheckedCall(
+            verdict=verdict.model_dump(mode="json", exclude={"message"}),
+            shown=dump_shown(Shown(verdict.message)),
+        )
+
+    @override
+    async def abefore_agent(
+        self, state: ApprovalState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Starts with no calls that ran without asking"""
+        return {"actions_ran": Overwrite([])}
+
+    @override
+    async def aafter_model(
+        self, state: ApprovalState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Checks each call of the model's message that changes something"""
+        messages = state["messages"]
+        calls = [
+            call
+            for call in getattr(messages[-1], "tool_calls", [])
+            if call["name"] in self.interrupt_on
+        ]
+        if not calls:
+            return None
+        timezone = state.get("timezone")
+        now, known = user_time(timezone)
+        now = f"{now} {timezone if known else 'UTC'}"
+        mode = await get_approval_mode(self._store, self._user_id)
+        always_allowed = await list_always_allowed(self._store, self._user_id)
+        checked = await asyncio.gather(
+            *(self._check(call, messages, now, mode, always_allowed) for call in calls)
+        )
+        return {
+            "checked_calls": {
+                call["id"]: check for call, check in zip(calls, checked, strict=True)
+            }
+        }
+
+    @override
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Runs, refuses or asks the user about the call as was decided, asking without
+        the tool since LangGraph can't describe nested arguments, and records one that
+        ran without asking"""
+        call = request.tool_call
+        if call["name"] not in self.interrupt_on:
+            return await handler(request)
+        checked: CheckedCall = request.state["checked_calls"][call["id"]]
+        verdict = Verdict.model_validate(checked["verdict"])
+        if verdict.decision == Decision.deny and not verdict.needs_approval:
+            return ToolMessage(
+                checked["shown"],
+                name=call["name"],
+                tool_call_id=call["id"],
+                status="error",
+            )
+        result = await super().awrap_tool_call(
+            request.override(tool=None),
+            lambda allowed: handler(allowed.override(tool=request.tool)),
+        )
+        if (
+            verdict.decision != Decision.allow
+            or not isinstance(result, ToolMessage)
+            or result.status == "error"
+        ):
+            return result
+        return Command(
+            update={
+                "messages": [result],
+                "actions_ran": [
+                    ActionRan(
+                        tool_call_id=call["id"],
+                        name=call["name"],
+                        args=call["args"],
+                        description=checked["shown"],
+                        status=ApprovalStatus.always
+                        if verdict.reason == Reason.always_allowed
+                        else ApprovalStatus.auto,
+                    )
+                ],
+            }
+        )
