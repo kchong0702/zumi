@@ -22,6 +22,7 @@ pub(crate) enum ErrorCode {
     TopicsNotLoaded,
     QuizzesNotLoaded,
     AlreadyAnswered,
+    DailyLimitReached,
     AnswersNotRecorded,
     ExperimentsNotLoaded,
     ExperimentNotRun,
@@ -45,6 +46,9 @@ impl ErrorCode {
             Self::TopicsNotLoaded => "Unable to load what you know right now. Try again.",
             Self::QuizzesNotLoaded => "Unable to load your quizzes right now. Try again.",
             Self::AlreadyAnswered => "You already answered this question.",
+            Self::DailyLimitReached => {
+                "You've reached your daily limit. You can raise it in Usage, or carry on after it resets."
+            }
             Self::AnswersNotRecorded => "Unable to record your answer right now. Try again.",
             Self::ExperimentsNotLoaded => "Unable to load your experiments right now. Try again.",
             Self::ExperimentNotRun => "Unable to run this experiment right now. Try again.",
@@ -73,6 +77,8 @@ pub(crate) enum Error {
     Invalid,
     #[error("the quiz is already answered")]
     AlreadyAnswered,
+    #[error("the user reached their daily limit")]
+    DailyLimitReached,
     #[error("the user changed the result in the note")]
     ResultEdited,
     #[error("as many experiments run as may")]
@@ -114,6 +120,7 @@ impl Error {
     pub(crate) fn recording_answers(self) -> Self {
         match self {
             Self::Refused(StatusCode::CONFLICT) => Self::AlreadyAnswered,
+            Self::Refused(StatusCode::PAYMENT_REQUIRED) => Self::DailyLimitReached,
             error => Self::Unavailable {
                 error: Box::new(error),
                 code: ErrorCode::AnswersNotRecorded,
@@ -220,6 +227,7 @@ impl IntoResponse for Error {
             }
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::AlreadyAnswered => (StatusCode::CONFLICT, ErrorCode::AlreadyAnswered),
+            Self::DailyLimitReached => (StatusCode::PAYMENT_REQUIRED, ErrorCode::DailyLimitReached),
             Self::ResultEdited => (StatusCode::CONFLICT, ErrorCode::ResultEdited),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
             Self::Settings(_) => {
