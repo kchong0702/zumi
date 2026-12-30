@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.features.approvals.constants import ACTION_RAN
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.schemas import Approval
+from src.features.approvals.target import load_target
 from src.features.runs.models import Run, RunEvent
 from src.features.runs.selects import COUNTS_AS_LATEST, page_start
 
@@ -45,7 +46,7 @@ def _told(
             tool_call_id=action["tool_call_id"],
             tool=action["name"],
             args=action["args"],
-            details=action["description"] or None,
+            target=load_target(action["description"]),
             question=action.get("question"),
             status=status,
             expires_at=run.finished_at + expires_after

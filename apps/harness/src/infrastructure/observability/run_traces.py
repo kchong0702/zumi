@@ -20,7 +20,10 @@ from src.infrastructure.observability.errors import (
     RunsNotTraced,
     TraceNotFound,
 )
-from src.infrastructure.observability.private_answers import without_private_answers
+from src.infrastructure.observability.private_answers import (
+    clean_errors,
+    without_private_answers,
+)
 
 RunSource = Literal["real", "eval"]
 """Whether a run answered a user or a test case"""
@@ -57,6 +60,7 @@ def _leave_out_private_answers(span: LiveSpan) -> None:
     """Leaves what the user's connected accounts answered out of the ended span"""
     span.set_inputs(without_private_answers(span.inputs))
     span.set_outputs(without_private_answers(span.outputs))
+    clean_errors(span._span)
 
 
 def _connect(settings: Settings, stopping: threading.Event) -> None:

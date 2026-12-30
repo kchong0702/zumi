@@ -1,6 +1,9 @@
 import re
 from typing import Any
 
+from opentelemetry.sdk.trace import Event, ReadableSpan
+from opentelemetry.trace import Status
+
 PRIVATE = "untrusted private"
 """How the tag around an answer from a user's connected account marks it"""
 
@@ -16,3 +19,18 @@ def without_private_answers(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return [without_private_answers(held) for held in value]
     return value
+
+
+def clean_errors(span: ReadableSpan) -> None:
+    """Leaves private answers out of the errors an ended span recorded"""
+    span._events = [
+        Event(
+            event.name,
+            without_private_answers(dict(event.attributes or {})),
+            event.timestamp,
+        )
+        for event in span.events
+    ]
+    span._status = Status(
+        span.status.status_code, without_private_answers(span.status.description)
+    )

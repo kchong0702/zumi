@@ -10,8 +10,9 @@ class Action(BaseModel):
     """Whether it is easily undone and reaches nobody else, so it runs without asking
     unless the user wants every action asked"""
 
-    major_with: str | None = None
-    """The argument that makes a minor action one to ask about when it is given"""
+    major_with: frozenset[str] = frozenset()
+    """What makes a minor action one to ask about, when its arguments or what it acts
+    on have it"""
 
     can_always_allow: bool = False
     """Whether the user may allow every later call too"""
@@ -20,9 +21,12 @@ class Action(BaseModel):
     """The arguments that may differ from what the user said yes to, as long as they
     asked for the change"""
 
-    def asks(self, args: dict[str, JsonValue]) -> bool:
-        """Whether a call with args is one to ask the user about when it matters"""
-        return not self.minor or bool(self.major_with and args.get(self.major_with))
+    def asks(self, args: dict[str, JsonValue], target: dict[str, JsonValue]) -> bool:
+        """Whether a call with args that acts on target is one to ask the user about
+        when it matters"""
+        return not self.minor or any(
+            args.get(name) or target.get(name) for name in self.major_with
+        )
 
 
 ACTIONS = {
@@ -32,8 +36,18 @@ ACTIONS = {
     "gmail_send_message": Action(
         can_always_allow=True, rewritable=frozenset({"subject", "body"})
     ),
+    "gmail_forward": Action(
+        can_always_allow=True, rewritable=frozenset({"forwardText"})
+    ),
     "google_calendar_create_event": Action(
-        minor=True, major_with="attendees", can_always_allow=True
+        minor=True,
+        major_with=frozenset({"attendees", "calendar"}),
+        can_always_allow=True,
+    ),
+    "google_calendar_update_event": Action(
+        minor=True,
+        major_with=frozenset({"attendees", "addedAttendees", "calendar"}),
+        can_always_allow=True,
     ),
 }
 """What is known of each tool that changes something; any other asks every time"""

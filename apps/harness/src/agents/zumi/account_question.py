@@ -35,7 +35,9 @@ async def ask_account_question(
                 tool_call_id=request.runtime.tool_call_id,
                 name=request.name,
                 args=request.args,
-                description="",
+                description=request.runtime.state["rulings"][
+                    request.runtime.tool_call_id
+                ]["target"],
                 question=question,
             )
         )
