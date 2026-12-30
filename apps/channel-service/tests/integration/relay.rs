@@ -7,7 +7,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::common::{
-    Env, WAIT,
+    Env, THREAD, WAIT,
     fakes::{
         CLIENT_SECRET, CLIENT_TOKEN, Chunk, FakeHarness, Script, event, event_without_id,
         harness_token, settings,

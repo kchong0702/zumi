@@ -390,11 +390,12 @@ pub struct Request {
     pub path: String,
     pub query: Option<String>,
     pub claims: Value,
+    pub body: Option<Value>,
 }
 
 pub struct FakeHarness {
     pub url: String,
-    threads: Vec<(Uuid, Value)>,
+    threads: Mutex<Vec<(Uuid, Value)>>,
     messages: Vec<Value>,
     preferences: Mutex<HashMap<Uuid, Value>>,
     pub answer: Mutex<Option<(StatusCode, &'static str)>>,
@@ -402,7 +403,13 @@ pub struct FakeHarness {
 }
 
 impl FakeHarness {
-    fn record(&self, path: String, query: Option<String>, headers: &HeaderMap) -> Option<Uuid> {
+    fn record(
+        &self,
+        path: String,
+        query: Option<String>,
+        headers: &HeaderMap,
+        body: Option<Value>,
+    ) -> Option<Uuid> {
         let token = headers["authorization"]
             .to_str()
             .unwrap()
@@ -416,6 +423,7 @@ impl FakeHarness {
             path,
             query,
             claims,
+            body,
         });
 
         user
@@ -441,14 +449,15 @@ async fn thread_list(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let user = harness.record("/threads".to_owned(), query, &headers);
+    let user = harness.record("/threads".to_owned(), query, &headers, None);
 
     if let Some(answer) = harness.scripted() {
         return answer;
     }
 
-    let mine: Vec<&Value> = harness
-        .threads
+    let threads = harness.threads.lock().unwrap();
+
+    let mine: Vec<&Value> = threads
         .iter()
         .filter(|(owner, _)| Some(*owner) == user)
         .map(|(_, thread)| thread)
@@ -457,13 +466,53 @@ async fn thread_list(
     Json(mine).into_response()
 }
 
+async fn open_thread(
+    State(harness): State<Arc<FakeHarness>>,
+    headers: HeaderMap,
+    Json(new): Json<Value>,
+) -> Response {
+    let user = harness
+        .record("/threads".to_owned(), None, &headers, Some(new.clone()))
+        .unwrap();
+
+    if let Some(answer) = harness.scripted() {
+        return answer;
+    }
+
+    let mut threads = harness.threads.lock().unwrap();
+
+    let opened = threads.iter().find(|(owner, thread)| {
+        *owner == user && thread["kind"] == new["kind"] && thread["subject"] == new["subject"]
+    });
+
+    if let Some((_, thread)) = opened {
+        return Json(thread.clone()).into_response();
+    }
+
+    let thread = json!({
+        "id": Uuid::new_v4(),
+        "kind": new["kind"],
+        "subject": new["subject"],
+        "createdAt": "2026-12-10T01:00:00.5Z",
+    });
+
+    threads.push((user, thread.clone()));
+
+    Json(thread).into_response()
+}
+
 async fn thread_messages(
     State(harness): State<Arc<FakeHarness>>,
     Path(thread_id): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let user = harness.record(format!("/threads/{thread_id}/messages"), query, &headers);
+    let user = harness.record(
+        format!("/threads/{thread_id}/messages"),
+        query,
+        &headers,
+        None,
+    );
 
     if let Some(answer) = harness.scripted() {
         return answer;
@@ -471,6 +520,8 @@ async fn thread_messages(
 
     let owned = harness
         .threads
+        .lock()
+        .unwrap()
         .iter()
         .any(|(owner, thread)| Some(*owner) == user && thread["id"] == thread_id);
 
@@ -487,7 +538,7 @@ async fn thread_messages(
 
 async fn preferences(State(harness): State<Arc<FakeHarness>>, headers: HeaderMap) -> Response {
     let user = harness
-        .record("/preferences".into(), None, &headers)
+        .record("/preferences".into(), None, &headers, None)
         .unwrap();
 
     if let Some(answer) = harness.scripted() {
@@ -505,7 +556,12 @@ async fn set_preferences(
     Json(preferences): Json<Value>,
 ) -> Response {
     let user = harness
-        .record("/preferences".into(), None, &headers)
+        .record(
+            "/preferences".into(),
+            None,
+            &headers,
+            Some(preferences.clone()),
+        )
         .unwrap();
 
     if let Some(answer) = harness.scripted() {
@@ -527,7 +583,7 @@ impl FakeHarness {
 
         let harness = Arc::new(Self {
             url: format!("http://{}", listener.local_addr().unwrap()),
-            threads,
+            threads: Mutex::new(threads),
             messages,
             preferences: Mutex::default(),
             answer: Mutex::default(),
@@ -535,7 +591,7 @@ impl FakeHarness {
         });
 
         let router = Router::new()
-            .route("/threads", get(thread_list))
+            .route("/threads", get(thread_list).post(open_thread))
             .route("/threads/{thread_id}/messages", get(thread_messages))
             .route("/preferences", get(preferences).put(set_preferences))
             .with_state(Arc::clone(&harness));
