@@ -15,7 +15,7 @@ from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_ses
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp import ClientSession
-from mcp.types import CallToolResult, TextResourceContents
+from mcp.types import CallToolResult, TextContent, TextResourceContents
 from pydantic import AnyUrl, BaseModel, ConfigDict, JsonValue
 
 from src.clients.zumi_api import RunTokenAuth
@@ -57,6 +57,33 @@ async def _send_tool_call_id(
     return await handler(request)
 
 
+async def _keep_what_failed(
+    request: MCPToolCallRequest,
+    handler: Callable[
+        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
+    ],
+) -> CallToolResult | ToolMessage | Command:
+    """Calls the tool, keeping the structured content of a failed result that lists the
+    services it tried, which the adapter drops, in the ToolMessage's artifact"""
+    result = await handler(request)
+    if (
+        not isinstance(result, CallToolResult)
+        or not result.isError
+        or "tried" not in (result.structuredContent or {})
+        or not isinstance(request.runtime, ToolRuntime)
+    ):
+        return result
+    return ToolMessage(
+        "\n".join(
+            block.text for block in result.content if isinstance(block, TextContent)
+        ),
+        name=request.name,
+        tool_call_id=request.runtime.tool_call_id,
+        status="error",
+        artifact={"structured_content": result.structuredContent},
+    )
+
+
 def _connection(
     mcp: McpSettings, url: str, run_tokens: RunTokenAuth
 ) -> StreamableHttpConnection:
@@ -90,7 +117,7 @@ async def load_tools(
         tools = await load_mcp_tools(
             None,
             connection=_connection(mcp, mcp.url, run_tokens),
-            tool_interceptors=[_send_tool_call_id, *interceptors],
+            tool_interceptors=[_send_tool_call_id, _keep_what_failed, *interceptors],
         )
     except* Exception:
         structlog.stdlib.get_logger().warning(

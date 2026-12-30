@@ -213,12 +213,13 @@ def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
         Settings()
 
 
+@pytest.mark.parametrize("price", ["", "exa = 0\n"])
 def test_a_paid_provider_with_no_price_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    price: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     toml = tmp_path / "config.toml"
     config = (Path(__file__).parents[2] / "config.toml").read_text()
-    toml.write_text(config.replace("exa = 0.007\n", ""))
+    toml.write_text(config.replace("exa = 0.007\n", price))
     monkeypatch.setenv("ZUMI_HARNESS_CONFIG", str(toml))
 
     with pytest.raises(ValidationError, match="exa has no price"):
