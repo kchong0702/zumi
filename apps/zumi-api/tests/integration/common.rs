@@ -34,8 +34,8 @@ use zumi_api::{
     background::Background,
     config::{
         App, Config, Database, Environment, GiteaServer, HarnessServer, Mcp,
-        OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi, Runs, Search,
-        SignIn, Site, Sources,
+        OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi, Runs, Schedules,
+        Search, SignIn, Site, Sources,
     },
 };
 
@@ -414,6 +414,7 @@ pub struct FakeHarness {
     preferences: Mutex<HashMap<Uuid, Value>>,
     pub answer: Mutex<Option<(StatusCode, &'static str)>>,
     pub run_stopped: AtomicBool,
+    pub run_status: Mutex<&'static str>,
     requests: Mutex<Vec<Request>>,
 }
 
@@ -651,6 +652,33 @@ async fn run_experiment(
     Body::from_stream(events).into_response()
 }
 
+async fn start_run(
+    State(harness): State<Arc<FakeHarness>>,
+    headers: HeaderMap,
+    Json(run): Json<Value>,
+) -> Response {
+    harness.record("/runs".to_owned(), None, &headers, Some(run));
+
+    if let Some(answer) = harness.scripted() {
+        return answer;
+    }
+
+    let started = stream::once(async { Ok::<_, Infallible>("event: started\n\n") });
+
+    Body::from_stream(started.chain(stream::pending())).into_response()
+}
+
+async fn run_status(
+    State(harness): State<Arc<FakeHarness>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Json<Value> {
+    harness.record(uri.path().to_owned(), None, &headers, None);
+    let status = *harness.run_status.lock().unwrap();
+
+    Json(json!({ "status": status }))
+}
+
 impl FakeHarness {
     pub async fn start(threads: Vec<(Uuid, Value)>, messages: Vec<Value>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -662,10 +690,13 @@ impl FakeHarness {
             preferences: Mutex::default(),
             answer: Mutex::default(),
             run_stopped: AtomicBool::new(false),
+            run_status: Mutex::new("running"),
             requests: Mutex::default(),
         });
 
         let router = Router::new()
+            .route("/runs", post(start_run))
+            .route("/runs/{run_id}", get(run_status))
             .route("/threads", get(thread_list).post(open_thread))
             .route("/threads/{thread_id}/messages", get(thread_messages))
             .route("/deep-research", get(deep_research))
@@ -794,6 +825,13 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_id: "zumi-harness".into(),
             max_age: Duration::from_hours(1),
             scopes: vec!["search".into(), "browse".into()],
+        },
+        schedules: Schedules {
+            max_per_user: 3,
+            max_task_chars: 100,
+            check_every: Duration::from_hours(1),
+            start_attempts: 2,
+            retry_every: Duration::from_millis(500),
         },
         gitea: GiteaServer {
             url: "http://127.0.0.1:9".parse().unwrap(),
