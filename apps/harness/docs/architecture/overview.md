@@ -685,7 +685,7 @@ Once the user's spend today reached `dailyLimit`, nothing new starts for them un
 - `defaultRunLimit` and `defaultDailyLimit` are `[spend]`'s `run_limit` and `daily_limit`, the limits of a user who set none.
 - `currency` is `[spend]`'s, the one of every amount here. Calls paid in another are left out of every list.
 
-`tests/app/test_usage.py` checks each of these, and that today's figure equals `spent_today`.
+`tests/app/test_usage_summary.py` checks each of these, and that today's figure equals `spent_today`.
 
 ## Serving agents
 

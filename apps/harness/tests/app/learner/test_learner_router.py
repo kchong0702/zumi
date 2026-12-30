@@ -23,7 +23,7 @@ from src.features.quizzes.schemas import (
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_capabilities import _spent
 from tests.agents.zumi.test_zumi import _app, _call, _run_subject
-from tests.app.test_usage import _midnight, _used
+from tests.app.test_usage_summary import _midnight, _used
 from tests.conftest import (
     DATABASE_URL,
     USER,
