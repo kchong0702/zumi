@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import httpx
 import openai
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResult
 from sqlalchemy import Engine, text
@@ -137,6 +137,27 @@ async def test_a_call_its_provider_refused_costs_nothing():
     await usage.saved()
 
     assert usage.agent_usage() == []
+
+
+async def test_a_provider_without_a_price_is_logged_as_an_error():
+    usage = KeptUsage(get_settings().spend)
+    call = uuid4()
+
+    with capture_logs() as logs:
+        await usage.on_tool_start({"name": "web_search"}, "", run_id=call)
+        await usage.on_tool_end(
+            ToolMessage(
+                "Found.",
+                tool_call_id="call-1",
+                artifact={"structured_content": {"provider": "newcomer"}},
+            ),
+            run_id=call,
+        )
+
+    assert await usage.run_spent() == 0
+    assert [(log["log_level"], log["event"], log["provider"]) for log in logs] == [
+        ("error", "a tool provider has no price", "newcomer")
+    ]
 
 
 @pytest.mark.postgres

@@ -960,6 +960,18 @@ class ModelPrice(TokenPrices):
     """What a long request costs instead, none when every request costs the same"""
 
 
+class ResultPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    included: int = Field(ge=0)
+    """The results a call's price covers"""
+
+    per_result: Decimal = Field(ge=0)
+    """The price of each result more"""
+
+
 class SpendSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -980,8 +992,12 @@ class SpendSettings(BaseModel):
     """Each model's price, by its name in [models]"""
 
     tool_prices: dict[str, Decimal] = {}
-    """The price of a tool call each paid provider answers, by the provider the call
-    names, such as brave"""
+    """The price of a tool call each provider answers, by the provider the call names,
+    such as brave; 0 for a free one"""
+
+    result_prices: dict[str, ResultPrice] = {}
+    """What the results a call's price doesn't cover cost, by the providers that charge
+    for them"""
 
 
 class ExperimentSettings(BaseModel):
@@ -1627,13 +1643,13 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none"""
+        paid provider [spend.tool_prices] gives none or 0"""
         for family, names in self.models.items():
             for name in names:
                 if name not in self.spend.prices:
                     raise ValueError(f"{family} {name} has no price in [spend.prices]")
         for provider in PAID_PROVIDERS:
-            if provider not in self.spend.tool_prices:
+            if not self.spend.tool_prices.get(provider):
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
         return self
 

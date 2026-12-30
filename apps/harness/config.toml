@@ -198,6 +198,13 @@ daily_limit = 5.0
 tavily = 0.008
 exa = 0.007
 brave = 0.005
+searxng = 0
+public_sites = 0
+google = 0
+
+[spend.result_prices.exa]
+included = 10
+per_result = 0.001
 
 [spend.prices."glm-5.3"]
 input_per_mtok = 1.4
