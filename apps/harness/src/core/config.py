@@ -909,7 +909,8 @@ class SpendSettings(BaseModel):
     research stops and Zumi answers without more tool calls"""
 
     """The most the runs of a user who set no limit of their own may spend in a UTC day:
-    at it, research doesn't start, and research running stops"""
+    at it, nothing new starts, and research running stops"""
+
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""
 
