@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                DELETE FROM run_events\n                WHERE id IN (\n                    SELECT e.id\n                    FROM runs r\n                    JOIN run_events e ON e.run_id = r.id\n                    WHERE r.ended_at >= coalesce($1::timestamptz, '-infinity') AND r.ended_at < $2\n                    LIMIT $3\n                )\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0015a7fcfba078f69b3daf7722f4df94b6c0173cf2b7573316a9f44dee89eb4b"
+}
