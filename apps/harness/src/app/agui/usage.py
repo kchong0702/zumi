@@ -4,13 +4,28 @@ from collections import Counter
 from collections.abc import Mapping
 from decimal import Decimal
 from itertools import chain
-from typing import override
+from typing import NamedTuple, override
 from uuid import UUID
 
+import anthropic
 import httpx
+import openai
+import structlog
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
-from langchain_core.outputs import ChatGeneration, LLMResult
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    ToolMessage,
+)
+from langchain_core.messages.ai import UsageMetadata, add_ai_message_chunks
+from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.outputs import (
+    ChatGeneration,
+    ChatGenerationChunk,
+    GenerationChunk,
+    LLMResult,
+)
 from langgraph.errors import GraphRecursionError, is_invalid_resume
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -38,6 +53,47 @@ def _tool_provider(artifact: object) -> str | None:
     return provider if isinstance(provider, str) else None
 
 
+class _ModelCall(NamedTuple):
+    agent: str
+    """The agent that made the call"""
+
+    model: str | None
+    """The model, when its chat model names it"""
+
+    messages: list[BaseMessage]
+    """What the model was sent"""
+
+    tools: list[dict[str, object]]
+    """The tools the model was offered"""
+
+    received: list[AIMessageChunk]
+    """What the model streamed so far"""
+
+
+def _joined(chunks: list[AIMessageChunk]) -> AIMessageChunk | None:
+    """The message chunks make up, none without any"""
+    return add_ai_message_chunks(chunks[0], *chunks[1:]) if chunks else None
+
+
+def _estimated(call: _ModelCall, answer: AIMessage | None) -> UsageMetadata:
+    """The tokens of a call whose provider didn't report them all: the input it
+    reported, else about what call sent, and about what answer holds as output, never
+    less than it reported"""
+    written = 0 if answer is None else count_tokens_approximately([answer])
+    reported = None if answer is None else answer.usage_metadata
+    if reported is None:
+        read = count_tokens_approximately(call.messages, tools=call.tools)
+        return UsageMetadata(
+            input_tokens=read, output_tokens=written, total_tokens=read + written
+        )
+    written = max(written, reported["output_tokens"])
+    return {
+        **reported,
+        "output_tokens": written,
+        "total_tokens": reported["input_tokens"] + written,
+    }
+
+
 class RunUsage(AsyncCallbackHandler):
     def __init__(
         self,
@@ -58,7 +114,7 @@ class RunUsage(AsyncCallbackHandler):
         self._user_id = user_id
         self._run_id = run_id
         self._error: BaseException | None = None
-        self._models: dict[UUID, tuple[str, str | None]] = {}
+        self._models: dict[UUID, _ModelCall] = {}
         self._tools: dict[UUID, tuple[str, str, float]] = {}
         self._tool_errors: list[BaseException] = []
         self._calls: list[ModelUsage | ToolUsage] = []
@@ -81,8 +137,33 @@ class RunUsage(AsyncCallbackHandler):
         save.add_done_callback(self._saves.discard)
         await asyncio.shield(save)
 
+    async def _count_model(self, call: _ModelCall, usage: UsageMetadata) -> None:
+        """Counts a model call that used usage"""
+        await self._count(
+            model_usage(self._spend, call.agent, self.provider, call.model, usage)
+        )
+
+    async def _count_estimated(
+        self, call: _ModelCall, answer: AIMessage | None
+    ) -> None:
+        """Counts a model call whose provider didn't report all its tokens, estimated
+        from what call sent and answer holds, and logs it"""
+        usage = _estimated(call, answer)
+        structlog.stdlib.get_logger().warning(
+            "a model call's cost is an estimate",
+            run_id=self._run_id,
+            model=call.model,
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+        )
+        await self._count_model(call, usage)
+
     async def saved(self) -> None:
-        """Waits until every call is saved and saves once more each one that failed"""
+        """Counts the model calls the run stopped, waits until every call is saved and
+        saves once more each one that failed"""
+        for run_id in list(self._models):
+            call = self._models.pop(run_id)
+            await self._count_estimated(call, _joined(call.received))
         await asyncio.gather(*self._saves, return_exceptions=True)
 
         unsaved, self._unsaved = self._unsaved, []
@@ -116,40 +197,63 @@ class RunUsage(AsyncCallbackHandler):
         metadata: dict[str, object] | None = None,
         **kwargs: object,
     ) -> None:
-        """Notes which agent and model the call is for"""
-        self._models[run_id] = (
-            _label(metadata, "lc_agent_name") or self.agent,
-            _label(metadata, "ls_model_name"),
+        """Notes which agent and model the call is for, and what it sends"""
+        params = kwargs.get("invocation_params")
+        tools = params.get("tools") if isinstance(params, Mapping) else None
+        self._models[run_id] = _ModelCall(
+            agent=_label(metadata, "lc_agent_name") or self.agent,
+            model=_label(metadata, "ls_model_name"),
+            messages=messages[0],
+            tools=tools if isinstance(tools, list) else [],
+            received=[],
         )
+
+    @override
+    async def on_llm_new_token(
+        self,
+        token: str,
+        *,
+        chunk: GenerationChunk | ChatGenerationChunk | None = None,
+        run_id: UUID,
+        **kwargs: object,
+    ) -> None:
+        """Keeps what the model streams, for the estimate of a call that is stopped"""
+        call = self._models.get(run_id)
+        if (
+            call is not None
+            and isinstance(chunk, ChatGenerationChunk)
+            and isinstance(chunk.message, AIMessageChunk)
+        ):
+            call.received.append(chunk.message)
 
     @override
     async def on_llm_end(
         self, response: LLMResult, *, run_id: UUID, **kwargs: object
     ) -> None:
-        """Counts the tokens the model reported for the call"""
-        agent, model = self._models.pop(run_id)
+        """Counts the tokens the model reported for the call, else an estimate"""
+        call = self._models.pop(run_id)
         for generation in chain.from_iterable(response.generations):
-            if (
-                isinstance(generation, ChatGeneration)
-                and isinstance(generation.message, AIMessage)
-                and generation.message.usage_metadata is not None
+            if isinstance(generation, ChatGeneration) and isinstance(
+                generation.message, AIMessage
             ):
-                await self._count(
-                    model_usage(
-                        self._spend,
-                        agent,
-                        self.provider,
-                        model,
-                        generation.message.usage_metadata,
-                    )
-                )
+                if generation.message.usage_metadata is None:
+                    await self._count_estimated(call, generation.message)
+                else:
+                    await self._count_model(call, generation.message.usage_metadata)
 
     @override
     async def on_llm_error(
         self, error: BaseException, *, run_id: UUID, **kwargs: object
     ) -> None:
-        """Forgets the failed call"""
-        self._models.pop(run_id, None)
+        """Counts an estimate of the call that failed or was stopped, unless its
+        provider refused it before it answered anything, which costs nothing"""
+        call = self._models.pop(run_id, None)
+        if call is None or (
+            isinstance(error, (anthropic.APIStatusError, openai.APIStatusError))
+            and not call.received
+        ):
+            return
+        await self._count_estimated(call, _joined(call.received))
 
     @override
     async def on_tool_start(

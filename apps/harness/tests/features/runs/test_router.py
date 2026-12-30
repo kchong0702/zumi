@@ -1166,8 +1166,8 @@ def test_a_run_whose_replica_died_is_resumed_from_its_checkpoint_by_another(
 ):
     first = ScriptedChatModel(
         replies=[
-            _call("look_up_name"),
-            _call("wait_for_registry").model_copy(update={"usage_metadata": USAGE}),
+            _call(tool).model_copy(update={"usage_metadata": USAGE})
+            for tool in ("look_up_name", "wait_for_registry")
         ]
     )
     second = ScriptedChatModel(replies=[AIMessage("Hello, Ada!", usage_metadata=USAGE)])
@@ -1210,10 +1210,10 @@ def test_a_run_whose_replica_died_is_resumed_from_its_checkpoint_by_another(
     assert followed == replayed
     assert elapsed_s < 10
     assert _rows(database, "SELECT status FROM runs") == [{"status": "finished"}]
-    assert spent == [{"input_tokens": 10, "cost": Decimal("0.00000314")}]
+    assert spent == [{"input_tokens": 10, "cost": Decimal("0.00000314")}] * 2
     assert (
         _rows(database, "SELECT input_tokens, cost FROM run_model_usage")
-        == [{"input_tokens": 10, "cost": Decimal("0.00000314")}] * 2
+        == [{"input_tokens": 10, "cost": Decimal("0.00000314")}] * 3
     )
     assert _rows(
         database, "SELECT tool, failed FROM run_tool_usage ORDER BY created_at"

@@ -987,7 +987,7 @@ The prices are the providers' own, in US dollars, read on 2026-12-26:
 | `gpt-6-luna`        | 0.10  | 0.50   | 0.01        | 0.125              | 0.125            | `developers.openai.com/api/docs/pricing`           |
 | over 272,000 input  | 0.20  | 0.75   | 0.02        | 0.25               | 0.25             | the same page                                      |
 
-GLM charges nothing extra to write its cache, so a write costs the input price, and OpenAI has one write price, so both columns hold it.
+GLM charges nothing extra to write its cache, so a write costs the input price, and OpenAI lists two write prices, 0.125 for a cache kept 30 minutes and 0.25 for one kept 12 hours. Nothing the harness sends asks for the longer one, so both columns hold the first.
 
 | Provider | A call | Source                                                    |
 | -------- | ------ | --------------------------------------------------------- |
@@ -995,7 +995,12 @@ GLM charges nothing extra to write its cache, so a write costs the input price, 
 | `exa`    | $0.007 | `exa.ai/pricing`, up to 10 results                        |
 | `brave`  | $0.005 | `api-dashboard.search.brave.com/documentation/pricing`    |
 
-A call that was stopped or failed reports no usage, so its tokens aren't counted.
+Some costs are estimates, because the provider doesn't report them:
+
+- **A model call that was stopped, failed or ended without usage** (`_estimated` in `src/app/agui/usage.py`) counts the input tokens the provider reported before it stopped, else about what the call sent, its tools included, and as output about the text that arrived, a token for every four characters (LangChain's `count_tokens_approximately`). Reasoning that never arrived isn't in it. Each is logged as "a model call's cost is an estimate". A call the provider refused with an HTTP error before it answered anything costs nothing.
+- **A model call the provider's SDK tried again** counts once. `ChatOpenAI` and `ChatAnthropic` try a failed request again by themselves, and an attempt that failed inside the SDK reports nothing the harness could see. The retries stay, since a run would fail without them, so an attempt a provider charged for all the same isn't counted.
+
+MLflow's online judges (see [Judges](#judges)) are off until someone runs `python -m src.evals judges sync`, and what they cost isn't a user's, so it isn't counted.
 
 ### Errors
 

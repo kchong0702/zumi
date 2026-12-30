@@ -532,5 +532,7 @@ def test_marking_inside_a_run_counts_once(
         run = _run_subject(client, realm, "pods", "To group containers")
 
     assert _rows(
-        database, "SELECT run_id, input_tokens, output_tokens FROM run_model_usage"
+        database,
+        "SELECT run_id, input_tokens, output_tokens FROM run_model_usage"
+        " WHERE input_tokens > 0",
     ) == [{"run_id": run, "input_tokens": 1_000, "output_tokens": 10_000}]

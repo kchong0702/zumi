@@ -4,7 +4,12 @@ from decimal import Decimal
 from typing import override
 from uuid import UUID, uuid4
 
+import httpx
+import openai
 import pytest
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResult
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
@@ -44,6 +49,94 @@ async def test_a_call_that_ends_as_the_run_is_cancelled_is_still_saved_once():
     await usage.saved()
 
     assert [(row.agent, row.failed) for row in saved] == [("research-agent", False)]
+
+
+async def _asked(usage: RunUsage, *streamed: AIMessageChunk) -> UUID:
+    """A call of gpt-6-luna's that sent 4,000 letters, about 1,000 tokens, and streamed
+    these chunks"""
+    call = uuid4()
+    await usage.on_chat_model_start(
+        {},
+        [[HumanMessage("a" * 4_000)]],
+        run_id=call,
+        metadata={"ls_model_name": "gpt-6-luna"},
+        invocation_params={"tools": [{"name": "b" * 400}]},
+    )
+    for chunk in streamed:
+        await usage.on_llm_new_token(
+            chunk.text, chunk=ChatGenerationChunk(message=chunk), run_id=call
+        )
+    return call
+
+
+REPORTED = AIMessageChunk(
+    "", usage_metadata=UsageMetadata(input_tokens=70, output_tokens=1, total_tokens=71)
+)
+
+TEXT = AIMessageChunk("c" * 2_000)
+
+
+@pytest.mark.parametrize(
+    ("streamed", "read", "written"),
+    [((), 1_107, 0), ((TEXT, TEXT), 1_107, 1_005), ((REPORTED, TEXT), 70, 505)],
+    ids=["nothing", "text", "input reported"],
+)
+@pytest.mark.parametrize("ending", ["failed", "stopped", "never ended"])
+async def test_a_call_that_did_not_finish_costs_an_estimate_once(
+    ending: str, streamed: tuple[AIMessageChunk, ...], read: int, written: int
+):
+    usage = KeptUsage(get_settings().spend)
+    errors = {"failed": ConnectionError(), "stopped": asyncio.CancelledError()}
+
+    with capture_logs() as logs:
+        call = await _asked(usage, *streamed)
+        if ending in errors:
+            await usage.on_llm_error(errors[ending], run_id=call)
+        await usage.saved()
+        await usage.on_llm_error(asyncio.CancelledError(), run_id=call)
+
+    [tokens] = usage.agent_usage()
+    assert tokens["inputTokens"] == pytest.approx(read, abs=5)
+    assert tokens["outputTokens"] == pytest.approx(written, abs=5)
+    assert (
+        await usage.run_spent()
+        == (
+            tokens["inputTokens"] * Decimal("0.1")
+            + tokens["outputTokens"] * Decimal("0.5")
+        )
+        / 1_000_000
+    )
+    assert [log["event"] for log in logs] == [ESTIMATED]
+
+
+async def test_a_call_that_finishes_without_usage_costs_an_estimate():
+    usage = KeptUsage(get_settings().spend)
+
+    with capture_logs() as logs:
+        call = await _asked(usage)
+        await usage.on_llm_end(
+            LLMResult(generations=[[ChatGeneration(message=AIMessage("c" * 4_000))]]),
+            run_id=call,
+        )
+
+    [tokens] = usage.agent_usage()
+    assert tokens["inputTokens"] == pytest.approx(1_107, abs=5)
+    assert tokens["outputTokens"] == pytest.approx(1_005, abs=5)
+    assert [log["event"] for log in logs] == [ESTIMATED]
+
+
+async def test_a_call_its_provider_refused_costs_nothing():
+    usage = KeptUsage(get_settings().spend)
+    refused = openai.RateLimitError(
+        "Too many requests",
+        response=httpx.Response(429, request=httpx.Request("POST", "https://ai.test")),
+        body=None,
+    )
+
+    await usage.on_llm_error(refused, run_id=await _asked(usage))
+    await usage.saved()
+
+    assert usage.agent_usage() == []
 
 
 @pytest.mark.postgres
