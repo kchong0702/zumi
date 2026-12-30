@@ -14,6 +14,7 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !lib/mathjax-check
+!lib/z0-guardrail
 apps/harness/.env
 apps/harness/tests
 apps/channel-service/.env
@@ -29,6 +30,7 @@ lib/agent-runtime/docs
 lib/agent-runtime/tests
 lib/agent-runtime/python/tests
 lib/mathjax-check/node_modules
+lib/z0-guardrail/tests
 apps/harness/docs
 **/__pycache__
 **/.pytest_cache
