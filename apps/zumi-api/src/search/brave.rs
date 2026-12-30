@@ -18,7 +18,6 @@ struct Web {
     results: Vec<Page>,
 }
 
-/// Where Brave is and its key.
 #[derive(Deserialize)]
 struct Answer {
     web: Option<Web>,
