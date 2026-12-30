@@ -20,7 +20,7 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::{Message, Preferences};
+use super::domain::{DeepResearch, Message, Preferences};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
@@ -76,6 +76,18 @@ async fn messages(
     ))
 }
 
+async fn deep_research(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+) -> Result<Json<Vec<DeepResearch>>, Error> {
+    Ok(Json(
+        harness
+            .get(&user, "deep-research", &())
+            .await
+            .map_err(Error::loading_research)?,
+    ))
+}
+
 async fn preferences(
     State(harness): State<Arc<Harness>>,
     user: User,
@@ -114,4 +126,5 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/preferences", get(preferences).put(set_preferences))
         .route("/api/threads", get(threads).post(open_thread))
         .route("/api/threads/{thread_id}/messages", get(messages))
+        .route("/api/deep-research", get(deep_research))
 }
