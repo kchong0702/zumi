@@ -1,0 +1,149 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    schedules.id, user_id, task, timing AS \"timing: Json<When>\", timezone, enabled,\n                    version, next_run_at AS \"next_run_at: Timestamp\", last_run.id AS \"run_id?\",\n                    last_run.created_at AS \"run_at?: Timestamp\", last_run.status AS \"run_state?\"\n                FROM schedules\n                LEFT JOIN LATERAL (\n                    SELECT id, created_at, status FROM schedule_runs\n                    WHERE schedule_id = schedules.id ORDER BY created_at DESC LIMIT 1\n                ) last_run ON true\n                WHERE schedules.id = $1 AND user_id = $2\n                FOR UPDATE OF schedules\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "task",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "task"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "timing: Json<When>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "timing"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "next_run_at: Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "next_run_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "run_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedule_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "run_at?: Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedule_runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "run_state?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedule_runs",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9d9f0c61455209be373e6d510ad05cc003f8d0e2bdea4bb2d727aff519a0e500"
+}

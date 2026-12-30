@@ -14,7 +14,7 @@ pub(crate) enum ThreadKind {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Thread {
-    id: Uuid,
+    pub(crate) id: Uuid,
     kind: ThreadKind,
     subject: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -23,7 +23,7 @@ pub(crate) struct Thread {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct NewThread {
-    kind: ThreadKind,
+    pub(crate) kind: ThreadKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    subject: Option<String>,
+    pub(crate) subject: Option<String>,
 }

@@ -20,7 +20,10 @@ pub fn build(config: Config, pool: PgPool, background: &Background) -> anyhow::R
 
     let state = AppState::new(config, pool, background)?;
 
-    let mcp = mcp::router(&state, mcp, run_max_age, background.tasks.clone())?;
+    let Background { tasks, stopping } = background;
+    tasks.spawn(state.schedules.clone().keep_starting_due(stopping.clone()));
+
+    let mcp = mcp::router(&state, mcp, run_max_age, tasks.clone())?;
 
     Ok(router(state, mcp, max_source_bytes))
 }
