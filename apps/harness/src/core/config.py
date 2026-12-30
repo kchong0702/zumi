@@ -1040,6 +1040,25 @@ class ModelRetrySettings(BaseModel):
     """Longest wait before a try again"""
 
 
+class ModelRouterSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    enabled: bool = False
+    """Whether each agent with choices runs each run on the one a classifier picks; a
+    setting for developers only"""
+
+    classifier_model: str = "glm-5.3"
+    """Exact model of the classifier, such as glm-5.3; one [models] offers"""
+
+    classifier_reasoning_effort: ReasoningEffort = "low"
+    """How hard the classifier reasons before answering; glm ignores it"""
+
+    classifier_max_tokens: int = Field(default=2000, gt=0)
+    """Most tokens the classifier may write to pick one"""
+
+
 class LabelSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1194,6 +1213,18 @@ class JudgeSettings(BaseModel):
     is live; none for a judge only the eval workflows use"""
 
 
+class ModelChoiceSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    model: str
+    """Exact model, such as glm-5.3; one [models] offers"""
+
+    criteria: str
+    """The runs the model suits, in plain words the classifier reads"""
+
+
 class ModelSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1236,6 +1267,10 @@ class AgentSettings(BaseModel):
     fallbacks: tuple[str, ...] = ()
     """Models tried in turn, each with the same retries, once a model call's retries
     run out; none ends the run there"""
+
+    choices: dict[str, ModelChoiceSettings] = {}
+    """Models a classifier picks one of for each run while [model_router] is enabled,
+    by name; none runs every run on model"""
 
     @field_validator("path")
     @classmethod
@@ -1321,6 +1356,9 @@ class Settings(BaseSettings):
 
     model_retry: ModelRetrySettings = Field(default_factory=ModelRetrySettings)
     """How an agent's failed model calls are tried again"""
+
+    model_router: ModelRouterSettings = Field(default_factory=ModelRouterSettings)
+    """Whether a classifier picks the model each agent runs on for a run"""
 
     wiki: WikiSettings = Field(default_factory=WikiSettings)
     """Where runs keep their checkouts of each user's wiki and how they save it"""
@@ -1471,11 +1509,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent or its fallback, the wiki's merge or writer model, the
-        completion gate's support model, the page note model, the topic tagger, the
-        quiz marker or the approval checker on a model [models] does not offer"""
+        """Refuses an agent, its fallback or choice, a side model, such as the support
+        model or the model router's classifier, on a model [models] does not offer, and
+        a classifier on anthropic"""
         for agent in self.agents:
-            for model in (agent.model, *agent.fallbacks):
+            choices = [choice.model for choice in agent.choices.values()]
+            for model in (agent.model, *agent.fallbacks, *choices):
                 if model not in self.models:
                     raise ValueError(
                         f"{agent.name} runs {model}, which [models] does not offer"
@@ -1508,6 +1547,15 @@ class Settings(BaseSettings):
         if self.approvals.check_model not in self.models:
             raise ValueError(
                 f"actions are checked by {self.approvals.check_model}, which [models] does not offer"
+            )
+        router = self.model_router
+        if router.classifier_model not in self.models:
+            raise ValueError(
+                f"models are picked by {router.classifier_model}, which [models] does not offer"
+            )
+        if self.models[router.classifier_model].provider == "anthropic":
+            raise ValueError(
+                f"model_router.classifier_model {router.classifier_model} runs on anthropic, whose adaptive thinking stops the forced tool call a classifier answers with"
             )
         return self
 

@@ -286,6 +286,12 @@ initial_delay_s = 1.0
 backoff_factor = 2.0
 max_delay_s = 60.0
 
+[model_router]
+enabled = false
+classifier_model = "glm-5.3"
+classifier_max_tokens = 2000
+
+
 
 [learner]
 max_topics = 5
