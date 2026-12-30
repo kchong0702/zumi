@@ -81,15 +81,19 @@ class ResearchLimitsState(DeepResearchState, ToolCallLimitState, EarlierAnswerSt
     """The researchers deep research started"""
 
 
-def _unlimited(state: ResearchLimitsState) -> bool:
-    """Whether the run has no research limits: a refresh run, or a save of an earlier
-    answer"""
-    return state.get("refresh") is not None or state.get("answer_to_save") is not None
+def _saving(state: ResearchLimitsState) -> bool:
+    """Whether the run saves an earlier answer, which only the run's cost limits"""
+    return state.get("answer_to_save") is not None
 
 
 def _quick(state: ResearchLimitsState) -> bool:
-    """Whether the research call is quick research: neither deep nor unlimited"""
-    return not state.get("deep_research") and not _unlimited(state)
+    """Whether the research call is quick research: neither deep, a refresh run nor a
+    save of an earlier answer"""
+    return (
+        not state.get("deep_research")
+        and state.get("refresh") is None
+        and not _saving(state)
+    )
 
 
 @cache
@@ -103,6 +107,14 @@ def _quick_stop_prompt() -> Template:
     """What the model is told once quick research reached its time or spend limit"""
     return Template(
         read_prompt(Path(__file__).with_name("research_limits_middleware_stop.md"))
+    )
+
+
+@cache
+def _save_stop_prompt() -> Template:
+    """What the model is told once saving an earlier answer reached the run's limit"""
+    return Template(
+        read_prompt(Path(__file__).with_name("research_limits_middleware_save.md"))
     )
 
 
@@ -168,7 +180,7 @@ class ResearcherLimitsState(AgentState):
 class QuickSearchLimitMiddleware(ToolCallLimitMiddleware):
     def __init__(self, settings: QuickResearchSettings) -> None:
         """Fails each web_search call of quick research past [quick_research]
-        max_searches, leaving deep research and refresh runs alone"""
+        max_searches, leaving deep research, refresh runs and saves alone"""
         super().__init__(tool_name="web_search", run_limit=settings.max_searches)
 
     @override
@@ -195,7 +207,8 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         """Stops quick research at its time and page read limits, and deep research once
         its plan started at its time limit, and both once the run's cost, what run_spent
         says, reaches run_limit or the user's spend today, what spent_today says,
-        daily_limit, telling the client when quick research stopped at any limit"""
+        daily_limit, telling the client when quick research stopped at any limit; a save
+        of an earlier answer stops only once the run's cost reaches run_limit"""
         super().__init__()
         self._quick_limits = quick
         """Quick research's limits"""
@@ -214,11 +227,17 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
 
     async def _reached(self, state: ResearchLimitsState) -> ResearchLimit | None:
         """The time or spend limit the research call reached, none before it reaches
-        one; deep research reaches one only once its plan started, a run with no
-        research limits never"""
+        one; deep research reaches one only once its plan started, a save of an earlier
+        answer only the run's, and a refresh run, which SourceRefreshMiddleware stops,
+        none"""
         deep = state.get("deep_research")
-        if _unlimited(state) or (deep and state.get("research_plan") is None):
+        if state.get("refresh") is not None or (
+            deep and state.get("research_plan") is None
+        ):
             return None
+        if _saving(state):
+            over = await self._run_spent() >= self._spend.run_limit
+            return "run_spend" if over else None
         return await _over(
             state.get("research_started_at"),
             self._deep_limits.max_s if deep else self._quick_limits.max_s,
@@ -298,11 +317,13 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
             ]
         reached = await self._reached(state)
         if reached is not None:
-            prompts.append(
-                (
-                    _quick_stop_prompt() if _quick(state) else _deep_stop_prompt()
-                ).substitute(limit=REACHED[reached])
-            )
+            if _saving(state):
+                stop = _save_stop_prompt()
+            elif _quick(state):
+                stop = _quick_stop_prompt()
+            else:
+                stop = _deep_stop_prompt()
+            prompts.append(stop.substitute(limit=REACHED[reached]))
         if not prompts:
             return await handler(request.override(tools=tools))
         limit = await self._flagged(state, reached)
@@ -334,8 +355,9 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
     ) -> list[ToolMessage]:
         """A failed result for each of calls the research call's limits keep from
         running: once it stopped at the time or spend limit stopped, every call but
-        those that write a note and write or mark a quiz in quick research, and every
-        call but those that write its report in deep research; in quick research a task
+        those that write a note and write or mark a quiz in quick research, every call
+        but those that write a note in a save of an earlier answer, and every call but
+        those that write its report in deep research; in quick research a task
         call, and each page read past max_page_reads; in deep research whose plan
         started a call that reads sources, a task call of a subagent but the
         researcher, and each researcher past max_subagents"""
@@ -349,6 +371,16 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
                 )
                 for call in calls
                 if call["name"] not in QUICK_WRAP_UP_TOOLS
+            ]
+        if stopped is not None and _saving(state):
+            return [
+                _failed(
+                    call,
+                    f"Saving the answer reached {REACHED[stopped]}, so this tool "
+                    "doesn't run now. Finish the note if you began it.",
+                )
+                for call in calls
+                if call["name"] not in FILE_TOOLS
             ]
         if stopped is not None:
             return [
@@ -432,9 +464,9 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
     ) -> dict[str, Any] | None:
         """Counts the model call's page reads, fails each of its tool calls the limits
         keep from running, and notes the first limit the research call stopped at:
-        deep research's time or spend limit once reached, quick research's once it
-        fails a call, or its search or page read limit"""
-        if _unlimited(state):
+        deep research's time or spend limit and a save's cost limit once reached, quick
+        research's once it fails a call, or its search or page read limit"""
+        if state.get("refresh") is not None:
             return None
         messages = state["messages"]
         at = max(

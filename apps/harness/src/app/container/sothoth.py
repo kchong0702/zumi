@@ -411,6 +411,8 @@ async def open_sothoth(
                     None if notes is None else notes.shown,
                     refresh,
                     spend.currency,
+                    spend.run_limit,
+                    run_spent,
                 ),
                 HumanInTheLoopMiddleware(
                     {
