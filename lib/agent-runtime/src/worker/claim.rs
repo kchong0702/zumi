@@ -1,5 +1,6 @@
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::{Lease, RunId, ThreadId},
@@ -45,6 +46,7 @@ pub(crate) async fn claim(
     pool: &PgPool,
     registry: &Registry,
     graph_ids: &[String],
+    stopping: &CancellationToken,
 ) -> Result<Option<Claim>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
 
@@ -69,6 +71,10 @@ pub(crate) async fn claim(
     else {
         return Ok(None);
     };
+
+    if stopping.is_cancelled() {
+        return Ok(None);
+    }
 
     let lease = Lease {
         run_id: claimed.id,
