@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use crate::{
     checkpoints::{put_checkpoint, put_writes},
     config::Streams,
-    domain::{Lease, RunId, ThreadId},
+    domain::{CancelReason, Lease, RunId, ThreadId},
     proto::{Event, PutCheckpoint, PutWrites},
     signals::{self, Channel},
 };
@@ -49,10 +49,10 @@ impl Batch {
 pub(crate) async fn fence(
     connection: &mut PgConnection,
     lease: Lease,
-) -> Result<bool, sqlx::Error> {
-    let held = sqlx::query_scalar!(
+) -> Result<Option<Option<CancelReason>>, sqlx::Error> {
+    sqlx::query_scalar!(
         r#"
-            SELECT 1 AS "held!"
+            SELECT cancel_reason AS "cancel_reason: CancelReason"
             FROM runs
             WHERE id = $1 AND attempt = $2 AND status = 'running'
             FOR SHARE
@@ -61,9 +61,7 @@ pub(crate) async fn fence(
         lease.attempt
     )
     .fetch_optional(connection)
-    .await?;
-
-    Ok(held.is_some())
+    .await
 }
 
 pub(crate) async fn insert_events(
@@ -114,7 +112,7 @@ pub(crate) async fn save(
 ) -> Result<bool, WorkerError> {
     let mut transaction = pool.begin().await?;
 
-    if !fence(&mut transaction, lease).await? {
+    if fence(&mut transaction, lease).await?.is_none() {
         return Ok(false);
     }
 
