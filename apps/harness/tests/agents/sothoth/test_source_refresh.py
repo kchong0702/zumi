@@ -1,7 +1,6 @@
 import shutil
 import subprocess
 from datetime import timedelta
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -13,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.spend_limit_middleware import SPEND_REACHED
 from src.agents.sothoth.wiki_middleware import NOTES_UNSAVED
-from src.app.agui.usage import RunUsage, save_usage
+from src.app.agui.usage import RunUsage
 from src.app.container import sothoth as sothoth_container
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings
@@ -591,7 +590,9 @@ async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_c
         "research-agent",
         "openai",
         get_settings().spend,
-        partial(save_usage, sessions, UUID(USER), run_id),
+        sessions,
+        UUID(USER),
+        run_id,
     )
 
     state = await _refresh(run_id, model, browser, wiki, source, usage)

@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -22,7 +21,7 @@ from src.agents.learner.quizzes import (
 )
 from src.agents.sothoth.mark_answer import mark_answers
 from src.agents.sothoth.spend_limit_middleware import daily_limit_answer
-from src.app.agui.usage import RunUsage, save_usage
+from src.app.agui.usage import RunUsage
 from src.app.preferences import get_preferences
 from src.auth.dependencies import current_user
 from src.auth.schemas import User
@@ -94,12 +93,9 @@ async def answer_quiz(
             served.name,
             served.model_provider,
             request.app.state.spend,
-            partial(
-                save_usage,
-                request.app.state.sessions,
-                user.id,
-                quiz.run_id or str(quiz.id),
-            ),
+            request.app.state.sessions,
+            user.id,
+            quiz.run_id or str(quiz.id),
         )
         try:
             marks = await mark_answers(

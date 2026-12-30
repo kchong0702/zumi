@@ -9,7 +9,6 @@ from collections.abc import (
 )
 from contextlib import aclosing
 from datetime import UTC, datetime
-from functools import partial
 from typing import override
 from uuid import UUID, uuid4
 
@@ -57,7 +56,7 @@ from src.agents.steer import MESSAGES_STEERED
 from src.app.actor import set_actor, user_actor
 from src.app.agui.run_registry import RunRegistry
 from src.app.agui.served_agent import ServedAgent
-from src.app.agui.usage import RunUsage, save_usage
+from src.app.agui.usage import RunUsage
 from src.core.config import SpendSettings
 from src.features.runs.constants import RUN_QUEUED
 from src.features.runs.enums import Delivery, RunErrorCode, RunStatus
@@ -768,7 +767,9 @@ async def record_run(
         served.name,
         served.model_provider,
         spend,
-        partial(save_usage, sessions, user_id, turn.run_id),
+        sessions,
+        user_id,
+        turn.run_id,
     )
     tally = _RunTally(served, started_at, usage)
     props = turn.forwarded_props or {}

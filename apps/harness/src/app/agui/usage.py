@@ -1,14 +1,13 @@
 import asyncio
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Mapping
 from decimal import Decimal
 from itertools import chain
 from typing import override
 from uuid import UUID
 
 import httpx
-import structlog
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
@@ -19,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents.sothoth.errors import PlansRefused
 from src.core.config import SpendSettings
 from src.features.runs.enums import RunErrorCode
-from src.features.runs.pricing import model_cost
 from src.features.runs.repository import create_usage
 from src.features.runs.schemas import ModelUsage, ToolUsage
+from src.features.runs.usage import model_usage, save_usage
 
 
 def _label(metadata: Mapping[str, object] | None, key: str) -> str | None:
@@ -39,44 +38,39 @@ def _tool_provider(artifact: object) -> str | None:
     return provider if isinstance(provider, str) else None
 
 
-async def save_usage(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: UUID,
-    run_id: str,
-    usage: ModelUsage | ToolUsage,
-) -> None:
-    """Saves one model or tool call of the user's run, logging it when that fails"""
-    try:
-        await create_usage(sessions, user_id, run_id, usage)
-    except SQLAlchemyError:
-        structlog.stdlib.get_logger().exception(
-            "a call's usage was not saved",
-            run_id=run_id,
-            usage=usage.model_dump(mode="json"),
-        )
-
-
 class RunUsage(AsyncCallbackHandler):
     def __init__(
         self,
         agent: str,
         provider: str,
         spend: SpendSettings,
-        save: Callable[[ModelUsage | ToolUsage], Coroutine[None, None, None]],
+        sessions: async_sessionmaker[AsyncSession],
+        user_id: UUID,
+        run_id: str,
     ) -> None:
-        """Saves each model and tool call of one run of agent, whose models run on
-        provider, with its price in spend, totals them, and keeps the error that ended
-        the run"""
+        """Saves each model and tool call of user_id's run run_id of agent, whose models
+        run on provider, with its price in spend, totals them, and keeps the error that
+        ended the run"""
         self.agent = agent
         self.provider = provider
         self._spend = spend
-        self._save = save
+        self._sessions = sessions
+        self._user_id = user_id
+        self._run_id = run_id
         self._error: BaseException | None = None
         self._models: dict[UUID, tuple[str, str | None]] = {}
         self._tools: dict[UUID, tuple[str, str, float]] = {}
         self._tool_errors: list[BaseException] = []
         self._calls: list[ModelUsage | ToolUsage] = []
         self._saves: set[asyncio.Task[None]] = set()
+        self._unsaved: list[ModelUsage | ToolUsage] = []
+
+    async def _save(self, usage: ModelUsage | ToolUsage) -> None:
+        """Saves a call, keeping one that fails for saved to try again"""
+        try:
+            await create_usage(self._sessions, self._user_id, self._run_id, usage)
+        except SQLAlchemyError:
+            self._unsaved.append(usage)
 
     async def _count(self, usage: ModelUsage | ToolUsage) -> None:
         """Counts a call and waits until it is saved, which goes on when the run is
@@ -88,8 +82,12 @@ class RunUsage(AsyncCallbackHandler):
         await asyncio.shield(save)
 
     async def saved(self) -> None:
-        """Waits until every counted call is saved"""
+        """Waits until every call is saved and saves once more each one that failed"""
         await asyncio.gather(*self._saves, return_exceptions=True)
+
+        unsaved, self._unsaved = self._unsaved, []
+        for usage in unsaved:
+            await save_usage(self._sessions, self._user_id, self._run_id, usage)
 
     async def _count_tool(
         self, run_id: UUID, provider: str | None, failed: bool
@@ -136,24 +134,13 @@ class RunUsage(AsyncCallbackHandler):
                 and isinstance(generation.message, AIMessage)
                 and generation.message.usage_metadata is not None
             ):
-                usage = generation.message.usage_metadata
-                read = usage.get("input_token_details", {})
                 await self._count(
-                    ModelUsage(
-                        agent=agent,
-                        provider=self.provider,
-                        model=model,
-                        input_tokens=usage["input_tokens"],
-                        output_tokens=usage["output_tokens"],
-                        reasoning_tokens=usage.get("output_token_details", {}).get(
-                            "reasoning", 0
-                        ),
-                        cached_input_tokens=read.get("cache_read", 0),
-                        cache_write_input_tokens=read.get("cache_creation", 0)
-                        + read.get("ephemeral_5m_input_tokens", 0)
-                        + read.get("ephemeral_1h_input_tokens", 0),
-                        cost=model_cost(self._spend, model, usage),
-                        currency=self._spend.currency,
+                    model_usage(
+                        self._spend,
+                        agent,
+                        self.provider,
+                        model,
+                        generation.message.usage_metadata,
                     )
                 )
 
@@ -219,7 +206,14 @@ class RunUsage(AsyncCallbackHandler):
                 ).update(
                     call.model_dump(
                         by_alias=True,
-                        exclude={"agent", "provider", "model", "cost", "currency"},
+                        exclude={
+                            "agent",
+                            "provider",
+                            "model",
+                            "created_at",
+                            "cost",
+                            "currency",
+                        },
                     )
                 )
         return [

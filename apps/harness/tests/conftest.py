@@ -335,16 +335,23 @@ class KeptUsage(RunUsage):
     ) -> None:
         """Keeps a run's calls here instead of in the database, for a user whose other
         calls today cost spent_before"""
-        super().__init__("research-agent", "openai", spend, self._keep)
-        self.calls: list[ModelUsage | ToolUsage] = []
+        super().__init__(
+            "research-agent",
+            "openai",
+            spend,
+            async_sessionmaker(),
+            UUID(USER),
+            "kept",
+        )
         self._spent_before = spent_before
 
-    async def _keep(self, usage: ModelUsage | ToolUsage) -> None:
-        self.calls.append(usage)
+    @override
+    async def _save(self, usage: ModelUsage | ToolUsage) -> None:
+        """Saves nothing, as the calls stay here"""
 
     async def run_spent(self) -> Decimal:
         """What this run's calls cost"""
-        return sum((call.cost for call in self.calls), Decimal(0))
+        return sum((call.cost for call in self._calls), Decimal(0))
 
     async def spent_today(self) -> Decimal:
         """What the user's calls today cost, this run's included"""

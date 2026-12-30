@@ -116,15 +116,15 @@ async def create_usage(
     run_id: str,
     usage: ModelUsage | ToolUsage,
 ) -> None:
-    """Adds one model or tool call of the user's run"""
+    """Adds one model or tool call of the user's run, unless an earlier save whose
+    answer was lost added it"""
+    table = (
+        models.RunModelUsage if isinstance(usage, ModelUsage) else models.RunToolUsage
+    )
+    row = {"user_id": user_id, "run_id": run_id, **usage.model_dump()}
     async with sessions.begin() as session:
-        await session.execute(
-            insert(
-                models.RunModelUsage
-                if isinstance(usage, ModelUsage)
-                else models.RunToolUsage
-            ).values(user_id=user_id, run_id=run_id, **usage.model_dump())
-        )
+        if await session.scalar(select(table.id).filter_by(**row)) is None:
+            await session.execute(insert(table).values(row))
 
 
 async def get_spend(
@@ -133,7 +133,7 @@ async def get_spend(
     since: datetime,
     currency: str,
 ) -> Decimal:
-    """What the user's model and tool calls cost since since, only those in currency"""
+    """What the user's model and tool calls since then cost, only those in currency"""
     models_cost, tools_cost = (
         select(func.coalesce(func.sum(usage.cost), 0))
         .where(

@@ -1,5 +1,6 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Literal
 from uuid import UUID
 
@@ -45,6 +46,9 @@ class ModelUsage(BaseModel):
     cache_write_input_tokens: int
     """Input tokens written to the provider's cache"""
 
+    created_at: datetime = Field(default_factory=partial(datetime.now, UTC))
+    """When the call ended, which its saved row keeps"""
+
     cost: Decimal
     """What the call cost"""
 
@@ -75,6 +79,9 @@ class ToolUsage(BaseModel):
 
     duration_ms: int
     """How long the call took, in milliseconds"""
+
+    created_at: datetime = Field(default_factory=partial(datetime.now, UTC))
+    """When the call ended, which its saved row keeps"""
 
     cost: Decimal
     """What the call cost, 0 for a free tool"""
