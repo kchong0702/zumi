@@ -7,7 +7,7 @@ from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, SecretStr, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.sothoth.untrusted import untrusted
+from src.agents.untrusted import untrusted
 from src.clients.sandbox import open_sandbox
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
 from src.features.experiments.enums import Comparison

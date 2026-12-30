@@ -71,7 +71,6 @@ from src.agents.sothoth.tools import (
     source_tool_error,
     write_quiz_tool,
 )
-from src.agents.sothoth.untrusted import untrusted_results
 from src.agents.sothoth.visuals import visual_error
 from src.agents.sothoth.wiki_first_middleware import WikiFirstMiddleware
 from src.agents.sothoth.wiki_middleware import (
@@ -80,6 +79,7 @@ from src.agents.sothoth.wiki_middleware import (
 )
 from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.steer import SteerMiddleware
+from src.agents.untrusted import untrusted_results
 from src.app.agui import ServedAgent
 from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
@@ -177,19 +177,18 @@ async def open_sothoth(
     refresh: SourceRefreshSettings,
     retains: bool = True,
 ) -> AsyncIterator[CompiledStateGraph]:
-    """Builds sothoth for one run: a browser, fetch_source, the MCP server's read-only
-    tools and the experiment tools offered by skill, a checkout of the user's wiki that
-    is saved when it ends, the drawer, offered by skill with a wiki and E2B, draw_plot
-    and animate_maths offered by skill when E2B can draw, with the wiki notes written
-    from a plan a section at a time by the writer, deep research, the completion gate,
-    whose answer the client gets whole once it ends, and, when there is a grader, the
-    grading of deep research reports, and the user's memories that match the question,
-    kept from the turn only when it retains, and how well they know the question's
-    topics, whose claims it records only then, the quiz skill's tools and, with an E2B
-    key, Lean proofs, offered by skill, quick and deep research's limits, the user's
-    daily spend limit and, only when it retains, the user's messages sent to steer the
-    run"""
-    mcp_tools = await load_tools(
+    """Builds sothoth for one run: a browser, fetch_source, the MCP server's web_search
+    and the experiment tools offered by skill, a checkout of the user's wiki that is
+    saved when it ends, the drawer, offered by skill with a wiki and E2B, draw_plot and
+    animate_maths offered by skill when E2B can draw, with the wiki notes written from a
+    plan a section at a time by the writer, deep research, the completion gate, whose
+    answer the client gets whole once it ends, and, when there is a grader, the grading
+    of deep research reports, and the user's memories that match the question, kept from
+    the turn only when it retains, and how well they know the question's topics, whose
+    claims it records only then, the quiz skill's tools and, with an E2B key, Lean
+    proofs, offered by skill, quick and deep research's limits, the user's daily spend
+    limit and, only when it retains, the user's messages sent to steer the run"""
+    loaded_tools = await load_tools(
         mcp,
         run_tokens,
         {
@@ -206,6 +205,7 @@ async def open_sothoth(
         },
         [untrusted_results],
     )
+    mcp_tools = [tool for tool in loaded_tools if tool.name == "web_search"]
     async with AsyncExitStack() as stack:
         checkout: Checkout | None = None
         if run_tokens is not None:
