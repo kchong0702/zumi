@@ -22,9 +22,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use uuid::Uuid;
-use zumi_api::config::{
-    App, Config, Database, Environment, HarnessServer, Mcp, OfflineTokenEncryptionKey, Provider,
-    ProviderSettings, Rerank, RerankApi, Runs, Search, SignIn, Site,
+use zumi_api::{
+    background::Background,
+    config::{
+        App, Config, Database, Environment, HarnessServer, Mcp, OfflineTokenEncryptionKey,
+        Provider, ProviderSettings, Rerank, RerankApi, Runs, Search, SignIn, Site,
+    },
 };
 
 const TEST_KEY: &[u8] =
@@ -555,6 +558,8 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             host: "127.0.0.1".parse().unwrap(),
             port: NonZeroU16::MIN,
             request_timeout: Duration::from_secs(5),
+            client_timeout: Duration::from_secs(5),
+            shutdown_timeout: Duration::from_secs(5),
         },
         observability: telemetry::Config {
             service_name: "zumi-api".into(),
@@ -837,6 +842,14 @@ impl FakeProviders {
     }
 }
 
+pub fn router_with(
+    config: Config,
+    pool: PgPool,
+    background: &Background,
+) -> anyhow::Result<Router> {
+    zumi_api::server::build(config, pool, background)
+}
+
 pub fn router(config: Config, pool: PgPool) -> anyhow::Result<Router> {
-    zumi_api::router::router(config, pool)
+    router_with(config, pool, &Background::default())
 }

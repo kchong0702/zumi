@@ -3,6 +3,8 @@ env = "dev"
 host = "127.0.0.1"
 port = 8500
 request_timeout = "2m"
+client_timeout = "10s"
+shutdown_timeout = "10s"
 
 [observability]
 service_name = "zumi-api"

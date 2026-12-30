@@ -1,2 +1,6 @@
+mod common;
+
+mod auth;
 mod db;
-mod router;
+mod history;
+mod mcp;
