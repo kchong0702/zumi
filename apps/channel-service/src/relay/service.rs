@@ -254,7 +254,7 @@ impl Relays {
                 None => true,
             };
 
-            if !held {
+            if !held && relay.run.source != AgentRunSource::App {
                 warn!("another process took over the run");
                 return Flow::Lost;
             }
@@ -321,10 +321,18 @@ impl Relays {
     async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
         if relay.unsent.is_none() {
             let previous_owner = relay.run.owner;
-            relay.run.lease(self.owner);
 
-            match self.runs.update(&relay.run, previous_owner).await {
+            let leased = match self.runs.insert(&relay.run).await {
+                Ok(()) => {
+                    relay.run.lease(self.owner);
+                    self.runs.update(&relay.run, previous_owner).await
+                }
+                Err(error) => Err(error),
+            };
+
+            match leased {
                 Ok(true) => {}
+                Ok(false) if relay.run.source == AgentRunSource::App => {}
                 Ok(false) => {
                     warn!("another process took over the run");
                     return;

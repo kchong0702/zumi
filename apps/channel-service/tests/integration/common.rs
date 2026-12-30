@@ -9,7 +9,7 @@ use std::{
 
 use channel_service::{
     agent_runs::AgentRunRepository,
-    config::{App, Config, Database, Environment, HarnessServer, Relay, WebSocket},
+    config::{App, Config, Database, Environment, HarnessServer, NatsServer, Relay, WebSocket},
     db,
     relay::Relays,
     server,
@@ -85,6 +85,12 @@ pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness, zumi_api: &FakeZum
         zumi_api: ZumiApiServer {
             url: zumi_api.url.parse().unwrap(),
             timeout: WAIT,
+        },
+        nats: NatsServer {
+            url: None,
+            credentials: None,
+            runs_started_stream: "runs_started".into(),
+            retry_every: Duration::from_millis(50),
         },
         relay: Relay {
             reconnect_initial: Duration::from_millis(10),
