@@ -195,7 +195,14 @@ pub(crate) async fn request_stop(
     reason: CancelReason,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "UPDATE runs SET cancel_reason = coalesce(cancel_reason, $2) WHERE id = $1",
+        r#"
+            UPDATE runs
+            SET cancel_reason = CASE
+                WHEN $2 = 'requested' THEN $2
+                ELSE coalesce(cancel_reason, $2)
+            END
+            WHERE id = $1
+        "#,
         run_id as RunId,
         reason as CancelReason
     )
