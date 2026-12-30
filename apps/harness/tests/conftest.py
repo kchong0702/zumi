@@ -431,10 +431,15 @@ class RememberingStore:
         self.queries.append(query)
         return list(self.memories.get(user_id, []))
 
-    async def retain(self, user_id: UUID, message_id: str, text: str) -> None:
+    async def retain(
+        self, user_id: UUID, run_id: str, message_id: str, text: str
+    ) -> None:
         """Records the message and keeps its text as a memory"""
         self.retained.append((message_id, text))
         self.memories.setdefault(user_id, []).append(text)
+
+    async def finish(self) -> None:
+        """Has nothing going on"""
 
 
 @dataclass

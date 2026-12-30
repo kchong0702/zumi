@@ -298,10 +298,11 @@ trigger_tokens = 100000
 keep_messages = 20
 
 [memory]
+model = "glm-5.3"
 timeout_s = 10
+retain_timeout_s = 120
 recall_budget = "low"
 recall_max_tokens = 1024
-retain_async = true
 
 [learner]
 tag_family = "glm"

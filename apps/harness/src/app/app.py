@@ -49,7 +49,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         """Opens Postgres and keeps runs going; on shutdown hands its runs to
-        another process, closes Postgres and flushes metrics and traces"""
+        another process, waits for retains, closes Postgres and flushes metrics and traces"""
         await setup_postgres(
             container.engine(),
             container.pool(),
@@ -61,6 +61,8 @@ def create_app(container: Container | None = None) -> FastAPI:
         app.state.memory = container.memory()
         async with container.runner().kept():
             yield
+        if app.state.memory is not None:
+            await app.state.memory.finish()
         await container.pool().close()
         await container.engine().dispose()
         shutdown_metrics()

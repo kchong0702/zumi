@@ -17,6 +17,7 @@ from src.clients.llm_providers import llm_provider
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import get_settings
 from src.db import create_engine
+from src.features.runs.usage import save_memory
 from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
@@ -82,6 +83,13 @@ class Container(containers.DeclarativeContainer):
         hindsight_memory,
         settings.provided.memory,
         retain_mission=providers.Callable(retain_mission),
+        save=providers.Callable(
+            partial,
+            save_memory,
+            sessions,
+            settings.provided.spend,
+            settings.provided.memory.model,
+        ),
     )
     """Hindsight, which keeps what users say about themselves; none when it is not
     set"""

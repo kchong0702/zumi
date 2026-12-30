@@ -79,3 +79,18 @@ async def save_sandbox(
             currency=spend.currency,
         ),
     )
+
+
+async def save_memory(
+    sessions: async_sessionmaker[AsyncSession],
+    spend: SpendSettings,
+    model: str,
+    user_id: UUID,
+    run_id: str,
+    usage: UsageMetadata,
+) -> None:
+    """Saves what Hindsight's model used to keep what the user said in their run, at its
+    price in spend, as the agent memory's call"""
+    await save_usage(
+        sessions, user_id, run_id, model_usage(spend, "memory", "gateway", model, usage)
+    )

@@ -21,11 +21,13 @@ class MemoryRetainState(AgentState):
 class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
     state_schema = MemoryRetainState
 
-    def __init__(self, store: MemoryStore, user_id: UUID) -> None:
-        """Hands the memory store what the user said in each finished turn"""
+    def __init__(self, store: MemoryStore, user_id: UUID, run_id: str) -> None:
+        """Hands the memory store what the user said in the turn run_id once it
+        finished"""
         super().__init__()
         self._store = store
         self._user_id = user_id
+        self._run_id = run_id
 
     @override
     async def abefore_agent(
@@ -51,5 +53,5 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
         message = state.get("turn_message")
         if message is None or state.get("over_daily_limit"):
             return None
-        await self._store.retain(self._user_id, message.id, message.text)
+        await self._store.retain(self._user_id, self._run_id, message.id, message.text)
         return {"turn_message": None}

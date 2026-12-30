@@ -213,9 +213,11 @@ async def record_quiz(
     at: datetime,
     settings: LearnerSettings,
     memory: MemoryStore | None,
+    run_id: str,
 ) -> None:
     """Reviews the topic's FSRS card with the user's quiz or check answer, marks its
-    earlier repeats passed after on a pass, and gives memory a one-line copy"""
+    earlier repeats passed after on a pass, and gives memory a one-line copy, which
+    costs run_id"""
     record = await _record(store, user_id, topic)
     card, _ = _scheduler(settings).review_card(
         Card() if record.card is None else Card.from_dict(record.card),
@@ -241,6 +243,7 @@ async def record_quiz(
     if memory is not None:
         await memory.retain(
             user_id,
+            run_id,
             f"quiz:{_key(topic)}:{at.isoformat()}",
             f"Quiz result: the user {'passed' if passed else 'failed'} a question "
             f"on {record.topic} on {at.date().isoformat()}.",

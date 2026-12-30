@@ -42,7 +42,7 @@ def _zumi(
                 ]
             ),
             MemoryRecallMiddleware(store, UUID(USER)),
-            MemoryRetainMiddleware(store, UUID(USER)),
+            MemoryRetainMiddleware(store, UUID(USER), "run-1"),
         ],
         checkpointer=InMemorySaver(),
         name="zumi",
@@ -175,7 +175,7 @@ def _crashing_zumi(model: ScriptedChatModel, store: RememberingStore):
         model,
         [flaky_lookup],
         system_prompt="You are Zumi.",
-        middleware=[MemoryRetainMiddleware(store, UUID(USER))],
+        middleware=[MemoryRetainMiddleware(store, UUID(USER), "run-1")],
         checkpointer=InMemorySaver(),
         name="zumi",
     )
