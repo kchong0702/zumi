@@ -98,6 +98,35 @@ impl Env {
 
         self.get_with(path, Some(&format!("Bearer {token}"))).await
     }
+
+    async fn put_with(
+        &self,
+        path: &str,
+        body: &str,
+        authorization: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut request = reqwest::Client::new()
+            .put(format!("http://{}{path}", self.address))
+            .header("content-type", "application/json")
+            .body(body.to_owned());
+
+        if let Some(authorization) = authorization {
+            request = request.header("authorization", authorization);
+        }
+
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn put(&self, path: &str, body: &str) -> (StatusCode, Value) {
+        let token = self.keycloak.app_token(ME, |_| {});
+
+        self.put_with(path, body, Some(&format!("Bearer {token}")))
+            .await
+    }
 }
 
 #[tokio::test]
@@ -351,7 +380,7 @@ async fn answers_502_with_a_plain_message_when_the_harness_fails() {
             body,
             json!({
                 "code": "harness_unavailable",
-                "message": "Chat history is unavailable right now. Try again.",
+                "message": "The harness is unavailable right now. Try again.",
             }),
             "{name}"
         );
@@ -397,4 +426,83 @@ async fn health_answers_without_a_token() {
         body,
         json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })
     );
+}
+
+#[tokio::test]
+async fn reads_and_saves_the_users_preferences_with_a_token_exchanged_for_the_harness() {
+    let env = Env::start().await;
+
+    let before = env.get("/api/preferences").await;
+    let saved = env.put("/api/preferences", r#"{"followUp":"steer"}"#).await;
+    let after = env.get("/api/preferences").await;
+
+    assert_eq!(before, (StatusCode::OK, json!({ "followUp": "queue" })));
+    assert_eq!(saved, (StatusCode::OK, json!({ "followUp": "steer" })));
+    assert_eq!(after, (StatusCode::OK, json!({ "followUp": "steer" })));
+    assert_eq!(
+        env.harness.preferences(ME),
+        Some(json!({ "followUp": "steer" }))
+    );
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 3);
+
+    for request in requests {
+        assert_eq!(request.path, "/preferences");
+        assert_eq!(
+            (&request.claims["aud"], &request.claims["sub"]),
+            (&json!("zumi-harness"), &json!(ME.to_string())),
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuses_preferences_without_an_app_token() {
+    let env = Env::start().await;
+
+    let (read, _) = env.get_with("/api/preferences", None).await;
+
+    let (saved, _) = env
+        .put_with("/api/preferences", r#"{"followUp":"steer"}"#, None)
+        .await;
+
+    assert_eq!(
+        (read, saved),
+        (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED)
+    );
+    assert!(env.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn refuses_preferences_the_service_or_the_harness_cannot_accept() {
+    let env = Env::start().await;
+
+    let unknown = env.put("/api/preferences", r#"{"followUp":"now"}"#).await;
+    let not_json = env.put("/api/preferences", "steer").await;
+
+    assert!(env.harness.requests().is_empty());
+
+    *env.harness.answer.lock().unwrap() = Some((StatusCode::UNPROCESSABLE_ENTITY, "{}"));
+    let theirs = env.put("/api/preferences", r#"{"followUp":"steer"}"#).await;
+
+    for (name, (status, body)) in [
+        ("unknown", unknown),
+        ("not json", not_json),
+        ("theirs", theirs),
+    ] {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert_eq!(body["code"], "invalid_request", "{name}");
+    }
+}
+
+#[tokio::test]
+async fn answers_502_for_preferences_when_the_harness_fails() {
+    let env = Env::start().await;
+    *env.harness.answer.lock().unwrap() = Some((StatusCode::INTERNAL_SERVER_ERROR, "Traceback"));
+
+    let (status, body) = env.get("/api/preferences").await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["code"], "harness_unavailable");
 }

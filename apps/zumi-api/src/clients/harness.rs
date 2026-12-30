@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use keycloak_auth::{Keycloak, User};
+use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::config;
@@ -31,21 +32,17 @@ impl Harness {
         }
     }
 
-    pub(crate) async fn get<T: DeserializeOwned>(
+    pub(crate) fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http.request(method, format!("{}/{path}", self.url))
+    }
+
+    pub(crate) async fn send<T: DeserializeOwned>(
         &self,
         user: &User,
-        path: &str,
-        query: &impl Serialize,
+        request: reqwest::RequestBuilder,
     ) -> Result<T, Error> {
         let token = self.keycloak.exchange(user, &self.audience).await?;
-
-        let response = self
-            .http
-            .get(format!("{}/{path}", self.url))
-            .bearer_auth(token.as_str())
-            .query(query)
-            .send()
-            .await?;
+        let response = request.bearer_auth(token.as_str()).send().await?;
 
         match response.status() {
             status if status.is_success() => Ok(response.json().await?),
@@ -53,5 +50,16 @@ impl Harness {
             StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid),
             status => Err(Error::Refused(status)),
         }
+    }
+
+    pub(crate) async fn get<T: DeserializeOwned>(
+        &self,
+        user: &User,
+        path: &str,
+        query: &impl Serialize,
+    ) -> Result<T, Error> {
+        let request = self.request(Method::GET, path).query(query);
+
+        self.send(user, request).await
     }
 }
