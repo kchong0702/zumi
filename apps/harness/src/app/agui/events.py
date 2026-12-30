@@ -204,6 +204,19 @@ async def _agent_events(
                     else None,
                 )
                 return
+            if turn.resume and not resumed:
+                state = await graph.aget_state(
+                    {"configurable": {"thread_id": turn.thread_id}}
+                )
+                if {entry.interrupt_id for entry in turn.resume} - {
+                    interrupt.id for interrupt in state.interrupts
+                }:
+                    finished = True
+                    yield RunErrorEvent(
+                        message="The decision is on something that no longer waits.",
+                        code=RunErrorCode.invalid_resume,
+                    )
+                    return
             agent = LangGraphAgent(
                 name=served.name,
                 graph=graph,
