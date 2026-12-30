@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from typing import Any, cast
 from uuid import UUID
@@ -39,7 +39,7 @@ async def run_graph(
     context: Any = None,
     stream_mode: Sequence[StreamMode] = ("updates", "messages", "custom"),
     subgraphs: bool = True,
-) -> AsyncIterator[tuple[tuple[str, ...], StreamMode, Any]]:
+) -> AsyncGenerator[tuple[tuple[str, ...], StreamMode, Any]]:
     """Stream the graph on the run's thread, ending the run as interrupted or drained"""
     config = graph_config(ctx)
     if ctx.resuming:
