@@ -10,7 +10,7 @@ use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
         ContentBlock, ElicitationCapability, FormElicitationCapability, Implementation, JsonObject,
-        ProtocolVersion, Tool, ToolAnnotations,
+        MetaObject, ProtocolVersion, Tool, ToolAnnotations,
     },
     service::{ClientInitializeError, ServiceError},
     transport::{
@@ -38,6 +38,8 @@ use super::{
     domain::{formatted, narrowed, problem, readable, reconnect, unknown, writes},
     error::{Failure, NOT_RUN},
 };
+
+const MARKETPLACE_ITEM: &str = "com.zumi/marketplace-item";
 
 type Listed = Arc<Vec<Tool>>;
 
@@ -276,9 +278,11 @@ impl ConnectedTools {
                                 |write| Arc::new(narrowed(&tool.input_schema, write)),
                             ),
                         )
-                        .with_annotations(
-                            ToolAnnotations::new().read_only(offered.write.is_none()),
-                        ),
+                        .with_annotations(ToolAnnotations::new().read_only(offered.write.is_none()))
+                        .with_meta(MetaObject(JsonObject::from_iter([(
+                            MARKETPLACE_ITEM.to_owned(),
+                            server.id.clone().into(),
+                        )]))),
                     )
                 })
                 .collect::<Vec<_>>()

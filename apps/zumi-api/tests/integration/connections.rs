@@ -324,6 +324,10 @@ async fn an_account_is_connected_and_used(
     assert_eq!(tools[0]["name"], tool);
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(
+        tools[0]["_meta"],
+        json!({ "com.zumi/marketplace-item": id })
+    );
+    assert_eq!(
         tools[0]["inputSchema"]["properties"]["query"]["type"],
         "string"
     );
