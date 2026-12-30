@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agents.prompt import is_active
 from src.clients.llm_providers import PROVIDERS
-from src.core.config import _ROOT_PATH, AgentSettings, Family
+from src.core.config import _ROOT_PATH, AgentSettings, Family, ReasoningEffort
 
 
 class AgentProfile(BaseModel):
@@ -48,6 +48,9 @@ class Agent(BaseModel):
     model: str
     """Exact model the agent runs on, such as gpt-6-luna"""
 
+    reasoning_effort: ReasoningEffort
+    """How hard the agent's model, fallbacks and choices reason before answering"""
+
     profile: AgentProfile
     """The agent's own settings, from its profile.yaml"""
 
@@ -78,6 +81,7 @@ class Agent(BaseModel):
             folder=settings.path.parent,
             family=settings.family,
             model=settings.model,
+            reasoning_effort=settings.reasoning_effort,
             profile=AgentProfile.model_validate(
                 yaml.safe_load(settings.path.read_text())
             ),

@@ -39,6 +39,9 @@ Instrumentation = Literal["langchain"]
 Family = Literal["claude", "glm", "openai"]
 """A model family, which picks the provider its models run on"""
 
+ReasoningEffort = Literal["low", "medium", "high"]
+"""How hard a claude or openai model reasons before answering"""
+
 
 class AppSettings(BaseModel):
     model_config = ConfigDict(
@@ -210,6 +213,10 @@ class AgentSettings(BaseModel):
     model: str
     """Exact model the agent runs on, such as gpt-6-luna; one [models] offers"""
 
+    reasoning_effort: ReasoningEffort = "low"
+    """How hard the agent's model, fallbacks and choices reason before answering;
+    glm ignores it"""
+
     @field_validator("path")
     @classmethod
     def _from_app_folder(cls, path: Path) -> Path:
@@ -259,9 +266,6 @@ class Settings(BaseSettings):
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
-
-    reasoning_effort: Literal["low", "medium", "high"] = "low"
-    """How hard claude and openai models reason before answering"""
 
     max_tokens: int = Field(default=32_000, gt=0)
     """Most tokens one model call may write, its reasoning included; an answer that
