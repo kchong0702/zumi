@@ -45,6 +45,11 @@ async def sleep(ctx: RunContext) -> bytes:
     return b""
 
 
+async def chatter(ctx: RunContext) -> bytes:
+    while True:
+        await ctx.emit("tick", b"")
+
+
 async def test_a_run_streams_its_events_then_its_end(runtime: AgentRuntime) -> None:
     async with runtime.worker({"echo": GraphHandler(echo)}):
         created = await runtime.runs.create(
@@ -80,6 +85,13 @@ async def test_a_run_streams_its_events_then_its_end(runtime: AgentRuntime) -> N
             None,
             None,
         ),
+        (
+            GraphHandler(chatter, timeout=timedelta(milliseconds=100)),
+            RunStatus.error,
+            "timeout",
+            None,
+            None,
+        ),
     ],
 )
 async def test_how_a_handler_ends_decides_how_its_run_ends(
@@ -98,12 +110,13 @@ async def test_how_a_handler_ends_decides_how_its_run_ends(
         )
         ended = await runtime.runs.join(created.run.run_id)
 
-    assert (ended.status, ended.error_code, ended.error, ended.result) == (
-        status,
-        error_code,
-        error,
-        result,
-    )
+    assert (
+        ended.status,
+        ended.error_code,
+        ended.error,
+        ended.result,
+        ended.attempt,
+    ) == (status, error_code, error, result, 1)
 
 
 def test_run_failed_refuses_the_reserved_codes() -> None:
@@ -117,11 +130,11 @@ async def test_a_cancelled_run_may_emit_before_it_ends(runtime: AgentRuntime) ->
     async def wait(ctx: RunContext) -> bytes:
         started.set()
         try:
-            await asyncio.sleep(60)
+            while True:
+                await ctx.emit("tick", b"")
         except asyncio.CancelledError:
             await ctx.emit("stopped", b"")
             raise
-        return b""
 
     async with runtime.worker({"wait": GraphHandler(wait)}):
         created = await runtime.runs.create(uuid7(), "wait", run_id=uuid7(), input=b"")
@@ -133,9 +146,9 @@ async def test_a_cancelled_run_may_emit_before_it_ends(runtime: AgentRuntime) ->
     assert isinstance(end, RunEndRead)
     assert end.run.status == RunStatus.cancelled
     assert end.run.cancel_reason == CancelReason.requested
-    assert [frame.type for frame in frames if isinstance(frame, RunEventRead)] == [
-        "stopped"
-    ]
+    assert [frame.type for frame in frames if isinstance(frame, RunEventRead)][
+        -1
+    ] == "stopped"
 
 
 async def test_a_run_takes_the_steer_runs_queued_on_its_thread(
@@ -170,6 +183,28 @@ async def test_a_run_takes_the_steer_runs_queued_on_its_thread(
     assert taken_run.cancel_reason == CancelReason.taken
     assert taken_run.taken_by == active.run.run_id
     assert (await runtime.threads.get(thread_id)).status == ThreadStatus.idle
+
+
+async def test_a_task_cancelled_while_it_takes_steers_keeps_the_lease(
+    runtime: AgentRuntime,
+) -> None:
+    async def chat(ctx: RunContext) -> bytes:
+        taking = asyncio.create_task(ctx.take_steers())
+        await asyncio.sleep(0)
+        taking.cancel()
+        await asyncio.wait([taking])
+        await ctx.take_steers()
+        return b"kept"
+
+    async with runtime.worker({"kept": GraphHandler(chat)}):
+        created = await runtime.runs.create(uuid7(), "kept", run_id=uuid7(), input=b"")
+        ended = await runtime.runs.join(created.run.run_id)
+
+    assert (ended.status, ended.result, ended.attempt) == (
+        RunStatus.success,
+        b"kept",
+        1,
+    )
 
 
 async def test_a_drained_run_goes_back_to_the_queue(runtime: AgentRuntime) -> None:
