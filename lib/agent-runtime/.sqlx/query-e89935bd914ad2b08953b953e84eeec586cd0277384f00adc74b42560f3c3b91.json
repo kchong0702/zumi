@@ -1,0 +1,222 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET end_due_at = now() + make_interval(secs => $3)\n            WHERE id IN (\n                SELECT id FROM runs\n                WHERE end_due_at <= now() AND graph_id = ANY($1)\n                ORDER BY end_due_at, id\n                LIMIT $2\n                FOR NO KEY UPDATE SKIP LOCKED\n            )\n            RETURNING id AS \"id: RunId\", thread_id AS \"thread_id: ThreadId\", graph_id,\n                status AS \"status: RunStatus\",\n                multitask_strategy AS \"multitask_strategy: MultitaskStrategy\", yields, attempt,\n                drains, cancel_reason AS \"cancel_reason: CancelReason\", error_code, error, result,\n                taken_by AS \"taken_by: RunId\", traceparent, created_at, started_at, ended_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "thread_id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "graph_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status: RunStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "multitask_strategy: MultitaskStrategy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "multitask_strategy"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "yields",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "yields"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "drains",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "drains"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cancel_reason: CancelReason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "error_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_code"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "result",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "taken_by: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "taken_by"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "traceparent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "traceparent"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "ended_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "ended_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "e89935bd914ad2b08953b953e84eeec586cd0277384f00adc74b42560f3c3b91"
+}

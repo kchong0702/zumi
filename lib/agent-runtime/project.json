@@ -1,0 +1,69 @@
+{
+  "name": "agent-runtime",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "lib/agent-runtime",
+  "tags": ["type:lib", "scope:backend"],
+  "targets": {
+    "bootstrap": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node -e \"const fs=require('fs'); if (!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env')\"",
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "migrate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo run -p agent-runtime migrate",
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "prepare": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo run -p agent-runtime migrate",
+          "cargo sqlx prepare --database-url \"$AGENT_RUNTIME_DATABASE__URL?options=-csearch_path%3Dagent_runtime\""
+        ],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo build -p agent-runtime --release"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo clippy -p agent-runtime --all-targets -- -D warnings"
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p agent-runtime"
+      }
+    },
+    "format:check": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo"],
+      "options": {
+        "command": "cargo fmt -p agent-runtime --check"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "options": {
+        "command": "DATABASE_URL=${DATABASE_URL:-$AGENT_RUNTIME_DATABASE__URL} cargo test -p agent-runtime",
+        "cwd": "lib/agent-runtime"
+      }
+    }
+  }
+}

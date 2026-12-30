@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM threads t\n            WHERE t.id = ANY($1) AND t.status = 'deleted'\n                AND NOT EXISTS (\n                    SELECT 1 FROM runs r WHERE r.thread_id = t.id AND r.end_due_at IS NOT NULL\n                )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bac19fdcfc03cf52850d771fb483bf8dc23b73806445a2d7fc7660868b74e1ea"
+}
