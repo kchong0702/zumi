@@ -26,7 +26,7 @@ from langchain_core.outputs import (
     LLMResult,
 )
 from langgraph.errors import GraphRecursionError, is_invalid_resume
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -46,6 +46,8 @@ def _label(metadata: Mapping[str, object] | None, key: str) -> str | None:
 
 
 class _Tried(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     provider: str | None = None
     """The service asked, none for a tool of the harness's own"""
 
@@ -57,6 +59,8 @@ class _Tried(BaseModel):
 
 
 class _Answered(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     provider: str | None = None
     """The service that answered"""
 
