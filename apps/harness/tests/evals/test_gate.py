@@ -65,10 +65,12 @@ def _client(browser: BrowserServer, replies: list[AIMessage]) -> TestClient:
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
     )
-    container.zumi.model.override(providers.Object(HandingOverChatModel(replies=[])))
-    container.sothoth.model.override(
-        providers.Object(ScriptedChatModel(replies=replies))
-    )
+    zumi = HandingOverChatModel(replies=[])
+    research = ScriptedChatModel(replies=replies)
+    container.zumi.model.override(providers.Object(zumi))
+    container.zumi.summarization_model.override(providers.Object(zumi))
+    container.sothoth.model.override(providers.Object(research))
+    container.sothoth.summarization_model.override(providers.Object(research))
     container.sothoth.support_model.override(
         providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
     )

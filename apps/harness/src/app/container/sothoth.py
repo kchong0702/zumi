@@ -159,6 +159,7 @@ async def open_sothoth(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    summarization_model: Callable[[], BaseChatModel],
     model_router: Callable[[], Sequence[AgentMiddleware]],
     model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
@@ -388,6 +389,7 @@ async def open_sothoth(
                 agent,
                 model=model(),
                 recursion_limit=recursion_limit,
+                summarization_model=summarization_model(),
                 tools=research_tools,
                 skill_tools=[
                     *mcp_tools,
@@ -674,6 +676,17 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model for sothoth's model"""
 
+    summarization_model = providers.Factory(
+        llm_provider,
+        registry.provided["sothoth"].model,
+        models=settings.provided.models,
+        reasoning_effort=registry.provided["sothoth"].reasoning_effort,
+        max_tokens=registry.provided["sothoth"].max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model for sothoth's model that summarizes its
+    conversation"""
+
     model_router = providers.Factory(
         model_router_middleware,
         registry.provided["sothoth"],
@@ -765,6 +778,7 @@ class SothothContainer(containers.DeclarativeContainer):
             open_sothoth,
             agent=registry.provided["sothoth"],
             model=model.provider,
+            summarization_model=summarization_model.provider,
             model_router=model_router.provider,
             model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["sothoth"].profile.recursion_limit,

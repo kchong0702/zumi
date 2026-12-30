@@ -129,6 +129,7 @@ async def open_zumi(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    summarization_model: Callable[[], BaseChatModel],
     model_router: Callable[[], Sequence[AgentMiddleware]],
     model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
@@ -189,9 +190,8 @@ async def open_zumi(
         if tool.name != "web_search"
         and (tool.metadata or {}).get("_meta", {}).get(MARKETPLACE_ITEM) not in off
     ]
-    chat_model = model()
     yield create_agent(
-        chat_model,
+        model(),
         [
             described(tool, agent.profile.tool_description_overrides)
             for tool in [*own_tools, *mcp_tools]
@@ -215,7 +215,7 @@ async def open_zumi(
                 else [PicturesMiddleware(run_tokens.read_upload, pictures)]
             ),
             SummarizationMiddleware(
-                chat_model,
+                summarization_model(),
                 trigger=("tokens", summarization.trigger_tokens),
                 keep=("messages", summarization.keep_messages),
             ),
@@ -311,6 +311,17 @@ class ZumiContainer(containers.DeclarativeContainer):
     )
     """A new chat model for zumi's model"""
 
+    summarization_model = providers.Factory(
+        llm_provider,
+        registry.provided["zumi"].model,
+        models=settings.provided.models,
+        reasoning_effort=registry.provided["zumi"].reasoning_effort,
+        max_tokens=registry.provided["zumi"].max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model for zumi's model that summarizes its
+    conversation"""
+
     model_router = providers.Factory(
         model_router_middleware,
         registry.provided["zumi"],
@@ -353,6 +364,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_zumi,
             agent=registry.provided["zumi"],
             model=model.provider,
+            summarization_model=summarization_model.provider,
             model_router=model_router.provider,
             model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["zumi"].profile.recursion_limit,
