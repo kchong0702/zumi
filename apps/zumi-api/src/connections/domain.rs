@@ -29,9 +29,11 @@ pub struct Authorization {
 /// The tokens a provider issued.
 pub struct Grant {
     pub access_token: String,
-    /// The new refresh token, when the provider issued one.
+    /// The new refresh token, when the provider issued one. An account without any uses its
+    /// access token until the provider refuses it.
     pub refresh_token: Option<String>,
-    pub expires_in: Duration,
+    /// How long the access token lasts, when the provider says.
+    pub expires_in: Option<Duration>,
 }
 
 /// What a user's consent gave.
@@ -59,13 +61,23 @@ pub trait Provider: Send + Sync {
 
     async fn refresh(&self, refresh_token: &str) -> Result<Grant, ProviderError>;
 
-    async fn revoke(&self, refresh_token: &str) -> Result<(), ProviderError>;
+    /// Ends the refresh token, or the access token of an account without one.
+    async fn revoke(&self, token: &str) -> Result<(), ProviderError>;
+
+    /// Whether revoking one token ends every token this Zumi has for the account.
+    fn revokes_the_account(&self) -> bool;
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Tokens {
     pub(super) access_token: String,
-    pub(super) refresh_token: String,
+    pub(super) refresh_token: Option<String>,
+}
+
+impl Tokens {
+    pub(super) fn usable(&self, fresh: bool, refused: Option<&str>) -> bool {
+        (fresh || self.refresh_token.is_none()) && refused != Some(self.access_token.as_str())
+    }
 }
 
 pub(crate) struct Account {
@@ -75,29 +87,53 @@ pub(crate) struct Account {
     pub(crate) scopes: Vec<String>,
     pub(crate) tokens: Vec<u8>,
     pub(crate) nonce: Vec<u8>,
-    pub(crate) expires_at: OffsetDateTime,
+    pub(crate) expires_at: Option<OffsetDateTime>,
     pub(crate) reconnect_needed: bool,
 }
 
 impl Account {
     pub(super) fn fresh(&self, now: OffsetDateTime) -> bool {
-        self.expires_at > now + Duration::from_secs(60)
+        self.expires_at
+            .is_none_or(|expires_at| expires_at > now + Duration::from_secs(60))
     }
 
     pub(super) fn reconnect(&mut self) {
         self.reconnect_needed = true;
     }
 
-    pub(super) fn refresh(&mut self, tokens: Vec<u8>, nonce: Vec<u8>, expires_at: OffsetDateTime) {
+    pub(super) fn refresh(
+        &mut self,
+        tokens: Vec<u8>,
+        nonce: Vec<u8>,
+        expires_at: Option<OffsetDateTime>,
+    ) {
         self.tokens = tokens;
         self.nonce = nonce;
         self.expires_at = expires_at;
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Unlinked {
     pub(crate) account: String,
-    pub(super) refresh_token: Option<String>,
+    pub(super) token: Option<String>,
+}
+
+impl From<&Linked> for Unlinked {
+    fn from(linked: &Linked) -> Self {
+        let grant = &linked.grant;
+
+        Self {
+            account: linked.account.clone(),
+            token: Some(
+                grant
+                    .refresh_token
+                    .as_ref()
+                    .unwrap_or(&grant.access_token)
+                    .clone(),
+            ),
+        }
+    }
 }
 
 pub(super) fn owner(user: Uuid, provider: &str) -> Vec<u8> {

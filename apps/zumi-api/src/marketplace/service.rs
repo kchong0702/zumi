@@ -8,7 +8,7 @@ use rmcp::model::Skill;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::connections::{self, Account, Connections, Consent};
+use crate::connections::{self, Account, Connections, Consent, Linked, Unlinked};
 
 use super::{
     catalog::{Catalog, Content, Item, Server, SkillFiles},
@@ -191,6 +191,69 @@ impl Marketplace {
         Ok(provider.consent_url(&self.scopes(user, item, server).await?, consent))
     }
 
+    async fn store(
+        &self,
+        user: Uuid,
+        item: &Item,
+        linked: Option<&Linked>,
+    ) -> Result<Option<Unlinked>, Error> {
+        let mut install = Install {
+            user_id: user,
+            kind: item.kind,
+            item_id: item.id.clone(),
+            version: item.version.clone(),
+            digest: None,
+            files: None,
+            tools: None,
+        };
+
+        match &item.content {
+            Content::BuiltIn { .. } => {}
+            Content::Skill { digest, files, .. } => {
+                install.digest = Some(digest.clone());
+                install.files = Some(files.clone());
+            }
+            Content::Server(server) => install.tools = Some(server.tools.clone()),
+        }
+
+        let mut transaction = self.pool.begin().await?;
+
+        let reinstall = InstallRepository::new(&mut transaction)
+            .insert(&install)
+            .await?;
+
+        let mut replaced = None;
+
+        if let Content::Server(server) = &item.content {
+            let installs = installs(&mut transaction, user).await?;
+
+            if let Some(linked) = linked {
+                replaced = self
+                    .connections
+                    .unlink(&mut transaction, user, &server.provider)
+                    .await?;
+
+                if replaced
+                    .as_ref()
+                    .is_some_and(|old| old.account != linked.account)
+                    && !self.siblings(item, server, &installs).is_empty()
+                {
+                    return Err(Error::OtherAccount);
+                }
+
+                self.connections
+                    .link(&mut transaction, user, &server.provider, linked)
+                    .await?;
+            } else if !reinstall {
+                return Err(connections::Error::NotGranted.into());
+            }
+        }
+
+        transaction.commit().await?;
+
+        Ok(replaced)
+    }
+
     pub(crate) async fn install(
         &self,
         user: Uuid,
@@ -228,64 +291,24 @@ impl Marketplace {
             _ => None,
         };
 
-        let mut install = Install {
-            user_id: user,
-            kind: item.kind,
-            item_id: item.id.clone(),
-            version: item.version.clone(),
-            digest: None,
-            files: None,
-            tools: None,
-        };
-
-        match &item.content {
-            Content::BuiltIn { .. } => {}
-            Content::Skill { digest, files, .. } => {
-                install.digest = Some(digest.clone());
-                install.files = Some(files.clone());
-            }
-            Content::Server(server) => install.tools = Some(server.tools.clone()),
-        }
-
-        let mut transaction = self.pool.begin().await?;
-
-        let reinstall = InstallRepository::new(&mut transaction)
-            .insert(&install)
-            .await?;
-
-        let mut replaced = None;
+        let stored = self.store(user, item, linked.as_ref()).await;
 
         if let Content::Server(server) = &item.content {
-            let installs = installs(&mut transaction, user).await?;
-
-            if let Some(linked) = linked {
-                let old = self
-                    .connections
-                    .unlink(&mut transaction, user, &server.provider)
-                    .await?
-                    .filter(|old| old.account != linked.account);
-
-                if old.is_some() && !self.siblings(item, server, &installs).is_empty() {
-                    transaction.rollback().await?;
-                    self.connections.discard(&server.provider, linked).await;
-                    return Err(Error::OtherAccount);
+            let ended = match (&stored, &linked) {
+                (Ok(replaced), _) => replaced.clone(),
+                (Err(error), Some(linked)) => {
+                    tracing::warn!(%error, id, "a new connection was not stored");
+                    Some(Unlinked::from(linked))
                 }
+                (Err(_), None) => None,
+            };
 
-                self.connections
-                    .link(&mut transaction, user, &server.provider, linked)
-                    .await?;
-
-                replaced = old.map(|old| (&server.provider, old));
-            } else if !reinstall {
-                return Err(connections::Error::NotGranted.into());
+            if let Some(ended) = ended {
+                self.connections.revoke(&server.provider, ended).await;
             }
         }
 
-        transaction.commit().await?;
-
-        if let Some((provider, old)) = replaced {
-            self.connections.revoke(provider, old).await;
-        }
+        stored?;
 
         self.show(user, item).await
     }

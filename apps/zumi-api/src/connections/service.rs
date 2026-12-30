@@ -1,10 +1,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::{config, vault::Vault};
@@ -27,15 +28,24 @@ pub fn providers(config: &config::Connections) -> Result<Vec<Arc<dyn Provider>>,
     Ok(vec![Arc::new(Google::new(http, config.google.clone()))])
 }
 
+type Refreshing = HashMap<(Uuid, String), Arc<tokio::sync::Mutex<()>>>;
+
 #[derive(Clone)]
 pub(crate) struct Connections {
     pool: PgPool,
     vault: Vault,
     providers: Arc<BTreeMap<&'static str, Arc<dyn Provider>>>,
+    refreshing: Arc<Mutex<Refreshing>>,
+    tasks: TaskTracker,
 }
 
 impl Connections {
-    pub(crate) fn new(pool: PgPool, vault: Vault, providers: Vec<Arc<dyn Provider>>) -> Self {
+    pub(crate) fn new(
+        pool: PgPool,
+        vault: Vault,
+        providers: Vec<Arc<dyn Provider>>,
+        tasks: TaskTracker,
+    ) -> Self {
         Self {
             pool,
             vault,
@@ -45,6 +55,8 @@ impl Connections {
                     .map(|provider| (provider.id(), provider))
                     .collect(),
             ),
+            refreshing: Arc::default(),
+            tasks,
         }
     }
 
@@ -87,25 +99,27 @@ impl Connections {
     }
 
     pub(crate) async fn revoke(&self, provider: &str, unlinked: Unlinked) {
-        let (Some(adapter), Some(refresh_token)) =
-            (self.provider(provider), unlinked.refresh_token)
-        else {
+        let (Some(adapter), Some(token)) = (self.provider(provider), unlinked.token) else {
             return;
         };
 
-        let used: Result<_, sqlx::Error> = async {
-            let mut connection = self.pool.acquire().await?;
+        let used: Result<_, sqlx::Error> = if adapter.revokes_the_account() {
+            async {
+                let mut connection = self.pool.acquire().await?;
 
-            ConnectedAccountRepository::new(&mut connection)
-                .find_by_account(provider, &unlinked.account)
-                .await
-        }
-        .await;
+                ConnectedAccountRepository::new(&mut connection)
+                    .find_by_account(provider, &unlinked.account)
+                    .await
+            }
+            .await
+        } else {
+            Ok(None)
+        };
 
         match used {
             Ok(Some(_)) => {}
             Ok(None) => {
-                if let Err(error) = adapter.revoke(&refresh_token).await {
+                if let Err(error) = adapter.revoke(&token).await {
                     tracing::warn!(%error, provider, "a connected account could not be revoked");
                 }
             }
@@ -113,17 +127,6 @@ impl Connections {
                 tracing::warn!(%error, provider, "a connected account was not revoked");
             }
         }
-    }
-
-    pub(crate) async fn discard(&self, provider: &str, linked: Linked) {
-        self.revoke(
-            provider,
-            Unlinked {
-                account: linked.account,
-                refresh_token: linked.grant.refresh_token,
-            },
-        )
-        .await;
     }
 
     pub(crate) async fn redeem(
@@ -145,7 +148,7 @@ impl Connections {
             return Ok(linked);
         }
 
-        self.discard(provider, linked).await;
+        self.revoke(provider, Unlinked::from(&linked)).await;
 
         Err(Error::NotGranted)
     }
@@ -155,30 +158,26 @@ impl Connections {
         transaction: &mut PgConnection,
         user: Uuid,
         provider: &str,
-        linked: Linked,
+        linked: &Linked,
     ) -> Result<(), Error> {
-        let Some(refresh_token) = linked.grant.refresh_token else {
-            return Err(Error::Provider(ProviderError::Failed(
-                "the answer has no refresh token".to_owned(),
-            )));
-        };
-
         let (tokens, nonce) = self.vault.seal(
             &owner(user, provider),
             &serde_json::to_string(&Tokens {
-                access_token: linked.grant.access_token,
-                refresh_token,
+                access_token: linked.grant.access_token.clone(),
+                refresh_token: linked.grant.refresh_token.clone(),
             })?,
         )?;
+
+        let now = OffsetDateTime::now_utc();
 
         let account = Account {
             user_id: user,
             provider: provider.to_owned(),
-            name: linked.account,
-            scopes: linked.scopes,
+            name: linked.account.clone(),
+            scopes: linked.scopes.clone(),
             tokens,
             nonce: nonce.to_vec(),
-            expires_at: OffsetDateTime::now_utc() + linked.grant.expires_in,
+            expires_at: linked.grant.expires_in.map(|expires_in| now + expires_in),
             reconnect_needed: false,
         };
 
@@ -200,34 +199,56 @@ impl Connections {
             .await?;
 
         Ok(deleted.map(|deleted| Unlinked {
-            refresh_token: self.tokens(&deleted).map(|tokens| tokens.refresh_token),
+            token: self
+                .tokens(&deleted)
+                .map(|tokens| tokens.refresh_token.unwrap_or(tokens.access_token)),
             account: deleted.name,
         }))
     }
 
-    pub(crate) async fn access_token(
+    async fn current(&self, user: Uuid, provider: &str) -> Result<Account, Error> {
+        ConnectedAccountRepository::new(&mut *self.pool.acquire().await?)
+            .find(user, provider)
+            .await?
+            .filter(|account| !account.reconnect_needed)
+            .ok_or(Error::ReconnectNeeded)
+    }
+
+    async fn replaced(&self, user: Uuid, provider: &str) -> Result<String, Error> {
+        let account = self.current(user, provider).await?;
+
+        self.tokens(&account)
+            .map(|tokens| tokens.access_token)
+            .ok_or(Error::ReconnectNeeded)
+    }
+
+    async fn refresh(
         &self,
         user: Uuid,
         provider: &str,
         refused: Option<&str>,
     ) -> Result<String, Error> {
-        let mut transaction = self.pool.begin().await?;
-        let mut accounts = ConnectedAccountRepository::new(&mut transaction);
+        let lock = Arc::clone(
+            self.refreshing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry((user, provider.to_owned()))
+                .or_default(),
+        );
 
-        let mut account = accounts
-            .find(user, provider)
-            .await?
-            .filter(|account| !account.reconnect_needed)
-            .ok_or(Error::ReconnectNeeded)?;
+        let _held = lock.lock().await;
+        let mut account = self.current(user, provider).await?;
+        let tokens = self.tokens(&account);
 
-        let now = OffsetDateTime::now_utc();
+        if let Some(tokens) = &tokens
+            && tokens.usable(account.fresh(OffsetDateTime::now_utc()), refused)
+        {
+            return Ok(tokens.access_token.clone());
+        }
 
-        let refreshed = match self.tokens(&account) {
-            Some(tokens) if account.fresh(now) && refused != Some(tokens.access_token.as_str()) => {
-                return Ok(tokens.access_token);
-            }
-            Some(tokens) => match self.ready(provider)?.refresh(&tokens.refresh_token).await {
-                Ok(grant) => Some((grant, tokens.refresh_token)),
+        let refreshed = match tokens.and_then(|tokens| tokens.refresh_token) {
+            Some(refresh_token) => match self.ready(provider)?.refresh(&refresh_token).await {
+                Ok(grant) => Some((grant, refresh_token)),
                 Err(ProviderError::Refused) => None,
                 Err(error) => return Err(Error::Provider(error)),
             },
@@ -238,24 +259,78 @@ impl Connections {
 
         let Some((grant, refresh_token)) = refreshed else {
             account.reconnect();
-            accounts.update(&account, &expected).await?;
-            transaction.commit().await?;
+
+            let marked = ConnectedAccountRepository::new(&mut *self.pool.acquire().await?)
+                .update(&account, &expected)
+                .await?;
+
+            if !marked {
+                return self.replaced(user, provider).await;
+            }
+
             return Err(Error::ReconnectNeeded);
         };
 
         let tokens = Tokens {
             access_token: grant.access_token,
-            refresh_token: grant.refresh_token.unwrap_or(refresh_token),
+            refresh_token: Some(grant.refresh_token.unwrap_or(refresh_token)),
         };
 
         let (sealed, nonce) = self
             .vault
             .seal(&owner(user, provider), &serde_json::to_string(&tokens)?)?;
 
-        account.refresh(sealed, nonce.to_vec(), now + grant.expires_in);
-        accounts.update(&account, &expected).await?;
-        transaction.commit().await?;
+        let now = OffsetDateTime::now_utc();
+
+        account.refresh(
+            sealed,
+            nonce.to_vec(),
+            grant.expires_in.map(|expires_in| now + expires_in),
+        );
+
+        let updated = ConnectedAccountRepository::new(&mut *self.pool.acquire().await?)
+            .update(&account, &expected)
+            .await?;
+
+        if !updated {
+            self.revoke(
+                provider,
+                Unlinked {
+                    account: account.name,
+                    token: tokens.refresh_token,
+                },
+            )
+            .await;
+
+            return self.replaced(user, provider).await;
+        }
 
         Ok(tokens.access_token)
+    }
+
+    pub(crate) async fn access_token(
+        &self,
+        user: Uuid,
+        provider: &str,
+        refused: Option<&str>,
+    ) -> Result<String, Error> {
+        let account = self.current(user, provider).await?;
+
+        if let Some(tokens) = self.tokens(&account)
+            && tokens.usable(account.fresh(OffsetDateTime::now_utc()), refused)
+        {
+            return Ok(tokens.access_token);
+        }
+
+        let (connections, provider) = (self.clone(), provider.to_owned());
+        let refused = refused.map(str::to_owned);
+
+        self.tasks
+            .spawn(async move {
+                connections
+                    .refresh(user, &provider, refused.as_deref())
+                    .await
+            })
+            .await?
     }
 }

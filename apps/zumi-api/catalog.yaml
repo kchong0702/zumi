@@ -6,7 +6,7 @@
   version: "1.0"
   publisher: Zumi
   instruction: Plan my day around what's in my calendar.
-  digest: sha256:cf83afe896d2dffe338e9e9e401e757e3b8107d5173ec5940e258e968ddd2fe5
+  digest: sha256:d07b212a6c029182413c6462b72798cebfe7a6875c2d61f0f40b26953fa1c71f
   permissions:
     - kind: reads
       text: Your calendar events, when a calendar is connected
@@ -20,7 +20,7 @@
   version: "1.0"
   publisher: Zumi
   instruction: Sort my recent email and draft the replies for me to send.
-  digest: sha256:97aec04577d23f46eed97e97318b4e56eba9de8e0ca8a8f1e6d801228334439d
+  digest: sha256:74ba6e691d08b25fe432ad9acb17caec408535b2b9377c1219a7ce859b368e97
   permissions:
     - kind: reads
       text: Your recent email, when a mailbox is connected

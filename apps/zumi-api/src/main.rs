@@ -4,7 +4,7 @@ use anyhow::Context;
 use clap::Parser;
 use telemetry::{Service, Telemetry};
 use tracing::error;
-use zumi_api::{cli::Cli, config::Config};
+use zumi_api::{DISABLED_LOG_TARGETS, cli::Cli, config::Config};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -23,7 +23,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         &Service {
             version: env!("CARGO_PKG_VERSION"),
             environment: config.app.env.as_str(),
-            disabled_log_targets: &[],
+            disabled_log_targets: DISABLED_LOG_TARGETS,
         },
     )?;
 
