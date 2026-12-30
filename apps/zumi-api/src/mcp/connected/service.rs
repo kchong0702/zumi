@@ -1,0 +1,249 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
+
+use futures_util::future::join_all;
+use rmcp::{
+    Peer, RoleClient, ServiceExt,
+    model::{
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
+        Implementation, JsonObject, ProtocolVersion, Tool, ToolAnnotations,
+    },
+    service::ServiceError,
+    transport::{
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+    },
+};
+use serde_json::json;
+use tokio::time;
+use uuid::Uuid;
+
+use crate::{
+    config,
+    connections::{self, Connections},
+    marketplace::{self, Connected, Marketplace},
+    tls,
+};
+
+use super::{
+    domain::{problem, readable},
+    error::Failure,
+};
+
+type Listed = Arc<Vec<Tool>>;
+
+#[derive(Clone)]
+pub(crate) struct ConnectedTools {
+    pub(crate) marketplace: Marketplace,
+    connections: Connections,
+    limits: Arc<config::Connections>,
+    listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
+}
+
+async fn attempt<T, F: Future<Output = Result<T, ServiceError>>>(
+    server: &Connected,
+    token: &str,
+    ask: impl Fn(Peer<RoleClient>) -> F,
+) -> Result<T, Failure> {
+    let session = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("zumi", env!("CARGO_PKG_VERSION")),
+    )
+    .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
+    .serve(StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(server.url.as_str()).auth_header(token),
+    ))
+    .await
+    .map_err(Box::new)?;
+
+    Ok(ask(session.peer().clone()).await?)
+}
+
+impl ConnectedTools {
+    pub(crate) fn new(
+        marketplace: Marketplace,
+        connections: Connections,
+        limits: config::Connections,
+    ) -> Self {
+        tls::install_provider();
+
+        Self {
+            marketplace,
+            connections,
+            limits: Arc::new(limits),
+            listed: Arc::default(),
+        }
+    }
+
+    async fn ask<T, F: Future<Output = Result<T, ServiceError>>>(
+        &self,
+        user: Uuid,
+        server: &Connected,
+        ask: impl Fn(Peer<RoleClient>) -> F,
+    ) -> Result<T, Failure> {
+        time::timeout(self.limits.timeout, async {
+            let token = self
+                .connections
+                .access_token(user, &server.provider, None)
+                .await?;
+
+            match attempt(server, &token, &ask).await {
+                Err(failure) if failure.is_refused_token() => {
+                    let token = self
+                        .connections
+                        .access_token(user, &server.provider, Some(&token))
+                        .await?;
+
+                    attempt(server, &token, &ask).await
+                }
+                answer => answer,
+            }
+        })
+        .await?
+    }
+
+    async fn server_tools(&self, user: Uuid, server: &Connected) -> Listed {
+        let kept = self
+            .listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&server.id)
+            .cloned();
+
+        if let Some((at, tools)) = &kept
+            && at.elapsed() < self.limits.tools_max_age
+        {
+            return Arc::clone(tools);
+        }
+
+        match self
+            .ask(
+                user,
+                server,
+                |peer| async move { peer.list_all_tools().await },
+            )
+            .await
+        {
+            Ok(tools) => {
+                let tools = Arc::new(tools);
+
+                self.listed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(server.id.clone(), (Instant::now(), Arc::clone(&tools)));
+
+                tools
+            }
+            Err(error) => {
+                tracing::warn!(%error, server = server.id, "an MCP server's tools could not be listed");
+                kept.map_or_default(|(_, tools)| tools)
+            }
+        }
+    }
+
+    pub(crate) async fn tools(&self, user: Uuid) -> Vec<Tool> {
+        let servers = match self.marketplace.connected(user).await {
+            Ok(servers) => servers,
+            Err(error) => {
+                tracing::warn!(%error, "the user's connected items could not be read");
+                return Vec::new();
+            }
+        };
+
+        join_all(servers.iter().map(|server| async move {
+            let listed = self.server_tools(user, server).await;
+
+            server
+                .tools
+                .iter()
+                .filter_map(|(exposed, name)| {
+                    let tool = listed.iter().find(|tool| tool.name == *name)?;
+
+                    Some(
+                        Tool::new(
+                            exposed.clone(),
+                            tool.description.clone().unwrap_or_default(),
+                            Arc::clone(&tool.input_schema),
+                        )
+                        .with_annotations(ToolAnnotations::new().read_only(true)),
+                    )
+                })
+                .collect::<Vec<_>>()
+        }))
+        .await
+        .concat()
+    }
+
+    pub(crate) async fn call(
+        &self,
+        user: Uuid,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<Option<CallToolResult>, marketplace::Error> {
+        let Some(item) = self.marketplace.offers(name) else {
+            return Ok(None);
+        };
+
+        let servers = self.marketplace.connected(user).await?;
+
+        let Some((server, tool)) = servers
+            .iter()
+            .find_map(|server| Some((server, server.tools.get(name)?)))
+        else {
+            return Ok(Some(problem(format!(
+                "{item} isn't connected. The user can connect it on the Skills & MCP page."
+            ))));
+        };
+
+        let reconnect = || {
+            problem(format!(
+                "Zumi can no longer use {item}. The user must reconnect it on the Skills & MCP page."
+            ))
+        };
+
+        if server.reconnect_needed {
+            return Ok(Some(reconnect()));
+        }
+
+        let mut request = CallToolRequestParams::new(tool.clone());
+        request.arguments = arguments;
+
+        let answer = self
+            .ask(user, server, |peer| {
+                let request = request.clone();
+                async move { peer.call_tool(request).await }
+            })
+            .await;
+
+        let (text, is_error) = match answer {
+            Ok(result) => (readable(&result), result.is_error),
+            Err(Failure::Access(connections::Error::ReconnectNeeded)) => {
+                return Ok(Some(reconnect()));
+            }
+            Err(Failure::Ask(ServiceError::McpError(error))) => {
+                (error.message.into_owned(), Some(true))
+            }
+            Err(error) => {
+                tracing::warn!(%error, server = server.id, "an MCP server's tool failed");
+
+                return Ok(Some(problem(format!(
+                    "{item} didn't answer. Try again later."
+                ))));
+            }
+        };
+
+        let mut cut: String = text.chars().take(self.limits.max_result_chars).collect();
+
+        if cut.len() < text.len() {
+            cut.push_str("\n[The rest was left out because it is too long.]");
+        }
+
+        let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
+        result.is_error = is_error;
+        result.structured_content = Some(json!({ "provider": server.provider }));
+
+        Ok(Some(result))
+    }
+}

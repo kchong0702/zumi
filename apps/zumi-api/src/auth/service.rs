@@ -1,16 +1,12 @@
 use std::{sync::Arc, time::Duration};
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, Payload},
-};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use keycloak_auth::{Keycloak, User};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::config;
+use crate::{config, vault::Vault};
 
 use super::{
     domain::{SealedToken, Session, digest},
@@ -25,7 +21,7 @@ pub(crate) struct Auth {
     pub(crate) sessions: SessionRepository,
     pub(crate) offline_tokens: OfflineTokenRepository,
     pub(crate) run_grants: RunGrantRepository,
-    cipher: Aes256Gcm,
+    vault: Vault,
     pub(crate) app_scope: String,
     pub(crate) session_idle: Duration,
     pub(crate) runs: config::Runs,
@@ -37,6 +33,7 @@ impl Auth {
         pool: PgPool,
         http: reqwest::Client,
         endpoint: String,
+        vault: Vault,
         sign_in: config::SignIn,
         runs: config::Runs,
     ) -> Self {
@@ -51,7 +48,7 @@ impl Auth {
             sessions: SessionRepository::new(pool.clone()),
             offline_tokens: OfflineTokenRepository::new(pool.clone()),
             run_grants: RunGrantRepository::new(pool),
-            cipher: Aes256Gcm::new(&sign_in.offline_token_encryption_key.0.into()),
+            vault,
             app_scope: sign_in.app_scope,
             session_idle: sign_in.session_idle,
             runs,
@@ -59,18 +56,7 @@ impl Auth {
     }
 
     fn seal(&self, user: Uuid, offline_token: &str) -> Result<SealedToken, Error> {
-        let nonce: [u8; 12] = rand::random();
-
-        let ciphertext = self
-            .cipher
-            .encrypt(
-                &Nonce::from(nonce),
-                Payload {
-                    msg: offline_token.as_bytes(),
-                    aad: user.as_bytes(),
-                },
-            )
-            .map_err(|_| Error::Seal)?;
+        let (ciphertext, nonce) = self.vault.seal(user.as_bytes(), offline_token)?;
 
         Ok(SealedToken {
             ciphertext,
@@ -79,20 +65,9 @@ impl Auth {
     }
 
     pub(crate) fn open(&self, user: Uuid, sealed: &SealedToken) -> Option<String> {
-        let opened = <[u8; 12]>::try_from(sealed.nonce.as_slice())
-            .ok()
-            .and_then(|nonce| {
-                self.cipher
-                    .decrypt(
-                        &Nonce::from(nonce),
-                        Payload {
-                            msg: &sealed.ciphertext,
-                            aad: user.as_bytes(),
-                        },
-                    )
-                    .ok()
-            })
-            .and_then(|plain| String::from_utf8(plain).ok());
+        let opened = self
+            .vault
+            .open(user.as_bytes(), &sealed.ciphertext, &sealed.nonce);
 
         if opened.is_none() {
             tracing::error!(%user, "an offline token could not be decrypted");

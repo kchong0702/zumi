@@ -1,4 +1,5 @@
 mod app;
+mod connections;
 mod database;
 mod gitea;
 mod harness;
@@ -21,6 +22,7 @@ use serde::Deserialize;
 use validator::Validate;
 
 pub use app::{App, Environment};
+pub use connections::{Connections, OAuthClient};
 pub use database::Database;
 pub use gitea::GiteaServer;
 pub use harness::HarnessServer;
@@ -60,6 +62,8 @@ pub struct Config {
     pub schedules: Schedules,
     #[validate(nested)]
     pub marketplace: Marketplace,
+    #[validate(nested)]
+    pub connections: Connections,
     #[validate(nested)]
     pub gitea: GiteaServer,
     #[validate(nested)]
@@ -257,7 +261,10 @@ mod tests {
             assert_eq!(config.sign_in.client_id, "zumi-app");
             assert_eq!(config.sign_in.offline_token_encryption_key.0, [0; 32]);
             assert_eq!(config.runs.client_id, "zumi-harness");
-            assert_eq!(config.runs.scopes, ["search", "browse", "schedule"]);
+            assert_eq!(
+                config.runs.scopes,
+                ["search", "browse", "schedule", "connections"]
+            );
             assert_eq!(config.schedules.max_per_user, 50);
             assert_eq!(config.gitea.token_ttl.as_secs(), 86_400);
             assert_eq!(config.sources.max_bytes, 50_000_000);
@@ -275,7 +282,13 @@ mod tests {
             let example_lines: Vec<&str> = ENV_EXAMPLE
                 .lines()
                 .filter(|line| {
-                    line.starts_with("ZUMI_API_SEARCH__") || line.starts_with("ZUMI_API_SIGN_IN__")
+                    [
+                        "ZUMI_API_SEARCH__",
+                        "ZUMI_API_SIGN_IN__",
+                        "ZUMI_API_CONNECTIONS__",
+                    ]
+                    .iter()
+                    .any(|section| line.starts_with(section))
                 })
                 .collect();
 
@@ -302,6 +315,8 @@ mod tests {
 
             assert_eq!(config.search.providers[&Provider::Searxng].url, "");
             assert_eq!(config.rerank.url, "");
+            assert_eq!(config.connections.google.client_id, "");
+            assert_eq!(config.connections.google.client_secret.expose_secret(), "");
             assert_eq!(config.search.default_results, 5);
             assert_eq!(config.mcp.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
 

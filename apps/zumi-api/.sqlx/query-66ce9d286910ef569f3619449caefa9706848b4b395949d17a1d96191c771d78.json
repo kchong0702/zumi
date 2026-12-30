@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT kind, item_id, version, digest, files AS \"files: Json<SkillFiles>\"\n                FROM marketplace_installs WHERE user_id = $1 ORDER BY item_id\n            ",
+  "query": "\n                SELECT kind, item_id, version, digest, files AS \"files: Json<SkillFiles>\", tools\n                FROM marketplace_installs WHERE user_id = $1 ORDER BY item_id\n            ",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "files"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "tools",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "marketplace_installs",
+            "name": "tools"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "7ce1c6bffb263b63191ea00e7c6ac0bcc9d3143fc1c7546bb01c25b066e637b5"
+  "hash": "66ce9d286910ef569f3619449caefa9706848b4b395949d17a1d96191c771d78"
 }
