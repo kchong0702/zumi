@@ -20,8 +20,7 @@ flowchart LR
   history -- "token exchange, aud zumi-harness" --> keycloak
   history -- "GET /threads..." --> harness
   search -- "the providers in [search] priority" --> web[search providers]
-  search --> rerank[rerank]
-  rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
+  search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys)]
   mcp --> schema
 ```
@@ -45,8 +44,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `domain`        | The thread types: `ThreadKind` and `Thread`                                                                               |
 | `history`       | The chat history routes and the message wire types                                                                        |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                    |
-| `rerank`        | The reranker, which scores texts against a query; web search uses it                                                      |
-| `search`        | Web search: one file per provider, the order they are asked in and the results' text                                      |
+| `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                        |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness              |
 
 ## Libraries
@@ -270,7 +268,7 @@ The public sites need no key, and `[search.public_sites]` holds each one's URL; 
 
 #### Reranking
 
-With `[rerank] url` set, the MCP server asks the provider for `[search] rerank_depth` results (20) instead of `count`, drops every result whose URL an earlier one has, and sends the reranker the query and, for each result, its title and its preview cut at `[rerank] max_chars` (2000) characters, as `POST {url}/rerank` with `[rerank] api_key` as a bearer token when set. `[rerank] api` picks the API: `tei`, Hugging Face's text-embeddings-inference (TEI), takes `query`, `texts` and `truncate: true` and answers `[{"index", "score"}]`; `cohere`, Cohere's rerank API, which Novita, Jina, SiliconFlow and vLLM also serve, takes `model` (`[rerank] model`), `query` and `documents` and answers `{"results": [{"index", "relevance_score"}]}`. The MCP server returns the top `count` results by score. When the reranker answers with any status but 2xx, sends an answer that can't be read or takes longer than `[rerank] timeout`, the MCP server logs a warning and returns the first `count` results in the provider's order. `rerank_depth` is at most `[search] max_provider_results` (20), the most Tavily and Brave return. With the URL empty, reranking is off: the MCP server asks the provider for `count` results and only drops repeated URLs. The checked-in URL is empty, since no deployment runs a reranker yet; see [running the Zumi API](../development/getting-started.md) for the local one. The reranker is one call in `src/rerank.rs`, which returns the results' indexes best first. The plan is the same model, `bge-reranker-v2-m3`, from a cloud host first (Novita: `url = "https://api.novita.ai/v3/openai"`, `api = "cohere"`, `model = "baai/bge-reranker-v2-m3"`, key in `ZUMI_API_RERANK__API_KEY`), then TEI when self-hosted, so the scores don't change on the move.
+With `[rerank] url` set, the MCP server asks the provider for `[search] rerank_depth` results (20) instead of `count`, drops every result whose URL an earlier one has, and sends the reranker the query and, for each result, its title and its preview cut at `[rerank] max_chars` (2000) characters, as `POST {url}/rerank` with `[rerank] api_key` as a bearer token when set. `[rerank] api` picks the API: `tei`, Hugging Face's text-embeddings-inference (TEI), takes `query`, `texts` and `truncate: true` and answers `[{"index", "score"}]`; `cohere`, Cohere's rerank API, which Novita, Jina, SiliconFlow and vLLM also serve, takes `model` (`[rerank] model`), `query` and `documents` and answers `{"results": [{"index", "relevance_score"}]}`. The MCP server returns the top `count` results by score. When the reranker answers with any status but 2xx, sends an answer that can't be read or takes longer than `[rerank] timeout`, the MCP server logs a warning and returns the first `count` results in the provider's order. `rerank_depth` is at most `[search] max_provider_results` (20), the most Tavily and Brave return. With the URL empty, reranking is off: the MCP server asks the provider for `count` results and only drops repeated URLs. The checked-in URL is empty, since no deployment runs a reranker yet; see [running the Zumi API](../development/getting-started.md) for the local one. The reranker is one call in `src/search/rerank.rs`, which returns the results' indexes best first. The plan is the same model, `bge-reranker-v2-m3`, from a cloud host first (Novita: `url = "https://api.novita.ai/v3/openai"`, `api = "cohere"`, `model = "baai/bge-reranker-v2-m3"`, key in `ZUMI_API_RERANK__API_KEY`), then TEI when self-hosted, so the scores don't change on the move.
 
 The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and each preview together. On an Apple M-series CPU it scores 20 previews of about 2000 characters, 435 tokens each, in about 4 seconds, and 1000-character previews in about 2 (PyTorch, warm); it needs about 2.4 GiB of memory, and TEI's CPU image is killed for want of memory while loading it in a Docker VM with about 3.5 GiB free.
 
