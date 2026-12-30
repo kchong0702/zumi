@@ -749,7 +749,21 @@ async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
 async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
     database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
-    model = ScriptedChatModel(replies=[AIMessage("Done.")])
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "write_file",
+                        "args": {"file_path": "/wiki/notes.md", "content": "x"},
+                        "id": "write",
+                    }
+                ],
+            ),
+            AIMessage("Done."),
+        ]
+    )
 
     async with _open(
         RunTokenAuth(_zumi_api(), RUN_ID, uuid4(), registered=True),
@@ -761,7 +775,9 @@ async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
             {"messages": [HumanMessage("Hi")]}, {"configurable": {"thread_id": "t"}}
         )
 
-    assert not model.offered_tools[0] & {"search_wiki", "write_file", "edit_file"}
+    written = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
+    assert "search_wiki" not in model.offered_tools[0]
+    assert "permission denied" in written.text
     assert "The user's wiki" not in model.requests[0][0].text
 
 
