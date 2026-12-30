@@ -22,7 +22,12 @@ from langgraph.store.base import BaseStore
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents import Agent, build_agent, model_call_middleware
+from src.agents import (
+    Agent,
+    build_agent,
+    model_call_middleware,
+    model_router_middleware,
+)
 from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
@@ -154,6 +159,7 @@ async def open_sothoth(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    model_router: Callable[[], Sequence[AgentMiddleware]],
     model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
     checkpointer: Callable[[], BaseCheckpointSaver],
@@ -201,8 +207,8 @@ async def open_sothoth(
     claims it records only then, the quiz skill's tools and, with an E2B key, Lean
     proofs, offered by skill, quick and deep research's limits, the user's own spend
     limits and, only when it retains, the user's messages sent to steer the run; while
-    the user has Research off, only refresh runs; its and the drawer's model calls go
-    through model_middleware"""
+    the user has Research off, only refresh runs; it and the drawer run on the models
+    model_router picks, if any, their calls going through model_middleware"""
     preferences = await get_preferences(store(), user_id)
     spend = preferences.limited(spend)
     bill = partial(save_sandbox, sessions, spend, user_id, run_id)
@@ -398,7 +404,7 @@ async def open_sothoth(
                         else [
                             draw_diagram_tool(
                                 model,
-                                model_middleware(),
+                                [*model_router(), *model_middleware()],
                                 recursion_limit,
                                 drawing.backend,
                                 checkout.path,
@@ -555,6 +561,7 @@ async def open_sothoth(
                         spent,
                     ),
                     QuickSearchLimitMiddleware(quick_research),
+                    *model_router(),
                 ],
                 model_middleware=model_middleware(),
                 subagents=[
@@ -669,6 +676,27 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """Makes a new chat model by its exact name, such as an agent's fallback"""
 
+    classifier_model = providers.Factory(
+        llm_provider,
+        settings.provided.model_router.classifier_model,
+        models=settings.provided.models,
+        reasoning_effort=settings.provided.model_router.classifier_reasoning_effort,
+        max_tokens=settings.provided.model_router.classifier_max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that picks the model an agent runs on for a run"""
+
+    model_router = providers.Factory(
+        model_router_middleware,
+        registry.provided["sothoth"],
+        named_model,
+        settings.provided.model_router,
+        classifier_model.provider,
+        settings.provided.models,
+    )
+    """New middleware that picks the model sothoth runs on for a run, none while
+    [model_router] is off"""
+
     model_middleware = providers.Factory(
         model_call_middleware,
         registry.provided["sothoth"],
@@ -749,6 +777,7 @@ class SothothContainer(containers.DeclarativeContainer):
             open_sothoth,
             agent=registry.provided["sothoth"],
             model=model.provider,
+            model_router=model_router.provider,
             model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["sothoth"].profile.recursion_limit,
             checkpointer=checkpointer.provider,

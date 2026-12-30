@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
-from functools import partial
+from functools import cache, partial
+from pathlib import Path
 
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import (
@@ -12,17 +13,20 @@ from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import (
     AgentMiddleware,
+    ModelChoice,
     ModelFallbackMiddleware,
     ModelRetryMiddleware,
+    ModelRouterMiddleware,
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
+from src.agents.chat_model_classifier import ChatModelClassifier
 from src.agents.prompt import read_prompt
 from src.agents.registry import Agent
-from src.core.config import ModelRetrySettings
+from src.core.config import ModelRetrySettings, ModelRouterSettings, ModelSettings
 
 
 def described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
@@ -67,6 +71,46 @@ def model_call_middleware(
             initial_delay=retry.initial_delay_s,
             max_delay=retry.max_delay_s,
         ),
+    ]
+
+
+@cache
+def _route_question() -> str:
+    """What the model router's classifier is asked to pick a model by"""
+    return read_prompt(Path(__file__).with_name("model_router.md"))
+
+
+def model_router_middleware(
+    agent: Agent,
+    model: Callable[..., BaseChatModel],
+    router: ModelRouterSettings,
+    classifier: Callable[[], BaseChatModel],
+    models: Mapping[str, ModelSettings],
+) -> list[AgentMiddleware]:
+    """LangChain's router, which runs each run of agent on its choice, new from model,
+    that classifier's model, one of models, picks; none while router is off or agent has
+    no choices"""
+    if not router.enabled or not agent.choices:
+        return []
+    return [
+        ModelRouterMiddleware(
+            choices={
+                name: ModelChoice(
+                    model(
+                        choice.model,
+                        reasoning_effort=agent.reasoning_effort,
+                    ),
+                    choice.criteria,
+                )
+                for name, choice in agent.choices.items()
+            },
+            instructions=_route_question(),
+            classifier=ChatModelClassifier(
+                model=router.classifier_model,
+                provider=models[router.classifier_model].provider,
+                chat_model=classifier(),
+            ),
+        )
     ]
 
 

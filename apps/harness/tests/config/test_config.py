@@ -253,7 +253,12 @@ def test_a_paid_provider_with_no_price_is_refused(
 
 @pytest.mark.parametrize(
     "setting",
-    ["LABELS__MODEL", "QUIZ__MARK_MODEL", "APPROVALS__CHECK_MODEL"],
+    [
+        "LABELS__MODEL",
+        "QUIZ__MARK_MODEL",
+        "APPROVALS__CHECK_MODEL",
+        "MODEL_ROUTER__CLASSIFIER_MODEL",
+    ],
 )
 def test_a_side_model_the_harness_has_no_price_for_is_refused(
     setting: str, monkeypatch: pytest.MonkeyPatch

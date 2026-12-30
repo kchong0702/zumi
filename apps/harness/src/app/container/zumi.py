@@ -24,7 +24,12 @@ from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from z0_guardrail import ApprovalCheckSettings
 
-from src.agents import Agent, described, model_call_middleware
+from src.agents import (
+    Agent,
+    described,
+    model_call_middleware,
+    model_router_middleware,
+)
 from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
@@ -124,6 +129,7 @@ async def open_zumi(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    model_router: Callable[[], Sequence[AgentMiddleware]],
     model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
     checkpointer: Callable[[], BaseCheckpointSaver],
@@ -151,7 +157,8 @@ async def open_zumi(
     installed, the time where the user is, the user's memories, recalled and kept, deep
     research as background tasks and the user's messages sent to steer the run, without
     what the user switched off and within the cost they let one run and one day
-    have, its model calls going through model_middleware"""
+    have, on the model model_router picks, if any, its model calls going through
+    model_middleware"""
     preferences = await get_preferences(store(), user_id)
     off = preferences.capabilities_off
     limits = preferences.limited(spend)
@@ -251,6 +258,7 @@ async def open_zumi(
             ),
             tasks,
             *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
+            *model_router(),
             *model_middleware(),
         ],
         checkpointer=checkpointer(),
@@ -305,6 +313,27 @@ class ZumiContainer(containers.DeclarativeContainer):
     )
     """Makes a new chat model by its exact name, such as an agent's fallback"""
 
+    classifier_model = providers.Factory(
+        llm_provider,
+        settings.provided.model_router.classifier_model,
+        models=settings.provided.models,
+        reasoning_effort=settings.provided.model_router.classifier_reasoning_effort,
+        max_tokens=settings.provided.model_router.classifier_max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that picks the model an agent runs on for a run"""
+
+    model_router = providers.Factory(
+        model_router_middleware,
+        registry.provided["zumi"],
+        named_model,
+        settings.provided.model_router,
+        classifier_model.provider,
+        settings.provided.models,
+    )
+    """New middleware that picks the model zumi runs on for a run, none while
+    [model_router] is off"""
+
     model_middleware = providers.Factory(
         model_call_middleware,
         registry.provided["zumi"],
@@ -336,6 +365,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_zumi,
             agent=registry.provided["zumi"],
             model=model.provider,
+            model_router=model_router.provider,
             model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["zumi"].profile.recursion_limit,
             checkpointer=checkpointer.provider,
