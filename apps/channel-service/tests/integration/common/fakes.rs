@@ -25,9 +25,9 @@ use uuid::Uuid;
 pub const FIRST_EVENT_ID: i64 = 101;
 
 const TEST_KEY: &[u8] =
-    include_bytes!("../../../../crates/keycloak-auth/tests/fixtures/test-key.pem");
+    include_bytes!("../../../../../lib/keycloak-auth/tests/fixtures/test-key.pem");
 const TEST_JWK: &str =
-    include_str!("../../../../crates/keycloak-auth/tests/fixtures/test-jwk.json");
+    include_str!("../../../../../lib/keycloak-auth/tests/fixtures/test-jwk.json");
 const ROTATED_KEY: &[u8] = include_bytes!("../../fixtures/rotated-key.pem");
 const ROTATED_JWK: &str = include_str!("../../fixtures/rotated-jwk.json");
 
