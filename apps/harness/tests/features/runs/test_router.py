@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from decimal import Decimal
-from typing import Any, override
+from typing import Any, cast, override
 from uuid import UUID, uuid4
 
 import httpx
@@ -21,11 +21,14 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import get_settings
+from src.core.runners.runner import Runner
+from src.features.runs.schemas import RunInputWrite
 from src.features.threads.enums import ThreadKind
 from tests.conftest import (
     DATABASE_URL,
@@ -36,12 +39,14 @@ from tests.conftest import (
     crash,
 )
 from tests.features.conftest import (
+    CONNECTION_DROPPED,
     REGISTRY_ANSWERS,
     REGISTRY_CALLED,
     RUN_1,
     RUN_2,
     RUN_3,
     Event,
+    OpenGraph,
     _app,
     _body,
     _ended,
@@ -143,6 +148,19 @@ async def _unclosable(graph: CompiledStateGraph) -> AsyncIterator[CompiledStateG
     raise RuntimeError("browser crashed on exit")
 
 
+@asynccontextmanager
+async def _dropping_once(
+    graph: CompiledStateGraph,
+) -> AsyncIterator[CompiledStateGraph]:
+    """Fails to open inside a task group the first time, as a dropped database
+    connection does"""
+    if not CONNECTION_DROPPED.is_set():
+        CONNECTION_DROPPED.set()
+        async with asyncio.TaskGroup():
+            raise OperationalError("SELECT", {}, ConnectionError("dropped"))
+    yield graph
+
+
 async def _crash_soon() -> None:
     await asyncio.sleep(0.2)
     raise RuntimeError("browser crashed")
@@ -162,6 +180,7 @@ def registry() -> Iterator[None]:
     """A registry that answers only once a test lets it, and at the test's end"""
     REGISTRY_CALLED.clear()
     REGISTRY_ANSWERS.clear()
+    CONNECTION_DROPPED.clear()
     yield
     REGISTRY_ANSWERS.set()
 
@@ -248,6 +267,29 @@ def test_a_run_records_its_status_and_transcript_which_the_caller_can_read(
             "created_by": f"user:{USER}",
             "updated_by": f"user:{USER}",
         }
+    ]
+
+
+def test_a_run_whose_row_only_its_handler_keeps_is_recorded_as_its_users(
+    database: Engine, realm: Realm, monkeypatch: pytest.MonkeyPatch
+):
+    saves: list[RunInputWrite] = []
+    save_run = Runner.save_run
+
+    async def losing_the_first(runner: Runner, run: RunInputWrite) -> None:
+        if saves:
+            await save_run(runner, run)
+        saves.append(run)
+
+    monkeypatch.setattr(Runner, "save_run", losing_the_first)
+    model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
+
+    with TestClient(_app(model)) as client:
+        _run(client, realm, "Hi, I'm Ada", run_id=RUN_1)
+        _ended(client, realm, RUN_1)
+
+    assert _rows(database, "SELECT created_by FROM runs") == [
+        {"created_by": f"user:{USER}"}
     ]
 
 
@@ -648,6 +690,30 @@ def test_a_failed_run_ends_with_its_reason_and_code_and_records_them(
     assert (run["status"], run["errorCode"]) == ("error", code)
     assert message in run["error"]
     assert _rows(database, "SELECT role FROM messages") == [{"role": "user"}]
+
+
+@pytest.mark.parametrize(
+    ("replies", "open_graph"),
+    [
+        ([_call("look_up_after_a_drop"), AIMessage("Hello, Ada!")], nullcontext),
+        ([AIMessage("Hello, Ada!")], _dropping_once),
+    ],
+)
+def test_a_run_that_hits_a_dropped_database_connection_goes_back_to_the_queue_and_finishes(
+    database: Engine, realm: Realm, replies: list[AIMessage], open_graph: OpenGraph
+):
+    model = ScriptedChatModel(replies=replies)
+
+    with TestClient(_app(model, open_graph)) as client:
+        events = _run(client, realm, "Greet Lovelace", run_id=RUN_1)
+        run = _ended(client, realm, RUN_1)
+        runtime = cast(FastAPI, client.app).state.runner.runtime
+        attempts = client.portal.call(runtime.runs.get, UUID(RUN_1)).attempt
+
+    assert "RUN_ERROR" not in [e["type"] for e in events]
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events) == "Hello, Ada!"
+    assert (run["status"], attempts) == ("success", 2)
 
 
 def test_a_graph_that_fails_to_open_starts_and_ends_the_run_with_its_reason(
@@ -1199,6 +1265,35 @@ def test_a_queued_message_sent_now_cancels_the_threads_run_and_runs_first(
     assert cancelled[-1]["outcome"] == {"type": "cancelled"}
     assert answers == {RUN_4: "first", RUN_2: "second", RUN_3: "third"}
     assert again.status_code == 409
+
+
+def test_a_queued_due_job_cannot_be_sent_now_and_runs_in_its_turn(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi!"), AIMessage("Done.")]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        running = _start_in_background(client, realm, pool)
+        due = pool.submit(
+            client.post,
+            "/runs",
+            headers=realm.headers(),
+            json={
+                **_body(_thread(client, realm), RUN_2, "Check the news"),
+                "forwardedProps": {"source": "schedule"},
+            },
+        )
+        waiting = _status(client, realm, RUN_2)
+        sent = client.post(f"/runs/{RUN_2}/send-now", headers=realm.headers())
+        REGISTRY_ANSWERS.set()
+        first = _streamed(running)
+        later = _streamed(due)
+
+    assert waiting == "queued"
+    assert sent.status_code == 409
+    assert (_text(first), _text(later)) == ("Hi!", "Done.")
 
 
 def test_a_queued_message_can_be_edited_or_deleted_only_while_it_waits(

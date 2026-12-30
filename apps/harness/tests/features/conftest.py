@@ -17,6 +17,7 @@ from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
 from src.agents.steer import SteerMiddleware
@@ -60,6 +61,10 @@ REGISTRY_ANSWERS = threading.Event()
 """Lets wait_for_registry answer"""
 
 
+CONNECTION_DROPPED = threading.Event()
+"""Set once look_up_after_a_drop failed"""
+
+
 @tool(response_format="content_and_artifact")
 def look_up_name(person: str) -> tuple[str, dict[str, object]]:
     """Looks up a person's first name, naming the registry as its provider the way an
@@ -80,6 +85,16 @@ async def wait_for_registry(person: str) -> str:
     REGISTRY_CALLED.set()
     while not REGISTRY_ANSWERS.is_set():
         await asyncio.sleep(0.01)
+    return "Ada"
+
+
+@tool
+def look_up_after_a_drop(person: str) -> str:
+    """Looks up a person's name, failing the first time as a dropped database
+    connection does"""
+    if not CONNECTION_DROPPED.is_set():
+        CONNECTION_DROPPED.set()
+        raise OperationalError("SELECT", {}, ConnectionError("the connection dropped"))
     return "Ada"
 
 
@@ -142,6 +157,7 @@ def _served(
                     look_up_address,
                     look_up_slowly,
                     wait_for_registry,
+                    look_up_after_a_drop,
                     write_quiz,
                     ask_before_greeting,
                 ),

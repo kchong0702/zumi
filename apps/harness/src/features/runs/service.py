@@ -375,7 +375,9 @@ class RunService:
 
     async def send_now(self, run: RunRead) -> None:
         """Cancels the run holding the queued run's thread, which then runs before the
-        thread's other queued runs; 409 once it left the queue"""
+        thread's other queued runs; 409 for a run that yields or left the queue"""
+        if (await self._runner.runtime.runs.get(run.id)).yields:
+            raise Conflict(f"Run {run.id} waits for the thread's other runs")
         try:
             await self._runner.runtime.runs.send_now(run.id)
         except RunNotQueued as error:

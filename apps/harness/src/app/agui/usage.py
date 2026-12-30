@@ -148,7 +148,8 @@ class RunUsage(AsyncCallbackHandler):
         self._sessions = sessions
         self._user_id = user_id
         self._run_id = run_id
-        self._error: BaseException | None = None
+        self.error: BaseException | None = None
+        """The error that ended the run's graph, if one did"""
         self._models: dict[UUID, _ModelCall] = {}
         self._tools: dict[UUID, tuple[str, str, float]] = {}
         self._tool_errors: list[BaseException] = []
@@ -337,7 +338,7 @@ class RunUsage(AsyncCallbackHandler):
         self, error: BaseException, *, run_id: UUID, **kwargs: object
     ) -> None:
         """Keeps the error, which ends as the one the whole run failed with"""
-        self._error = error
+        self.error = error
 
     def agent_usage(self) -> list[dict[str, str | int | None]]:
         """The run's tokens by agent, provider and model, as the app reads them"""
@@ -381,7 +382,7 @@ class RunUsage(AsyncCallbackHandler):
 
     def error_code(self) -> RunErrorCode:
         """Why the run failed, from the error that ended it"""
-        error = self._error
+        error = self.error
         if isinstance(error, GraphRecursionError):
             return RunErrorCode.recursion_limit
         if isinstance(error, PlansRefused):

@@ -196,5 +196,6 @@ async def send_queued_message_now(
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> None:
     """Cancels the run holding the thread of one of the caller's queued runs, which
-    then runs before the thread's other queued runs; 409 once it left the queue"""
+    then runs before the thread's other queued runs; 409 for a run that yields or
+    left the queue"""
     await service.send_now(run)

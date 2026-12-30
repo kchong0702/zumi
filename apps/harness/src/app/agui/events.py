@@ -44,6 +44,7 @@ from src.agents.sothoth.deep_research import PLAN_DISCARDED
 from src.app.agui.run_registry import RunRegistry
 from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
+from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.runs.enums import RunErrorCode
 
 NOT_FINISHED = (
@@ -172,8 +173,9 @@ async def agent_events(
     the saved one, as one snapshot then JSON Patch deltas, without other snapshots,
     the custom event that repeats a message sent whole or the arguments of
     write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
-    in RUN_FINISHED or RUN_ERROR; keeps the saved shared state, as the run's state
-    events update it, and the last sent one in shared"""
+    in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
+    shared state, as the run's state events update it, and the last sent one in
+    shared"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -301,6 +303,10 @@ async def agent_events(
                 )
             async with aclosing(agent.run(goes_on)) as events:
                 async for event in events:
+                    if isinstance(event, RunErrorEvent) and isinstance(
+                        usage.error, BRIEF_DATABASE_ERRORS
+                    ):
+                        raise usage.error
                     if isinstance(event, CustomEvent) and event.name == PLAN_DISCARDED:
                         discarded = True
                     if discarded and isinstance(event, RunFinishedEvent):
@@ -371,6 +377,8 @@ async def agent_events(
                 run_id=turn.run_id,
                 exc_info=error,
             )
+        elif isinstance(error, BRIEF_DATABASE_ERRORS):
+            raise error
         else:
             yield RunErrorEvent(
                 message=str(error) or type(error).__name__,

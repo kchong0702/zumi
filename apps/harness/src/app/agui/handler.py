@@ -13,7 +13,6 @@ from ag_ui.core import (
 )
 from agent_runtime import GraphHandler, RunContext, RunFailed, RunInterrupted
 from agent_runtime.langgraph import graph_config
-from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import set_actor, user_actor
@@ -23,6 +22,7 @@ from src.app.agui.served_agent import ServedAgent
 from src.app.agui.usage import RunUsage
 from src.core.config import SpendSettings
 from src.core.runners.runner import Runner
+from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.runs.constants import (
     HARNESS_CLIENT,
     REFUSED_DECISION_CODES,
@@ -128,8 +128,8 @@ async def _run(
     """Runs the leased run's turn on the served agent and returns its stamped terminal
     event: an interrupt or a refused decision ends it interrupted, an error as failed"""
     run = RunInputWrite.model_validate_json(ctx.input)
-    await runner.save_run(run)
     set_actor(user_actor(run.user_id))
+    await runner.save_run(run)
     usage = RunUsage(
         served.name,
         served.model_provider,
@@ -191,9 +191,9 @@ def graph_handler(
     spend: SpendSettings,
 ) -> GraphHandler:
     """The handler that runs the served agent's runs, puts a run back in the queue
-    after a dropped database connection and hands each end to the runner"""
+    after a brief database error and hands each end to the runner"""
     return GraphHandler(
         partial(_run, served, runner, sessions, registry, spend),
         on_end=runner.handle_end,
-        retry_on=(OperationalError, InterfaceError),
+        retry_on=BRIEF_DATABASE_ERRORS,
     )

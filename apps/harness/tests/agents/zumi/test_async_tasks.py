@@ -26,6 +26,7 @@ from langchain_core.messages import (
 )
 from langchain_core.outputs import ChatResult
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.deep_research import discarded
@@ -187,6 +188,17 @@ class _TaskChatModel(HandingOverChatModel):
             for call in reply.tool_calls
         ]
         return result
+
+
+class _DroppingZumiModel(HandingOverChatModel):
+    @override
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        """Fails the first call it isn't made to hand over, as a dropped database
+        connection does, and answers as scripted after"""
+        if kwargs.get("tool_choice") is None and not ZUMI_CALLED.is_set():
+            ZUMI_CALLED.set()
+            raise OperationalError("SELECT", {}, ConnectionError("dropped"))
+        return super()._generate(*args, **kwargs)
 
 
 def _core_runs(client: TestClient) -> list[RunRead]:
@@ -1130,6 +1142,24 @@ def _zumis_answers(database: Engine) -> list[str]:
             " AND messages.role = 'assistant' ORDER BY messages.created_at",
         )
     ]
+
+
+def test_a_wake_that_hits_a_dropped_database_connection_goes_back_to_the_queue(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = _DroppingZumiModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(client, 3)
+        [woken] = _rows(
+            database, "SELECT id FROM runs WHERE client_id = 'harness-wake'"
+        )
+        [wake] = [run for run in _core_runs(client) if run.run_id == woken["id"]]
+
+    assert (wake.status, wake.attempt) == (RunStatus.success, 2)
+    assert _zumis_answers(database)[1:] == ["Your plan is ready."]
 
 
 def test_a_wake_with_no_news_ends_without_zumis_model_while_a_task_starts_running(

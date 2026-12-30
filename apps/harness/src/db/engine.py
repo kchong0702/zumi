@@ -1,7 +1,16 @@
-from sqlalchemy import make_url
+import psycopg
+from sqlalchemy import exc, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from src.core.config import DatabaseSettings
+
+BRIEF_DATABASE_ERRORS = (
+    exc.OperationalError,
+    exc.InterfaceError,
+    exc.TimeoutError,
+    psycopg.OperationalError,
+)
+"""The errors a dropped connection or a full pool raise, which a retry can get past"""
 
 
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
