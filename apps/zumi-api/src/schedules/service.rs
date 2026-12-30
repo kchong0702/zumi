@@ -7,6 +7,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::sleep;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use crate::{
@@ -311,11 +312,19 @@ impl Schedules {
         while let Some(due) = self.lease().await? {
             let schedules = self.clone();
 
-            self.tasks.spawn(async move {
+            let span = info_span!(
+                "scheduled run",
+                schedule = %due.run.schedule_id,
+                run_id = %due.run.id
+            );
+
+            let starting = async move {
                 if let Err(error) = schedules.start(due).await {
                     tracing::error!(%error, "a job's start could not be recorded");
                 }
-            });
+            };
+
+            self.tasks.spawn(starting.instrument(span));
         }
 
         Ok(())

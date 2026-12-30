@@ -31,7 +31,7 @@ from src.features.runs.constants import (
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.repository import update_run_answer
 from src.features.runs.schemas import RunInputWrite
-from src.infrastructure import traced_run
+from src.infrastructure import run_span, traced_run
 
 TOOLS_UNAVAILABLE = (
     "Zumi can't reach its tools right now, so it couldn't answer this message. "
@@ -140,17 +140,20 @@ async def _run(
     )
     tally = RunTally(served, ctx.run.started_at or datetime.now(UTC), usage)
     props = run.turn.forwarded_props or {}
-    with traced_run(
-        served.name,
-        str(run.user_id),
-        run.turn.thread_id,
-        ctx.run.run_id,
-        str(props.get("mode", "normal")),
-        "eval" if props.get("source") == "eval" else "real",
-        user_text(run.turn.messages[-1])
-        if run.turn.messages and isinstance(run.turn.messages[-1], UserMessage)
-        else "",
-    ) as span:
+    with (
+        run_span(served.name, ctx.run.run_id, ctx.run.traceparent),
+        traced_run(
+            served.name,
+            str(run.user_id),
+            run.turn.thread_id,
+            ctx.run.run_id,
+            str(props.get("mode", "normal")),
+            "eval" if props.get("source") == "eval" else "real",
+            user_text(run.turn.messages[-1])
+            if run.turn.messages and isinstance(run.turn.messages[-1], UserMessage)
+            else "",
+        ) as span,
+    ):
         terminal: RunFinishedEvent | RunErrorEvent | None = None
         try:
             terminal = tally.stamped(

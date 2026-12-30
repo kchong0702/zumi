@@ -619,6 +619,26 @@ def test_a_change_the_user_asks_for_is_planned_again_and_waits_for_them(
     ] == ["waiting", "waiting", "success"]
 
 
+def test_a_task_and_its_wake_stay_in_the_trace_of_the_users_message(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    trace = uuid4().hex
+    zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(client, 3)
+        traces = [(run.graph_id, run.traceparent) for run in _core_runs(client)]
+
+    assert [(graph, (sent or "").split("-")[1]) for graph, sent in traces] == [
+        ("zumi", trace),
+        ("sothoth", trace),
+        ("zumi", trace),
+    ][::-1]
+
+
 def test_a_second_wake_for_the_same_news_tells_zumi_nothing(
     database: Engine, realm: Realm, browser: BrowserServer
 ):

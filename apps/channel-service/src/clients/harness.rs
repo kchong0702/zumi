@@ -6,6 +6,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sse_stream::SseStream;
+use telemetry::trace_headers;
 use uuid::Uuid;
 
 use crate::{
@@ -51,7 +52,7 @@ struct Refusal {
 }
 
 async fn send(request: RequestBuilder) -> Result<Response, Error> {
-    let response = request.send().await?;
+    let response = request.headers(trace_headers()).send().await?;
     let status = response.status();
 
     if status.is_success() {

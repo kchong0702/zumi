@@ -189,6 +189,7 @@ pub struct Request {
     pub path: String,
     pub authorization: String,
     pub last_event_id: Option<String>,
+    pub traceparent: Option<String>,
     pub body: Option<Value>,
 }
 
@@ -263,6 +264,7 @@ fn record(
         path,
         authorization: header("authorization").unwrap_or_default(),
         last_event_id: header("last-event-id"),
+        traceparent: header("traceparent"),
         body,
     });
 }
