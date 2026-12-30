@@ -181,6 +181,7 @@ pub struct Script {
     pub others_thread: Option<Uuid>,
     pub events_failures: usize,
     pub events_replay: bool,
+    pub events_answer: Option<Vec<Chunk>>,
     pub action_status: Option<StatusCode>,
 }
 
@@ -212,6 +213,10 @@ impl Drop for Left {
 
 pub fn event(id: i64, data: &str) -> Chunk {
     Chunk::Data(format!(": ping\n\nid: {id}\ndata: {data}\n\n"))
+}
+
+pub fn event_without_id(data: &str) -> Chunk {
+    Chunk::Data(format!("data: {data}\n\n"))
 }
 
 fn sse(harness: &Arc<FakeHarness>, chunks: Vec<Chunk>) -> Response {
@@ -329,7 +334,9 @@ async fn run_events(
             return (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response();
         }
 
-        if script.events_replay {
+        if let Some(chunks) = &script.events_answer {
+            chunks.clone()
+        } else if script.events_replay {
             harness.events_from(0, script.post_sends.unwrap_or(harness.events.len()))
         } else {
             let after: i64 = headers["last-event-id"].to_str().unwrap().parse().unwrap();

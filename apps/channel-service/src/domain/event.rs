@@ -30,7 +30,7 @@ impl From<EventId> for i64 {
 }
 
 pub(crate) struct HarnessEvent {
-    pub(crate) id: EventId,
+    pub(crate) id: Option<EventId>,
     pub(crate) end: Option<AgentRunStatus>,
     pub(crate) data: Box<RawValue>,
 }
@@ -58,11 +58,13 @@ pub(crate) fn parse(
     }
 
     let id = id
-        .ok_or(MalformedEvent("an event has no id of its own"))?
-        .parse::<i64>()
-        .ok()
-        .and_then(|id| EventId::try_from(id).ok())
-        .ok_or(MalformedEvent("an event id is not a number"))?;
+        .map(|id| {
+            id.parse::<i64>()
+                .ok()
+                .and_then(|id| EventId::try_from(id).ok())
+                .ok_or(MalformedEvent("an event id is not a number"))
+        })
+        .transpose()?;
 
     let head: Head =
         serde_json::from_str(&data).map_err(|_| MalformedEvent("an event is not JSON"))?;

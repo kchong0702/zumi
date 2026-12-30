@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::common::{
     Env, THREAD, WAIT,
-    fakes::{CLIENT_SECRET, Chunk, FakeHarness, Script, event, harness_token},
+    fakes::{CLIENT_SECRET, Chunk, FakeHarness, Script, event, event_without_id, harness_token},
     user_message,
 };
 
@@ -34,6 +34,16 @@ async fn seed(env: &Env, run_id: Uuid, user: Uuid, status: &str, owner: Uuid) {
     .execute(&env.db)
     .await
     .unwrap();
+}
+
+fn kind_without_id(message: &Value) -> String {
+    assert_eq!(message["type"], "event", "got {message}, want an event");
+    assert!(
+        message.get("eventId").is_none(),
+        "got {message}, want no eventId"
+    );
+
+    message["event"]["type"].as_str().unwrap().to_owned()
 }
 
 fn run_error(message: &Value) -> (String, String) {
@@ -642,6 +652,99 @@ async fn reconnects_with_backoff_and_carries_on_after_the_last_event(
 }
 
 #[sqlx::test(migrations = false)]
+async fn relays_the_start_queued_notice_and_end_the_harness_sends_without_an_id(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        post_sends: Some(0),
+        post_then: vec![
+            event_without_id(r#"{"type":"RUN_STARTED"}"#),
+            event_without_id(r#"{"type":"CUSTOM","name":"run_queued"}"#),
+            event(1, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"one"}"#),
+            event(2, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"two"}"#),
+            event(3, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"three"}"#),
+            event_without_id(r#"{"type":"RUN_FINISHED"}"#),
+        ],
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client.send(user_message(run_id, "Count to three")).await;
+
+    assert_eq!(
+        kind_without_id(&client.expect_message().await),
+        "RUN_STARTED"
+    );
+    assert_eq!(kind_without_id(&client.expect_message().await), "CUSTOM");
+    client.expect_events(run_id, 1..=3).await;
+    assert_eq!(
+        kind_without_id(&client.expect_message().await),
+        "RUN_FINISHED"
+    );
+    assert!(
+        client
+            .next_within(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "got a message after the run's end"
+    );
+
+    let run = env.run(run_id).await;
+
+    assert_eq!((run.status.as_str(), run.last_event_id), ("finished", 3));
+    assert!(env.harness.requests("GET", &events_path(run_id)).is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn finishes_a_run_whose_end_comes_without_an_id_after_a_reconnect(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        post_sends: Some(0),
+        post_then: vec![
+            event_without_id(r#"{"type":"RUN_STARTED"}"#),
+            event(1, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"one"}"#),
+            event(2, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"two"}"#),
+            event(3, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"three"}"#),
+        ],
+        events_answer: Some(vec![event_without_id(r#"{"type":"RUN_FINISHED"}"#)]),
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let run_id = Uuid::new_v4();
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    client.send(user_message(run_id, "Count to three")).await;
+
+    assert_eq!(
+        kind_without_id(&client.expect_message().await),
+        "RUN_STARTED"
+    );
+    client.expect_events(run_id, 1..=3).await;
+    assert_eq!(client.expect("status").await["state"], "reconnecting");
+    assert_eq!(client.expect("status").await["state"], "reconnected");
+    assert_eq!(
+        kind_without_id(&client.expect_message().await),
+        "RUN_FINISHED"
+    );
+
+    let run = env.run(run_id).await;
+    let gets = env.harness.requests("GET", &events_path(run_id));
+
+    assert_eq!((run.status.as_str(), run.last_event_id), ("finished", 3));
+    assert_eq!(gets.len(), 1);
+    assert_eq!(gets[0].last_event_id.as_deref(), Some("3"));
+}
+
+#[sqlx::test(migrations = false)]
 async fn gives_up_when_the_harness_stays_away(_: PgPoolOptions, options: PgConnectOptions) {
     let harness = FakeHarness::start(Script {
         texts: vec!["one"],
@@ -907,16 +1010,6 @@ async fn relays_a_message_id_once_while_its_run_is_relayed(
 #[sqlx::test(migrations = false)]
 async fn ends_the_run_on_a_malformed_event(_: PgPoolOptions, options: PgConnectOptions) {
     let cases = [
-        (
-            "a first event without an id",
-            Chunk::Data("data: {\"type\":\"RUN_STARTED\"}\n\n".into()),
-            0,
-        ),
-        (
-            "a later event without an id",
-            Chunk::Data("data: {\"type\":\"TEXT_MESSAGE_CONTENT\"}\n\n".into()),
-            101,
-        ),
         (
             "an id that isn't a number",
             Chunk::Data("id: abc\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\"}\n\n".into()),

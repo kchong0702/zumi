@@ -199,11 +199,13 @@ impl Relays {
                 Some(Some(Ok(event))) => event,
             };
 
-            if event.id <= relay.last {
-                continue;
-            }
+            if let Some(id) = event.id {
+                if id <= relay.last {
+                    continue;
+                }
 
-            relay.last = event.id;
+                relay.last = id;
+            }
 
             let held = match event.end {
                 Some(status) => self.finish(relay, status).await,
@@ -223,7 +225,7 @@ impl Relays {
 
             let message = ServerMessage::Event {
                 run_id: relay.run.id,
-                event_id: Some(event.id),
+                event_id: event.id,
                 event: event.data,
             };
 
