@@ -21,5 +21,5 @@ pub(crate) struct Approval {
     run_id: String,
     thread_id: Uuid,
     status: Status,
-    card: Map<String, Value>,
+    card: Option<Map<String, Value>>,
 }

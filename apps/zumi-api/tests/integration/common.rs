@@ -406,6 +406,7 @@ pub struct Request {
     pub path: String,
     pub query: Option<String>,
     pub claims: Value,
+    pub headers: HeaderMap,
     pub body: Option<Value>,
 }
 
@@ -441,6 +442,7 @@ impl FakeHarness {
             path,
             query,
             claims,
+            headers: headers.clone(),
             body,
         });
 
