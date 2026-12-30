@@ -258,7 +258,7 @@ impl RunService {
             }
 
             tokio::select! {
-                () = signals::next(&mut receiver, Channel::Ends, |graph_id| {
+                () = signals::next(&mut receiver, Channel::EndedRuns, |graph_id| {
                     graph_ids.iter().any(|id| id == graph_id)
                 }) => {}
                 () = sleep(remaining.min(self.streams.poll_interval)) => {}

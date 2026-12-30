@@ -11,17 +11,17 @@ async def finish(ctx: RunContext) -> bytes:
 
 async def test_an_end_hook_runs_until_it_succeeds(runtime: AgentRuntime) -> None:
     ends: list[RunRead] = []
-    settled = asyncio.Event()
+    acknowledged = asyncio.Event()
 
     async def on_end(run: RunRead) -> None:
         ends.append(run)
         if len(ends) == 1:
             raise RuntimeError("not yet")
-        settled.set()
+        acknowledged.set()
 
     async with runtime.worker({"ended": GraphHandler(finish, on_end=on_end)}):
         created = await runtime.runs.create(uuid7(), "ended", run_id=uuid7(), input=b"")
-        await asyncio.wait_for(settled.wait(), timeout=10)
+        await asyncio.wait_for(acknowledged.wait(), timeout=10)
         await asyncio.sleep(1.5)
 
     assert [(run.run_id, run.status) for run in ends] == [

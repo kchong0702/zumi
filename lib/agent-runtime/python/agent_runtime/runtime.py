@@ -7,7 +7,7 @@ from typing import Self
 import grpc
 
 from agent_runtime.config import RuntimeSettings
-from agent_runtime.ends import serve_ends
+from agent_runtime.ended_runs import serve_ended_runs
 from agent_runtime.errors import RuntimeExited
 from agent_runtime.process import open_channel, spawn
 from agent_runtime.runs import RunsClient
@@ -67,7 +67,7 @@ class AgentRuntime:
                 "a worker needs a handler, a concurrency and an end_concurrency of 1 or more"
             )
         async with (
-            serve_ends(self.channel, handlers, concurrency=end_concurrency),
+            serve_ended_runs(self.channel, handlers, concurrency=end_concurrency),
             Worker(
                 self.channel,
                 handlers,

@@ -85,7 +85,7 @@ async def _pull(
 
 
 @asynccontextmanager
-async def serve_ends(
+async def serve_ended_runs(
     channel: grpc.aio.Channel, handlers: Mapping[str, GraphHandler], *, concurrency: int
 ) -> AsyncIterator[None]:
     """Run the handlers' end hooks while the block runs, at most concurrency at a time"""

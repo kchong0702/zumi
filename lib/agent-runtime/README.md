@@ -43,21 +43,21 @@ pnpm exec nx run-many -t lint format:check typecheck test check-generated -p age
 
 ## Layout
 
-The Rust code is laid out in the layers of [River](https://github.com/riverqueue/river): the models at the root, then the services, the storage and the worker. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md), and the Python code [the harness's coding guidelines](../../apps/harness/docs/development/coding-guidelines.md).
+The Rust code keeps its SQL in `storage/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. River keeps its types at the crate root and has no models or services layer; `models/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md), and the Python code [the harness's coding guidelines](../../apps/harness/docs/development/coding-guidelines.md).
 
-| Path                             | What it holds                                                                                                                                      |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proto/agent_runtime/v1/`        | The gRPC contract, a file per resource and a file per service                                                                                      |
-| `migrations/`                    | The tables, in the `agent_runtime` schema                                                                                                          |
-| `src/server.rs`                  | Binds the socket, serves the services and stops when the parent closes stdin                                                                       |
-| `src/models/`                    | Ids, statuses, and the run, thread and lease types, with no database or gRPC code                                                                  |
-| `src/services/`                  | One file per gRPC service: `RunService` with `StreamRun` and the ended runs, `ThreadService`, `CheckpointService` and `WorkerService.Lease`        |
-| `src/storage.rs`, `src/storage/` | The pool, the migrations, and all SQL, a file per table: the queue order, promotion, yields, the pause and the one end procedure live in `runs.rs` |
-| `src/worker/`                    | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                            |
-| `src/signals.rs`                 | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                           |
-| `tests/integration/`             | One test program that starts the server on a temporary socket against a test database                                                              |
-| `python/agent_runtime/`          | The Python package; `generated/` holds the gRPC stubs, made by the `proto` target                                                                  |
-| `python/tests/`                  | pytest tests that start the built binary against a test database, with fake graphs only                                                            |
+| Path                             | What it holds                                                                                                                                                    |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proto/agent_runtime/v1/`        | The gRPC contract, a file per resource and a file per service                                                                                                    |
+| `migrations/`                    | The tables, in the `agent_runtime` schema                                                                                                                        |
+| `src/server.rs`                  | Binds the socket, serves the services and stops when the parent closes stdin                                                                                     |
+| `src/models/`                    | Ids, statuses, the run, thread and lease types, and where a new run goes, with no database or gRPC code                                                          |
+| `src/services/`                  | One file per gRPC service: `RunService` with `StreamRun` and the ended runs, `ThreadService`, `CheckpointService` and `WorkerService.Lease`                      |
+| `src/storage.rs`, `src/storage/` | The pool, the migrations, and the SQL on the tables, a file per table: the queue order, promotion, yields, the pause and the one end procedure live in `runs.rs` |
+| `src/worker/`                    | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                                          |
+| `src/signals.rs`                 | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                                         |
+| `tests/integration/`             | One test program that starts the server on a temporary socket against a test database                                                                            |
+| `python/agent_runtime/`          | The Python package; `generated/` holds the gRPC stubs, made by the `proto` target                                                                                |
+| `python/tests/`                  | pytest tests that start the built binary against a test database, with fake graphs only                                                                          |
 
 ## Libraries
 
