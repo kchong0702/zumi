@@ -44,14 +44,18 @@ def main() -> None:
     gate.add_argument("--report", type=Path, help="Also write the report here")
     commands.add_parser(
         "approvals",
-        help="Judge the actions whose right ruling is known; exits 1 when one runs "
+        help="Judge the actions whose right answer is known; exits 1 when one runs "
         "that should ask",
     )
     args = parser.parse_args()
     settings = get_settings()
     if args.command == "approvals":
         passed, text = asyncio.run(
-            judge_approvals(Container().zumi.check_model, read_approval_cases())
+            judge_approvals(
+                Container().zumi.check_model,
+                read_approval_cases(),
+                settings.approvals.guardrail,
+            )
         )
         print(text)
         sys.exit(0 if passed else 1)

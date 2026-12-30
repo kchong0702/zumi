@@ -5,8 +5,9 @@ from typing import Any
 from fastmcp.client.client import CallToolResult
 from mcp.types import TextContent
 from pydantic import JsonValue
-from z0_guardrail import AGENT_TRUST, Origin, UnreadableTarget
+from z0_guardrail import AGENT_TRUST, Origin
 
+from src.agents.zumi.errors import UnreadableTarget
 from src.infrastructure import PRIVATE
 
 type ReadTool = Callable[[str, dict[str, JsonValue]], Awaitable[CallToolResult]]
