@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.types import ASGIApp
 
 from src.clients.errors import UploadUnreadable
@@ -47,6 +48,9 @@ class ZumiApiStandIn:
     """The files users uploaded, by user and SHA-256, or the status answered in place
     of one"""
 
+    traceparents: list[str] = field(default_factory=list)
+    """The traceparent of each request that sent one"""
+
 
 def _claims(realm: Realm, request: Request) -> dict[str, str] | None:
     """The claims of the request's bearer token when the realm issued it for the Zumi
@@ -70,6 +74,13 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
     """A Zumi API that registers runs as their user, ends them and issues the harness
     the run tokens of a run of the user it names, as the contract in #84 says"""
     app = FastAPI()
+
+    @app.middleware("http")
+    async def keep_traceparent(
+        request: Request, answer: RequestResponseEndpoint
+    ) -> Response:
+        api.traceparents += request.headers.getlist("traceparent")
+        return await answer(request)
 
     @app.put("/api/runs/{run_id}")
     async def register(run_id: UUID, request: Request) -> Response:
