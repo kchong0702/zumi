@@ -4,6 +4,7 @@ from uuid import UUID
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.messages import HumanMessage, get_notification_metadata
+from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.runtime import Runtime
 
 from src.agents.memory.memory_store import MemoryStore
@@ -12,6 +13,9 @@ from src.agents.memory.memory_store import MemoryStore
 class MemoryRetainState(AgentState):
     turn_message: NotRequired[Annotated[HumanMessage | None, PrivateStateAttr]]
     """The user's message the turn started with, until the turn retains it"""
+
+    over_daily_limit: NotRequired[Annotated[bool, UntrackedValue, PrivateStateAttr]]
+    """Whether the daily limit ended this run, never checkpointed"""
 
 
 class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
@@ -43,9 +47,9 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
         self, state: MemoryRetainState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Retains the user's message the turn started with under its id, and nothing
-        the agent, a tool or a summary wrote"""
+        the agent, a tool or a summary wrote, unless the daily limit ended the turn"""
         message = state.get("turn_message")
-        if message is None:
+        if message is None or state.get("over_daily_limit"):
             return None
         await self._store.retain(self._user_id, message.id, message.text)
         return {"turn_message": None}

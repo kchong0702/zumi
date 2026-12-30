@@ -65,7 +65,7 @@ its researchers"""
 REACHED = {
     "time": "its time limit",
     "run_spend": "the user's cost limit for one run",
-    "spend": "the user's research spend limit for today",
+    "spend": "the user's daily limit",
 }
 """What the model is told of the time or spend limit research reached"""
 

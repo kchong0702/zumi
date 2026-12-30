@@ -219,7 +219,7 @@ async def test_quick_research_stops_once_todays_spend_and_its_own_reach_the_limi
 
     assert ran == []
     assert _failed(state) == ["fetch_source", "fetch_source"]
-    assert "spend limit for today" in model.requests[1][0].text
+    assert "the user's daily limit" in model.requests[1][0].text
     assert state["research_limit"] == "spend"
     assert events == [{"limit": "spend"}]
 
@@ -380,7 +380,7 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
     assert ran == ["write_file"]
     assert _failed(state) == ["task"]
     assert state["plan_marks"] == {"2": {"status": "not_found", "citation": None}}
-    assert "spend limit for today" in model.requests[3][0].text
+    assert "the user's daily limit" in model.requests[3][0].text
     assert len(model.requests) == 4
     assert state["research_limit"] == "spend"
     assert state["research_round"] == 1
@@ -398,7 +398,7 @@ async def test_deep_research_under_the_spend_limit_goes_on():
     assert ran == ["write_file"]
     assert state["research_limit"] is None
     assert state["research_round"] == 2
-    assert "spend limit for today" not in model.requests[-1][0].text
+    assert "the user's daily limit" not in model.requests[-1][0].text
 
 
 async def test_deep_research_counts_its_subagents_spend():
@@ -414,7 +414,7 @@ async def test_deep_research_counts_its_subagents_spend():
 
     assert ran == ["task"]
     assert _failed(state) == ["task"]
-    assert "spend limit for today" in model.requests[2][0].text
+    assert "the user's daily limit" in model.requests[2][0].text
     assert state["research_limit"] == "spend"
 
 

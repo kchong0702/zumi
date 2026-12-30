@@ -495,6 +495,7 @@ async def open_sothoth(
                         if RESEARCH in preferences.capabilities_off
                         else []
                     ),
+                    SpendLimitMiddleware(sessions, user_id, run_id, spend),
                     *(
                         []
                         if memory is None
@@ -521,7 +522,6 @@ async def open_sothoth(
                         spent,
                     ),
                     QuickSearchLimitMiddleware(quick_research),
-                    SpendLimitMiddleware(sessions, user_id, run_id, spend),
                 ],
                 subagents=[
                     {

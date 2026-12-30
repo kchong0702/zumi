@@ -102,8 +102,8 @@ async def test_research_is_refused_once_the_users_spend_today_reached_the_limit(
     answer, model = await _ask(sessions)
 
     assert answer == (
-        f"{SPEND_REACHED} of $5.00, so I can't start this research. The limit "
-        "resets at midnight UTC."
+        f"{SPEND_REACHED} of $5.00. You can raise it in Usage, or carry on after it "
+        "resets."
     )
     assert model.requests == []
 
@@ -217,8 +217,11 @@ async def test_research_under_the_limit_or_spent_before_today_goes_ahead(
 async def test_a_refresh_run_is_refused_at_the_daily_limit_but_not_at_a_runs_cost(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
-    await _spent(sessions, "100")
+    await _spent(sessions, "4.99", run_id=run_id)
+    under, _ = await _ask(sessions, run_id, refresh=str(uuid4()))
+    await _spent(sessions, "0.01")
+    over, model = await _ask(sessions, refresh=str(uuid4()))
 
-    answer, _ = await _ask(sessions, refresh="src_000000000000")
-
-    assert answer == "Pods run containers."
+    assert under == "Pods run containers."
+    assert over.startswith(SPEND_REACHED)
+    assert model.requests == []

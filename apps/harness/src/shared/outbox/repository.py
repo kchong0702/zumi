@@ -1,7 +1,16 @@
 from collections.abc import Collection, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from sqlalchemy import Text, cast, delete, func, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Text,
+    cast,
+    delete,
+    func,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.shared.outbox import models
@@ -10,12 +19,16 @@ from src.shared.outbox.schemas import OutboxMessageRead, OutboxPayload
 
 
 async def create_outbox_messages(
-    session: AsyncSession, payloads: Sequence[OutboxPayload]
+    session: AsyncSession,
+    payloads: Sequence[OutboxPayload],
+    due: ColumnElement[datetime] | None = None,
 ) -> None:
-    """Adds a message to the outbox for each payload"""
+    """Adds a message to the outbox for each payload, sent at due, else at once"""
     if payloads:
         await session.execute(
-            insert(models.OutboxMessage),
+            insert(models.OutboxMessage).values(
+                next_attempt_at=func.now() if due is None else due
+            ),
             [
                 {
                     "subject": payload.subject,
