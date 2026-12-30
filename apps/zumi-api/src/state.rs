@@ -11,6 +11,7 @@ use crate::{
     background::Background,
     clients::harness::Harness,
     config::Config,
+    marketplace::{Catalog, Marketplace},
     schedules::Schedules,
     search::{Reranker, Search},
     sources::Sources,
@@ -25,6 +26,7 @@ pub(crate) struct AppState {
     pub(crate) harness: Arc<Harness>,
     pub(crate) search: Arc<Search>,
     pub(crate) schedules: Schedules,
+    pub(crate) marketplace: Marketplace,
     pub(crate) wiki: Wiki,
     pub(crate) sources: Sources,
     pub(crate) stopping: CancellationToken,
@@ -45,6 +47,7 @@ impl AppState {
             sign_in,
             runs,
             schedules,
+            marketplace,
             gitea,
             sources,
             ..
@@ -90,6 +93,8 @@ impl AppState {
             background.tasks.clone(),
         );
 
+        let marketplace = Marketplace::new(Catalog::load(&marketplace.catalog)?, pool.clone());
+
         let search = Arc::new(Search::new(
             client()
                 .timeout(search.timeout)
@@ -111,6 +116,7 @@ impl AppState {
             harness,
             search,
             schedules,
+            marketplace,
             wiki,
             sources,
             stopping: background.stopping.clone(),

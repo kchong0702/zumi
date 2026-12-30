@@ -1,0 +1,90 @@
+use axum::{
+    Json,
+    extract::rejection::{JsonRejection, PathRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use rmcp::ErrorData;
+use serde::Serialize;
+use serde_json::json;
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ErrorCode {
+    InvalidRequest,
+    NotFound,
+    ItemChanged,
+    BuiltIn,
+    MarketplaceUnavailable,
+}
+
+impl ErrorCode {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "The request is not valid.",
+            Self::NotFound => "There is no such item.",
+            Self::ItemChanged => "This item has a newer version. Look at it again first.",
+            Self::BuiltIn => "This is part of Zumi and is always on.",
+            Self::MarketplaceUnavailable => "Skills & MCP is unavailable right now. Try again.",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("the request is invalid")]
+    Invalid,
+    #[error("there is no such item")]
+    NotFound,
+    #[error("the item's version moved since the app read it")]
+    Changed,
+    #[error("the item is built in")]
+    BuiltIn,
+    #[error("the database failed: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+impl From<JsonRejection> for Error {
+    fn from(_: JsonRejection) -> Self {
+        Self::Invalid
+    }
+}
+
+impl From<PathRejection> for Error {
+    fn from(_: PathRejection) -> Self {
+        Self::NotFound
+    }
+}
+
+impl From<Error> for ErrorData {
+    fn from(error: Error) -> Self {
+        tracing::warn!(%error, "the user's skills could not be served");
+
+        Self::internal_error("The user's skills are unavailable. Try again.", None)
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, code) = match self {
+            Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
+            Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
+            Self::Changed => (StatusCode::CONFLICT, ErrorCode::ItemChanged),
+            Self::BuiltIn => (StatusCode::CONFLICT, ErrorCode::BuiltIn),
+            Self::Database(_) => {
+                tracing::warn!(error = %self, "the marketplace is unavailable");
+
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    ErrorCode::MarketplaceUnavailable,
+                )
+            }
+        };
+
+        (
+            status,
+            Json(json!({ "code": code, "message": code.message() })),
+        )
+            .into_response()
+    }
+}

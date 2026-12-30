@@ -88,6 +88,9 @@ check_every = "5s"
 start_attempts = 5
 retry_every = "1m"
 
+[marketplace]
+catalog = "catalog.yaml"
+
 [gitea]
 url = "http://localhost:3300"
 username = "zumi-admin"

@@ -1,0 +1,114 @@
+- id: daily-plan
+  kind: skill
+  name: Daily plan
+  description: Reads your calendar for the day and puts your events and tasks in an order that fits.
+  category: Planning
+  version: "1.0"
+  publisher: Zumi
+  instruction: Plan my day around what's in my calendar.
+  digest: sha256:17d7c5fccf9a5c1149fd62da710283cf3cd096819b4953e61ab50af3f794fc18
+  permissions:
+    - kind: reads
+      text: Your calendar events, when a calendar is connected
+    - kind: writes
+      text: Nothing
+- id: email-triage
+  kind: skill
+  name: Email triage
+  description: Sorts your recent email into reply, read later and ignore, and drafts the replies in the chat.
+  category: Email
+  version: "1.0"
+  publisher: Zumi
+  instruction: Sort my recent email and draft the replies for me to send.
+  digest: sha256:4d3d31ac88b028f2791796545df4ca45c6f444796456aca179457e8066537d1a
+  permissions:
+    - kind: reads
+      text: Your recent email, when a mailbox is connected
+    - kind: writes
+      text: Nothing. Drafts are text in the chat, and Zumi never sends them
+- id: meeting-notes
+  kind: skill
+  name: Meeting notes
+  description: Turns a transcript you paste into decisions, owners and dates.
+  category: Writing
+  version: "1.0"
+  publisher: Zumi
+  instruction: Turn this transcript into decisions and action items.
+  digest: sha256:29faac27ddf5cb2654e6bab2789b286e76089f9c467d85a38b4c474011484f4e
+  permissions:
+    - kind: reads
+      text: The transcript you paste into the chat
+    - kind: writes
+      text: Nothing
+- id: web-research
+  kind: skill
+  name: Web research
+  description: Finds and reads pages on the web and answers with the sources it used.
+  category: Research
+  version: "1.0"
+  publisher: Zumi
+  built_in: true
+  instruction: Look this up and show me the sources.
+  permissions:
+    - kind: reads
+      text: Public web pages
+    - kind: writes
+      text: Nothing
+- id: wiki-notes
+  kind: skill
+  name: Wiki notes
+  description: Writes and updates notes in your wiki, with a source behind each claim.
+  category: Research
+  version: "1.0"
+  publisher: Zumi
+  built_in: true
+  instruction: Save this as a note.
+  permissions:
+    - kind: reads
+      text: Your wiki
+    - kind: writes
+      text: Notes in your wiki, when you ask for one
+- id: quizzes
+  kind: skill
+  name: Quizzes
+  description: Writes a quiz from what you read, marks your answers and keeps track of what you know.
+  category: Learning
+  version: "1.0"
+  publisher: Zumi
+  built_in: true
+  instruction: Quiz me on this.
+  permissions:
+    - kind: reads
+      text: Your notes and the sources behind them
+    - kind: writes
+      text: Your quiz results and how well you know each topic
+- id: revision
+  kind: skill
+  name: Revision
+  description: Helps you revise a topic from your own notes, with questions and a study plan.
+  category: Learning
+  version: "1.0"
+  publisher: Zumi
+  built_in: true
+  instruction: Help me revise this topic.
+  permissions:
+    - kind: reads
+      text: Your wiki
+    - kind: writes
+      text: A revision page in your wiki, when you ask to save it
+- id: experiments
+  kind: skill
+  name: Experiments
+  description: Tests a claim by running code in a sandbox and shows what the run measured.
+  category: Research
+  version: "1.0"
+  publisher: Zumi
+  built_in: true
+  instruction: Test this claim with an experiment.
+  permissions:
+    - kind: reads
+      text: Your earlier experiments
+    - kind: writes
+      text: The experiment's code in your wiki, and its result in a note when you add it
+    - kind: runs
+      text: Python code in a sandbox away from your computer
