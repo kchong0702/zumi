@@ -7,6 +7,7 @@ use axum::{
     http::request::Parts,
     middleware::{self, Next},
     response::Response,
+    routing::get,
 };
 use keycloak_auth::{Keycloak, User};
 use rmcp::{
@@ -39,6 +40,7 @@ use crate::{
     schedules::{NewJob, Schedules},
     search::Search,
     state::AppState,
+    uploads,
 };
 
 use super::{
@@ -477,5 +479,6 @@ pub(crate) fn router(
 
     Ok(Router::new()
         .route_service("/api/mcp", service)
+        .route("/api/uploads/{hash}", get(uploads::read_upload))
         .route_layer(middleware::from_fn_with_state(gate, authenticated)))
 }

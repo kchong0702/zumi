@@ -9,14 +9,13 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     auth::Auth,
     background::Background,
-    clients::harness::Harness,
+    clients::{harness::Harness, storage::Storage},
     config::Config,
     connections::{Connections, Provider},
     marketplace::{Catalog, Marketplace},
     mcp::{self, ConnectedTools},
     schedules::Schedules,
     search::{Reranker, Search},
-    sources::Sources,
     vault::Vault,
     wiki::Wiki,
 };
@@ -32,7 +31,7 @@ pub(crate) struct AppState {
     pub(crate) marketplace: Marketplace,
     pub(crate) connected: ConnectedTools,
     pub(crate) wiki: Wiki,
-    pub(crate) sources: Sources,
+    pub(crate) storage: Arc<Storage>,
     pub(crate) stopping: CancellationToken,
 }
 
@@ -134,8 +133,7 @@ impl AppState {
 
         let wiki = Wiki::new(Arc::clone(&auth), Arc::clone(&harness), http.clone(), gitea);
 
-        let sources =
-            Sources::new(Arc::clone(&auth), http, sources).context("sources.url is invalid")?;
+        let storage = Arc::new(Storage::new(http, sources).context("sources.url is invalid")?);
 
         Ok(Self {
             keycloak,
@@ -147,7 +145,7 @@ impl AppState {
             marketplace,
             connected,
             wiki,
-            sources,
+            storage,
             stopping: background.stopping.clone(),
         })
     }

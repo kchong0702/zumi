@@ -11,6 +11,7 @@ mod schedules;
 mod search;
 mod sign_in;
 mod sources;
+mod uploads;
 mod validation;
 
 use anyhow::Context;
@@ -34,6 +35,7 @@ pub use schedules::Schedules;
 pub use search::{Provider, ProviderSettings, Search, Site};
 pub use sign_in::{OfflineTokenEncryptionKey, SignIn};
 pub use sources::Sources;
+pub use uploads::Uploads;
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +70,8 @@ pub struct Config {
     pub gitea: GiteaServer,
     #[validate(nested)]
     pub sources: Sources,
+    #[validate(nested)]
+    pub uploads: Uploads,
 }
 
 impl Config {

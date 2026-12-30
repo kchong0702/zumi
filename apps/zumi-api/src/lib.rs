@@ -18,6 +18,7 @@ pub mod server;
 mod sources;
 mod state;
 mod tls;
+mod uploads;
 mod vault;
 mod wiki;
 
