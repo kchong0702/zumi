@@ -1,15 +1,19 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import override
 from uuid import UUID, uuid4
 
+import anthropic
 import httpx
 import openai
 import pytest
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResult
+from langchain_openai import ChatOpenAI
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
@@ -137,6 +141,52 @@ async def test_a_call_its_provider_refused_costs_nothing():
     await usage.saved()
 
     assert usage.agent_usage() == []
+
+
+async def _hang_up(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Drops a connection without an answer"""
+    writer.close()
+
+
+async def _never_answer(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Keeps a connection open past the client's timeout"""
+    await asyncio.sleep(0.5)
+    writer.close()
+
+
+@pytest.mark.parametrize("family", [ChatOpenAI, ChatAnthropic])
+@pytest.mark.parametrize(
+    ("answer", "calls"),
+    [(None, 0), (_hang_up, 1), (_never_answer, 1)],
+    ids=["down", "dropped", "too slow"],
+)
+async def test_only_a_call_that_never_reached_its_provider_costs_nothing(
+    answer: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
+    | None,
+    calls: int,
+    family: type[ChatOpenAI | ChatAnthropic],
+):
+    usage = KeptUsage(get_settings().spend)
+    server = await asyncio.start_server(answer or _hang_up, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    if answer is None:
+        server.close()
+    model = family.model_validate(
+        {
+            "model": "gpt-6-luna",
+            "api_key": "no-key",
+            "base_url": f"http://127.0.0.1:{port}",
+            "timeout": 0.2,
+            "max_retries": 0,
+        }
+    )
+
+    with pytest.raises((openai.APIConnectionError, anthropic.APIConnectionError)):
+        await model.ainvoke("Hello", config={"callbacks": [usage]})
+    await usage.saved()
+    server.close()
+
+    assert len(usage.agent_usage()) == calls
 
 
 async def test_a_provider_without_a_price_is_logged_as_an_error():
