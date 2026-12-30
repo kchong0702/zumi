@@ -17,7 +17,6 @@ from src.infrastructure.experiments.results import (
     with_note_block,
 )
 from src.infrastructure.experiments.run import execute_experiment
-from src.infrastructure.experiments.schemas import ExperimentCard
 from src.infrastructure.experiments.slots import ExperimentSlots
 
 __all__ = [
@@ -25,7 +24,6 @@ __all__ = [
     "METRICS_FILE",
     "METRIC_PATTERN",
     "NAME_PATTERN",
-    "ExperimentCard",
     "ExperimentSlots",
     "ExperimentUnrunnable",
     "checked_code",

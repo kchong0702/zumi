@@ -387,7 +387,9 @@ async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_cod
         await save_checkout(*args)
 
     monkeypatch.setattr(
-        import_module("src.app.experiments.router"), "save_checkout", after_another_edit
+        import_module("src.features.experiments.service"),
+        "save_checkout",
+        after_another_edit,
     )
     added = client.post(
         "/experiments/modulo-hits/note",

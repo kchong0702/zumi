@@ -1,3 +1,3 @@
-from src.app.experiments.router import Experiments, router
+from src.app.experiments.router import router
 
-__all__ = ["Experiments", "router"]
+__all__ = ["router"]
