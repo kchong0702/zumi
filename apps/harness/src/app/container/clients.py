@@ -7,6 +7,7 @@ from src.agents.memory import retain_mission
 from src.clients.hindsight import hindsight_memory
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import Settings
+from src.features.runs.repository import get_last_memory_call
 from src.features.runs.usage import save_memory
 
 
@@ -21,12 +22,9 @@ class ClientsContainer(containers.DeclarativeContainer):
         hindsight_memory,
         settings.provided.memory,
         retain_mission=providers.Callable(retain_mission),
+        last_saved=providers.Callable(partial, get_last_memory_call, sessions),
         save=providers.Callable(
-            partial,
-            save_memory,
-            sessions,
-            settings.provided.spend,
-            settings.provided.memory.model,
+            partial, save_memory, sessions, settings.provided.spend
         ),
     )
     """Hindsight, which keeps what users say about themselves; none when it is not

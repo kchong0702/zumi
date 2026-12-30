@@ -1145,8 +1145,8 @@ class MemorySettings(BaseModel):
     across chats when it is not set"""
 
     model: str = "glm-5.3"
-    """The model Hindsight runs on, its HINDSIGHT_API_LLM_MODEL, whose [spend.prices]
-    price its retains"""
+    """The model Hindsight runs on, its HINDSIGHT_API_LLM_MODEL, which needs a price in
+    [spend.prices]"""
 
     timeout_s: float = Field(default=10, gt=0)
     """Longest one recall may take, with all its calls to Hindsight, and longest the
@@ -1155,6 +1155,10 @@ class MemorySettings(BaseModel):
     retain_timeout_s: float = Field(default=120, gt=0)
     """Longest one retain, which no turn waits for, may take with all its calls to
     Hindsight"""
+
+    count_every_s: float = Field(default=5, ge=1)
+    """Seconds between two counts of what Hindsight's model did for a user, while
+    Hindsight still works on what it kept"""
 
     recall_budget: Literal["low", "mid", "high"] = "low"
     """How much searching Hindsight does to recall the memories that match a message"""
