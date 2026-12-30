@@ -24,7 +24,6 @@ from agent_runtime.generated import (
     checkpoint_pb2,
     checkpoint_service_pb2,
     checkpoint_service_pb2_grpc,
-    worker_service_pb2,
     write_pb2,
 )
 from agent_runtime.rpc import refusals, traceparent
@@ -191,7 +190,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         )
         ctx = self._lease(config)
         if ctx:
-            await ctx.save(worker_service_pb2.LeaseRequest(put_checkpoint=put))
+            await ctx.save(put)
         else:
             with refusals():
                 await self._stub.PutCheckpoint(
@@ -236,7 +235,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         )
         ctx = self._lease(config)
         if ctx:
-            await ctx.save(worker_service_pb2.LeaseRequest(put_writes=put))
+            await ctx.save(put)
         else:
             with refusals():
                 await self._stub.PutWrites(
