@@ -907,7 +907,8 @@
         "app",
         "search",
         "browse",
-        "schedule"
+        "schedule",
+        "connections"
       ]
     },
     {
@@ -1914,6 +1915,31 @@
       "protocolMappers": [
         {
           "id": "f59c122c-dfdc-4f4c-9443-2e69d16cb0c4",
+          "name": "zumi-mcp audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "zumi-mcp",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8a7b66c2-5bab-49a6-8878-7aba0a77a798",
+      "name": "connections",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "edc7fe01-daf3-47e7-a60a-4875221bd461",
           "name": "zumi-mcp audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",

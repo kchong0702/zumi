@@ -14,6 +14,7 @@ use crate::{
     marketplace::{Catalog, Marketplace},
     schedules::Schedules,
     search::{Reranker, Search},
+    vault::Vault,
     wiki::Wiki,
 };
 
