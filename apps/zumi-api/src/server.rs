@@ -1,15 +1,28 @@
 use std::{future::Future, io, net::SocketAddr};
 
 use anyhow::Context;
-use axum::http::StatusCode;
+use axum::{Router, http::StatusCode};
+use sqlx::PgPool;
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
+    time::timeout,
 };
 use tower_http::timeout::TimeoutLayer;
-use tracing::info;
+use tracing::{info, warn};
 
-use crate::{config::Config, router::router};
+use crate::{background::Background, config::Config, mcp, router::router, state::AppState};
+
+pub fn build(config: Config, pool: PgPool, background: &Background) -> anyhow::Result<Router> {
+    let mcp = config.mcp.clone();
+    let run_max_age = config.runs.max_age;
+
+    let state = AppState::new(config, pool)?;
+
+    let mcp = mcp::router(&state, mcp, run_max_age, background.tasks.clone())?;
+
+    Ok(router(state, mcp))
+}
 
 fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -23,8 +36,13 @@ fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
     })
 }
 
-pub async fn serve(config: Config) -> anyhow::Result<()> {
+pub async fn serve(config: Config, pool: PgPool) -> anyhow::Result<()> {
     let address = SocketAddr::from((config.app.host, config.app.port.get()));
+    let request_timeout = config.app.request_timeout;
+    let shutdown_timeout = config.app.shutdown_timeout;
+
+    let background = Background::default();
+    let router = build(config, pool, &background)?;
 
     let listener = TcpListener::bind(address)
         .await
@@ -32,9 +50,15 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
     let shutdown_signal = shutdown_signal().context("failed to register signal handlers")?;
 
-    let router = router().layer(TimeoutLayer::with_status_code(
+    let stopping = background.stopping.clone();
+    let shutdown_signal = async move {
+        shutdown_signal.await;
+        stopping.cancel();
+    };
+
+    let router = router.layer(TimeoutLayer::with_status_code(
         StatusCode::REQUEST_TIMEOUT,
-        config.app.request_timeout,
+        request_timeout,
     ));
 
     info!(%address, version = env!("CARGO_PKG_VERSION"), "zumi api listening");
@@ -42,6 +66,13 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal)
         .await?;
+
+    if timeout(shutdown_timeout, background.shutdown())
+        .await
+        .is_err()
+    {
+        warn!("background tasks were still running at app.shutdown_timeout");
+    }
 
     info!("zumi api stopped");
 

@@ -34,8 +34,10 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                               |
 | `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                             |
 | `lib.rs`        | The module list and the public names                                                                                      |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                                     |
-| `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`                        |
+| `server`        | Builds the state and the router, listens on `[app]`, serves and stops cleanly, letting open requests finish               |
+| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                        |
+| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                  |
+| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                        |
 | `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                      |
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                          |
 | `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations |
@@ -286,7 +288,7 @@ The `telemetry` crate sends logs to stderr as JSON (`[observability] log_format 
 
 ## Stopping
 
-On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout`.
+On SIGINT or SIGTERM the service stops accepting connections and waits for open requests to finish. `[app] request_timeout` limits every request, and one that takes longer gets a 408, so a stuck request can't hold up the stop. A client that never finishes sending its headers, or stops reading its answer, still can, until Docker kills the container. The service then waits up to `shutdown_timeout` for the tool calls and the other tasks still running. The traces go out last, so they include whatever was cancelled. Docker kills a container 10 seconds after asking it to stop, so `docker-compose.yaml` sets `stop_grace_period` to 2 minutes 30 seconds. Raise it together with `request_timeout` and `shutdown_timeout`.
 
 ## Postgres
 

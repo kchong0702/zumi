@@ -33,4 +33,10 @@ pub struct App {
     #[serde(with = "humantime_serde")]
     #[validate(custom(function = "validate_positive"))]
     pub request_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    #[validate(custom(function = "validate_positive"))]
+    pub client_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    #[validate(custom(function = "validate_positive"))]
+    pub shutdown_timeout: Duration,
 }
