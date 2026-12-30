@@ -6,7 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import SpendSettings
-from src.features.runs.pricing import model_cost
+from src.features.runs.pricing import model_cost, sandbox_cost
 from src.features.runs.repository import create_usage
 from src.features.runs.schemas import ModelUsage, ToolUsage
 
@@ -52,3 +52,30 @@ async def save_usage(
             run_id=run_id,
             usage=usage.model_dump(mode="json"),
         )
+
+
+async def save_sandbox(
+    sessions: async_sessionmaker[AsyncSession],
+    spend: SpendSettings,
+    user_id: UUID,
+    run_id: str,
+    seconds: float,
+    vcpus: int,
+    memory_mb: int,
+) -> None:
+    """Saves an E2B sandbox that ran for seconds in the user's run, at its price in
+    spend, as a call of sothoth's sandbox tool"""
+    await save_usage(
+        sessions,
+        user_id,
+        run_id,
+        ToolUsage(
+            agent="sothoth",
+            tool="sandbox",
+            provider="e2b",
+            failed=False,
+            duration_ms=round(seconds * 1000),
+            cost=sandbox_cost(spend, seconds, vcpus, memory_mb),
+            currency=spend.currency,
+        ),
+    )

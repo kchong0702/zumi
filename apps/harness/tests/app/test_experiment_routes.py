@@ -31,7 +31,7 @@ from src.infrastructure.wiki import open_checkout, save_checkout
 from src.shared.author.enums import Author
 from tests.agents.zumi.test_zumi import _claims, _harness, _serve
 from tests.clients.local_e2b import LocalE2B
-from tests.conftest import DATABASE_URL, USER, Realm
+from tests.conftest import DATABASE_URL, USER, Realm, unbilled
 
 pytestmark = [
     pytest.mark.postgres,
@@ -169,7 +169,7 @@ async def _ran_by_the_agent(
         run_id=run_id,
     )
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         return await execute_experiment(
             sessions,
@@ -185,7 +185,7 @@ async def _ran_again(
 ) -> ExperimentRunRead:
     """The research agent's experiment, run once more"""
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), "again"
+        SandboxSettings(), "zumi-code", SecretStr("key"), "again", unbilled
     ) as sandbox:
         return await execute_experiment(
             sessions,
@@ -214,6 +214,7 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
+    database: Engine,
     tmp_path: Path,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
@@ -281,6 +282,13 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     )
     assert (landed / "experiments/modulo-hits/score.py").read_text() == EDITED
     assert api.ended == api.registered
+    with database.connect() as connection:
+        [call] = connection.execute(
+            text("SELECT user_id, run_id, tool, provider, cost FROM run_tool_usage")
+        )
+    assert call.run_id in api.registered
+    assert (call.user_id, call.tool, call.provider) == (UUID(USER), "sandbox", "e2b")
+    assert call.cost > 0
 
 
 @pytest.mark.parametrize(

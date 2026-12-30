@@ -19,7 +19,7 @@ from pydantic import (
     create_model,
 )
 
-from src.clients.sandbox import RunSandbox, open_sandbox
+from src.clients.sandbox import BillSandbox, RunSandbox, open_sandbox
 from src.clients.sandbox_templates import LEAN_BIN, LEAN_FILES, LEAN_PROJECT
 from src.core.config import SandboxSettings
 
@@ -290,14 +290,14 @@ async def _check_lean_proof(
 
 @asynccontextmanager
 async def open_lean_proofs(
-    settings: SandboxSettings, api_key: SecretStr, run_id: str
+    settings: SandboxSettings, api_key: SecretStr, run_id: str, bill: BillSandbox
 ) -> AsyncIterator[BaseTool]:
     """Yields check_lean_proof for run_id, which builds proofs in one offline Lean
     sandbox and checks them in another that runs no proof's code"""
     offline = settings.model_copy(update={"internet": False})
     async with (
-        open_sandbox(offline, settings.lean_template, api_key, run_id) as builder,
-        open_sandbox(offline, settings.lean_template, api_key, run_id) as checker,
+        open_sandbox(offline, settings.lean_template, api_key, run_id, bill) as builder,
+        open_sandbox(offline, settings.lean_template, api_key, run_id, bill) as checker,
     ):
         yield StructuredTool.from_function(
             coroutine=update_wrapper(

@@ -220,6 +220,23 @@ def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
         Settings()
 
 
+def test_an_e2b_key_without_a_sandbox_price_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    toml = tmp_path / "config.toml"
+    config = (Path(__file__).parents[2] / "config.toml").read_text()
+    toml.write_text(
+        config.replace(
+            "[spend.sandbox]\nper_vcpu_s = 0.000014\nper_gib_s = 0.0000045\n", ""
+        )
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_CONFIG", str(toml))
+    monkeypatch.setenv("E2B_API_KEY", "key")
+
+    with pytest.raises(ValidationError, match="spend.sandbox. has no price"):
+        Settings()
+
+
 @pytest.mark.parametrize("price", ["", "exa = 0\n"])
 def test_a_paid_provider_with_no_price_is_refused(
     price: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

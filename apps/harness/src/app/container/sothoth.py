@@ -117,6 +117,7 @@ from src.core.config import (
 )
 from src.features.experiments.repository import list_run_results
 from src.features.runs.repository import get_run_spend
+from src.features.runs.usage import save_sandbox
 from src.features.threads.enums import ThreadKind
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.infrastructure.experiments import ExperimentSlots
@@ -198,6 +199,7 @@ async def open_sothoth(
     the user has Research off, only refresh runs"""
     preferences = await get_preferences(learner_store(), user_id)
     spend = preferences.limited(spend)
+    bill = partial(save_sandbox, sessions, spend, user_id, run_id)
     loaded_tools = await load_tools(
         mcp,
         run_tokens,
@@ -227,12 +229,16 @@ async def open_sothoth(
                 structlog.stdlib.get_logger().warning(
                     "the run runs without the wiki: cloning it failed", exc_info=True
                 )
-        browser_tools = await stack.enter_async_context(open_browser(browser, run_id))
+        browser_tools = await stack.enter_async_context(
+            open_browser(browser, run_id, bill)
+        )
         extraction = (
             None
             if e2b_api_key is None
             else await stack.enter_async_context(
-                open_sandbox(sandbox, sandbox.extract_template, e2b_api_key, run_id)
+                open_sandbox(
+                    sandbox, sandbox.extract_template, e2b_api_key, run_id, bill
+                )
             )
         )
         transport = PublicTransport()
@@ -245,7 +251,7 @@ async def open_sothoth(
             else [
                 declare_experiment_tool(sessions, experiments, wiki, checkout, run_id),
                 run_experiment_tool(
-                    sessions, experiments, sandbox, e2b_api_key, slots, run_id
+                    sessions, experiments, sandbox, e2b_api_key, slots, run_id, bill
                 ),
             ]
         )
@@ -253,7 +259,7 @@ async def open_sothoth(
             None
             if e2b_api_key is None or checkout is None
             else await stack.enter_async_context(
-                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id)
+                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id, bill)
             )
         )
         visual_tools: list[BaseTool] = []
@@ -264,6 +270,7 @@ async def open_sothoth(
                     sandbox.visuals_template,
                     e2b_api_key,
                     run_id,
+                    bill,
                 )
             )
             written: set[Path] = set()
@@ -277,7 +284,7 @@ async def open_sothoth(
             None
             if e2b_api_key is None
             else await stack.enter_async_context(
-                open_lean_proofs(sandbox, e2b_api_key, run_id)
+                open_lean_proofs(sandbox, e2b_api_key, run_id, bill)
             )
         )
         reader = SourceReader(

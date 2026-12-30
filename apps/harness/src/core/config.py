@@ -972,6 +972,18 @@ class ResultPrice(BaseModel):
     """The price of each result more"""
 
 
+class SandboxPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    per_vcpu_s: Decimal = Field(gt=0)
+    """The price of one vCPU for a second"""
+
+    per_gib_s: Decimal = Field(gt=0)
+    """The price of one GiB of memory for a second"""
+
+
 class SpendSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -998,6 +1010,9 @@ class SpendSettings(BaseModel):
     result_prices: dict[str, ResultPrice] = {}
     """What the results a call's price doesn't cover cost, by the providers that charge
     for them"""
+
+    sandbox: SandboxPrice | None = None
+    """What an E2B sandbox costs while it runs"""
 
 
 class ExperimentSettings(BaseModel):
@@ -1643,7 +1658,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none or 0"""
+        paid provider [spend.tool_prices] gives none or 0, and an E2B key without a
+        price for its sandboxes"""
         for family, names in self.models.items():
             for name in names:
                 if name not in self.spend.prices:
@@ -1651,6 +1667,8 @@ class Settings(BaseSettings):
         for provider in PAID_PROVIDERS:
             if not self.spend.tool_prices.get(provider):
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
+        if self.e2b_api_key is not None and self.spend.sandbox is None:
+            raise ValueError("E2B_API_KEY is set but [spend.sandbox] has no price")
         return self
 
     @property

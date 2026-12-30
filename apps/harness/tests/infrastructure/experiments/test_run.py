@@ -21,7 +21,7 @@ from src.infrastructure.experiments import (
 )
 from src.shared.author.enums import Author
 from tests.clients.local_e2b import LocalE2B, LocalSandbox
-from tests.conftest import DATABASE_URL, USER
+from tests.conftest import DATABASE_URL, USER, unbilled
 
 pytestmark = [
     pytest.mark.postgres,
@@ -78,7 +78,7 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
     experiment = await _declare(sessions, run_id, {"score.py": SCORE}, threshold)
 
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         run = await execute_experiment(
             sessions,
@@ -154,7 +154,7 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
     experiment = await _declare(sessions, run_id, {"score.py": script})
 
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         run = await execute_experiment(
             sessions,
@@ -178,7 +178,7 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
     tracemalloc.start()
     try:
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+            SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
         ) as sandbox:
             run = await execute_experiment(
                 sessions,
@@ -210,7 +210,7 @@ async def test_a_print_arrives_while_the_script_still_runs(
     printed = asyncio.Event()
 
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         running = asyncio.create_task(
             execute_experiment(
@@ -241,7 +241,7 @@ async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
     )
 
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         run = await execute_experiment(
             sessions,
@@ -269,7 +269,7 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
 
     monkeypatch.setattr(AsyncSandbox, "create", slowly)
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+        SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
     ) as sandbox:
         run = await execute_experiment(
             sessions,
@@ -291,7 +291,7 @@ async def test_a_metrics_json_not_read_in_time_fails_the_run(
 
     async with (
         open_sandbox(
-            SandboxSettings(), "zumi-code", SecretStr("key"), run_id
+            SandboxSettings(), "zumi-code", SecretStr("key"), run_id, unbilled
         ) as sandbox,
         asyncio.timeout(10),
     ):

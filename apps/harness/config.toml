@@ -206,6 +206,10 @@ google = 0
 included = 10
 per_result = 0.001
 
+[spend.sandbox]
+per_vcpu_s = 0.000014
+per_gib_s = 0.0000045
+
 [spend.prices."glm-5.3"]
 input_per_mtok = 1.4
 output_per_mtok = 4.4

@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.core.config import BrowserCommand, get_settings
-from tests.conftest import ScriptedChatModel
+from tests.conftest import ScriptedChatModel, unbilled
 
 
 async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
@@ -38,7 +38,7 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
         ]
     )
 
-    async with open_browser(BrowserCommand(), "browse-run") as tools:
+    async with open_browser(BrowserCommand(), "browse-run", unbilled) as tools:
         result = await build_agent(
             agent, model=model, recursion_limit=25, tools=tools
         ).ainvoke({"messages": [HumanMessage("What are the field notes called?")]})
@@ -75,7 +75,7 @@ async def test_the_browser_never_opens_google_or_bing():
     redirect = f"http://127.0.0.1:{server.server_port}"
     try:
         async with open_browser(
-            get_settings().browser_connection, "browse-run"
+            get_settings().browser_connection, "browse-run", unbilled
         ) as tools:
             navigate = next(tool for tool in tools if tool.name == "browser_navigate")
             local = str(await navigate.ainvoke({"url": f"{redirect}/local"}))
@@ -116,7 +116,7 @@ async def test_a_navigation_right_after_a_failed_one_loads_the_page():
         closed.bind(("127.0.0.1", 0))
         closed_port = closed.getsockname()[1]
     try:
-        async with open_browser(BrowserCommand(), "browse-run") as tools:
+        async with open_browser(BrowserCommand(), "browse-run", unbilled) as tools:
             navigate = next(tool for tool in tools if tool.name == "browser_navigate")
             for _ in range(5):
                 failed = str(

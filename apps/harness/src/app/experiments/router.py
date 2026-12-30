@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path as FilePath
 from pathlib import PurePosixPath
 from typing import Annotated
@@ -24,6 +25,7 @@ from src.core.config import (
     ExperimentSettings,
     MathsSettings,
     SandboxSettings,
+    SpendSettings,
     WikiSettings,
 )
 from src.features.experiments.enums import Comparison, Verdict
@@ -34,6 +36,7 @@ from src.features.experiments.repository import (
     list_thread_experiments,
 )
 from src.features.experiments.schemas import ExperimentRead, ExperimentRunRead
+from src.features.runs.usage import save_sandbox
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     NAME_PATTERN,
@@ -118,6 +121,9 @@ class Experiments:
     settings: ExperimentSettings
     """How long an experiment runs, how much of it is logged and how many run at
     once"""
+
+    spend: SpendSettings
+    """What a sandbox costs"""
 
     slots: ExperimentSlots
     """The experiments this process runs, by who runs them"""
@@ -531,7 +537,17 @@ async def run_experiment(
 
             async def run_in_sandbox() -> ExperimentRunRead:
                 async with open_sandbox(
-                    setup.sandbox, setup.sandbox.template, key, run_id
+                    setup.sandbox,
+                    setup.sandbox.template,
+                    key,
+                    run_id,
+                    partial(
+                        save_sandbox,
+                        setup.sessions,
+                        setup.spend,
+                        user.id,
+                        run_id,
+                    ),
                 ) as sandbox:
                     return await execute_experiment(
                         setup.sessions,

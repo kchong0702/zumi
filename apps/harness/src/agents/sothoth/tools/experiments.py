@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, SecretStr, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.untrusted import untrusted
-from src.clients.sandbox import open_sandbox
+from src.clients.sandbox import BillSandbox, open_sandbox
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
 from src.features.experiments.enums import Comparison
 from src.features.experiments.repository import create_experiment, get_experiment
@@ -153,6 +153,7 @@ async def _run_experiment(
     e2b_api_key: SecretStr,
     slots: ExperimentSlots,
     run_id: str,
+    bill: BillSandbox,
     experiment_id: int,
 ) -> str:
     """Runs a declared experiment's code in a sandbox of its own, while slots has room
@@ -167,7 +168,7 @@ async def _run_experiment(
     try:
         with slots.held(found.user_id, run_id):
             async with open_sandbox(
-                sandbox, sandbox.template, e2b_api_key, run_id
+                sandbox, sandbox.template, e2b_api_key, run_id, bill
             ) as opened:
                 run = await execute_experiment(
                     sessions,
@@ -202,6 +203,7 @@ def run_experiment_tool(
     e2b_api_key: SecretStr,
     slots: ExperimentSlots,
     run_id: str,
+    bill: BillSandbox,
 ) -> BaseTool:
     """run_experiment, which runs each of the run's declared experiments in a sandbox
     of its own while slots has room for it"""
@@ -215,6 +217,7 @@ def run_experiment_tool(
                 e2b_api_key,
                 slots,
                 run_id,
+                bill,
             ),
             _run_experiment,
         ),

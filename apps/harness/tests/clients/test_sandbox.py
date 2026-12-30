@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, override
@@ -18,7 +19,8 @@ from langchain_core.outputs import ChatResult
 from langchain_core.tools import StructuredTool
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from src.agents import Agent, build_agent
@@ -34,9 +36,11 @@ from src.core.config import (
     BrowserSandbox,
     E2BBrowser,
     SandboxSettings,
+    get_settings,
 )
+from src.features.runs.usage import save_sandbox
 from src.features.threads.enums import ThreadKind
-from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel, unbilled
 
 E2B_KEY = SecretStr("e2b-team-key")
 RUN_ID = "run-1"
@@ -76,6 +80,12 @@ class FakeSandbox:
     def get_host(self, port: int) -> str:
         return "127.0.0.1:9"
 
+    async def get_info(self) -> SimpleNamespace:
+        """The sandbox's size, as E2B reports it"""
+        if self.e2b.info_fails:
+            raise ConnectionError("E2B is unreachable")
+        return SimpleNamespace(cpu_count=4, memory_mb=2048)
+
     async def kill(self) -> None:
         """Kills the sandbox as E2B would, waiting while told to"""
         if self.e2b.kill_fails:
@@ -90,6 +100,7 @@ class FakeSandbox:
 class FakeE2B:
     create_wait: bool = False
     commands_wait: bool = False
+    info_fails: bool = False
     kill_wait: bool = False
     kill_fails: bool = False
     create_fails: bool = False
@@ -120,7 +131,9 @@ def e2b(monkeypatch: pytest.MonkeyPatch) -> FakeE2B:
 
 
 async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
 
         async def run(command: str) -> str:
             return (await (await sandbox.backend()).aexecute(command)).output
@@ -135,7 +148,7 @@ async def test_a_sandbox_starts_on_first_use_once_and_stops_on_exit(e2b: FakeE2B
 
 
 async def test_a_sandbox_never_used_never_starts(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID):
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled):
         pass
 
     assert e2b.sandboxes == []
@@ -144,7 +157,7 @@ async def test_a_sandbox_never_used_never_starts(e2b: FakeE2B):
 async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled(e2b: FakeE2B):
     with pytest.raises(RuntimeError, match="model overloaded"):
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
         ) as sandbox:
             await sandbox.start()
             raise RuntimeError("model overloaded")
@@ -153,7 +166,7 @@ async def test_a_sandbox_is_stopped_when_the_run_fails_or_is_cancelled(e2b: Fake
 
     async def run() -> None:
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
         ) as sandbox:
             await (await sandbox.backend()).aexecute("sleep forever")
 
@@ -174,7 +187,7 @@ async def test_a_run_cancelled_while_its_sandbox_starts_still_stops_it(e2b: Fake
 
     async def run() -> None:
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
         ) as sandbox:
             await sandbox.start()
 
@@ -194,7 +207,9 @@ async def test_a_failed_start_that_no_caller_waited_for_is_tried_again(e2b: Fake
     e2b.create_wait = True
     e2b.create_fails = True
 
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
         caller = asyncio.create_task(sandbox.start())
         while not e2b.sandboxes:
             await asyncio.sleep(0.01)
@@ -211,7 +226,9 @@ async def test_a_failed_start_that_no_caller_waited_for_is_tried_again(e2b: Fake
 
 
 async def test_a_sandbox_refuses_to_start_once_its_run_has_ended(e2b: FakeE2B):
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
         pass
 
     with pytest.raises(SandboxClosed):
@@ -226,7 +243,7 @@ async def test_a_second_cancel_while_the_sandbox_stops_still_stops_and_logs_it(
 
     async def run() -> None:
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID
+            SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
         ) as sandbox:
             await sandbox.start()
             await asyncio.Event().wait()
@@ -253,10 +270,82 @@ async def test_a_second_cancel_while_the_sandbox_stops_still_stops_and_logs_it(
 async def test_a_sandbox_e2b_cannot_stop_ends_the_run_quietly(e2b: FakeE2B):
     e2b.kill_fails = True
 
-    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
         await sandbox.start()
 
     assert len(e2b.sandboxes) == 1
+
+
+@pytest.mark.parametrize(
+    ("template", "fails", "seconds", "size"),
+    [
+        ("zumi-code", (), 0.2, (4, 2048)),
+        ("zumi-code", ("info_fails",), 0.2, (2, 512)),
+        ("zumi-lean", ("info_fails",), 0.2, (2, 4096)),
+        ("zumi-code", ("kill_fails",), 1800, (4, 2048)),
+    ],
+    ids=["stopped", "size unknown", "Lean size unknown", "not stopped"],
+)
+async def test_a_sandbox_is_billed_from_its_start_to_its_stop(
+    template: str,
+    fails: tuple[str, ...],
+    seconds: float,
+    size: tuple[int, int],
+    e2b: FakeE2B,
+):
+    for failure in fails:
+        setattr(e2b, failure, True)
+    billed: list[tuple[float, int, int]] = []
+
+    async def bill(seconds: float, vcpus: int, memory_mb: int) -> None:
+        billed.append((seconds, vcpus, memory_mb))
+
+    with capture_logs() as logs:
+        async with open_sandbox(
+            SandboxSettings(), template, E2B_KEY, RUN_ID, bill
+        ) as sandbox:
+            await sandbox.start()
+            await asyncio.sleep(0.2)
+
+    [(ran, *billed_size)] = billed
+    assert ran == pytest.approx(seconds, abs=0.15)
+    assert tuple(billed_size) == size
+    assert ("a sandbox's cost is an estimate" in [log["event"] for log in logs]) == (
+        "info_fails" in fails
+    )
+
+
+async def test_a_sandbox_never_started_is_not_billed(e2b: FakeE2B):
+    async def bill(seconds: float, vcpus: int, memory_mb: int) -> None:
+        pytest.fail("nothing ran")
+
+    async with open_sandbox(SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, bill):
+        pass
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+async def test_a_sandbox_costs_its_vcpus_and_memory_for_each_second(
+    database: Engine, sessions: async_sessionmaker[AsyncSession]
+):
+    await save_sandbox(
+        sessions, get_settings().spend, UUID(USER), RUN_ID, 100.0, 2, 512
+    )
+
+    with database.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT run_id, agent, tool, provider, failed, duration_ms, cost"
+                " FROM run_tool_usage"
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [
+        (RUN_ID, "sothoth", "sandbox", "e2b", False, 100_000, Decimal("0.003025"))
+    ]
 
 
 @pytest.mark.parametrize(
@@ -270,7 +359,9 @@ async def test_a_sandbox_reaches_only_public_addresses_and_only_with_internet(
         domain="e2b.homelab.example", timeout_s=120, internet=internet
     )
 
-    async with open_sandbox(settings, "zumi-code", E2B_KEY, RUN_ID) as sandbox:
+    async with open_sandbox(
+        settings, "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
         await sandbox.start()
 
     assert e2b.sandboxes[0].created_with == {
@@ -298,6 +389,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
             api_key=E2B_KEY,
         ),
         RUN_ID,
+        unbilled,
     ) as tools:
         names = {tool.name for tool in tools}
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
@@ -334,7 +426,7 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Served
         run_id: str, _: RunTokenAuth | None, __: UUID
     ) -> AsyncIterator[CompiledStateGraph]:
         async with open_sandbox(
-            SandboxSettings(), "zumi-code", E2B_KEY, run_id
+            SandboxSettings(), "zumi-code", E2B_KEY, run_id, unbilled
         ) as sandbox:
 
             async def run_in_sandbox(command: str) -> str:
