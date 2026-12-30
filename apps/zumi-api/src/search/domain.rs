@@ -4,7 +4,6 @@ use serde::Serialize;
 
 use crate::config::{Provider, Site};
 
-/// A web search provider, as `[search] order` names it.
 impl Provider {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -31,7 +30,6 @@ impl Provider {
     }
 }
 
-/// Where each keyless public site is.
 impl Site {
     pub(crate) const ALL: [Self; 5] = [
         Self::Openalex,
