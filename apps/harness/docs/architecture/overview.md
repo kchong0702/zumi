@@ -1668,7 +1668,7 @@ What the gate doesn't cover yet:
 
 ## Experiments
 
-An experiment (#57) tests one claim by running Python in a code sandbox of its own, and its result reaches the user only as its run logged it. The code is in `src/infrastructure/experiments/`, the tools in `src/agents/sothoth/tools/experiments.py`, the `run-experiments` skill in `src/agents/sothoth/skills/`, and the routes in `src/app/experiments/router.py`.
+An experiment (#57) tests one claim by running Python in a code sandbox of its own, and its result reaches the user only as its run logged it. The code is in `src/infrastructure/experiments/`, the tools in `src/agents/sothoth/tools/experiments.py`, the `run-experiments` skill in `src/agents/sothoth/skills/`, the routes in `src/app/experiments/router.py`, and what they do in `ExperimentService` in `src/features/experiments/service.py`, with its rules in `src/features/experiments/domain.py`.
 
 ### Declaring and running
 

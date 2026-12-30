@@ -1,0 +1,333 @@
+import asyncio
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractContextManager, asynccontextmanager
+from pathlib import Path as FilePath
+from pathlib import PurePosixPath
+from typing import Any
+from uuid import UUID
+
+import anyio
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
+
+from src.clients.sandbox import open_sandbox
+from src.clients.zumi_api import RunTokenAuth, WikiAccessUnavailable, ZumiApi
+from src.core.config import (
+    ExperimentSettings,
+    MathsSettings,
+    SandboxSettings,
+    WikiSettings,
+)
+from src.core.exceptions import NotFound, ServiceUnavailable
+from src.features.experiments.domain import is_note
+from src.features.experiments.repository import (
+    create_experiment,
+    get_latest_experiment,
+    list_experiment_runs,
+)
+from src.features.experiments.schemas import (
+    ExperimentRead,
+    ExperimentRunRead,
+    ExperimentView,
+)
+from src.infrastructure.experiments import (
+    EXPERIMENTS,
+    ExperimentSlots,
+    ExperimentUnrunnable,
+    checked_code,
+    code_sha256,
+    execute_experiment,
+    experiment_card,
+    found_note_block,
+    note_block,
+    read_code,
+    with_note_block,
+    write_code,
+)
+from src.infrastructure.wiki import (
+    Access,
+    Checkout,
+    Conflict,
+    PagesFailedChecks,
+    WikiFailed,
+    last_author,
+    open_checkout,
+    page_checks,
+    save_checkout,
+)
+from src.shared.author.enums import Author
+
+
+def _notes_with(wiki: FilePath, name: str) -> list[str]:
+    """The notes in the wiki that hold the result of the experiment called name"""
+    return [
+        path.as_posix()
+        for page in sorted(wiki.rglob("*.md"))
+        if is_note(path := PurePosixPath(page.relative_to(wiki)))
+        and page.is_file()
+        and found_note_block(page.read_text(encoding="utf-8", errors="replace"), name)
+    ]
+
+
+class ExperimentService:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        zumi_api: ZumiApi | None,
+        wiki: WikiSettings,
+        sandbox: SandboxSettings,
+        e2b_api_key: SecretStr | None,
+        settings: ExperimentSettings,
+        slots: ExperimentSlots,
+        maths: MathsSettings,
+    ) -> None:
+        """Holds the sessions, the Zumi API that gives the wiki tokens, the wiki, the
+        sandbox and E2B's key, the experiments' limits, the experiments this process
+        runs and how a note's maths is checked"""
+        self._sessions = sessions
+        self._zumi_api = zumi_api
+        self._wiki = wiki
+        self._sandbox = sandbox
+        self._e2b_api_key = e2b_api_key
+        self._settings = settings
+        self._slots = slots
+        self._maths = maths
+
+    @property
+    def retry_after_s(self) -> int:
+        """Seconds a run refused for want of a slot waits before it is tried again"""
+        return self._settings.retry_after_s
+
+    @asynccontextmanager
+    async def _users_wiki(
+        self, user_id: UUID, token: str, run_id: UUID
+    ) -> AsyncIterator[tuple[Checkout, Access]]:
+        """A checkout of the user's wiki, reached as run_id, which is registered for
+        the request and ended after it, even when the request is cancelled; raises
+        WikiFailed when the wiki can't be reached"""
+        if self._zumi_api is None:
+            raise WikiFailed("The harness reaches no wiki without the Zumi API")
+        registered = await self._zumi_api.register_run(run_id, token)
+        try:
+            access = RunTokenAuth(
+                self._zumi_api, run_id, user_id, registered
+            ).wiki_access
+            async with open_checkout(self._wiki, access) as checkout:
+                yield checkout, access
+        except WikiAccessUnavailable as error:
+            raise WikiFailed(str(error)) from error
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._zumi_api.end_run(run_id)
+
+    async def _edited(self, checkout: Checkout, latest: ExperimentRunRead) -> bool:
+        """Whether the user changed the experiment's code in the checkout since its
+        latest run"""
+        experiment = latest.experiment
+        if await last_author(
+            self._wiki, checkout, f"{EXPERIMENTS}/{experiment.name}"
+        ) in (None, self._wiki.author_email):
+            return False
+        try:
+            files = read_code(checkout.path, experiment.name)
+        except ExperimentUnrunnable:
+            return True
+        return code_sha256(experiment.script_path, files) != experiment.code_sha256
+
+    async def _save_notes(
+        self,
+        checkout: Checkout,
+        access: Access,
+        name: str,
+        blocks: Mapping[str, str],
+        message: str,
+    ) -> None:
+        """Gives each note of the checkout its block of the experiment called name and
+        pushes that"""
+        for path, block in blocks.items():
+            page = checkout.path / path
+            page.write_text(
+                with_note_block(
+                    page.read_text(encoding="utf-8", newline=""), name, block
+                ),
+                encoding="utf-8",
+                newline="",
+            )
+
+        async def redo(conflict: Conflict) -> str:
+            return with_note_block(conflict.current, name, blocks[conflict.path])
+
+        await save_checkout(
+            checkout,
+            self._wiki,
+            access,
+            redo,
+            page_checks(self._maths),
+            message,
+        )
+
+    async def runs(self, user_id: UUID, name: str) -> list[ExperimentRunRead]:
+        """Every run of the user's experiment called name, newest first; NotFound when
+        it has none"""
+        runs = await list_experiment_runs(self._sessions, user_id, name)
+        if not runs:
+            raise NotFound(f"No experiment {name}")
+        return runs
+
+    async def latest(self, user_id: UUID, name: str) -> ExperimentRead:
+        """The newest row of the user's experiment called name; NotFound when they have
+        none"""
+        latest = await get_latest_experiment(self._sessions, user_id, name)
+        if latest is None:
+            raise NotFound(f"No experiment {name}")
+        return latest
+
+    def e2b_api_key(self) -> SecretStr:
+        """E2B's API key; ServiceUnavailable when the harness has none"""
+        if self._e2b_api_key is None:
+            raise ServiceUnavailable("The harness has no sandbox")
+        return self._e2b_api_key
+
+    def slot(self, user_id: UUID) -> AbstractContextManager[None]:
+        """Holds a slot for the user's run; raises ExperimentUnrunnable when the process
+        or the user runs as many experiments as they may"""
+        return self._slots.held(user_id, None)
+
+    async def view(self, user_id: UUID, token: str, name: str) -> ExperimentView:
+        """The user's experiment: its runs and whether they edited its code since the
+        last one; ServiceUnavailable when their wiki can't be reached"""
+        runs = await self.runs(user_id, name)
+        try:
+            async with self._users_wiki(user_id, token, uuid7()) as (checkout, _):
+                edited = await self._edited(checkout, runs[0])
+        except WikiFailed as error:
+            raise ServiceUnavailable(str(error)) from error
+        return ExperimentView(
+            runs=[experiment_card(run) for run in runs], edited=edited
+        )
+
+    async def run(
+        self,
+        user_id: UUID,
+        token: str,
+        name: str,
+        latest: ExperimentRead,
+        key: SecretStr,
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        """Runs the code of the user's experiment in their wiki in the sandbox, declared
+        again as theirs when they changed it, and updates each note it is in, yielding
+        started, output as the code prints it, then finished with its card or failed
+        with why"""
+        run_id = uuid7()
+        yield "started", {"name": name}
+        try:
+            async with self._users_wiki(user_id, token, run_id) as (checkout, access):
+                files = read_code(checkout.path, name)
+                experiment = latest
+                if code_sha256(latest.script_path, files) != latest.code_sha256:
+                    checked_code(
+                        latest.script_path, files, self._settings.max_code_bytes
+                    )
+                    experiment = await create_experiment(
+                        self._sessions,
+                        **latest.model_dump(
+                            exclude={
+                                "id",
+                                "created_at",
+                                "files",
+                                "code_sha256",
+                                "author",
+                                "run_id",
+                            }
+                        ),
+                        files=files,
+                        code_sha256=code_sha256(latest.script_path, files),
+                        author=Author.user,
+                        run_id=None,
+                    )
+                output = ""
+                arrived = asyncio.Event()
+
+                def printed(chunk: str) -> None:
+                    nonlocal output
+                    output = (output + chunk)[-self._settings.max_output_chars :]
+                    arrived.set()
+
+                async def run_in_sandbox() -> ExperimentRunRead:
+                    async with open_sandbox(
+                        self._sandbox, self._sandbox.template, key, run_id
+                    ) as sandbox:
+                        return await execute_experiment(
+                            self._sessions,
+                            sandbox.start,
+                            self._settings,
+                            experiment,
+                            Author.user,
+                            printed,
+                        )
+
+                running = asyncio.create_task(run_in_sandbox())
+                try:
+                    while not running.done():
+                        waiting = asyncio.create_task(arrived.wait())
+                        await asyncio.wait(
+                            [running, waiting], return_when=asyncio.FIRST_COMPLETED
+                        )
+                        waiting.cancel()
+                        arrived.clear()
+                        sent, output = output, ""
+                        if sent:
+                            yield "output", {"output": sent}
+                finally:
+                    running.cancel()
+                    with anyio.CancelScope(shield=True):
+                        await asyncio.wait([running])
+                run = running.result()
+                if notes := _notes_with(checkout.path, name):
+                    await self._save_notes(
+                        checkout,
+                        access,
+                        name,
+                        dict.fromkeys(notes, note_block(run)),
+                        f"Update experiment {name}",
+                    )
+                yield (
+                    "finished",
+                    experiment_card(run).model_dump(mode="json", by_alias=True),
+                )
+        except (WikiFailed, PagesFailedChecks, ExperimentUnrunnable) as error:
+            yield "failed", {"message": str(error)}
+
+    async def add_to_note(
+        self, user_id: UUID, token: str, name: str, note: str, run_name: str
+    ) -> ExperimentView:
+        """Files the run of the user's experiment into the note, in place of its earlier
+        result there; NotFound when either is missing, ServiceUnavailable when their
+        wiki can't be reached"""
+        runs = await self.runs(user_id, name)
+        run = next((run for run in runs if f"run_{run.id}" == run_name), None)
+        if run is None:
+            raise NotFound(f"No {run_name} of {name}")
+        try:
+            async with self._users_wiki(user_id, token, uuid7()) as (
+                checkout,
+                access,
+            ):
+                if not (checkout.path / note).is_file():
+                    raise NotFound(f"No note {note}")
+                if not (checkout.path / EXPERIMENTS / name).exists():
+                    write_code(checkout.path, name, run.experiment.files)
+                await self._save_notes(
+                    checkout,
+                    access,
+                    name,
+                    {note: note_block(run)},
+                    f"Add experiment {name} to {note}",
+                )
+                edited = await self._edited(checkout, runs[0])
+        except (WikiFailed, PagesFailedChecks) as error:
+            raise ServiceUnavailable(str(error)) from error
+        return ExperimentView(
+            runs=[experiment_card(run) for run in runs], edited=edited
+        )
