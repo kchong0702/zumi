@@ -101,6 +101,18 @@ impl Auth {
         opened
     }
 
+    pub(crate) async fn check_run(&self, run: Uuid, user: Uuid) -> Result<(), Error> {
+        match self
+            .run_grants
+            .find_active(run, user, self.runs.max_age)
+            .await?
+        {
+            Some(true) => Ok(()),
+            Some(false) => Err(Error::RunEnded),
+            None => Err(Error::NotFound),
+        }
+    }
+
     pub(crate) async fn keep(&self, user: Uuid, stored: &[u8], refreshed: Option<&str>) {
         let Some(refreshed) = refreshed else {
             return;

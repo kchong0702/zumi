@@ -3,12 +3,14 @@ use clap::{Parser, Subcommand};
 use secrecy::ExposeSecret;
 use sqlx::postgres::PgConnectOptions;
 
-use crate::{config::Config, db, server};
+use crate::{config::Config, db, delete_old_wiki_tokens, server};
 
 #[derive(Clone, Copy, Subcommand)]
 enum Command {
     #[command(about = "Apply the database migrations")]
     Migrate,
+    #[command(about = "Delete the wiki tokens on Gitea older than gitea.token_ttl")]
+    DeleteOldWikiTokens,
 }
 
 #[derive(Parser)]
@@ -38,6 +40,9 @@ impl Cli {
             Some(Command::Migrate) => db::migrate(&pool, &config.database.schema_name)
                 .await
                 .context("failed to migrate"),
+            Some(Command::DeleteOldWikiTokens) => delete_old_wiki_tokens(config)
+                .await
+                .context("failed to delete the old wiki tokens"),
         }
     }
 }
