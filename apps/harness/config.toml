@@ -1,6 +1,5 @@
 reasoning_effort = "low"
 max_tokens = 32000
-harness_profiles = "harness_profiles.yaml"
 
 [app]
 name = "harness"

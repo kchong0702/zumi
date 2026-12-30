@@ -251,16 +251,6 @@ class Settings(BaseSettings):
     reasoning_effort: Literal["low", "medium", "high"] = "low"
     """How hard claude and openai models reason before answering"""
 
-    harness_profiles: Path = _ROOT_PATH / "harness_profiles.yaml"
-    """Each model's deepagents harness profile, by provider or provider:model,
-    shared by every agent on that model; relative to the app folder"""
-
-    @field_validator("harness_profiles")
-    @classmethod
-    def _paths_from_app_folder(cls, path: Path) -> Path:
-        """Reads a relative path from the app folder"""
-        return path if path.is_absolute() else _ROOT_PATH / path
-
     max_tokens: int = Field(default=32_000, gt=0)
     """Most tokens one model call may write, its reasoning included; an answer that
     reaches it is cut there"""

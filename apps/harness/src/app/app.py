@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from src.agents import register_harness_profiles
 from src.core.config import get_settings
 from src.infrastructure import (
     configure_logging,
@@ -27,7 +26,6 @@ def create_app() -> FastAPI:
     configure_tracing(_settings)
     configure_metrics(_settings)
     instrument(_settings)
-    register_harness_profiles(_settings.harness_profiles)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
