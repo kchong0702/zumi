@@ -19,6 +19,9 @@ class SubjectState(AgentState):
     subject: NotRequired[str | None]
     """The wiki subject folder the chat is about, none outside a subject chat"""
 
+    open_note: NotRequired[str | None]
+    """The wiki page the user has open beside the chat, none when there is none"""
+
 
 @cache
 def _subject_prompt() -> Template:
@@ -26,24 +29,31 @@ def _subject_prompt() -> Template:
     return Template(read_prompt(Path(__file__).with_suffix(".md")))
 
 
+@cache
+def _open_note_prompt() -> Template:
+    """What the model is told when the user has a note open beside the chat"""
+    return Template(read_prompt(Path(__file__).with_name("tell_subject_open_note.md")))
+
+
 @wrap_model_call(state_schema=SubjectState)
 async def tell_subject(
     request: ModelRequest,
     handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
 ) -> ModelResponse:
-    """Tells the model which wiki subject the chat is about, in a subject chat"""
+    """Tells the model which wiki subject the chat is about and which note
+    the user has open, in a subject chat"""
     subject = request.state.get("subject")
     if subject is None:
         return await handler(request)
+    prompt = _subject_prompt().substitute(subject=subject)
+    if open_note := request.state.get("open_note"):
+        prompt += f"\n\n{_open_note_prompt().substitute(open_note=open_note)}"
     return await handler(
         request.override(
             system_message=SystemMessage(
                 content_blocks=[
                     *request.system_message.content_blocks,
-                    {
-                        "type": "text",
-                        "text": f"\n\n{_subject_prompt().substitute(subject=subject)}",
-                    },
+                    {"type": "text", "text": f"\n\n{prompt}"},
                 ]
             )
         )
