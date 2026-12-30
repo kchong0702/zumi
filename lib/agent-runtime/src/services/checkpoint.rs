@@ -1,8 +1,3 @@
-mod delta;
-mod error;
-mod read;
-mod write;
-
 use std::pin::Pin;
 
 use sqlx::PgPool;
@@ -10,21 +5,21 @@ use tokio_stream::{Stream, StreamExt, iter};
 use tonic::{Request, Response, Status};
 
 use crate::{
-    domain::ThreadId,
+    models::ThreadId,
     proto::{
         DeleteThreadCheckpointsRequest, DeleteThreadCheckpointsResponse, GetCheckpointTupleRequest,
         GetCheckpointTupleResponse, GetDeltaChannelHistoryRequest, GetDeltaChannelHistoryResponse,
         ListCheckpointsRequest, ListCheckpointsResponse, PutCheckpointRequest,
         PutCheckpointResponse, PutWritesRequest, PutWritesResponse, checkpoint_service_server,
-        parse_id,
+    },
+    storage::{
+        StorageError,
+        checkpoints::{self, ListFilter},
+        writes,
     },
 };
 
-pub use error::CheckpointsError;
-
-pub(crate) use write::{delete_thread_checkpoints as delete_thread, put_checkpoint, put_writes};
-
-use read::ListFilter;
+use super::error::parse_id;
 
 fn list_filter(request: ListCheckpointsRequest) -> Result<ListFilter, Status> {
     let metadata = request
@@ -50,11 +45,11 @@ fn list_filter(request: ListCheckpointsRequest) -> Result<ListFilter, Status> {
     })
 }
 
-pub struct CheckpointsService {
+pub struct CheckpointService {
     pool: PgPool,
 }
 
-impl CheckpointsService {
+impl CheckpointService {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
@@ -62,7 +57,7 @@ impl CheckpointsService {
 }
 
 #[tonic::async_trait]
-impl checkpoint_service_server::CheckpointService for CheckpointsService {
+impl checkpoint_service_server::CheckpointService for CheckpointService {
     type ListCheckpointsStream =
         Pin<Box<dyn Stream<Item = Result<ListCheckpointsResponse, Status>> + Send>>;
 
@@ -73,14 +68,14 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
 
-        let tuple = read::get_tuple(
+        let tuple = checkpoints::get_tuple(
             &self.pool,
             thread_id,
             &request.checkpoint_ns,
             request.checkpoint_id.as_deref(),
         )
         .await
-        .map_err(CheckpointsError::from)?;
+        .map_err(StorageError::from)?;
 
         Ok(Response::new(GetCheckpointTupleResponse { tuple }))
     }
@@ -91,19 +86,19 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
     ) -> Result<Response<Self::ListCheckpointsStream>, Status> {
         let filter = list_filter(request.into_inner())?;
 
-        let rows = read::list(&self.pool, &filter)
+        let rows = checkpoints::list(&self.pool, &filter)
             .await
-            .map_err(CheckpointsError::from)?;
+            .map_err(StorageError::from)?;
 
         let pool = self.pool.clone();
         let tuples = iter(rows).then(move |row| {
             let pool = pool.clone();
 
             async move {
-                read::load(&pool, row)
+                checkpoints::load(&pool, row)
                     .await
                     .map(|tuple| ListCheckpointsResponse { tuple: Some(tuple) })
-                    .map_err(|error| CheckpointsError::from(error).into())
+                    .map_err(|error| StorageError::from(error).into())
             }
         });
 
@@ -117,7 +112,7 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
 
-        let channels = delta::history(
+        let channels = checkpoints::history(
             &self.pool,
             thread_id,
             &request.checkpoint_ns,
@@ -125,7 +120,7 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
             &request.channels,
         )
         .await
-        .map_err(CheckpointsError::from)?;
+        .map_err(StorageError::from)?;
 
         Ok(Response::new(GetDeltaChannelHistoryResponse { channels }))
     }
@@ -140,7 +135,7 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
             .checkpoint
             .ok_or_else(|| Status::invalid_argument("checkpoint is missing"))?;
 
-        write::put_unleased(&self.pool, thread_id, &checkpoint).await?;
+        checkpoints::put_unleased(&self.pool, thread_id, &checkpoint).await?;
 
         Ok(Response::new(PutCheckpointResponse {}))
     }
@@ -155,7 +150,7 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
             .writes
             .ok_or_else(|| Status::invalid_argument("writes is missing"))?;
 
-        write::put_writes_unleased(&self.pool, thread_id, &writes).await?;
+        writes::put_writes_unleased(&self.pool, thread_id, &writes).await?;
 
         Ok(Response::new(PutWritesResponse {}))
     }
@@ -166,7 +161,7 @@ impl checkpoint_service_server::CheckpointService for CheckpointsService {
     ) -> Result<Response<DeleteThreadCheckpointsResponse>, Status> {
         let thread_id: ThreadId = parse_id("thread_id", &request.get_ref().thread_id)?;
 
-        write::delete_unleased(&self.pool, thread_id).await?;
+        checkpoints::delete_unleased(&self.pool, thread_id).await?;
 
         Ok(Response::new(DeleteThreadCheckpointsResponse {}))
     }

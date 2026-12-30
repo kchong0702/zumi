@@ -7,14 +7,13 @@ flowchart LR
   harness[Harness process] -- "gRPC on unix socket" --> runtime
   harness -- "stdin pipe: closes when the harness exits" --> runtime
   subgraph runtime[agent-runtime]
-    runs[RunService] --> queue[queue and end procedure]
-    threads[ThreadService] --> queue
-    worker[WorkerService: leases, heartbeat, sweep] --> queue
-    checkpoints[CheckpointService]
+    runs[RunService] --> storage[storage: queue and end procedure]
+    threads[ThreadService] --> storage
+    worker[WorkerService: leases, heartbeat, sweep] --> storage
+    checkpoints[CheckpointService] --> storage
     signals[signals: one LISTEN connection]
   end
-  queue --> db[(agent_runtime schema)]
-  checkpoints --> db
+  storage --> db[(agent_runtime schema)]
   db -- "NOTIFY run_pending, run_cancels, run_events, run_ends" --> signals
   signals --> worker
   signals --> runs
@@ -69,7 +68,7 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 
 The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into a `now` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
-Every path that ends a run calls `runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
+Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 
 ## Leases
 
@@ -102,7 +101,7 @@ The sweep runs every `leases.sweep_interval` in every process. It hands back run
 
 ## End notices
 
-A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ends.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
+A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ended_runs.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
 
 `DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeEndedRuns` of its last run.
 
@@ -144,6 +143,6 @@ With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and s
 | Is cancelled after the runtime's `Cancel`         | `Finish` as `cancelled`                                                      |
 | Is cancelled after `Lost` or a broken stream      | Nothing                                                                      |
 
-When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `PullEndedRuns` for the served graphs, acknowledges at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ends.retry_after`, acknowledging the run when it succeeds.
+When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `PullEndedRuns` for the served graphs, acknowledges at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ended_runs.retry_after`, acknowledging the run when it succeeds.
 
 `RuntimeCheckpointer` stores every channel value as a blob. It saves through the run's lease when the config's `run_id` names a run this process leases on the same thread, raises `LeaseLost` when the process holds no lease on that run, and calls `PutCheckpoint` or `PutWrites` otherwise. Its sync methods run on the runtime's event loop from other threads. `run_graph` runs a graph on the run's thread with `thread_id` and `run_id` in its config. It resumes from the checkpoint when `resuming`, and gives only the final state when that checkpoint has nothing left to run. It raises `RunDrained` at the first top-level checkpoint after `draining` is set, and raises `RunInterrupted` when the graph stops at an interrupt.

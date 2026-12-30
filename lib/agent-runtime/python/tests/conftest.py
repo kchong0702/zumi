@@ -23,7 +23,7 @@ async def runtime(database_url: str) -> AsyncIterator[AgentRuntime]:
             "leases.sweep_interval": "1s",
             "leases.cancel_grace": "2s",
             "streams.poll_interval": "1s",
-            "ends.retry_after": "1s",
+            "ended_runs.retry_after": "1s",
         },
     ) as runtime:
         yield runtime

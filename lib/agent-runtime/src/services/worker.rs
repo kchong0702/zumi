@@ -1,30 +1,72 @@
+use std::time::Duration;
+
+use sqlx::PgPool;
 use tokio::{
-    sync::mpsc::{Sender, UnboundedReceiver},
+    sync::{
+        mpsc::{self, Sender, UnboundedReceiver},
+        watch,
+    },
     time::{Instant, sleep, sleep_until},
 };
-use tonic::{Status, Streaming};
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tonic::{Request, Response, Status, Streaming};
 use tracing::{error, warn};
 
 use crate::{
-    domain::{Lease, RunStatus, ThreadId},
+    config::{self, Streams},
+    models::{Lease, RunStatus, ThreadId},
     proto::{
         self, Event, LeaseRequest, LeaseResponse,
         lease_request::{self, Finish},
         lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
+        worker_service_server,
     },
-    runs::Ending,
-    signals::{self, Channel},
+    signals::{self, Channel, Signals},
+    storage::{
+        events::{Save, save},
+        runs::{Claim, Ending, claim, take_steers},
+    },
+    worker::{
+        ATTEMPTS_EXHAUSTED, Closing, Control, DRAINS_EXHAUSTED, Leases, WorkerError, close_lease,
+        fail_stop, listen_for_cancels, renew_leases, sweep,
+    },
 };
 
-use super::{
-    WorkerService,
-    claim::{Claim, claim},
-    close::{ATTEMPTS_EXHAUSTED, Closing, DRAINS_EXHAUSTED, close_lease},
-    error::WorkerError,
-    registry::Control,
-    steers::take_steers,
-    writes::{Batch, Save, save},
-};
+const LEASE_FRAMES_BUFFER: usize = 16;
+
+#[derive(Debug, Default)]
+struct Batch {
+    events: Vec<Event>,
+    bytes: usize,
+    since: Option<Instant>,
+}
+
+impl Batch {
+    fn push(&mut self, events: Vec<Event>) {
+        self.bytes += events
+            .iter()
+            .map(|event| event.r#type.len() + event.payload.len())
+            .sum::<usize>();
+        self.since.get_or_insert_with(Instant::now);
+        self.events.extend(events);
+    }
+
+    fn is_full(&self, streams: &Streams) -> bool {
+        self.events.len() >= streams.batch_size || self.bytes >= streams.batch_bytes
+    }
+
+    fn due(&self, linger: Duration) -> Option<Instant> {
+        self.since.map(|since| since + linger)
+    }
+
+    fn take(&mut self) -> Vec<Event> {
+        self.bytes = 0;
+        self.since = None;
+
+        std::mem::take(&mut self.events)
+    }
+}
 
 type Outbound = Sender<Result<LeaseResponse, Status>>;
 
@@ -119,7 +161,7 @@ async fn wait_for_claim(
             return None;
         }
 
-        match claim(&worker.pool, &worker.registry, graph_ids, &worker.stopping).await {
+        match claim(&worker.pool, &worker.leases, graph_ids, &worker.stopping).await {
             Ok(Some(claim)) => return Some(claim),
             Ok(None) => {}
             Err(error) => warn!(%error, "failed to claim a pending run"),
@@ -157,7 +199,7 @@ async fn close(
 ) -> Result<Held, WorkerError> {
     let events = batch.take();
 
-    let Some(run) = close_lease(&worker.pool, lease, closing, &events, &worker.leases).await?
+    let Some(run) = close_lease(&worker.pool, lease, closing, &events, &worker.settings).await?
     else {
         return Ok(Held::Lost);
     };
@@ -294,7 +336,7 @@ async fn frames(
                         continue;
                     }
 
-                    cancel_due = Some(Instant::now() + worker.leases.cancel_grace);
+                    cancel_due = Some(Instant::now() + worker.settings.cancel_grace);
 
                     let cancel = Cancel {
                         reason: proto::CancelReason::from(reason).into(),
@@ -340,7 +382,7 @@ async fn abandon(worker: &WorkerService, lease: Lease, events: &[Event]) {
         lease,
         Closing::Abandon,
         events,
-        &worker.leases,
+        &worker.settings,
     )
     .await
     {
@@ -400,11 +442,7 @@ async fn hold(
     }
 }
 
-pub(crate) async fn lease(
-    worker: WorkerService,
-    mut inbound: Streaming<LeaseRequest>,
-    outbound: Outbound,
-) {
+async fn lease(worker: WorkerService, mut inbound: Streaming<LeaseRequest>, outbound: Outbound) {
     let Some(graph_ids) = acquire(&worker, &mut inbound, &outbound).await else {
         return;
     };
@@ -417,5 +455,141 @@ pub(crate) async fn lease(
 
     hold(&worker, claim, &mut inbound, &outbound).await;
 
-    worker.registry.release(lease);
+    worker.leases.release(lease);
+}
+
+#[derive(Clone)]
+pub struct WorkerService {
+    pool: PgPool,
+    signals: Signals,
+    leases: Leases,
+    settings: config::Leases,
+    streams: Streams,
+    tasks: TaskTracker,
+    stopping: CancellationToken,
+}
+
+impl WorkerService {
+    #[must_use]
+    pub fn start(
+        pool: PgPool,
+        signals: Signals,
+        settings: config::Leases,
+        streams: Streams,
+        tasks: TaskTracker,
+        stopping: CancellationToken,
+    ) -> Self {
+        let worker = Self {
+            pool,
+            signals,
+            leases: Leases::default(),
+            settings,
+            streams,
+            tasks,
+            stopping,
+        };
+        let (renewed, renewals) = watch::channel(Instant::now());
+
+        worker.tasks.spawn(renew_leases(
+            worker.pool.clone(),
+            worker.leases.clone(),
+            worker.settings,
+            worker.stopping.clone(),
+            renewed,
+        ));
+        worker.tasks.spawn(fail_stop(
+            worker.leases.clone(),
+            worker.settings,
+            worker.stopping.clone(),
+            renewals,
+        ));
+        worker.tasks.spawn(listen_for_cancels(
+            worker.pool.clone(),
+            worker.signals.clone(),
+            worker.leases.clone(),
+            worker.stopping.clone(),
+        ));
+        worker.tasks.spawn(sweep(
+            worker.pool.clone(),
+            worker.settings,
+            worker.streams,
+            worker.stopping.clone(),
+        ));
+
+        worker
+    }
+}
+
+#[tonic::async_trait]
+impl worker_service_server::WorkerService for WorkerService {
+    type LeaseStream = ReceiverStream<Result<LeaseResponse, Status>>;
+
+    async fn lease(
+        &self,
+        request: Request<Streaming<LeaseRequest>>,
+    ) -> Result<Response<Self::LeaseStream>, Status> {
+        let (outbound, frames) = mpsc::channel(LEASE_FRAMES_BUFFER);
+
+        self.tasks
+            .spawn(lease(self.clone(), request.into_inner(), outbound));
+
+        Ok(Response::new(ReceiverStream::new(frames)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::{config::Streams, proto::Event};
+
+    use super::Batch;
+
+    fn streams() -> Streams {
+        Streams {
+            poll_interval: Duration::from_secs(1),
+            batch_size: 3,
+            batch_bytes: 10,
+            batch_linger: Duration::from_millis(50),
+            events_retention: Duration::from_hours(1),
+        }
+    }
+
+    fn event(payload: &str) -> Event {
+        Event {
+            r#type: "t".to_owned(),
+            payload: payload.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_batch_is_full_at_its_size_or_its_bytes() {
+        for (events, full) in [
+            (vec![event("a")], false),
+            (vec![event("a"), event("b"), event("c")], true),
+            (vec![event("123456789")], true),
+        ] {
+            let mut batch = Batch::default();
+            batch.push(events);
+
+            assert_eq!(batch.is_full(&streams()), full);
+        }
+    }
+
+    #[test]
+    fn a_batch_lingers_from_its_first_event_until_taken() {
+        let mut batch = Batch::default();
+
+        assert_eq!(batch.due(Duration::from_millis(50)), None);
+
+        batch.push(vec![event("a")]);
+        let due = batch.due(Duration::from_millis(50));
+        batch.push(vec![event("b")]);
+
+        assert!(due.is_some());
+        assert_eq!(batch.due(Duration::from_millis(50)), due);
+        assert_eq!(batch.take().len(), 2);
+        assert_eq!(batch.due(Duration::from_millis(50)), None);
+        assert!(!batch.is_full(&streams()));
+    }
 }

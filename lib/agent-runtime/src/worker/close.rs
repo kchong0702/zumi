@@ -1,18 +1,20 @@
-use std::time::Duration;
-
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 
 use crate::{
     config::Leases,
-    domain::{CancelReason, Lease, Run, RunId, RunStatus, ThreadId},
+    models::{CancelReason, Lease, Run, RunStatus},
     proto::Event,
-    runs::{Ending, LockedRun, end, find, lock_thread, step_aside},
-    signals::{self, Channel},
+    storage::{
+        events::insert_events,
+        runs::{Ending, Held, end, find, hand_back, lock_held, step_aside, thread_id_of},
+        threads::lock_thread,
+    },
 };
 
-use super::{error::WorkerError, writes::insert_events};
+use super::WorkerError;
 
 pub(crate) const ATTEMPTS_EXHAUSTED: &str = "attempts_exhausted";
+
 pub(crate) const DRAINS_EXHAUSTED: &str = "drains_exhausted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,15 +32,6 @@ enum Outcome {
     End(Ending),
     StepAside,
     Pending { drain: bool },
-}
-
-#[derive(Debug, Clone)]
-struct Held {
-    run: LockedRun,
-    attempt: i32,
-    drains: i32,
-    cancel_reason: Option<CancelReason>,
-    expired: bool,
 }
 
 fn failed(error_code: &str, error: String) -> Ending {
@@ -98,60 +91,6 @@ fn outcome(held: &Held, closing: Closing, leases: &Leases) -> Result<Option<Outc
     Ok(Some(outcome))
 }
 
-async fn lock_held(
-    connection: &mut PgConnection,
-    lease: Lease,
-    dead_after: Duration,
-) -> Result<Option<Held>, sqlx::Error> {
-    let held = sqlx::query!(
-        r#"
-            SELECT id AS "id: RunId", thread_id AS "thread_id: ThreadId", graph_id,
-                status AS "status: RunStatus", yields, attempt, drains,
-                cancel_reason AS "cancel_reason: CancelReason",
-                heartbeat_at < now() - make_interval(secs => $3) AS "expired!"
-            FROM runs
-            WHERE id = $1 AND attempt = $2 AND status = 'running'
-            FOR NO KEY UPDATE
-        "#,
-        lease.run_id as RunId,
-        lease.attempt,
-        dead_after.as_secs_f64()
-    )
-    .fetch_optional(connection)
-    .await?;
-
-    Ok(held.map(|held| Held {
-        run: LockedRun {
-            id: held.id,
-            thread_id: held.thread_id,
-            graph_id: held.graph_id,
-            status: held.status,
-            yields: held.yields,
-        },
-        attempt: held.attempt,
-        drains: held.drains,
-        cancel_reason: held.cancel_reason,
-        expired: held.expired,
-    }))
-}
-
-async fn hand_back(
-    connection: &mut PgConnection,
-    run: &LockedRun,
-    drain: bool,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "UPDATE runs SET status = 'pending', heartbeat_at = NULL, drains = drains + $2 WHERE id = $1",
-        run.id as RunId,
-        i32::from(drain)
-    )
-    .execute(&mut *connection)
-    .await?;
-
-    signals::notify(connection, Channel::Pending, &run.graph_id).await?;
-    signals::notify(connection, Channel::Events, &run.id.to_string()).await
-}
-
 pub(crate) async fn close_lease(
     pool: &PgPool,
     lease: Lease,
@@ -161,13 +100,7 @@ pub(crate) async fn close_lease(
 ) -> Result<Option<Run>, WorkerError> {
     let mut transaction = pool.begin().await?;
 
-    let Some(thread_id) = sqlx::query_scalar!(
-        r#"SELECT thread_id AS "thread_id: ThreadId" FROM runs WHERE id = $1"#,
-        lease.run_id as RunId
-    )
-    .fetch_optional(&mut *transaction)
-    .await?
-    else {
+    let Some(thread_id) = thread_id_of(&mut transaction, lease.run_id).await? else {
         return Ok(None);
     };
 
@@ -204,9 +137,9 @@ mod tests {
 
     use crate::{
         config::Leases,
-        domain::{CancelReason, RunStatus},
-        runs::{Ending, LockedRun},
-        worker::error::WorkerError,
+        models::{CancelReason, RunStatus},
+        storage::runs::{Ending, LockedRun},
+        worker::WorkerError,
     };
 
     use super::{ATTEMPTS_EXHAUSTED, Closing, DRAINS_EXHAUSTED, Held, Outcome, failed, outcome};
