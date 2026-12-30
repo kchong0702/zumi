@@ -4,6 +4,8 @@ use serde::Serialize;
 
 use crate::config::{Provider, Site};
 
+use super::error::Failure;
+
 impl Provider {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -72,19 +74,42 @@ impl Hit {
 }
 
 #[derive(Serialize)]
+pub(crate) struct Tried {
+    pub(crate) provider: &'static str,
+    pub(crate) failed: bool,
+    pub(crate) results: usize,
+}
+
+impl Tried {
+    pub(crate) fn failures(failures: &[(Provider, Failure)]) -> Vec<Self> {
+        failures
+            .iter()
+            .filter(|(_, failure)| !matches!(failure, Failure::NoKey | Failure::NoUrl))
+            .map(|(provider, _)| Self {
+                provider: provider.name(),
+                failed: true,
+                results: 0,
+            })
+            .collect()
+    }
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Found {
     pub(crate) provider: Provider,
     fallback_quality: bool,
     results: Vec<Hit>,
+    tried: Vec<Tried>,
 }
 
 impl Found {
-    pub(crate) fn new(provider: Provider, results: Vec<Hit>) -> Self {
+    pub(crate) fn new(provider: Provider, results: Vec<Hit>, tried: Vec<Tried>) -> Self {
         Self {
             provider,
             fallback_quality: matches!(provider, Provider::Searxng),
             results,
+            tried,
         }
     }
 

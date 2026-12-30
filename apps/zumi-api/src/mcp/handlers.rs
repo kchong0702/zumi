@@ -31,6 +31,7 @@ use rmcp::{
         StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
     },
 };
+use serde_json::json;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
@@ -38,7 +39,7 @@ use crate::{
     auth::RunGrantRepository,
     config,
     schedules::{NewJob, Schedules},
-    search::Search,
+    search::{Search, Tried},
     state::AppState,
     uploads,
 };
@@ -95,15 +96,21 @@ impl Mcp {
                 Ok(result)
             }
             Err(failures) => {
+                let tried = Tried::failures(&failures);
+
                 let failures = failures
                     .iter()
                     .map(|(provider, failure)| format!("{}: {failure}", provider.name()))
                     .collect::<Vec<_>>()
                     .join("; ");
 
-                Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                let mut result = CallToolResult::error(vec![ContentBlock::text(format!(
                     "Search failed. {failures}"
-                ))]))
+                ))]);
+
+                result.structured_content = Some(json!({ "tried": tried }));
+
+                Ok(result)
             }
         }
     }

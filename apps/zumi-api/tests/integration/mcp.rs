@@ -424,6 +424,14 @@ async fn falls_back_past_tavily_on_a_plan_limit(_: PgPoolOptions, options: PgCon
 
     assert_eq!(mcp.providers.asked_providers(), ["exa", "tavily", "brave"]);
     assert_eq!(result["structuredContent"]["provider"], "brave");
+    assert_eq!(
+        result["structuredContent"]["tried"],
+        json!([
+            { "provider": "exa", "failed": true, "results": 0 },
+            { "provider": "tavily", "failed": true, "results": 0 },
+            { "provider": "brave", "failed": false, "results": results(&result).len() },
+        ])
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -532,6 +540,13 @@ async fn reranks_with_a_cohere_api(_: PgPoolOptions, options: PgConnectOptions) 
             ("Third", "https://a.example/3"),
             ("Second", "https://a.example/2")
         ]
+    );
+    assert_eq!(
+        result["structuredContent"]["tried"],
+        json!([
+            { "provider": "exa", "failed": false, "results": 3 },
+            { "provider": "cohere", "failed": false, "results": 3 },
+        ])
     );
 }
 
@@ -936,7 +951,10 @@ async fn says_search_failed_naming_each_failure(_: PgPoolOptions, options: PgCon
     let result = mcp.search("engine").await;
 
     assert_eq!(result["isError"], true);
-    assert_eq!(result.get("structuredContent"), None);
+    assert_eq!(
+        result["structuredContent"],
+        json!({ "tried": [{ "provider": "public_sites", "failed": true, "results": 0 }] })
+    );
     assert_eq!(
         text(&result),
         "Search failed. exa: no key; tavily: no key; brave: no key; searxng: no URL; public_sites: \
