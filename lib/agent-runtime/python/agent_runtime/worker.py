@@ -121,6 +121,9 @@ class GraphHandler:
     timeout: timedelta = timedelta(hours=1)
     """How long one attempt may run before it ends as an error with code timeout"""
 
+    retry_on: tuple[type[Exception], ...] = ()
+    """The errors that put the run back in the queue for another attempt"""
+
 
 _leases: dict[UUID, RunContext] = {}
 
@@ -162,9 +165,16 @@ async def _run(handler: GraphHandler, ctx: RunContext) -> worker_pb2.LeaseReques
         )
     except RunDrained:
         return worker_pb2.LeaseRequest(requeue=worker_pb2.LeaseRequest.Requeue())
-    except Exception:
+    except Exception as error:
         if timeout.expired():
             return _finish(runs_pb2.RUN_STATUS_ERROR, error_code="timeout")
+        if isinstance(error, handler.retry_on):
+            logger.warning(
+                "run %s failed and goes back to the queue",
+                ctx.run.run_id,
+                exc_info=True,
+            )
+            return worker_pb2.LeaseRequest(retry=worker_pb2.LeaseRequest.Retry())
         logger.exception("run %s failed", ctx.run.run_id)
         return _finish(runs_pb2.RUN_STATUS_ERROR, error_code="unhandled")
     return _finish(runs_pb2.RUN_STATUS_SUCCESS, result=result)

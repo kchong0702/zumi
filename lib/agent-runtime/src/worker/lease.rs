@@ -249,6 +249,11 @@ async fn handle(
                 .await
                 .map(Some);
         }
+        lease_request::Frame::Retry(_) => {
+            return close(worker, lease, Closing::Retry, batch, outbound)
+                .await
+                .map(Some);
+        }
         lease_request::Frame::Stop(_) => return Ok(None),
         lease_request::Frame::Acquire(_) => {
             return Err(WorkerError::InvalidFrame(

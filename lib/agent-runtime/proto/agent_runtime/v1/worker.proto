@@ -31,6 +31,8 @@ message LeaseRequest {
 
   message Requeue {}
 
+  message Retry {}
+
   oneof frame {
     Acquire acquire = 1;
     Stop stop = 2;
@@ -40,6 +42,7 @@ message LeaseRequest {
     TakeSteers take_steers = 6;
     Finish finish = 7;
     Requeue requeue = 8;
+    Retry retry = 9;
   }
 }
 

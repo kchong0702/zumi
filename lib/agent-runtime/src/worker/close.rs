@@ -19,6 +19,7 @@ pub(crate) const DRAINS_EXHAUSTED: &str = "drains_exhausted";
 pub(crate) enum Closing {
     Finish(Ending),
     Requeue,
+    Retry,
     Abandon,
     Expire,
     Recover,
@@ -83,7 +84,15 @@ fn outcome(held: &Held, closing: Closing, leases: &Leases) -> Result<Option<Outc
                 format!("the run's lease was lost {} times", leases.max_attempts),
             ))
         }
-        (Closing::Abandon | Closing::Expire, None) => Outcome::Pending { drain: false },
+        (Closing::Retry, None) if held.attempt - held.drains >= leases.max_attempts => {
+            Outcome::End(failed(
+                ATTEMPTS_EXHAUSTED,
+                format!("the run failed {} times", leases.max_attempts),
+            ))
+        }
+        (Closing::Abandon | Closing::Expire | Closing::Retry, None) => {
+            Outcome::Pending { drain: false }
+        }
     };
 
     Ok(Some(outcome))
@@ -283,6 +292,7 @@ mod tests {
         for closing in [
             Closing::Finish(finished(RunStatus::Cancelled)),
             Closing::Requeue,
+            Closing::Retry,
             Closing::Abandon,
             Closing::Expire,
             Closing::Recover,
@@ -301,6 +311,7 @@ mod tests {
 
         for closing in [
             Closing::Requeue,
+            Closing::Retry,
             Closing::Abandon,
             Closing::Expire,
             Closing::Recover,
@@ -345,6 +356,21 @@ mod tests {
                 "{closing:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_retry_counts_an_attempt_until_the_attempts_run_out() {
+        assert_eq!(
+            decide(&held(false, 3, 1, None), Closing::Retry),
+            Some(Outcome::Pending { drain: false })
+        );
+        assert_eq!(
+            decide(&held(false, 4, 1, None), Closing::Retry),
+            Some(Outcome::End(failed(
+                ATTEMPTS_EXHAUSTED,
+                "the run failed 3 times".to_owned()
+            )))
+        );
     }
 
     #[test]

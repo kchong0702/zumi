@@ -88,12 +88,13 @@ While it holds the lease the worker sends:
 | `TakeSteers`                 | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `Steers` with their inputs, oldest first. A run asked to stop takes none, so they start after it |
 | `Finish`                     | Writes the buffered events, ends the run with the status, result or error given, and answers `Done`                                                                                                                                            |
 | `Requeue`                    | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `Done`                                                                                                                                             |
+| `Retry`                      | Writes the buffered events, hands the run back as `pending`, which costs it an attempt, and answers `Done`                                                                                                                                     |
 
 Every write first checks, under a row lock, that the run is still `running` at the lease's attempt. When it is not, the worker gets `Lost` and the write is dropped.
 
-The runtime sends `Cancel` with the reason when the run is asked to stop. The worker answers with `Finish` as `cancelled`, which it may send only after a `Cancel`. A `Requeue` after a `Cancel` ends the run as `cancelled` too, and so does a worker that has not ended the lease `leases.cancel_grace` after the `Cancel`.
+The runtime sends `Cancel` with the reason when the run is asked to stop. The worker answers with `Finish` as `cancelled`, which it may send only after a `Cancel`. A `Requeue` or `Retry` after a `Cancel` ends the run as `cancelled` too, and so does a worker that has not ended the lease `leases.cancel_grace` after the `Cancel`.
 
-A worker whose stream ends, or that sends a frame the runtime refuses, gives the run back as `pending`; that costs the run an attempt. A run ends as `error` with `error_code` `attempts_exhausted` once it lost its lease `leases.max_attempts` times, and with `drains_exhausted` once it was handed back `leases.max_drains` times.
+A worker whose stream ends, or that sends a frame the runtime refuses, gives the run back as `pending`; that costs the run an attempt, as a `Retry` does. A run ends as `error` with `error_code` `attempts_exhausted` once it used `leases.max_attempts` attempts on lost leases and retries, and with `drains_exhausted` once it was handed back `leases.max_drains` times. The runtime knows nothing of which errors are worth a retry: the worker decides.
 
 Each process renews all the leases it holds in one statement every `leases.heartbeat`, starting once a lease's claim has committed. A lease whose run is no longer `running` at its attempt is `Lost`, and one whose run has a cancel reason gets `Cancel`. When no renewal succeeds for `leases.dead_after` minus `leases.heartbeat`, the process drops every lease it holds, tells their workers `Lost`, and hands the runs back as soon as the database answers again. That way a run is never on two workers at once.
 
@@ -135,16 +136,17 @@ With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and s
 
 `runtime.worker(handlers)` opens `concurrency` lease streams, one run each, and an end loop. Each lease runs its graph's handler in its own task, with a `RunContext` that gives the run and its input, `emit`, `take_steers` and `draining`. Calls queue their frames, and one writer task per lease writes them in order, so a cancelled caller never cuts the stream; a full queue makes callers wait. A task reading the stream answers `save` and `take_steers` in order. The handler's end becomes the lease's last frame:
 
-| The handler                                  | The frame                                                                    |
-| -------------------------------------------- | ---------------------------------------------------------------------------- |
-| Returns bytes or `None`                      | `Finish` as `success`, with the bytes as result                              |
-| Raises `RunInterrupted`                      | `Finish` as `interrupted`                                                    |
-| Raises `RunFailed(code, message)`            | `Finish` as `error` with that code and message                               |
-| Raises `RunDrained`                          | `Requeue`                                                                    |
-| Runs past `GraphHandler.timeout`             | `Finish` as `error` with code `timeout`                                      |
-| Raises anything else                         | `Finish` as `error` with code `unhandled`; the exception is logged, not sent |
-| Is cancelled after the runtime's `Cancel`    | `Finish` as `cancelled`                                                      |
-| Is cancelled after `Lost` or a broken stream | Nothing                                                                      |
+| The handler                                       | The frame                                                                    |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Returns bytes or `None`                           | `Finish` as `success`, with the bytes as result                              |
+| Raises `RunInterrupted`                           | `Finish` as `interrupted`                                                    |
+| Raises `RunFailed(code, message)`                 | `Finish` as `error` with that code and message                               |
+| Raises `RunDrained`                               | `Requeue`                                                                    |
+| Runs past `GraphHandler.timeout`                  | `Finish` as `error` with code `timeout`                                      |
+| Raises an error listed in `GraphHandler.retry_on` | `Retry`; the exception is logged as a warning                                |
+| Raises anything else                              | `Finish` as `error` with code `unhandled`; the exception is logged, not sent |
+| Is cancelled after the runtime's `Cancel`         | `Finish` as `cancelled`                                                      |
+| Is cancelled after `Lost` or a broken stream      | Nothing                                                                      |
 
 When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `Ends.Take` for the served graphs, settles at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ends.retry_after`, settling the run when it succeeds.
 
