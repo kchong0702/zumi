@@ -116,7 +116,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": "normal", "open_note": null, "timezone": null },
+            "forwardedProps": { "mode": "normal", "open_note": null, "timezone": null, "approval": null },
         }))
     );
     assert_eq!(
@@ -153,11 +153,12 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    for (mode, open_note, timezone) in [
-        ("normal", None, Some("Europe/Paris")),
-        ("research", None, None),
-        ("deep_research", None, None),
-        ("normal", Some("Kubernetes/Pods.md"), None),
+    for (mode, open_note, timezone, interrupt_id) in [
+        ("normal", None, Some("Europe/Paris"), None),
+        ("normal", None, None, Some("approval-1")),
+        ("research", None, None, None),
+        ("deep_research", None, None, None),
+        ("normal", Some("Kubernetes/Pods.md"), None, None),
     ] {
         let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
 
@@ -169,6 +170,7 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
                 "mode": mode,
                 "openNote": open_note,
                 "timezone": timezone,
+                "interruptId": interrupt_id,
                 "text": "Hi",
             }))
             .await;
@@ -183,9 +185,63 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
             (
                 &json!(run_id),
                 &json!(thread_id),
-                &json!({ "mode": mode, "open_note": open_note, "timezone": timezone })
+                &json!({
+                    "mode": mode,
+                    "open_note": open_note,
+                    "timezone": timezone,
+                    "approval": interrupt_id,
+                })
             ),
             "{mode} mode"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_a_waiting_action_with_the_users_decision_and_relays_what_follows(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    for (decision, payload) in [
+        (json!({ "type": "allow" }), json!({ "type": "approve" })),
+        (
+            json!({ "type": "always_allow" }),
+            json!({ "type": "approve", "always": true }),
+        ),
+        (
+            json!({ "type": "edit", "args": { "to": "ali@example.com" } }),
+            json!({ "type": "edit", "args": { "to": "ali@example.com" } }),
+        ),
+        (json!({ "type": "deny" }), json!({ "type": "reject" })),
+    ] {
+        let run_id = Uuid::new_v4();
+
+        client
+            .send(json!({
+                "type": "decide_approval",
+                "id": run_id,
+                "threadId": THREAD,
+                "interruptId": "approval-1",
+                "decision": decision,
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+        let body = posts.last().unwrap().body.as_ref().unwrap();
+
+        assert_eq!(
+            (&body["messages"], &body["resume"]),
+            (
+                &json!([]),
+                &json!([
+                    { "interruptId": "approval-1", "status": "resolved", "payload": payload }
+                ]),
+            )
         );
     }
 }

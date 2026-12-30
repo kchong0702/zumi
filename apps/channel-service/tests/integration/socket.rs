@@ -250,6 +250,17 @@ async fn caps_the_sockets_waiting_to_authenticate(_: PgPoolOptions, options: PgC
     env.connect(Uuid::new_v4()).await;
 }
 
+fn decide_approval(decision: &Value) -> String {
+    json!({
+        "type": "decide_approval",
+        "id": Uuid::new_v4(),
+        "threadId": Uuid::new_v4(),
+        "interruptId": "approval-1",
+        "decision": decision,
+    })
+    .to_string()
+}
+
 fn decide_plan(decision: &Value, interrupt_id: &Value) -> String {
     json!({
         "type": "decide_plan",
@@ -300,6 +311,14 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
         (
             "a plan edit that says no change",
             decide_plan(&json!({ "type": "edit", "change": " " }), &json!("plan-1")),
+        ),
+        (
+            "an unknown answer to a waiting action",
+            decide_approval(&json!({ "type": "maybe" })),
+        ),
+        (
+            "an edited action without its args",
+            decide_approval(&json!({ "type": "edit" })),
         ),
         (
             "a resume without a runId",
