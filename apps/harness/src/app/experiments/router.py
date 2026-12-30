@@ -83,8 +83,8 @@ async def experiment(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     service: Annotated[ExperimentService, Depends(experiments)],
 ) -> ExperimentView:
-    """The caller's experiment: its runs and whether they edited its code since the
-    last one; 503 when their wiki can't be reached"""
+    """The caller's experiment: its runs and which of its code they edited; 503 when
+    their wiki can't be reached"""
     return await service.view(user.id, credentials.credentials, name)
 
 
