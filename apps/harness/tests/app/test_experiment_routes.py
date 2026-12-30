@@ -651,6 +651,7 @@ def _add(client: TestClient, realm: Realm, run: str, note: str) -> httpx.Respons
     )
 
 
+@pytest.mark.parametrize("ending", ["\n", "\n\n\n", "\r\n"])
 async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_nothing(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -658,10 +659,11 @@ async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_n
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
     tmp_path: Path,
+    ending: str,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
     clone = _clone(api, tmp_path, "mine")
-    written = "# Hits\n\nMy own line.\n"
+    written = f"# Hits\n\nMy own line.{ending}"
     _commit_as_ada(clone, "k8s/hits.md", written)
     client = TestClient(create_app(Container()))
     run = f"run_{first.id}"

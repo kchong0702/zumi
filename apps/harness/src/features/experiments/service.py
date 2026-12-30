@@ -153,7 +153,9 @@ class ExperimentService:
         message: str,
     ) -> None:
         """Gives each note of the checkout its block of the experiment called name and
-        pushes that; raises ExperimentBlockEdited for one the user wrote in"""
+        pushes that, then raises ExperimentBlockEdited for one the user wrote in, left
+        as is"""
+        edited = []
         for path, block in blocks.items():
             page = checkout.path / path
             text = page.read_text(encoding="utf-8")
@@ -164,7 +166,8 @@ class ExperimentService:
                     first <= number <= last
                     for number, _ in await user_lines(self._wiki, checkout.path, path)
                 ):
-                    raise ExperimentBlockEdited(path)
+                    edited.append(path)
+                    continue
             page.write_text(
                 with_note_block(
                     page.read_text(encoding="utf-8", newline=""), name, block
@@ -180,15 +183,18 @@ class ExperimentService:
                 raise ExperimentBlockEdited(conflict.path)
             return with_note_block(conflict.current, name, blocks[conflict.path])
 
-        await save_checkout(
-            checkout,
-            self._wiki,
-            access,
-            redo,
-            page_checks(self._maths),
-            message,
-            asked_for=True,
-        )
+        if len(edited) < len(blocks):
+            await save_checkout(
+                checkout,
+                self._wiki,
+                access,
+                redo,
+                page_checks(self._maths),
+                message,
+                asked_for=True,
+            )
+        if edited:
+            raise ExperimentBlockEdited(edited[0])
 
     async def runs(self, user_id: UUID, name: str) -> list[ExperimentRunRead]:
         """Every run of the user's experiment called name, newest first; NotFound when
