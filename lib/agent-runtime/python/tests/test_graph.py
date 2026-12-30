@@ -2,6 +2,7 @@ import asyncio
 import json
 import operator
 from collections.abc import Sequence
+from contextlib import aclosing
 from typing import Annotated, Any, TypedDict
 
 from langgraph.channels.delta import DeltaChannel
@@ -36,10 +37,11 @@ async def test_run_graph_runs_a_graph_on_the_runs_thread(runtime: AgentRuntime) 
     graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
 
     async def chat(ctx: RunContext) -> bytes | None:
-        async for _, mode, chunk in run_graph(
-            ctx, graph, run_input(ctx), stream_mode=("updates",)
-        ):
-            await ctx.emit(mode, json.dumps(chunk).encode())
+        async with aclosing(
+            run_graph(ctx, graph, run_input(ctx), stream_mode=("updates",))
+        ) as parts:
+            async for _, mode, chunk in parts:
+                await ctx.emit(mode, json.dumps(chunk).encode())
         return None
 
     thread_id, run_id = uuid7(), uuid7()
