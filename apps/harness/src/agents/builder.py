@@ -41,6 +41,7 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    model_middleware: Sequence[AgentMiddleware] = (),
     subagents: Sequence[SubAgent] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
@@ -49,7 +50,8 @@ def build_agent(
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
-    routes, writes only where permissions allow, and is offered skill_tools by skill"""
+    routes, writes only where permissions allow, and is offered skill_tools by skill;
+    its and its subagents' model calls go through model_middleware"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -69,6 +71,7 @@ def build_agent(
         ),
         middleware=[
             *middleware,
+            *model_middleware,
             *(
                 [
                     SkillsMiddleware(

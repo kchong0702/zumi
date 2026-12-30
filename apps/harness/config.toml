@@ -280,6 +280,13 @@ calibration_min_labels = 50
 trigger_tokens = 100000
 keep_messages = 20
 
+[model_retry]
+max_retries = 2
+initial_delay_s = 1.0
+backoff_factor = 2.0
+max_delay_s = 60.0
+
+
 [learner]
 max_topics = 5
 max_listed_topics = 500

@@ -49,6 +49,7 @@ from tests.conftest import (
     DAILY_LIMIT,
     DATABASE_URL,
     USER,
+    RateLimitedChatModel,
     Realm,
     ScriptedChatModel,
     WaitingChatModel,
@@ -517,6 +518,26 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace wrote it."}
     ]
+
+
+def test_a_run_whose_model_stays_rate_limited_ends_as_an_error_once_its_tries_run_out(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_MODEL_RETRY__INITIAL_DELAY_S", "0")
+    get_settings.cache_clear()
+    zumi = RateLimitedChatModel(limited={1, 2, 3}, replies=[AIMessage("Too late.")])
+
+    with _app(zumi, ScriptedChatModel(replies=[]), browser) as client:
+        events = _run(client, realm, "Who wrote the first program?")
+        ended = _ended(client, realm, str(events[0]["runId"]))
+
+    assert (events[-1]["type"], events[-1]["code"]) == ("RUN_ERROR", "model_error")
+    assert zumi.calls == 3
+    assert (ended["status"], ended["errorCode"]) == ("error", "model_error")
+    assert _rows(database, "SELECT role FROM messages") == [{"role": "user"}]
 
 
 def test_in_research_mode_zumis_first_call_must_hand_the_message_to_the_research_agent(
