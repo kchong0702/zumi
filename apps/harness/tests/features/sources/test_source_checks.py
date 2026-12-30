@@ -10,6 +10,7 @@ from uuid_utils.compat import uuid7
 from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
+from src.features.sources.domain import moved_citations, outdated_claims
 from src.features.sources.enums import ResearchSourceCheckStatus
 from src.features.sources.models import ResearchSourceCheck
 from src.features.sources.repository import (
@@ -19,14 +20,8 @@ from src.features.sources.repository import (
     delete_source_check,
     update_source_check,
 )
-from src.infrastructure.sources import (
-    ResearchSourceChecker,
-    SourceReader,
-    moved_citations,
-    outdated_claims,
-    pinned,
-    record_cited_sources,
-)
+from src.features.sources.service import SourceService, record_cited_sources
+from src.infrastructure.sources import SourceReader, pinned
 from tests.conftest import DATABASE_URL, USER
 from tests.infrastructure.sources.test_reuse import _run_of
 
@@ -103,8 +98,8 @@ async def _cite(
 
 def _checker(
     sessions: async_sessionmaker[AsyncSession], transport: httpx.AsyncBaseTransport
-) -> ResearchSourceChecker:
-    return ResearchSourceChecker(
+) -> SourceService:
+    return SourceService(
         sessions,
         SourcesSettings(),
         SourceRefreshSettings(first_check_days=7, max_check_days=20),
@@ -116,7 +111,7 @@ def _checker(
 async def _check(
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
-    checker: ResearchSourceChecker,
+    checker: SourceService,
     source_id: UUID,
 ) -> Row | None:
     """Checks the source as the check-sources job does, and returns its check as

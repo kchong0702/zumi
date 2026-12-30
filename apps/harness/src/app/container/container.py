@@ -15,11 +15,10 @@ from src.core.config import Settings, get_settings
 from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
+from src.features.sources.service import SourceService, record_cited_sources
 from src.infrastructure.message_queues import NatsMessageQueue
 from src.infrastructure.sources import (
     PublicTransport,
-    ResearchSourceChecker,
-    record_cited_sources,
     youtube_transcript,
 )
 from src.infrastructure.stores import create_pool
@@ -144,8 +143,8 @@ class Container(containers.DeclarativeContainer):
     )
     """The handler of each agent's graph, by its name"""
 
-    research_source_checker = providers.Singleton(
-        ResearchSourceChecker,
+    source_service = providers.Singleton(
+        SourceService,
         sessions=sessions,
         sources=settings.provided.sources,
         settings=settings.provided.source_refresh,

@@ -32,7 +32,7 @@ from tests.agents.sothoth.test_wiki import (
 )
 from tests.agents.zumi.test_zumi import _ActingChatModel
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
-from tests.infrastructure.sources.test_refresh import (
+from tests.features.sources.test_source_checks import (
     NEW,
     OLD,
     Site,

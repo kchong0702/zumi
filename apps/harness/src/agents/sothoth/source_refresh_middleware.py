@@ -22,6 +22,7 @@ from z0_guardrail import untrusted
 
 from src.agents.prompt import read_prompt
 from src.core.config import SourceRefreshSettings, WikiSettings
+from src.features.sources.domain import OUTDATED, moved_citations, outdated_claims
 from src.features.sources.repository import (
     count_refresh_tokens,
     delete_run_outdated_citation,
@@ -31,14 +32,11 @@ from src.features.sources.repository import (
     uncite_reads,
 )
 from src.infrastructure.sources import (
-    OUTDATED,
     SOURCES,
     SourceReader,
     SourceUnreadable,
     cited,
     claims,
-    moved_citations,
-    outdated_claims,
 )
 from src.infrastructure.wiki import user_lines
 from src.shared.author.enums import Author
