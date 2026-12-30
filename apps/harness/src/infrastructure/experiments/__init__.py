@@ -8,12 +8,16 @@ from src.infrastructure.experiments.code import (
     read_code,
     write_code,
 )
-from src.infrastructure.experiments.errors import ExperimentUnrunnable
+from src.infrastructure.experiments.errors import (
+    ExperimentBlockEdited,
+    ExperimentUnrunnable,
+)
 from src.infrastructure.experiments.results import (
     experiment_card,
     found_note_block,
     note_block,
     rendered,
+    shown_run,
     with_note_block,
 )
 from src.infrastructure.experiments.run import execute_experiment
@@ -25,6 +29,7 @@ __all__ = [
     "METRICS_FILE",
     "METRIC_PATTERN",
     "NAME_PATTERN",
+    "ExperimentBlockEdited",
     "ExperimentCard",
     "ExperimentSlots",
     "ExperimentUnrunnable",
@@ -36,6 +41,7 @@ __all__ = [
     "note_block",
     "read_code",
     "rendered",
+    "shown_run",
     "with_note_block",
     "write_code",
 ]

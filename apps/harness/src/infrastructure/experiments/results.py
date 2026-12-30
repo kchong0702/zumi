@@ -75,6 +75,12 @@ def found_note_block(text: str, name: str) -> re.Match[str] | None:
     )
 
 
+def shown_run(block: str) -> str | None:
+    """The run whose result a note's block shows, such as run_12"""
+    shown = re.search(r"^> (run_[0-9]+) · ", block, re.MULTILINE)
+    return None if shown is None else shown[1]
+
+
 def with_note_block(text: str, name: str, block: str | None) -> str:
     """A note's text with the block of the experiment called name replaced by block,
     added at its end when it has none, or taken out when block is None"""
