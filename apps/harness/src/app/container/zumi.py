@@ -297,8 +297,19 @@ class ZumiContainer(containers.DeclarativeContainer):
     )
     """A new chat model for zumi's model"""
 
+    named_model = providers.Factory(
+        partial,
+        llm_provider,
+        models=settings.provided.models,
+        gateway=settings.provided.model_gateway,
+    )
+    """Makes a new chat model by its exact name, such as an agent's fallback"""
+
     model_middleware = providers.Factory(
-        model_call_middleware, settings.provided.model_retry
+        model_call_middleware,
+        registry.provided["zumi"],
+        named_model,
+        settings.provided.model_retry,
     )
     """New middleware that zumi's model calls go through"""
 

@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
@@ -38,7 +38,11 @@ from src.app.agui.handler import TOOLS_UNAVAILABLE
 from src.app.app import create_app
 from src.app.container import Container
 from src.app.container import sothoth as sothoth_container
-from src.core.config import BrowserServer, get_settings
+from src.core.config import (
+    BrowserServer,
+    ModelRetrySettings,
+    get_settings,
+)
 from src.features.runs.repository import update_run_answer
 from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.clients.test_zumi_api import (
@@ -52,13 +56,14 @@ from tests.conftest import (
     DATABASE_URL,
     HINDSIGHT_URL,
     USER,
-    RateLimitedChatModel,
+    FailingChatModel,
     Realm,
     RememberingStore,
     ScriptedChatModel,
     WaitingChatModel,
     crash,
     support_verdict,
+    timed_out,
     topic_tags,
 )
 from tests.features.conftest import (
@@ -392,16 +397,23 @@ def _app(
     memory: MemoryStore | None = None,
     tagger: ScriptedChatModel | None = None,
     writer: ScriptedChatModel | None = None,
+    models: Mapping[str, ScriptedChatModel] = {},
+    **settings: object,
 ) -> TestClient:
     """The app with Zumi and the research agent on scripted models, the research
     agent's browser at browser, memory as their memory store, Hindsight's when the
-    settings set one, tagger naming topics, none by default, and writer writing note
-    sections"""
+    settings set one, tagger naming topics, none by default, writer writing note
+    sections, Zumi's other models by name in models and settings changed"""
     container = Container()
     container.settings.override(
-        providers.Object(get_settings().model_copy(update={"browser": browser}))
+        providers.Object(
+            get_settings().model_copy(update={"browser": browser, **settings})
+        )
     )
     container.zumi.model.override(providers.Object(zumi))
+    container.zumi.named_model.override(
+        providers.Object(lambda name, reasoning_effort: models[name])
+    )
     container.sothoth.model.override(providers.Object(research))
     container.sothoth.support_model.override(
         providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
@@ -478,16 +490,16 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
 
 
 def test_a_run_whose_model_stays_rate_limited_ends_as_an_error_once_its_tries_run_out(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    monkeypatch: pytest.MonkeyPatch,
+    database: Engine, realm: Realm, browser: BrowserServer
 ):
-    monkeypatch.setenv("ZUMI_HARNESS_MODEL_RETRY__INITIAL_DELAY_S", "0")
-    get_settings.cache_clear()
-    zumi = RateLimitedChatModel(limited={1, 2, 3}, replies=[AIMessage("Too late.")])
+    zumi = FailingChatModel(failing={1, 2, 3}, replies=[AIMessage("Too late.")])
 
-    with _app(zumi, ScriptedChatModel(replies=[]), browser) as client:
+    with _app(
+        zumi,
+        ScriptedChatModel(replies=[]),
+        browser,
+        model_retry=ModelRetrySettings(initial_delay_s=0),
+    ) as client:
         events = _run(client, realm, "Who wrote the first program?")
         ended = _ended(client, realm, str(events[0]["runId"]))
 
@@ -495,6 +507,57 @@ def test_a_run_whose_model_stays_rate_limited_ends_as_an_error_once_its_tries_ru
     assert zumi.calls == 3
     assert (ended["status"], ended["errorCode"]) == ("error", "model_error")
     assert _rows(database, "SELECT role FROM messages") == [{"role": "user"}]
+
+
+def test_a_run_whose_model_keeps_failing_is_answered_by_its_fallback_and_costs_every_try(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = FailingChatModel(failing={1, 2, 3}, error=timed_out, replies=[])
+    fallback = ScriptedChatModel(
+        ls_model_name="claude-sonnet-5-5",
+        replies=[
+            AIMessage(
+                "Ada Lovelace wrote it.",
+                usage_metadata={
+                    "input_tokens": 1000,
+                    "output_tokens": 10,
+                    "total_tokens": 1010,
+                },
+            )
+        ],
+    )
+    agents = tuple(
+        agent.model_copy(update={"fallbacks": ("claude-sonnet-5-5",)})
+        if agent.name == "zumi"
+        else agent
+        for agent in get_settings().agents
+    )
+
+    with _app(
+        zumi,
+        ScriptedChatModel(replies=[]),
+        browser,
+        tagger=ScriptedChatModel(model="glm-5.3", replies=[topic_tags()]),
+        models={"claude-sonnet-5-5": fallback},
+        agents=agents,
+        model_retry=ModelRetrySettings(initial_delay_s=0),
+    ) as client:
+        events = _run(client, realm, "Who wrote the first program?")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert zumi.calls == 3
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
+        {"content": "Ada Lovelace wrote it."}
+    ]
+    assert _rows(
+        database,
+        "SELECT model, count(*) AS calls, bool_and(cost > 0) AS costs"
+        " FROM run_model_usage GROUP BY model ORDER BY model",
+    ) == [
+        {"model": "claude-sonnet-5-5", "calls": 1, "costs": True},
+        {"model": "glm-5.3", "calls": 1, "costs": False},
+        {"model": "gpt-6-luna", "calls": 3, "costs": True},
+    ]
 
 
 def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose_answer_ends_the_turn(

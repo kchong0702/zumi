@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 
 from deepagents import FilesystemPermission, create_deep_agent
@@ -10,7 +10,11 @@ from deepagents.backends import (
 )
 from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
-from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelFallbackMiddleware,
+    ModelRetryMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
@@ -33,17 +37,36 @@ def _skill_tool(tools: Mapping[str, BaseTool], name: str, _: Runtime) -> list[Ba
     return [tools[name]] if name in tools else []
 
 
-def model_call_middleware(retry: ModelRetrySettings) -> list[AgentMiddleware]:
-    """LangChain's retry of an agent's failed model call as retry says, which ends the
-    run with the call's error once its tries run out"""
+def model_call_middleware(
+    agent: Agent,
+    model: Callable[..., BaseChatModel],
+    retry: ModelRetrySettings,
+) -> list[AgentMiddleware]:
+    """LangChain's retry of agent's failed model call as retry says, then its fallback
+    to agent's next model, new from model, ending the run once the last one fails"""
     return [
+        *(
+            [
+                ModelFallbackMiddleware(
+                    *(
+                        model(
+                            fallback,
+                            reasoning_effort=agent.reasoning_effort,
+                        )
+                        for fallback in agent.fallbacks
+                    )
+                )
+            ]
+            if agent.fallbacks
+            else []
+        ),
         ModelRetryMiddleware(
             max_retries=retry.max_retries,
             on_failure="error",
             backoff_factor=retry.backoff_factor,
             initial_delay=retry.initial_delay_s,
             max_delay=retry.max_delay_s,
-        )
+        ),
     ]
 
 
