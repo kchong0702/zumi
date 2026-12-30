@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.agents.sothoth.spend_limit_middleware import SPEND_REACHED
 from src.agents.sothoth.wiki_middleware import NOTES_UNSAVED
 from src.app.agui.usage import RunUsage, save_usage
 from src.app.container import sothoth as sothoth_container
@@ -20,6 +21,8 @@ from src.features.sources.repository import delete_uncited_reads
 from src.infrastructure.sources.lines import snapshot_text, source_id, text_sha256
 from src.infrastructure.sources.pages import page_lines
 from src.infrastructure.wiki import open_checkout, save_checkout
+from src.jobs import retry_refreshes
+from tests.agents.sothoth.test_spend_limit import _spent
 from tests.agents.sothoth.test_wiki import (
     WikiApi,
     _call,
@@ -33,6 +36,7 @@ from tests.agents.sothoth.test_wiki import (
 )
 from tests.agents.zumi.test_zumi import _ActingChatModel
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
+from tests.features.conftest import _rows
 from tests.infrastructure.sources.test_refresh import (
     NEW,
     OLD,
@@ -265,6 +269,69 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
         f"==[outdated] They share a network [{old}:2].==\n"
     )
     assert _retried(database, source)
+
+
+@pytest.mark.parametrize("attempts", [0, 1, 3], ids=["first", "retry", "last retry"])
+async def test_a_refresh_over_the_users_daily_limit_is_sent_again_the_next_day_uncounted(
+    database: Engine,
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    wiki_api: WikiApi,
+    browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    attempts: int,
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    source, _ = await _cited(sessions, database, wiki_api.access, wiki)
+    _serve(monkeypatch, NEW)
+    with database.begin() as connection:
+        connection.execute(text("DELETE FROM outbox"))
+        connection.execute(
+            text("UPDATE outdated_citations SET attempts = :attempts"),
+            {"attempts": attempts},
+        )
+    await _spent(sessions, "5")
+    model = ScriptedChatModel(replies=[])
+
+    state = await _refresh(run_id, model, browser, wiki, source)
+    waiting = _rows(
+        database,
+        "SELECT subject, message, next_attempt_at"
+        " = date_trunc('day', now(), 'UTC') + interval '1 day' AS midnight FROM outbox",
+    )
+    with database.begin() as connection:
+        for table, column in (
+            ("run_model_usage", "created_at"),
+            ("run_tool_usage", "created_at"),
+            ("outbox", "next_attempt_at"),
+            ("outdated_citations", "next_attempt_at"),
+        ):
+            connection.execute(
+                text(f"UPDATE {table} SET {column} = {column} - interval '1 day'")
+            )
+    retried = await retry_refreshes(sessions, 3)
+    left = _rows(
+        database,
+        "SELECT attempts, (SELECT count(*) FROM outbox) AS sent"
+        " FROM outdated_citations",
+    )
+    _serve(monkeypatch, OLD)
+    again = await _refresh(run_id, model, browser, wiki, source)
+
+    assert model.requests == []
+    assert state["messages"][-1].text.startswith(SPEND_REACHED)
+    assert state["source_refresh"] is None
+    assert waiting == [
+        {
+            "subject": "citations.refresh",
+            "message": {"userId": USER, "sourceId": str(source)},
+            "midnight": True,
+        }
+    ]
+    assert retried
+    assert left == [{"attempts": attempts, "sent": 1}]
+    assert again["source_refresh"] is not None
 
 
 async def test_a_source_that_cant_be_read_again_is_retried(

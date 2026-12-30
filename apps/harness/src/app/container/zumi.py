@@ -34,6 +34,7 @@ from src.agents.untrusted import untrusted_results
 from src.agents.zumi.account_question import ask_account_question
 from src.agents.zumi.approval_middleware import ApprovalMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
+from src.agents.zumi.daily_limit_middleware import DailyLimitMiddleware
 from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import (
     HAND_OFFS,
@@ -143,9 +144,11 @@ async def open_zumi(
     asks them about a call, the pictures the user attached, the skills the user
     installed, the time where the user is, the user's memories, recalled and kept, deep
     research as background tasks and the user's messages sent to steer the run, without
-    what the user switched off and within the cost they let one run have"""
+    what the user switched off and within the cost they let one run and one day
+    have"""
     preferences = await get_preferences(learner_store(), user_id)
     off = preferences.capabilities_off
+    limits = preferences.limited(spend)
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -213,8 +216,7 @@ async def open_zumi(
                 partial(read_tool, mcp, run_tokens),
             ),
             RunLimitMiddleware(
-                preferences.limited(spend),
-                partial(get_run_spend, sessions, run_id, spend.currency),
+                limits, partial(get_run_spend, sessions, run_id, limits.currency)
             ),
             *await installed_skills(
                 {
@@ -227,6 +229,7 @@ async def open_zumi(
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
             ResearchModeMiddleware(open_research, sessions, start_run),
             *([research_modes_off] if RESEARCH in off else []),
+            DailyLimitMiddleware(sessions, user_id, limits),
             LearnerMiddleware(
                 learner_store(),
                 user_id,

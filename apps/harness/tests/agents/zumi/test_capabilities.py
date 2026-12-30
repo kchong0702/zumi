@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,13 +6,12 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from src.agents.research_off import RESEARCH_OFF, ResearchOffMiddleware
 from src.agents.sothoth.spend_limit_middleware import SPEND_REACHED
 from src.app.container.zumi import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
-from tests.agents.sothoth.test_spend_limit import _spent
 from tests.agents.zumi import test_approvals, test_async_tasks, test_zumi
 from tests.agents.zumi.test_approvals import _answer, _cards, _streamed
 from tests.agents.zumi.test_async_tasks import (
@@ -38,7 +36,7 @@ from tests.agents.zumi.test_zumi import (
     _system,
     _use_mcp,
 )
-from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import _events, _rows, _text, _thread
 
 pytestmark = [
@@ -116,8 +114,22 @@ def _prefer(client: TestClient, realm: Realm, **preferences: object) -> None:
     assert saved.status_code == 200
 
 
+def _spent(database: Engine, cost: str) -> None:
+    """Records a call of the user's at cost today"""
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO run_tool_usage (user_id, run_id, agent, tool, provider,"
+                " failed, duration_ms, cost, currency) VALUES (:user,"
+                " gen_random_uuid()::text, 'research-agent', 'web_search', 'tavily',"
+                " false, 0, :cost, 'USD')"
+            ),
+            {"user": USER, "cost": cost},
+        )
+
+
 def _spending(message: AIMessage, output_tokens: int) -> AIMessage:
-    """message as a call that wrote output_tokens, at $10 a million"""
+    """message as a call that wrote output_tokens, at $0.50 a million"""
     return message.model_copy(
         update={
             "usage_metadata": {
@@ -312,7 +324,7 @@ def test_zumi_answers_without_more_tools_once_its_run_costs_the_limit(
 ):
     zumi = ScriptedChatModel(
         replies=[
-            _spending(_call("list_events", day="today"), 6_000),
+            _spending(_call("list_events", day="today"), 120_000),
             AIMessage("I stopped at your limit."),
         ]
     )
@@ -335,14 +347,14 @@ def test_one_runs_cost_counts_zumi_and_the_research_agent_once_each(
 ):
     zumi = ScriptedChatModel(
         replies=[
-            _spending(_call("ask_research_agent", task="Who wrote it?"), 3_000),
+            _spending(_call("ask_research_agent", task="Who wrote it?"), 60_000),
             AIMessage("Ada Lovelace."),
         ]
     )
     research = ScriptedChatModel(
         replies=[
-            _spending(_call("read_file", file_path="/a.md"), 3_000),
-            _spending(_call("read_file", file_path="/b.md"), 3_000),
+            _spending(_call("read_file", file_path="/a.md"), 60_000),
+            _spending(_call("read_file", file_path="/b.md"), 60_000),
             AIMessage("Ada Lovelace."),
         ]
     )
@@ -368,7 +380,7 @@ def test_research_starts_only_under_the_users_own_daily_limit(
     preferences: dict[str, object],
     refused: bool,
 ):
-    _spent(database, 300_000, datetime.now(UTC))
+    _spent(database, "3")
     research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
 
     with _app(HandingOverChatModel(replies=[]), research, browser) as client:

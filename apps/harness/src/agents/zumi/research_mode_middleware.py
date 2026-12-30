@@ -86,6 +86,9 @@ class ModeState(AsyncSubAgentState):
     research_error: NotRequired[Annotated[Raised, UntrackedValue, PrivateStateAttr]]
     """The error this run's research call failed with, never checkpointed"""
 
+    over_daily_limit: NotRequired[Annotated[bool, UntrackedValue, PrivateStateAttr]]
+    """Whether the daily limit ended this run, never checkpointed"""
+
 
 class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     state_schema = ModeState
@@ -311,9 +314,12 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     ) -> dict[str, Any] | None:
         """Raises the error this run's research call failed with, or ResearchAgentFailed,
         when a research mode turn ended without the research agent's answer or a deep
-        research mode turn without the task started, unless Research is off"""
+        research mode turn without the task started, unless Research is off or the daily
+        limit ended the turn"""
         last = state["messages"][-1]
-        if isinstance(last, AIMessage) and last.text == RESEARCH_OFF:
+        if state.get("over_daily_limit") or (
+            isinstance(last, AIMessage) and last.text == RESEARCH_OFF
+        ):
             return None
         ended = {
             Mode.research: isinstance(last, AIMessage)

@@ -476,8 +476,7 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
     assert ran == []
     assert sum(call["inputTokens"] for call in usage.agent_usage()) == 100
     assert (
-        "research spend limit for today"
-        in researchers.asked["What does a pod run?"][1][0].text
+        "the user's daily limit" in researchers.asked["What does a pod run?"][1][0].text
     )
     assert state["research_limit"] == "spend"
 

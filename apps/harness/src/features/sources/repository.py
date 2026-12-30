@@ -725,6 +725,29 @@ async def create_refresh(session: AsyncSession, user_id: UUID, source_id: UUID) 
     return True
 
 
+async def create_refresh_tomorrow(
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID, source_id: UUID
+) -> None:
+    """Adds a citations.refresh message for user_id's outdated citation of source_id,
+    sent the next midnight UTC, and makes the citation itself due a day after that"""
+    async with sessions.begin() as session:
+        moved = await session.scalar(
+            update(models.OutdatedCitation)
+            .where(
+                models.OutdatedCitation.user_id == user_id,
+                models.OutdatedCitation.source_id == source_id,
+            )
+            .values(next_attempt_at=_NEXT_MIDNIGHT + timedelta(days=1))
+            .returning(models.OutdatedCitation.source_id)
+        )
+        if moved is not None:
+            await create_outbox_messages(
+                session,
+                [CitationRefreshPayload(user_id=user_id, source_id=source_id)],
+                _NEXT_MIDNIGHT,
+            )
+
+
 async def lock_due_outdated_citation(
     session: AsyncSession,
 ) -> models.OutdatedCitation | None:
