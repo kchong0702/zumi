@@ -910,7 +910,7 @@ flowchart LR
   jobs["python -m src.jobs, a run's read"] -- "a changed source's outbox rows" --> pg
   runner -- "OutboxWorker: take a due row, delete once sent" --> queue[MessageQueue: NatsMessageQueue]
   queue -- "publish with Nats-Msg-Id = outbox id" --> js[[NATS JetStream]]
-  js -- "runs.started: limits, kept runs_started_max_age" --> channel[channel service, #130]
+  js -- "runs.started: limits, kept runs_started_max_age" --> channel[channel service]
   channel -- "GET /runs/runId/events" --> runner
   js -- "citations.refresh: work queue" --> api[Zumi API, #131]
   api -- "POST /runs, forwardedProps.refresh, as the user" --> runner
@@ -928,7 +928,7 @@ The subjects and a JSON Schema for each message live in `lib/nats/` at the repos
 - **The relay.** Right after a run ends or a wake run is recorded, and every `[nats] relay_s` seconds, 5 by default, for anything left, such as what a job command wrote, the relay sends each due message through `MessageQueue`, one at a time, with its `id` as the `Nats-Msg-Id` header, and deletes it once JetStream acknowledged it. A message that fails to send, such as while NATS is unreachable, is logged and tried again after `relay_s`, as often as it takes, and the relay goes on to the next. When JetStream has no stream for the row's subject, such as after someone deleted the stream, `NatsMessageQueue` sets the streams up again, and the next attempt sends it. A process that crashes after JetStream acknowledged a message but before the delete committed sends it again, and JetStream drops the copy, since each stream remembers ids for `[nats] duplicate_window_s` seconds, 120 by default.
 - **Streams.** Each process connects at start, trying again until NATS answers and after every disconnect, then creates the two streams, or updates them to the settings. Until then the outbox's rows wait. A `runs.started` row older than `runs_started_max_age` is deleted without being sent, so turning NATS on later doesn't bring old replies back.
 - **Refreshes.** The Zumi API reads `citations.refresh` and starts each refresh run as the user, its own ticket (#131); the harness only publishes them.
-- **Started runs.** The channel service reads `runs.started` with two kinds of consumer, its own ticket (#130): one per process, which follows the run when the process holds that user's sockets, and one durable queue consumer, which sends the final answer to WhatsApp once. Each follows the run through `GET /runs/<runId>/events` from its first event.
+- **Started runs.** Each process of the channel service reads `runs.started` with a consumer of its own and follows the run through `GET /runs/<runId>/events` from its first event once it holds one of that user's sockets (see its [overview](../../../channel-service/docs/architecture/overview.md#runs-zumi-starts-on-its-own)). A second, durable queue consumer, which sends the final answer to WhatsApp once, comes with WhatsApp.
 
 From a task's end to Zumi's reply:
 
