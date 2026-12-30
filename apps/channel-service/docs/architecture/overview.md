@@ -79,7 +79,7 @@ From the app:
 
 | Message                                                                         | Does                                                                                                                                                                        |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode"}`                | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote"}`     | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
 | `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}` | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
 | `{"type":"resume","runId","lastEventId"}`                                       | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
 | `{"type":"cancel","runId"}`                                                     | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
@@ -110,8 +110,9 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 - **`threadId`**, required, is one of the user's threads. The app opens and lists threads through the Zumi API's `/api/threads`. The harness checks the thread, so another user's thread is `not_found`.
 - **`mode`** is `normal` (the default), `research` or `deep_research`. The harness gets it in `forwardedProps`. It counts only in the general chat.
+- **`openNote`**, optional, is the path of the note the user has open beside a subject's chat, such as `Kubernetes/Pods.md`. The harness gets it in `forwardedProps` as `open_note`. It counts only in a subject's chat.
 
-The thread and the mode aren't recorded: only posting the run needs them.
+The thread, the mode and the open note aren't recorded: only posting the run needs them.
 
 ### Deciding on a plan
 

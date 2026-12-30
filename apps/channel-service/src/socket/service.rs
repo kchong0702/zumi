@@ -299,9 +299,16 @@ impl Peer {
                     id,
                     thread_id,
                     mode,
+                    open_note,
                     content,
                 }) => {
-                    self.run(id, thread_id, Input::Message { mode, text }).await;
+                    let input = Input::Message {
+                        mode,
+                        open_note,
+                        text,
+                    };
+
+                    self.run(id, thread_id, input).await;
                 }
                 Ok(ClientMessage::DecidePlan {
                     id,

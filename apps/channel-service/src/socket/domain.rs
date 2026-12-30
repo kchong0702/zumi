@@ -67,6 +67,7 @@ pub(crate) enum ClientMessage {
         thread_id: Uuid,
         #[serde(default)]
         mode: Mode,
+        open_note: Option<String>,
         content: Content,
     },
     DecidePlan {
