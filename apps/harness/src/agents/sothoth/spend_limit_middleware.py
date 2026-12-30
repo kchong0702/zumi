@@ -73,9 +73,8 @@ class SpendLimitMiddleware(AgentMiddleware[SpendLimitState]):
     async def abefore_agent(
         self, state: SpendLimitState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Ends a research call, but not a refresh run, before any model call with an
-        answer code wrote once the run's cost or the user's spend today reached its
-        limit"""
+        """Ends a research call, but not a refresh run, before any model call once the
+        run's cost or the user's spend today reached its limit"""
         if state.get("refresh") is not None:
             return None
         if (
