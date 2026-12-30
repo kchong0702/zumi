@@ -3,13 +3,14 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     extract::{
-        Path, State,
-        rejection::{JsonRejection, PathRejection},
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     routing::{get, post},
 };
 use keycloak_auth::User;
 use reqwest::Method;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
@@ -17,7 +18,13 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::{Answer, Mark, Topic};
+use super::domain::{Answer, Mark, Quiz, Topic};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuizzesQuery {
+    thread_id: Uuid,
+}
 
 async fn topics(
     State(harness): State<Arc<Harness>>,
@@ -30,6 +37,25 @@ async fn topics(
             .send(&user, request)
             .await
             .map_err(Error::loading_topics)?,
+    ))
+}
+
+async fn quizzes(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    query: Result<Query<QuizzesQuery>, QueryRejection>,
+) -> Result<Json<Vec<Quiz>>, Error> {
+    let Query(query) = query?;
+
+    let request = harness
+        .request(Method::GET, "learner/quizzes")
+        .query(&[("thread_id", query.thread_id)]);
+
+    Ok(Json(
+        harness
+            .send(&user, request)
+            .await
+            .map_err(Error::loading_quizzes)?,
     ))
 }
 
@@ -58,5 +84,6 @@ async fn answer_quiz(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/topics", get(topics))
+        .route("/api/quizzes", get(quizzes))
         .route("/api/quizzes/{quiz_id}/answers", post(answer_quiz))
 }

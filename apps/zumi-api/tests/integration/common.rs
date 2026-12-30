@@ -587,6 +587,7 @@ impl FakeHarness {
             .route("/threads/{thread_id}/messages", get(thread_messages))
             .route("/deep-research", get(deep_research))
             .route("/learner/topics", get(learner_or_sources))
+            .route("/learner/quizzes", get(learner_or_sources))
             .route(
                 "/learner/quizzes/{quiz_id}/answers",
                 post(learner_or_sources),
