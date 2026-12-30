@@ -29,6 +29,7 @@ impl Error {
 
                 return (code, message.clone());
             }
+            Self::Exchange(ExchangeError::InvalidToken) => ErrorCode::Unauthorized,
             Self::Exchange(ExchangeError::Refused { status, .. }) if !status.is_server_error() => {
                 ErrorCode::Unauthorized
             }
