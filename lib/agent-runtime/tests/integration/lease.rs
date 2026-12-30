@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use agent_runtime::proto::{
     CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, ThreadStatus,
-    lease_request::{self, Acquire, Finish, Requeue, Stop},
+    lease_request::{self, Acquire, Finish, Requeue, Retry, Stop},
     lease_response,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -172,6 +172,51 @@ async fn a_run_handed_back_too_often_ends_in_error(_: PgPoolOptions, options: Pg
 
     assert_eq!(exhausted.status(), RunStatus::Error);
     assert_eq!(exhausted.error_code.as_deref(), Some("drains_exhausted"));
+
+    runtime.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_retry_costs_the_run_an_attempt_until_the_attempts_run_out(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let runtime = Runtime::start(options).await;
+    let thread_id = id();
+    let created = runtime
+        .create(new_run(&thread_id, MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    for attempt in 1..=2 {
+        let mut worker = Lessee::acquire(&runtime).await;
+        let run = worker.leased().await.run.unwrap();
+
+        assert_eq!((run.run_id, run.attempt), (created.run_id.clone(), attempt));
+
+        worker.send(lease_request::Frame::Retry(Retry {})).await;
+
+        let retried = worker.done().await;
+
+        assert_eq!(retried.status(), RunStatus::Pending);
+        assert_eq!((retried.attempt, retried.drains), (attempt, 0));
+    }
+
+    let mut last = Lessee::acquire(&runtime).await;
+
+    assert_eq!(last.leased().await.run.unwrap().attempt, 3);
+
+    last.send(lease_request::Frame::Retry(Retry {})).await;
+
+    let exhausted = last.done().await;
+
+    assert_eq!(exhausted.status(), RunStatus::Error);
+    assert_eq!(exhausted.error_code.as_deref(), Some("attempts_exhausted"));
+    assert_eq!(exhausted.error.as_deref(), Some("the run failed 3 times"));
+    assert_eq!(
+        runtime.thread(&thread_id).await.status(),
+        ThreadStatus::Idle
+    );
 
     runtime.stop().await;
 }

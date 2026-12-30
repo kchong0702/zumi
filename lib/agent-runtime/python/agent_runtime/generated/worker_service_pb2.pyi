@@ -11,7 +11,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class LeaseRequest(_message.Message):
-    __slots__ = ("acquire", "stop", "events", "put_checkpoint", "put_writes", "take_steers", "finish", "requeue")
+    __slots__ = ("acquire", "stop", "events", "put_checkpoint", "put_writes", "take_steers", "finish", "requeue", "retry")
     class Acquire(_message.Message):
         __slots__ = ("graph_ids",)
         GRAPH_IDS_FIELD_NUMBER: _ClassVar[int]
@@ -42,6 +42,9 @@ class LeaseRequest(_message.Message):
     class Requeue(_message.Message):
         __slots__ = ()
         def __init__(self) -> None: ...
+    class Retry(_message.Message):
+        __slots__ = ()
+        def __init__(self) -> None: ...
     ACQUIRE_FIELD_NUMBER: _ClassVar[int]
     STOP_FIELD_NUMBER: _ClassVar[int]
     EVENTS_FIELD_NUMBER: _ClassVar[int]
@@ -50,6 +53,7 @@ class LeaseRequest(_message.Message):
     TAKE_STEERS_FIELD_NUMBER: _ClassVar[int]
     FINISH_FIELD_NUMBER: _ClassVar[int]
     REQUEUE_FIELD_NUMBER: _ClassVar[int]
+    RETRY_FIELD_NUMBER: _ClassVar[int]
     acquire: LeaseRequest.Acquire
     stop: LeaseRequest.Stop
     events: LeaseRequest.Events
@@ -58,7 +62,8 @@ class LeaseRequest(_message.Message):
     take_steers: LeaseRequest.TakeSteers
     finish: LeaseRequest.Finish
     requeue: LeaseRequest.Requeue
-    def __init__(self, acquire: _Optional[_Union[LeaseRequest.Acquire, _Mapping]] = ..., stop: _Optional[_Union[LeaseRequest.Stop, _Mapping]] = ..., events: _Optional[_Union[LeaseRequest.Events, _Mapping]] = ..., put_checkpoint: _Optional[_Union[_checkpoint_pb2.PutCheckpoint, _Mapping]] = ..., put_writes: _Optional[_Union[_write_pb2.PutWrites, _Mapping]] = ..., take_steers: _Optional[_Union[LeaseRequest.TakeSteers, _Mapping]] = ..., finish: _Optional[_Union[LeaseRequest.Finish, _Mapping]] = ..., requeue: _Optional[_Union[LeaseRequest.Requeue, _Mapping]] = ...) -> None: ...
+    retry: LeaseRequest.Retry
+    def __init__(self, acquire: _Optional[_Union[LeaseRequest.Acquire, _Mapping]] = ..., stop: _Optional[_Union[LeaseRequest.Stop, _Mapping]] = ..., events: _Optional[_Union[LeaseRequest.Events, _Mapping]] = ..., put_checkpoint: _Optional[_Union[_checkpoint_pb2.PutCheckpoint, _Mapping]] = ..., put_writes: _Optional[_Union[_write_pb2.PutWrites, _Mapping]] = ..., take_steers: _Optional[_Union[LeaseRequest.TakeSteers, _Mapping]] = ..., finish: _Optional[_Union[LeaseRequest.Finish, _Mapping]] = ..., requeue: _Optional[_Union[LeaseRequest.Requeue, _Mapping]] = ..., retry: _Optional[_Union[LeaseRequest.Retry, _Mapping]] = ...) -> None: ...
 
 class LeaseResponse(_message.Message):
     __slots__ = ("leased", "stopped", "saved", "steers", "cancel", "lost", "done")
