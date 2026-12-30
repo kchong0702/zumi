@@ -1,46 +1,17 @@
-use sqlx::{
-    AssertSqlSafe, PgPool,
-    migrate::{MigrateError, Migrator},
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::domain::{AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId};
 
-static MIGRATOR: Migrator = sqlx::migrate!();
-
 #[derive(Clone)]
 pub struct AgentRunRepository {
     pool: PgPool,
-    schema: String,
 }
 
 impl AgentRunRepository {
     #[must_use]
-    pub fn connect(options: PgConnectOptions, schema: &str) -> Self {
-        let pool =
-            PgPoolOptions::new().connect_lazy_with(options.options([("search_path", schema)]));
-
-        Self {
-            pool,
-            schema: schema.to_owned(),
-        }
-    }
-
-    pub async fn migrate(&self) -> Result<(), MigrateError> {
-        let schema = format!("\"{}\"", self.schema.replace('"', "\"\""));
-
-        sqlx::query(AssertSqlSafe(format!(
-            "CREATE SCHEMA IF NOT EXISTS {schema}"
-        )))
-        .execute(&self.pool)
-        .await?;
-
-        MIGRATOR.run(&self.pool).await
-    }
-
-    pub async fn undo(&self) -> Result<(), MigrateError> {
-        MIGRATOR.undo(&self.pool, 0).await
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
     }
 
     pub(crate) async fn find(&self, id: AgentRunId) -> Result<Option<AgentRun>, sqlx::Error> {

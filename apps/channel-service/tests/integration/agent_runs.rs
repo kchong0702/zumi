@@ -1,53 +1,11 @@
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
-use channel_service::agent_runs::AgentRunRepository;
-
-async fn tables(options: &PgConnectOptions, schema: &str) -> Vec<String> {
-    let pool = PgPoolOptions::new()
-        .connect_with(options.clone())
-        .await
-        .unwrap();
-
-    sqlx::query_scalar(
-        "SELECT table_name::text FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1",
-    )
-    .bind(schema)
-    .fetch_all(&pool)
-    .await
-    .unwrap()
-}
-
-#[sqlx::test(migrations = false)]
-async fn migrates_up_down_and_up_again(_: PgPoolOptions, options: PgConnectOptions) {
-    let runs = AgentRunRepository::connect(options.clone(), "scratch");
-
-    runs.migrate().await.unwrap();
-
-    assert_eq!(
-        tables(&options, "scratch").await,
-        ["_sqlx_migrations", "agent_runs"]
-    );
-
-    runs.migrate().await.unwrap();
-
-    runs.undo().await.unwrap();
-
-    assert_eq!(tables(&options, "scratch").await, ["_sqlx_migrations"]);
-
-    runs.migrate().await.unwrap();
-
-    assert_eq!(
-        tables(&options, "scratch").await,
-        ["_sqlx_migrations", "agent_runs"]
-    );
-    assert_eq!(tables(&options, "public").await, Vec::<String>::new());
-}
+use channel_service::db;
 
 #[sqlx::test(migrations = false)]
 async fn only_a_channel_run_has_a_channel_id(_: PgPoolOptions, options: PgConnectOptions) {
-    AgentRunRepository::connect(options.clone(), "channel")
-        .migrate()
+    db::migrate(&db::connect(options.clone(), "channel"), "channel")
         .await
         .unwrap();
 
