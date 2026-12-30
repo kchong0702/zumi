@@ -22,7 +22,7 @@ flowchart LR
   search -- "the providers in [search] priority" --> web[search providers]
   search --> rerank[rerank]
   rerank -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
-  auth --> schema[(zumi_api schema: offline_tokens, app_sessions, runs, tool_results)]
+  auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys)]
   mcp --> schema
 ```
 
@@ -30,21 +30,22 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `main.rs`       | The binary: loads the config, then serves                                                                    |
-| `lib.rs`        | The module list and the public names                                                                         |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                        |
-| `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`           |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks         |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                             |
-| `schema`        | `Schema`: the pool on the `zumi_api` schema, which it creates, and the embedded migrations                   |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                     |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_results`                |
-| `rerank`        | The reranker, which scores texts against a query; web search uses it                                         |
-| `search`        | Web search: one file per provider, the order they are asked in and the results' text                         |
-| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness |
+| Module          | Holds                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                               |
+| `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                             |
+| `lib.rs`        | The module list and the public names                                                                                      |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly, letting open requests finish                                     |
+| `router`        | `router()`, which builds each feature on the pool and mounts its routes under `/health` and `/api`                        |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                      |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                          |
+| `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                             |
+| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                                  |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                    |
+| `rerank`        | The reranker, which scores texts against a query; web search uses it                                                      |
+| `search`        | Web search: one file per provider, the order they are asked in and the results' text                                      |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness              |
 
 ## Libraries
 
@@ -59,6 +60,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Proxying                 | A typed call per route with `reqwest`                                                                                                 | `axum-reverse-proxy`, which forwards bodies untouched, so the harness's error text would reach the app    |
 | Postgres                 | `sqlx` 0.9, queries checked by the compiler                                                                                           | `tokio-postgres`, which has no pool or migrations; `diesel`, whose async support is a separate one        |
 | Migrations               | `sqlx::migrate!`, reversible, embedded                                                                                                | `refinery`, which has no down migrations                                                                  |
+| Commands                 | `clap`                                                                                                                                | Reading `std::env::args` by hand                                                                          |
 | Config                   | `figment` with `dotenvy`, checked with `validator`                                                                                    | `config`, which can't refuse unknown keys; `envy` with `toml`, two passes and no merge                    |
 | Logs, traces and metrics | `telemetry` (on `tracing` and OpenTelemetry)                                                                                          | Already the workspace's crate for this                                                                    |
 | MCP server               | `rmcp` 3, the official Rust SDK, over streamable HTTP                                                                                 | `rust-mcp-sdk`, which is not the SDK the MCP project maintains                                            |
@@ -110,7 +112,7 @@ The `auth` module is the token vault: it keeps each user's Keycloak offline toke
 
 - **Sign-in.** The app opens Keycloak's login page in the system browser for `zumi-app` with PKCE (S256), asking `openid offline_access app search browse`, and sends the code it gets back with its verifier. The service redeems it with the client secret, then refreshes the offline token with `scope=openid app` (`[sign_in] app_scope`), so the app's token is for `zumi-channel` and `zumi-api` and never carries `zumi-mcp`. It refuses a sign-in whose granted scope lacks `offline_access` or a scope in `[runs] scopes` with 401 `invalid_grant`, and checks the app token with `keycloak-auth` to learn the user. A sign-in it refuses after Keycloak issued the offline token, for any reason after the code is redeemed, such as a missing scope, a refused `openid app` refresh or a database failure, revokes that token at Keycloak's revocation endpoint; a failed revocation is logged.
 - **Offline tokens.** One per user in `offline_tokens`, encrypted with AES-256-GCM under `[sign_in] offline_token_encryption_key` (32 bytes in base64, a secret), with a random 12-byte nonce per row and the user's id as associated data, so a row can't be moved to another user. A new sign-in replaces the row and revokes the old token at Keycloak's revocation endpoint; a failed revocation is logged and the sign-in goes on. An offline token that can't be decrypted, such as after the key changes, counts as none: the app is asked to sign in again and run tokens are refused. Each offline token's own `exp` is 30 days after Keycloak issued it, and every refresh hands back a new one with the full grant, so after each refresh the service stores the new one, only if the row still holds the token it refreshed with, so a sign-in in between wins. A failure to store it is logged and the refreshed token is still returned.
-- **App sessions.** The session token is 32 random bytes in base64url, kept by the app in the OS keychain. `app_sessions` holds only its SHA-256 hash, one row per sign-in, and refuses it once it has gone unused for `[sign_in] session_idle` (30 days). Each refresh sets `last_used_at` and pushes `expires_at` to `session_idle` after it, so an app in use never signs in again and one left unused that long does. `/ws` and `/api` keep checking Keycloak app tokens, never session tokens.
+- **App sessions.** The session token is 32 random bytes in base64url, kept by the app in the OS keychain. `sessions` holds only its SHA-256 hash, one row per sign-in, and refuses it once it has gone unused for `[sign_in] session_idle` (30 days). Each refresh sets `last_used_at` and pushes `expires_at` to `session_idle` after it, so an app in use never signs in again and one left unused that long does. `/ws` and `/api` keep checking Keycloak app tokens, never session tokens.
 - **Runs.** The harness records a run when it starts one with the caller's token, exchanged for `zumi-api`. Every run gets the scopes in `[runs] scopes`, `search browse`. The harness decides which tools it offers. The run id is the harness's run id, a UUID.
 - **Run tokens.** The harness asks with its own client-credentials token, checked as a service account whose `client_id` is `[runs] client_id` (`zumi-harness`), and names the run and the user it runs for, as the harness recorded the run. A run that isn't that user's is refused like an unknown run, so a harness run whose id another user registered here never gets that user's token. The service refreshes the run's user's offline token with `scope=openid <run scopes>`, so Keycloak issues the token: the user as `sub`, audience `zumi-mcp`, only the run's scopes, 5 minutes. Each request is also the revocation check: a disabled user, or one whose access to `zumi-app` was removed, gets `agent_access_ended`. A run that ended, or started more than `[runs] max_age` (24 hours) ago, gets no more tokens.
 
@@ -197,7 +199,7 @@ sequenceDiagram
 The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. It runs stateless: it keeps no MCP session, answers each request on its own, as JSON, and needs no `initialize` before a call. Clients such as the harness open a session for each call anyway.
 
 - **Tokens.** Every request needs a run token from `/api/run-tokens`: a Keycloak token for the audience `zumi-mcp`, issued to a user, who is the caller. The app's token, for `zumi-api`, is refused. A request without a valid run token gets the `keycloak-auth` extractor's 401, the same as `/api`'s first 401 row, before MCP sees it; the harness then gets a fresh run token and retries once.
-- **Runs.** Every request also needs a `Run-Id` header naming a run in `runs` that belongs to the token's user, has not ended and started less than `[runs] max_age` ago. Otherwise the MCP server answers 403 before MCP sees it: `{"code":"forbidden"}` for a missing, malformed, unknown or another user's run, `{"code":"run_ended"}` for an ended or too-old one. While Postgres can't be reached the MCP server can't check the run, and answers 503 `{"code":"unavailable"}`.
+- **Runs.** Every request also needs a `Run-Id` header naming a run in `run_grants` that belongs to the token's user, has not ended and started less than `[runs] max_age` ago. Otherwise the MCP server answers 403 before MCP sees it: `{"code":"forbidden"}` for a missing, malformed, unknown or another user's run, `{"code":"run_ended"}` for an ended or too-old one. While Postgres can't be reached the MCP server can't check the run, and answers 503 `{"code":"unavailable"}`.
 - **Scopes.** Each MCP tool needs a scope in the run token's `scope` claim: `web_search` needs `search`. A call without it is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
 - **Hosts.** The MCP server answers only the `Host` values in `[mcp] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers only the tools marked read-only until approval cards exist (#20).
@@ -207,7 +209,7 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 
 ### Rerun dedupe
 
-The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. A run the harness takes over gets run tokens the same way, so its repeated calls reach the MCP server. The MCP server stores each call's result in `tool_results`, keyed by the user and that id:
+The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. A run the harness takes over gets run tokens the same way, so its repeated calls reach the MCP server. The MCP server stores each call's result in `tool_idempotency_keys`, keyed by the user and that id:
 
 | Column         | Holds                                    |
 | -------------- | ---------------------------------------- |
@@ -215,12 +217,12 @@ The harness sends each call's LangChain tool call id in the `Idempotency-Key` HT
 | `tool_call_id` | The `Idempotency-Key` the call came with |
 | `tool`         | The tool's name                          |
 | `arguments`    | The call's arguments, as JSON            |
-| `result`       | The whole MCP `CallToolResult`, as JSON  |
+| `response`     | The whole MCP `CallToolResult`, as JSON  |
 | `created_at`   | When it was stored                       |
 
 `call_tool` looks up the user and id first and returns the stored result without running the tool, when the stored call was to the same tool with the same arguments. A call with an id already stored for another tool or other arguments, as from a model that numbers its tool calls per turn, runs and is not stored. Otherwise it runs the tool and stores what it returned, unless the result is an error: a failed call did nothing worth keeping, and a rerun may succeed. Another user's call with the same id runs the tool for them. A call without the header, or with an empty one, always runs and is not stored. There is no status column: a row exists only once its result does.
 
-Every MCP tool reads only today, so `tool_results` failing never fails a call. When the lookup fails, such as when the table is missing, the tool runs as if nothing were stored, and when the result can't be stored, it is logged and returned anyway. A Postgres that can't be reached at all stops the call earlier, at the run check. A rerun then searches again rather than failing. `[database] acquire_timeout` (2s) bounds each wait for a connection, so a down Postgres adds at most two waits to a call.
+Every MCP tool reads only today, so `tool_idempotency_keys` failing never fails a call. When the lookup fails, such as when the table is missing, the tool runs as if nothing were stored, and when the result can't be stored, it is logged and returned anyway. A Postgres that can't be reached at all stops the call earlier, at the run check. A rerun then searches again rather than failing. `[database] acquire_timeout` (2s) bounds each wait for a connection, so a down Postgres adds at most two waits to a call.
 
 Search has no side effects, but its result is stored too, so a rerun gets the same sources. A tool that writes to the database stores its result in the same transaction as its write, so the write and the row commit together. The lookup takes no lock, so two reruns of the same call at once would both write; the first write tool must claim the row before it writes, such as by inserting it first and updating it with the result, and must fail without writing when it can't. A tool whose effect is outside, such as sending an email, records it in an outbox in that transaction, or passes the tool call id to the provider as its idempotency key. No write tool exists yet. Nothing deletes old rows yet; a rerun comes within the harness's `[runs] resume_within_s`, so rows older than that can be dropped.
 
@@ -228,7 +230,7 @@ Search has no side effects, but its result is stored too, so a rerun gets the sa
 sequenceDiagram
   participant H as Harness (zumi-harness)
   participant P as Zumi API MCP server
-  participant D as tool_results
+  participant D as tool_idempotency_keys
   participant S as Search providers
   participant R as Reranker
   H->>P: tools/call web_search, Bearer run token, Run-Id, Idempotency-Key: call id
@@ -288,12 +290,12 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_results` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_idempotency_keys` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables.
 
 | Table            | Columns                                                                                           | Holds                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | `offline_tokens` | `user_id` (key), `ciphertext`, `nonce`, `updated_at`                                              | Each user's offline token, encrypted                |
-| `app_sessions`   | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at` | One row per app sign-in                             |
-| `runs`           | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                    | Each run that may get run tokens, and when it ended |
+| `sessions`       | `id` (key), `user_id`, `token_hash` (unique, SHA-256), `created_at`, `last_used_at`, `expires_at` | One row per app sign-in                             |
+| `run_grants`     | `id` (key, the harness's run id), `user_id`, `scope`, `created_at`, `ended_at`                    | Each run that may get run tokens, and when it ended |
 
 Nothing deletes expired sessions or old runs yet.
