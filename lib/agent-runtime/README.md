@@ -19,27 +19,27 @@ pnpm exec nx run-many -t lint format:check test -p agent-runtime
 
 The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
 
-| Path                      | What it holds                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `proto/agent_runtime/v1/` | The gRPC contract, one file per service                                             |
-| `migrations/`             | The tables, in the `agent_runtime` schema                                           |
-| `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin        |
+| Path                      | What it holds                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `proto/agent_runtime/v1/` | The gRPC contract, one file per service                                                    |
+| `migrations/`             | The tables, in the `agent_runtime` schema                                                  |
+| `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin               |
 | `src/runs/`               | `Runs`, the queue order, promotion, yields, the pause, the one end procedure, and `Stream` |
-| `src/worker/`             | `Worker.Lease`, the lease registry, the heartbeat, fail-stop and the sweep          |
-| `src/threads/`            | `Threads`, and deleting a thread                                                    |
-| `src/ends.rs`             | `Ends`, which hands out and settles the notices that a run ended                    |
-| `src/checkpoints/`        | `Checkpoints`, and the delta channel history in `delta.rs`                          |
-| `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                            |
-| `tests/integration/`      | One test program that starts the server on a temporary socket against a test database |
+| `src/worker/`             | `Worker.Lease`, the lease registry, the heartbeat, fail-stop and the sweep                 |
+| `src/threads/`            | `Threads`, and deleting a thread                                                           |
+| `src/ends.rs`             | `Ends`, which hands out and settles the notices that a run ended                           |
+| `src/checkpoints/`        | `Checkpoints`, and the delta channel history in `delta.rs`                                 |
+| `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                   |
+| `tests/integration/`      | One test program that starts the server on a temporary socket against a test database      |
 
 ## Libraries
 
-| Need             | Library                                                     |
-| ---------------- | ----------------------------------------------------------- |
-| gRPC             | `tonic`, with `tonic-health` and `tonic-types` error details |
-| Proto compiling  | `protox`, so the build needs no `protoc`                    |
-| Postgres         | `sqlx`, with `query!` checked against `.sqlx/`              |
-| Trace of a call  | `telemetry`'s `OtelGrpcLayer`                               |
+| Need            | Library                                                      |
+| --------------- | ------------------------------------------------------------ |
+| gRPC            | `tonic`, with `tonic-health` and `tonic-types` error details |
+| Proto compiling | `protox`, so the build needs no `protoc`                     |
+| Postgres        | `sqlx`, with `query!` checked against `.sqlx/`               |
+| Trace of a call | `telemetry`'s `OtelGrpcLayer`                                |
 
 ## Attribution
 

@@ -27,25 +27,25 @@ flowchart LR
 
 The contract is in `proto/agent_runtime/v1/`. Ids are UUIDs that the caller chooses.
 
-| Service       | Calls                                                                 | What they do                                                                              |
-| ------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `Runs`        | `Create`, `Get`, `List`, `Update`, `SendNow`, `Cancel`, `Stream`      | Add a run to a thread's queue, read and page through runs, change or stop one, and follow its events |
-| `Threads`     | `Get`, `Cancel`, `Release`, `Delete`                                  | Read a thread, cancel all its runs, lift its pause, or delete it                          |
-| `Worker`      | `Lease`                                                               | Hand a pending run to a worker, and carry its events, checkpoints, steers and end         |
-| `Ends`        | `Take`, `Settle`                                                      | Hand out the runs whose end the harness has not handled yet, and mark them handled        |
-| `Checkpoints` | `GetTuple`, `List`, `GetDeltaChannelHistory`, `Put`, `PutWrites`, `DeleteThread` | LangGraph's checkpointer, for reads and for writes made outside a run           |
-| `Health`      | `Check`, `Watch`                                                      | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                      |
+| Service       | Calls                                                                            | What they do                                                                                         |
+| ------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `Runs`        | `Create`, `Get`, `List`, `Update`, `SendNow`, `Cancel`, `Stream`                 | Add a run to a thread's queue, read and page through runs, change or stop one, and follow its events |
+| `Threads`     | `Get`, `Cancel`, `Release`, `Delete`                                             | Read a thread, cancel all its runs, lift its pause, or delete it                                     |
+| `Worker`      | `Lease`                                                                          | Hand a pending run to a worker, and carry its events, checkpoints, steers and end                    |
+| `Ends`        | `Take`, `Settle`                                                                 | Hand out the runs whose end the harness has not handled yet, and mark them handled                   |
+| `Checkpoints` | `GetTuple`, `List`, `GetDeltaChannelHistory`, `Put`, `PutWrites`, `DeleteThread` | LangGraph's checkpointer, for reads and for writes made outside a run                                |
+| `Health`      | `Check`, `Watch`                                                                 | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                                 |
 
 A refused call carries a gRPC code and an `ErrorInfo` with the domain `agent-runtime` and one of these reasons:
 
-| Reason                | Code                  | When                                                                                     |
-| --------------------- | --------------------- | ---------------------------------------------------------------------------------------- |
-| `RUN_NOT_FOUND`       | `NOT_FOUND`           | No run has that id, or its thread was deleted                                            |
-| `THREAD_NOT_FOUND`    | `NOT_FOUND`           | No thread has that id, or it was deleted                                                 |
-| `RUN_ON_OTHER_THREAD` | `ALREADY_EXISTS`      | The run id is already used on another thread                                             |
+| Reason                | Code                  | When                                                                                                                                        |
+| --------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RUN_NOT_FOUND`       | `NOT_FOUND`           | No run has that id, or its thread was deleted                                                                                               |
+| `THREAD_NOT_FOUND`    | `NOT_FOUND`           | No thread has that id, or it was deleted                                                                                                    |
+| `RUN_ON_OTHER_THREAD` | `ALREADY_EXISTS`      | The run id is already used on another thread                                                                                                |
 | `THREAD_NOT_IDLE`     | `FAILED_PRECONDITION` | A `reject` run on a busy thread, or a checkpoint write while a run holds the thread; the metadata gives `thread_status` and `active_run_id` |
-| `THREAD_CHANGED`      | `FAILED_PRECONDITION` | An answer or `Release` names a pause the thread no longer has; the metadata gives `thread_status` and `interrupted_by` |
-| `RUN_NOT_QUEUED`      | `FAILED_PRECONDITION` | `Update`, `SendNow` or a queued-only `Cancel` on a run that already started              |
+| `THREAD_CHANGED`      | `FAILED_PRECONDITION` | An answer or `Release` names a pause the thread no longer has; the metadata gives `thread_status` and `interrupted_by`                      |
+| `RUN_NOT_QUEUED`      | `FAILED_PRECONDITION` | `Update`, `SendNow` or a queued-only `Cancel` on a run that already started                                                                 |
 
 ## Tables
 
@@ -81,13 +81,13 @@ A worker opens `Worker.Lease`, a stream both ways, and sends `Acquire` with the 
 
 While it holds the lease the worker sends:
 
-| Frame           | What the runtime does                                                                                       |
-| --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `Events`        | Buffers the events and writes them once `streams.batch_size` events or `streams.batch_bytes` bytes wait, or `streams.batch_linger` after the first |
-| `PutCheckpoint`, `PutWrites` | Writes the buffered events and the checkpoint in one transaction, then answers `Saved`         |
-| `TakeSteers`    | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `Steers` with their inputs, oldest first |
-| `Finish`        | Writes the buffered events, ends the run with the status, result or error given, and answers `Done`        |
-| `Requeue`       | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `Done`          |
+| Frame                        | What the runtime does                                                                                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Events`                     | Buffers the events and writes them once `streams.batch_size` events or `streams.batch_bytes` bytes wait, or `streams.batch_linger` after the first                                     |
+| `PutCheckpoint`, `PutWrites` | Writes the buffered events and the checkpoint in one transaction, then answers `Saved`                                                                                                 |
+| `TakeSteers`                 | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `Steers` with their inputs, oldest first |
+| `Finish`                     | Writes the buffered events, ends the run with the status, result or error given, and answers `Done`                                                                                    |
+| `Requeue`                    | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `Done`                                                                                     |
 
 Every write first checks, under a row lock, that the run is still `running` at the lease's attempt. When it is not, the worker gets `Lost` and the write is dropped.
 
