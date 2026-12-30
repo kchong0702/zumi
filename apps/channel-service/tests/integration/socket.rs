@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio_tungstenite::tungstenite::{self, http::StatusCode};
 use uuid::Uuid;
@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::common::{
     Env, Frame, WAIT,
     fakes::{FakeHarness, Script},
+    user_message,
 };
 
 fn now() -> u64 {
@@ -15,6 +16,13 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs()
+}
+
+fn message_with(field: &str, value: Value) -> String {
+    let mut message = user_message(Uuid::new_v4(), "Hi");
+    message[field] = value;
+
+    message.to_string()
 }
 
 fn refused_with(result: Result<crate::common::Client, tungstenite::Error>) -> StatusCode {
@@ -80,7 +88,7 @@ async fn closes_a_socket_whose_auth_message_fails(_: PgPoolOptions, options: PgC
         ("no auth message", None),
         (
             "a first message that isn't auth",
-            Some(json!({ "type": "message", "id": Uuid::new_v4(), "text": "hi" })),
+            Some(user_message(Uuid::new_v4(), "hi")),
         ),
         (
             "an expired token",
@@ -252,14 +260,23 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
         ("an unknown type", r#"{"type":"dance"}"#.to_owned()),
         (
             "a message whose id isn't a UUID",
-            r#"{"type":"message","id":"1","text":"hi"}"#.to_owned(),
+            message_with("id", json!("1")),
         ),
         (
             "a message with no text",
-            format!(
-                r#"{{"type":"message","id":"{}","text":"  "}}"#,
-                Uuid::new_v4()
-            ),
+            user_message(Uuid::new_v4(), "  ").to_string(),
+        ),
+        (
+            "a message without a threadId",
+            message_with("threadId", Value::Null),
+        ),
+        (
+            "a message whose threadId isn't a UUID",
+            message_with("threadId", json!("1")),
+        ),
+        (
+            "a message in an unknown mode",
+            message_with("mode", json!("fast")),
         ),
         (
             "a resume without a runId",
@@ -308,7 +325,7 @@ async fn closes_a_socket_that_sends_a_message_over_32_kib(
     let mut client = env.connect(Uuid::new_v4()).await;
 
     client
-        .send(json!({ "type": "message", "id": Uuid::new_v4(), "text": "x".repeat(32 << 10) }))
+        .send(user_message(Uuid::new_v4(), &"x".repeat(32 << 10)))
         .await;
 
     let frame = client.next().await;

@@ -1,6 +1,6 @@
-use crate::domain::EventId;
+use crate::domain::{EventId, UserMessage};
 
 pub(crate) enum Begin {
-    Post(String),
+    Post(UserMessage),
     After(EventId),
 }

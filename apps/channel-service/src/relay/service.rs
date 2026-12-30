@@ -19,7 +19,9 @@ use crate::{
     agent_runs::AgentRunRepository,
     clients::harness::{self, Events, Harness},
     config,
-    domain::{AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, RunAction},
+    domain::{
+        AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, RunAction, UserMessage,
+    },
     relay::{Begin, Error},
     socket::{ErrorCode, ServerMessage, StreamState},
     users::Users,
@@ -36,7 +38,7 @@ struct RelayHandle {
 
 struct Relay {
     run: AgentRun,
-    text: Option<String>,
+    message: Option<UserMessage>,
     last: EventId,
     saved: EventId,
     saved_at: Option<Instant>,
@@ -126,8 +128,8 @@ impl Relays {
     async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
         let token = self.token(relay.run.user_id).await?;
 
-        Ok(match &relay.text {
-            Some(text) => self.harness.post_run(&token, &relay.run, text).await?,
+        Ok(match &relay.message {
+            Some(message) => self.harness.post_run(&token, &relay.run, message).await?,
             None => self.harness.events(&token, &relay.run, relay.last).await?,
         })
     }
@@ -170,7 +172,7 @@ impl Relays {
             Some(Ok(events)) => events,
         };
 
-        if relay.text.take().is_some() {
+        if relay.message.take().is_some() {
             relay.run.lease(self.owner);
 
             if let Err(error) = self.runs.insert(&relay.run).await {
@@ -277,7 +279,7 @@ impl Relays {
     }
 
     async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
-        if relay.text.is_none() {
+        if relay.message.is_none() {
             let previous_owner = relay.run.owner;
             relay.run.lease(self.owner);
 
@@ -413,14 +415,14 @@ impl Relays {
 
         let span = info_span!("relay run", run_id = %run.id);
 
-        let (text, last) = match begin {
-            Begin::Post(text) => (Some(text), EventId::default()),
+        let (message, last) = match begin {
+            Begin::Post(message) => (Some(message), EventId::default()),
             Begin::After(last) => (None, last),
         };
 
         let relay = Relay {
             run,
-            text,
+            message,
             last,
             saved: last,
             saved_at: None,

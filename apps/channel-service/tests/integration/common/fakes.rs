@@ -11,7 +11,7 @@ use std::{
 use axum::{
     Form, Json, Router,
     body::{Body, Bytes},
-    extract::{Path, State},
+    extract::State,
     http::{HeaderMap, Method, StatusCode, Uri, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -176,6 +176,7 @@ pub struct Script {
     pub post_status: Option<StatusCode>,
     pub post_sends: Option<usize>,
     pub post_then: Vec<Chunk>,
+    pub others_thread: Option<Uuid>,
     pub events_failures: usize,
     pub events_replay: bool,
     pub action_status: Option<StatusCode>,
@@ -263,10 +264,33 @@ fn record(
 
 async fn post_run(
     State(harness): State<Arc<FakeHarness>>,
+    uri: Uri,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    record(&harness, "POST", "/runs".into(), &headers, Some(body));
+    let thread = body["threadId"].clone();
+
+    record(
+        &harness,
+        "POST",
+        uri.path().to_owned(),
+        &headers,
+        Some(body),
+    );
+
+    if harness
+        .script
+        .lock()
+        .unwrap()
+        .others_thread
+        .is_some_and(|others| thread == json!(others))
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": format!("No thread {thread}") })),
+        )
+            .into_response();
+    }
 
     let (status, chunks) = {
         let script = harness.script.lock().unwrap();
@@ -288,16 +312,10 @@ async fn post_run(
 
 async fn run_events(
     State(harness): State<Arc<FakeHarness>>,
-    Path(run_id): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    record(
-        &harness,
-        "GET",
-        format!("/runs/{run_id}/events"),
-        &headers,
-        None,
-    );
+    record(&harness, "GET", uri.path().to_owned(), &headers, None);
 
     let chunks = {
         let mut script = harness.script.lock().unwrap();
@@ -321,17 +339,10 @@ async fn run_events(
 
 async fn cancel_run(
     State(harness): State<Arc<FakeHarness>>,
-    Path(run_id): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> StatusCode {
-    record(
-        &harness,
-        "POST",
-        format!("/runs/{run_id}/cancel"),
-        &headers,
-        None,
-    );
-
+    record(&harness, "POST", uri.path().to_owned(), &headers, None);
     let status = harness.script.lock().unwrap().action_status;
 
     status.unwrap_or(StatusCode::ACCEPTED)
