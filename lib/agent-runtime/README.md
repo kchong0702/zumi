@@ -28,6 +28,8 @@ async with AgentRuntime.start(settings) as runtime:
             ...
 ```
 
+A `GraphHandler`'s `retry_on` lists the errors worth another attempt, such as a dropped database connection. Such an error puts the run back in the queue, which costs it an attempt, and the run ends as an error with code `attempts_exhausted` after `leases.max_attempts` attempts. Any other error ends the run as an error with code `unhandled`.
+
 - [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, leases, streams and the checkpoints.
 - [Getting started](docs/development/getting-started.md): running it locally, migrations and checks.
 
