@@ -165,7 +165,7 @@ Deep research writes a plan and waits for the user. The app gets the waiting pla
 | `{"type":"edit","change":<text>}` | `{"type":"respond","message":<change>}` | The research agent plans again with the change, and the run ends with `RUN_FINISHED` and an `interrupt` outcome: the new plan waits |
 | `{"type":"discard"}`              | `{"type":"reject"}`                     | The run ends without any research                                                                                                   |
 
-The run is relayed, recorded, resumed, cancelled and refused like a message's run, and its id is reused in the same way. A decision on a thread where no plan waits ends with `RUN_ERROR` and code `invalid_resume`.
+The run is relayed, recorded, resumed, cancelled and refused like a message's run, and its id is reused in the same way. A decision on a thread where no plan waits ends with `RUN_ERROR` and code `invalid_resume`. At the user's daily limit `start` and `edit` stream the limit's text and end with `RUN_FINISHED`, `result` `{"refused":"daily_limit"}` and the same `interrupt` outcome: the plan still waits.
 
 ### Answering an action
 

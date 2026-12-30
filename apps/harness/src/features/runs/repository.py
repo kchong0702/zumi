@@ -28,6 +28,7 @@ from src.features.runs.schemas import ModelUsage, RunInputWrite, RunRead, ToolUs
 from src.features.runs.selects import page_start
 from src.features.threads.enums import MessageRole
 from src.features.threads.models import Message, Thread
+from src.shared.outbox.constants import NEXT_MIDNIGHT
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, ThreadWakePayload
 
@@ -338,3 +339,16 @@ async def update_run_end(
             )
         )
     return True
+
+
+async def create_wake_tomorrow(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: UUID
+) -> None:
+    """Adds a threads.wake message for the thread, in run_id's trace, due the next
+    midnight UTC"""
+    async with sessions.begin() as session:
+        await create_outbox_messages(
+            session,
+            [ThreadWakePayload(thread_id=thread_id, run_id=str(run_id))],
+            NEXT_MIDNIGHT,
+        )

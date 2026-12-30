@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
@@ -36,6 +36,10 @@ class Executable(BaseModel):
     forced_tools: dict[Mode, str] = {}
     """The tool the agent's first model call of a run must call, by the message's mode,
     deep_research on a research thread; a mode not listed leaves the model free"""
+
+    decision_refusal: Callable[[UUID], Awaitable[str | None]] | None = None
+    """The reply to a user's decision at their daily limit, given the user, none under
+    it; a decision that gets one, any but to discard, leaves what it is on waiting"""
 
     open_graph: Callable[
         [UUID, RunTokenAuth | None, UUID, Collection[str]],

@@ -27,6 +27,10 @@ class RunErrorCode(StrEnum):
     """The decision the run resumed with doesn't fit what the agent waits for, which
     still waits"""
 
+    daily_limit = "daily_limit"
+    """The user's daily limit refused the decision the run resumed with; what it was on
+    still waits"""
+
     tools_unavailable = "tools_unavailable"
     """The Zumi API didn't register the run, so it could reach none of the user's
     tools"""

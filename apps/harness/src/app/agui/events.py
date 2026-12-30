@@ -27,6 +27,7 @@ from ag_ui.core import (
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from ag_ui_langgraph.agent import PreparedStream
+from ag_ui_langgraph.interrupts import lg_interrupts_to_agui
 from ag_ui_langgraph.types import State
 from ag_ui_langgraph.utils import agui_messages_to_langchain
 from anthropic import AnthropicError
@@ -315,15 +316,42 @@ async def agent_events(
                 return
             if not turn.resume and goes_on is turn:
                 await _turn_down(graph, config)
-            if turn.resume and not resumed:
+            if turn.resume and goes_on is turn:
                 state = await graph.aget_state(config)
-                if {entry.interrupt_id for entry in turn.resume} - {
+                waits = {entry.interrupt_id for entry in turn.resume} <= {
                     interrupt.id for interrupt in state.interrupts
-                }:
+                }
+                if not waits and not resumed:
                     finished = True
                     yield RunErrorEvent(
                         message="The decision is on something that no longer waits.",
                         code=RunErrorCode.invalid_resume,
+                    )
+                    return
+                refusal = (
+                    await served.decision_refusal(user_id)
+                    if waits
+                    and served.decision_refusal is not None
+                    and any(
+                        not isinstance(entry.payload, dict)
+                        or entry.payload.get("type") != "reject"
+                        for entry in turn.resume
+                    )
+                    else None
+                )
+                if refusal is not None:
+                    message_id = str(uuid4())
+                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
+                    yield TextMessageContentEvent(message_id=message_id, delta=refusal)
+                    yield TextMessageEndEvent(message_id=message_id)
+                    finished = True
+                    yield RunFinishedEvent(
+                        thread_id=turn.thread_id,
+                        run_id=turn.run_id,
+                        result={"refused": RunErrorCode.daily_limit},
+                        outcome=RunFinishedInterruptOutcome(
+                            interrupts=lg_interrupts_to_agui(state.interrupts)
+                        ),
                     )
                     return
             agent = _ResumingAgent(

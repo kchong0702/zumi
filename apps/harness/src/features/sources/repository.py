@@ -36,6 +36,7 @@ from src.features.threads.enums import ThreadKind
 from src.features.threads.models import Thread
 from src.shared.author.enums import Author
 from src.shared.background_work.enums import BackgroundWork
+from src.shared.outbox.constants import NEXT_MIDNIGHT
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import CitationRefreshPayload
 
@@ -69,9 +70,6 @@ _READ_VERSION = and_(
 
 _NOT_TEXT = (SourceKind.snippet, SourceKind.image)
 """The kinds of snapshot that aren't a source's text"""
-
-_NEXT_MIDNIGHT = func.date_trunc("day", func.now(), "UTC") + timedelta(days=1)
-"""The next midnight UTC"""
 
 _UNREAD = and_(
     ~exists().where(models.ResearchRead.source_id == models.ResearchSource.id),
@@ -175,7 +173,7 @@ async def _create_refreshes(session: AsyncSession, source_id: UUID) -> None:
     )
     outdated = upsert(models.OutdatedCitation).values(
         [
-            {"user_id": user, "source_id": source_id, "next_attempt_at": _NEXT_MIDNIGHT}
+            {"user_id": user, "source_id": source_id, "next_attempt_at": NEXT_MIDNIGHT}
             for user in users
         ]
     )
@@ -734,14 +732,14 @@ async def create_refresh_tomorrow(
                 models.OutdatedCitation.user_id == user_id,
                 models.OutdatedCitation.source_id == source_id,
             )
-            .values(next_attempt_at=_NEXT_MIDNIGHT + timedelta(days=1))
+            .values(next_attempt_at=NEXT_MIDNIGHT + timedelta(days=1))
             .returning(models.OutdatedCitation.source_id)
         )
         if moved is not None:
             await create_outbox_messages(
                 session,
                 [CitationRefreshPayload(user_id=user_id, source_id=source_id)],
-                _NEXT_MIDNIGHT,
+                NEXT_MIDNIGHT,
             )
 
 
@@ -764,7 +762,7 @@ async def update_outdated_citation(
 ) -> None:
     """Records how many times outdated_citation was tried again, due again the next
     midnight UTC"""
-    outdated_citation.next_attempt_at = _NEXT_MIDNIGHT
+    outdated_citation.next_attempt_at = NEXT_MIDNIGHT
     await session.flush()
 
 

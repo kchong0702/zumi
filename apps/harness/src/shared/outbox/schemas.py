@@ -69,4 +69,4 @@ class ThreadWakePayload(OutboxPayload):
     """The thread whose agent started the task, which the wake runs on"""
 
     run_id: str
-    """The task's run that ended"""
+    """The run whose trace the wake joins, such as the task's run that ended"""
