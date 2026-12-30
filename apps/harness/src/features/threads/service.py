@@ -21,6 +21,7 @@ from src.features.threads.repository import (
 )
 from src.features.threads.schemas import (
     DeepResearchProgress,
+    DeepResearchStep,
     MessageRead,
     ThreadRead,
 )
@@ -95,10 +96,15 @@ class ThreadService:
             marks = state.get("plan_marks", {})
             return research.model_copy(
                 update={
-                    "steps": len(plan["sub_questions"]),
-                    "steps_done": sum(
-                        mark["status"] != "open" for mark in marks.values()
-                    ),
+                    "steps": [
+                        DeepResearchStep(
+                            question=question,
+                            status=marks[str(number)]["status"]
+                            if str(number) in marks
+                            else "open",
+                        )
+                        for number, question in enumerate(plan["sub_questions"], 1)
+                    ],
                     "round": state["research_round"],
                     "max_rounds": self._max_rounds,
                     "note": plan["note"],
@@ -118,11 +124,14 @@ class ThreadService:
             return research
         return research.model_copy(
             update={
-                "steps": len(proposed.value["args"]["sub_questions"]),
-                "steps_done": 0,
+                "steps": [
+                    DeepResearchStep(question=question, status="open")
+                    for question in proposed.value["args"]["sub_questions"]
+                ],
                 "round": 0,
                 "max_rounds": self._max_rounds,
                 "note": proposed.value["args"]["note"],
+                "interrupt_id": proposed.id,
             }
         )
 
@@ -149,10 +158,10 @@ class ThreadService:
                         question=question,
                         elapsed_s=elapsed_s,
                         steps=None,
-                        steps_done=None,
                         round=None,
                         max_rounds=None,
                         note=None,
+                        interrupt_id=None,
                     )
                 )
             )
