@@ -216,6 +216,11 @@ async fn refuses_an_answer_it_cannot_record() {
             "already_answered",
         ),
         (
+            StatusCode::PAYMENT_REQUIRED,
+            StatusCode::PAYMENT_REQUIRED,
+            "daily_limit_reached",
+        ),
+        (
             StatusCode::UNPROCESSABLE_ENTITY,
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_request",
