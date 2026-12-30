@@ -41,7 +41,7 @@ from tests.agents.sothoth.test_completion_gate import PODS
 from tests.agents.sothoth.test_deep_research import _kept
 from tests.agents.sothoth.test_research_limits import SPEND
 from tests.agents.sothoth.test_sources import _call, _reader
-from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel
+from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES, Uploads
 
 pytestmark = [
@@ -81,7 +81,7 @@ class _Researchers(ScriptedChatModel):
         return ChatResult(
             generations=[
                 ChatGeneration(
-                    message=reply,
+                    message=with_usage(reply),
                     generation_info={
                         "normalized_finish_reason": "tool_call"
                         if reply.tool_calls
