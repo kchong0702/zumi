@@ -310,6 +310,7 @@ def _open(
         UUID(USER),
         agent=load_agents(settings.agents, settings.models)["sothoth"],
         model=lambda: model,
+        model_middleware=list,
         recursion_limit=load_agents(settings.agents, settings.models)[
             "sothoth"
         ].profile.recursion_limit,

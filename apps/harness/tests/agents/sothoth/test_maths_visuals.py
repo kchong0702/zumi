@@ -442,6 +442,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         uuid4(),
         agent=load_agents(settings.agents, settings.models)["sothoth"],
         model=lambda: model,
+        model_middleware=list,
         recursion_limit=load_agents(settings.agents, settings.models)[
             "sothoth"
         ].profile.recursion_limit,

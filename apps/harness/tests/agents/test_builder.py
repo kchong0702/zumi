@@ -2,14 +2,15 @@ import shutil
 from pathlib import Path
 
 from deepagents.backends import FilesystemBackend
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agents import Agent, build_agent
-from src.core.config import AgentSettings, ModelSettings
+from src.agents import Agent, build_agent, model_call_middleware
+from src.core.config import AgentSettings, ModelRetrySettings, ModelSettings
 from src.core.wiki import WIKI_PERMISSIONS
-from tests.conftest import ScriptedChatModel
+from tests.conftest import RateLimitedChatModel, ScriptedChatModel
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GREETER = AgentSettings(
@@ -458,3 +459,27 @@ async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path)
         "config",
     ]
     assert (wiki / ".git/config").read_text() == "[remote]\n"
+
+
+async def test_a_rate_limited_model_call_is_tried_again_by_the_agent_and_its_subagent():
+    model = RateLimitedChatModel(
+        limited={1, 3},
+        replies=[
+            _call(
+                "task", description="Greet Lovelace", subagent_type="general-purpose"
+            ),
+            AIMessage("Hello, Ada!"),
+            AIMessage("The subagent greeted her."),
+        ],
+    )
+
+    result = await _ask(
+        model,
+        subagents=[GENERAL_PURPOSE_SUBAGENT],
+        model_middleware=model_call_middleware(ModelRetrySettings(initial_delay_s=0)),
+    )
+
+    [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert greeted.text == "Hello, Ada!"
+    assert result["messages"][-1].text == "The subagent greeted her."
+    assert model.calls == 5

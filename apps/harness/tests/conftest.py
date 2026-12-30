@@ -17,6 +17,7 @@ from typing import Any, override
 from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
+import httpx
 import jwt
 import nats
 import pytest
@@ -32,6 +33,7 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from langchain_openai.chat_models.base import OpenAIRateLimitError
 from mlflow import MlflowClient
 from nats.js.errors import NotFoundError
 from opentelemetry import trace
@@ -352,6 +354,32 @@ class ScriptedChatModel(BaseChatModel):
                 ],
             ),
         )
+
+
+class RateLimitedChatModel(ScriptedChatModel):
+    limited: set[int]
+    calls: int = 0
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Fails the calls whose number, from 1, is in limited as OpenAI's rate limit
+        does, and answers the others as ScriptedChatModel does"""
+        self.calls += 1
+        if self.calls in self.limited:
+            raise OpenAIRateLimitError(
+                "Rate limit reached",
+                response=httpx.Response(
+                    429, request=httpx.Request("POST", "https://api.openai.com")
+                ),
+                body=None,
+            )
+        return super()._generate(messages, stop, run_manager, **kwargs)
 
 
 class KeptUsage(RunUsage):

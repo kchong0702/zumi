@@ -1053,6 +1053,26 @@ class SummarizationSettings(BaseModel):
     """The latest messages a summary leaves as they are"""
 
 
+class ModelRetrySettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_retries: int = Field(default=2, ge=0)
+    """Times an agent's failed model call is tried again, unless LangChain marks its
+    error as one that fails again, such as a refused key"""
+
+    initial_delay_s: float = Field(default=1.0, ge=0)
+    """Seconds before the first try again, give or take a quarter"""
+
+    backoff_factor: float = Field(default=2.0, ge=0)
+    """What each wait is multiplied by for the next one; 0 waits initial_delay_s
+    each time"""
+
+    max_delay_s: float = Field(default=60.0, ge=0)
+    """Longest wait before a try again"""
+
+
 class LabelSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1388,6 +1408,9 @@ class Settings(BaseSettings):
 
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
+
+    model_retry: ModelRetrySettings = Field(default_factory=ModelRetrySettings)
+    """How an agent's failed model calls are tried again"""
 
     wiki: WikiSettings = Field(default_factory=WikiSettings)
     """Where runs keep their checkouts of each user's wiki and how they save it"""

@@ -68,6 +68,7 @@ def _tool(drawer: ScriptedChatModel, sandbox: DrawSandbox, wiki: Path, **setting
 
     return draw_diagram_tool(
         lambda: drawer,
+        [],
         20,
         started,
         wiki,

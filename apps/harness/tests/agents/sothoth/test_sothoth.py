@@ -315,6 +315,7 @@ async def _prove_in_sothoth(
         uuid4(),
         load_agents(settings.agents, settings.models)["sothoth"],
         model=lambda: model,
+        model_middleware=list,
         recursion_limit=load_agents(settings.agents, settings.models)[
             "sothoth"
         ].profile.recursion_limit,

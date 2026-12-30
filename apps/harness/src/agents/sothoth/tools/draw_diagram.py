@@ -1,10 +1,11 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial, update_wrapper
 from pathlib import Path, PurePosixPath
 
 import structlog
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
@@ -93,6 +94,7 @@ async def _graphviz_drawing(
 
 async def _draw(
     model: Callable[[], BaseChatModel],
+    middleware: Sequence[AgentMiddleware],
     recursion_limit: int | None,
     sandbox: Sandbox,
     wiki: Path,
@@ -138,6 +140,7 @@ async def _draw(
             ),
         ],
         system_prompt=read_prompt(Path(__file__).parents[1] / "drawer.md"),
+        middleware=middleware,
         state_schema=DrawerState,
         name="drawer",
     ).with_config(recursion_limit=recursion_limit)
@@ -185,6 +188,7 @@ async def _draw(
 
 async def _draw_diagram(
     model: Callable[[], BaseChatModel],
+    middleware: Sequence[AgentMiddleware],
     recursion_limit: int | None,
     sandbox: Sandbox,
     wiki: Path,
@@ -199,6 +203,7 @@ async def _draw_diagram(
     try:
         return await _draw(
             model,
+            middleware,
             recursion_limit,
             sandbox,
             wiki,
@@ -217,18 +222,21 @@ async def _draw_diagram(
 
 def draw_diagram_tool(
     model: Callable[[], BaseChatModel],
+    middleware: Sequence[AgentMiddleware],
     recursion_limit: int | None,
     sandbox: Sandbox,
     wiki: Path,
     settings: DiagramSettings,
 ) -> BaseTool:
-    """draw_diagram, which has the drawer, on a new chat model from model, draw a spec
-    in sandbox and save it in the wiki checkout at wiki"""
+    """draw_diagram, which has the drawer, on a new chat model from model whose calls go
+    through middleware, draw a spec in sandbox and save it in the wiki checkout at
+    wiki"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(
                 _draw_diagram,
                 model,
+                middleware,
                 recursion_limit,
                 sandbox,
                 wiki,

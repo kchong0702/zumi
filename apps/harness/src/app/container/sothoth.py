@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -9,7 +9,11 @@ import structlog
 from deepagents.backends import FilesystemBackend
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from dependency_injector import containers, providers
-from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    HumanInTheLoopMiddleware,
+    ToolErrorMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -18,7 +22,7 @@ from langgraph.store.base import BaseStore
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents import Agent, build_agent
+from src.agents import Agent, build_agent, model_call_middleware
 from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
@@ -150,6 +154,7 @@ async def open_sothoth(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
     checkpointer: Callable[[], BaseCheckpointSaver],
     browser: BrowserCommand | BrowserServer | E2BBrowser,
@@ -196,7 +201,8 @@ async def open_sothoth(
     claims it records only then, the quiz skill's tools and, with an E2B key, Lean
     proofs, offered by skill, quick and deep research's limits, the user's own spend
     limits and, only when it retains, the user's messages sent to steer the run; while
-    the user has Research off, only refresh runs"""
+    the user has Research off, only refresh runs; its and the drawer's model calls go
+    through model_middleware"""
     preferences = await get_preferences(store(), user_id)
     spend = preferences.limited(spend)
     bill = partial(save_sandbox, sessions, spend, user_id, run_id)
@@ -392,6 +398,7 @@ async def open_sothoth(
                         else [
                             draw_diagram_tool(
                                 model,
+                                model_middleware(),
                                 recursion_limit,
                                 drawing.backend,
                                 checkout.path,
@@ -549,6 +556,7 @@ async def open_sothoth(
                     ),
                     QuickSearchLimitMiddleware(quick_research),
                 ],
+                model_middleware=model_middleware(),
                 subagents=[
                     {
                         **GENERAL_PURPOSE_SUBAGENT,
@@ -653,6 +661,11 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model for sothoth's model"""
 
+    model_middleware = providers.Factory(
+        model_call_middleware, settings.provided.model_retry
+    )
+    """New middleware that sothoth's and its subagents' model calls go through"""
+
     merge_model = providers.Factory(
         llm_provider,
         settings.provided.wiki.merge_model,
@@ -725,6 +738,7 @@ class SothothContainer(containers.DeclarativeContainer):
             open_sothoth,
             agent=registry.provided["sothoth"],
             model=model.provider,
+            model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["sothoth"].profile.recursion_limit,
             checkpointer=checkpointer.provider,
             browser=settings.provided.browser_connection,

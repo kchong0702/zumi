@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 from typing import Protocol
@@ -8,7 +8,11 @@ from uuid import UUID
 from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from dependency_injector import containers, providers
 from langchain.agents import create_agent
-from langchain.agents.middleware import SummarizationMiddleware, ToolErrorMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    SummarizationMiddleware,
+    ToolErrorMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
@@ -20,7 +24,7 @@ from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from z0_guardrail import ApprovalCheckSettings
 
-from src.agents import Agent, described
+from src.agents import Agent, described, model_call_middleware
 from src.agents.learner import LearnerMiddleware
 from src.agents.memory import (
     MemoryRecallMiddleware,
@@ -120,6 +124,7 @@ async def open_zumi(
     user_id: UUID,
     agent: Agent,
     model: Callable[[], BaseChatModel],
+    model_middleware: Callable[[], Sequence[AgentMiddleware]],
     recursion_limit: int | None,
     checkpointer: Callable[[], BaseCheckpointSaver],
     open_research_agent: OpenSothoth,
@@ -146,7 +151,7 @@ async def open_zumi(
     installed, the time where the user is, the user's memories, recalled and kept, deep
     research as background tasks and the user's messages sent to steer the run, without
     what the user switched off and within the cost they let one run and one day
-    have"""
+    have, its model calls going through model_middleware"""
     preferences = await get_preferences(store(), user_id)
     off = preferences.capabilities_off
     limits = preferences.limited(spend)
@@ -246,6 +251,7 @@ async def open_zumi(
             ),
             tasks,
             *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
+            *model_middleware(),
         ],
         checkpointer=checkpointer(),
         name=agent.name,
@@ -291,6 +297,11 @@ class ZumiContainer(containers.DeclarativeContainer):
     )
     """A new chat model for zumi's model"""
 
+    model_middleware = providers.Factory(
+        model_call_middleware, settings.provided.model_retry
+    )
+    """New middleware that zumi's model calls go through"""
+
     check_model = providers.Factory(
         llm_provider,
         settings.provided.approvals.check_model,
@@ -314,6 +325,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             open_zumi,
             agent=registry.provided["zumi"],
             model=model.provider,
+            model_middleware=model_middleware.provider,
             recursion_limit=registry.provided["zumi"].profile.recursion_limit,
             checkpointer=checkpointer.provider,
             open_research_agent=open_research_agent,
