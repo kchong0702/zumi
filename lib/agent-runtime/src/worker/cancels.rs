@@ -6,7 +6,7 @@ use tracing::warn;
 use crate::{
     models::{CancelReason, Lease, RunStatus},
     signals::{Channel, Signal, Signals},
-    storage::runs::cancel_state,
+    storage::runs::{CancelState, cancel_state},
 };
 
 use super::{Control, Leases};
@@ -30,7 +30,11 @@ fn control(
 
 async fn check(pool: &PgPool, lease: Lease) -> Result<Option<Control>, sqlx::Error> {
     Ok(match cancel_state(pool, lease.run_id).await? {
-        Some((attempt, status, cancel_reason)) => control(lease, attempt, status, cancel_reason),
+        Some(CancelState {
+            attempt,
+            status,
+            cancel_reason,
+        }) => control(lease, attempt, status, cancel_reason),
         None => Some(Control::Lost),
     })
 }

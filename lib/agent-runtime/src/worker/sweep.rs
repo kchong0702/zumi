@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::{
-    config::{Leases, Streams},
+    config::{self, Streams},
     storage::{events::prune_events, runs::expired, threads::purge_deleted_threads},
 };
 
@@ -13,7 +13,7 @@ use super::{
     close::{Closing, close_lease},
 };
 
-async fn expire_leases(pool: &PgPool, settings: &Leases) -> Result<(), WorkerError> {
+async fn expire_leases(pool: &PgPool, settings: &config::Leases) -> Result<(), WorkerError> {
     for lease in expired(pool, settings.dead_after).await? {
         close_lease(pool, lease, Closing::Expire, &[], settings).await?;
     }
@@ -23,7 +23,7 @@ async fn expire_leases(pool: &PgPool, settings: &Leases) -> Result<(), WorkerErr
 
 pub(crate) async fn sweep(
     pool: PgPool,
-    settings: Leases,
+    settings: config::Leases,
     streams: Streams,
     stopping: CancellationToken,
 ) {

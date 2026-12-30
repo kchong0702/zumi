@@ -15,21 +15,20 @@ use tracing::{error, warn};
 
 use crate::{
     config::{self, Streams},
-    models::{Lease, RunStatus, ThreadId},
+    models::{Lease, ThreadId},
     proto::{
-        self, Event, LeaseRequest, LeaseResponse,
-        lease_request::{self, Finish},
+        self, Event, LeaseRequest, LeaseResponse, lease_request,
         lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
         worker_service_server,
     },
     signals::{self, Channel, Signals},
     storage::{
         events::{Save, save},
-        runs::{Claim, Ending, claim, take_steers},
+        runs::take_steers,
     },
     worker::{
-        ATTEMPTS_EXHAUSTED, Closing, Control, DRAINS_EXHAUSTED, Leases, WorkerError, close_lease,
-        fail_stop, listen_for_cancels, renew_leases, sweep,
+        Claim, Closing, Control, Leases, WorkerError, close_lease, ending, fail_stop,
+        listen_for_cancels, renew_leases, sweep,
     },
 };
 
@@ -90,34 +89,6 @@ async fn refuse(outbound: &Outbound, message: &str) {
         .ok();
 }
 
-fn ending(finish: Finish) -> Result<Ending, WorkerError> {
-    let status = RunStatus::try_from(finish.status())
-        .ok()
-        .filter(|status| status.is_ended())
-        .ok_or_else(|| {
-            WorkerError::InvalidFrame("Finish needs the status the run ended with".to_owned())
-        })?;
-
-    if finish
-        .error_code
-        .as_deref()
-        .is_some_and(|code| [ATTEMPTS_EXHAUSTED, DRAINS_EXHAUSTED].contains(&code))
-    {
-        return Err(WorkerError::InvalidFrame(
-            "Finish can't use an error code the runtime reserves".to_owned(),
-        ));
-    }
-
-    Ok(Ending {
-        status,
-        cancel_reason: None,
-        taken_by: None,
-        error_code: finish.error_code,
-        error: finish.error,
-        result: finish.result,
-    })
-}
-
 async fn acquire(
     worker: &WorkerService,
     inbound: &mut Streaming<LeaseRequest>,
@@ -161,7 +132,11 @@ async fn wait_for_claim(
             return None;
         }
 
-        match claim(&worker.pool, &worker.leases, graph_ids, &worker.stopping).await {
+        match worker
+            .leases
+            .claim(&worker.pool, graph_ids, &worker.stopping)
+            .await
+        {
             Ok(Some(claim)) => return Some(claim),
             Ok(None) => {}
             Err(error) => warn!(%error, "failed to claim a pending run"),
