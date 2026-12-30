@@ -233,7 +233,7 @@ async def test_a_requested_quiz_is_checked_saved_on_its_label_and_its_result_kep
     assert marks.splitlines() == [
         "1. right: Right.",
         "2. right: It says the pod gets an IP.",
-        "Recorded: passed, on Pods.",
+        "Recorded: passed, on Pods, with 2 of 2 right.",
     ]
     [level] = await get_levels(
         sessions, UUID(USER), ["Kubernetes pods"], datetime.now(UTC), LearnerSettings()
@@ -295,7 +295,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
     second = await graph.ainvoke({"messages": [HumanMessage("Containers")]}, config)
     assert _tool_results(second)[-1].splitlines() == [
         "1. wrong: The right answer is “VMs”.",
-        "Recorded: not passed, on Pods.",
+        "Recorded: not passed, on Pods, with 0 of 1 right.",
     ]
     [level] = await get_levels(
         sessions,
@@ -366,7 +366,7 @@ async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_
         (
             (
                 "2. wrong: It names no IP. The right answer is “Its own IP address.”\n"
-                "Recorded: not passed, on Pods."
+                "Recorded: not passed, on Pods, with 1 of 2 right."
             ),
             1,
         ),

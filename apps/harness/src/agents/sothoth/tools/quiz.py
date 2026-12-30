@@ -11,7 +11,7 @@ from pydantic import ConfigDict, Field, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.checks.citation_checker import code_failures
-from src.agents.sothoth.tools.mark_answer import mark_answer
+from src.agents.sothoth.tools.mark_answer import mark_answers
 from src.core.config import LearnerSettings, QuizSettings
 from src.features.quizzes.enums import QuestionFormat, QuizType
 from src.features.quizzes.errors import (
@@ -23,11 +23,9 @@ from src.features.quizzes.quizzes import (
     WRITE_QUIZ,
     Answer,
     ChoiceQuestion,
-    Mark,
     Question,
     answers_by_question,
     find_quiz,
-    mark_choice,
     record_marks,
     sound_failures,
 )
@@ -181,29 +179,8 @@ async def _mark_quiz(
     try:
         quiz = await find_quiz(sessions, user_id, quiz_id)
         ordered = answers_by_question(quiz, answers)
-        marks: list[Mark] = []
-        for answer in ordered:
-            number = answer.question
-            question = quiz.questions[number - 1]
-            if question.format == QuestionFormat.multiple_choice:
-                marks.append(mark_choice(number, question, answer))
-                continue
-            judged = await mark_answer(
-                mark_model,
-                question.question,
-                question.reference_answer,
-                answer.text or "",
-            )
-            marks.append(
-                Mark(
-                    question=number,
-                    right=judged.right,
-                    reason=judged.reason
-                    if judged.right
-                    else f"{judged.reason} The right answer is “{question.reference_answer}”",
-                )
-            )
-        passed = await record_marks(
+        marks = await mark_answers(mark_model, quiz, ordered)
+        score = await record_marks(
             sessions,
             store(),
             user_id,
@@ -223,8 +200,9 @@ async def _mark_quiz(
                 for mark in marks
             ),
             f"Recorded on {quiz.topic}: the quiz still has unanswered questions."
-            if passed is None
-            else f"Recorded: {'passed' if passed else 'not passed'}, on {quiz.topic}.",
+            if score.passed is None
+            else f"Recorded: {'passed' if score.passed else 'not passed'}, on "
+            f"{quiz.topic}, with {score.right} of {len(quiz.questions)} right.",
         ]
     )
 
