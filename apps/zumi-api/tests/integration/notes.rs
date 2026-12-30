@@ -16,6 +16,23 @@ const PODS_NOTE: &str = "---\ntags: [k8s]\n---\n\n# How pods work\n\n\
     ![[img_cccccccccccc.png|400]]\n\n![[pod-network.svg]]\n\n![[gone.png]]\n";
 const DOCS_SNAPSHOT: &str = "---\nid: src_aaaaaaaaaaaa\nmachine_read:\n- 2\n---\n\n\
     [1] A pod runs one or more containers.\n[2] They start together.\n[3] Unused.\n";
+const IDEAS_NOTE: &str = "No heading here
+
+<!-- experiment modulo-hits -->
+> [!experiment] Experiment · supported
+> My remark
+>
+> run_12 · Python · sandbox · 1.2 s
+<!-- /experiment modulo-hits -->
+
+<!-- experiment without-a-result -->
+<!-- /experiment without-a-result -->
+
+<!-- experiment sorted-set -->\r
+> run_7 · Python · sandbox · 0.4 s\r
+<!-- /experiment sorted-set -->\r
+";
+
 const SOURCES: &str = r#"[
     {
         "id": "img_cccccccccccc",
@@ -118,7 +135,7 @@ async fn lists_the_users_notes_newest_first() {
     env.write_pods();
 
     for (path, content, committed) in [
-        ("ideas.md", "No heading here", "2026-12-22T00:00:00Z"),
+        ("ideas.md", IDEAS_NOTE, "2026-12-22T00:00:00Z"),
         (
             "k8s/net/services.md",
             "# Services\n",
@@ -149,6 +166,10 @@ async fn lists_the_users_notes_newest_first() {
                 "title": "ideas",
                 "updatedAt": "2026-12-22T00:00:00Z",
                 "sourceCount": 0,
+                "experiments": [
+                    { "name": "modulo-hits", "run": "run_12" },
+                    { "name": "sorted-set", "run": "run_7" },
+                ],
             },
             {
                 "path": PODS,
@@ -156,6 +177,7 @@ async fn lists_the_users_notes_newest_first() {
                 "title": "How pods work",
                 "updatedAt": "2026-12-20T10:00:00+08:00",
                 "sourceCount": 2,
+                "experiments": [],
             },
             {
                 "path": "k8s/net/services.md",
@@ -163,6 +185,7 @@ async fn lists_the_users_notes_newest_first() {
                 "title": "Services",
                 "updatedAt": "2026-12-01T00:00:00Z",
                 "sourceCount": 0,
+                "experiments": [],
             },
         ])
     );
