@@ -95,7 +95,7 @@ The runtime sends `Cancel` with the reason when the run is asked to stop. The wo
 
 A worker whose stream ends, or that sends a frame the runtime refuses, gives the run back as `pending`; that costs the run an attempt. A run ends as `error` with `error_code` `attempts_exhausted` once it lost its lease `leases.max_attempts` times, and with `drains_exhausted` once it was handed back `leases.max_drains` times.
 
-Each process renews all the leases it holds in one statement every `leases.heartbeat`. A lease whose run is no longer `running` at its attempt is `Lost`, and one whose run has a cancel reason gets `Cancel`. When no renewal succeeds for `leases.dead_after` minus `leases.heartbeat`, the process drops every lease it holds, tells their workers `Lost`, and hands the runs back as soon as the database answers again. That way a run is never on two workers at once.
+Each process renews all the leases it holds in one statement every `leases.heartbeat`, starting once a lease's claim has committed. A lease whose run is no longer `running` at its attempt is `Lost`, and one whose run has a cancel reason gets `Cancel`. When no renewal succeeds for `leases.dead_after` minus `leases.heartbeat`, the process drops every lease it holds, tells their workers `Lost`, and hands the runs back as soon as the database answers again. That way a run is never on two workers at once.
 
 The sweep runs every `leases.sweep_interval` in every process. It hands back runs whose heartbeat is older than `leases.dead_after`, deletes the events of runs that ended more than `streams.events_retention` ago, and removes deleted threads whose runs have no unsettled end.
 
