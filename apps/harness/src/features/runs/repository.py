@@ -189,18 +189,6 @@ async def list_runs(
     ]
 
 
-async def get_run_thread(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID, run_id: UUID
-) -> UUID | None:
-    """The thread of the run, when it is one of the user's"""
-    async with sessions() as session:
-        return await session.scalar(
-            select(models.Run.thread_id)
-            .join(Thread, Thread.id == models.Run.thread_id)
-            .where(models.Run.id == run_id, Thread.user_id == user_id)
-        )
-
-
 async def list_page_runs(
     sessions: async_sessionmaker[AsyncSession],
     thread_id: UUID,
