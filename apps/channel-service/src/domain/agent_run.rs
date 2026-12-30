@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-/// A run's id: the app's message id, which is also the harness's `runId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
@@ -16,7 +15,6 @@ impl fmt::Display for AgentRunId {
     }
 }
 
-/// Where a run came from: the app, a chat channel, or a schedule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum AgentRunSource {
@@ -25,7 +23,6 @@ pub enum AgentRunSource {
     Schedule,
 }
 
-/// Where a run is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum AgentRunStatus {
@@ -35,7 +32,6 @@ pub enum AgentRunStatus {
     Error,
 }
 
-/// A run the service relays, as `agent_runs` records it.
 #[derive(Debug, Clone, FromRow)]
 pub struct AgentRun {
     pub id: AgentRunId,

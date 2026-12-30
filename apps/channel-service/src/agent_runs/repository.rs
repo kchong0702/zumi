@@ -9,7 +9,6 @@ use crate::domain::{AgentRun, AgentRunId, AgentRunStatus, EventId};
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
-/// The service's tables in one Postgres schema.
 #[derive(Clone)]
 pub struct AgentRunRepository {
     pool: PgPool,
@@ -17,7 +16,6 @@ pub struct AgentRunRepository {
 }
 
 impl AgentRunRepository {
-    /// Connects on first use, with `schema` as every connection's search path.
     #[must_use]
     pub fn connect(options: PgConnectOptions, schema: &str) -> Self {
         let pool =
@@ -29,11 +27,6 @@ impl AgentRunRepository {
         }
     }
 
-    /// Creates the schema when missing and applies the migrations it hasn't had yet.
-    ///
-    /// # Errors
-    ///
-    /// Fails when Postgres can't be reached or a migration fails.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
         let schema = format!("\"{}\"", self.schema.replace('"', "\"\""));
 
@@ -46,11 +39,6 @@ impl AgentRunRepository {
         MIGRATOR.run(&self.pool).await
     }
 
-    /// Reverts every migration, dropping the service's tables.
-    ///
-    /// # Errors
-    ///
-    /// Fails when Postgres can't be reached or a migration fails.
     pub async fn undo(&self) -> Result<(), MigrateError> {
         MIGRATOR.undo(&self.pool, 0).await
     }
