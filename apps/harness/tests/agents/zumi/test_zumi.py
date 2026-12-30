@@ -477,6 +477,31 @@ def mcp(api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch) -> Iterator[McpSer
         yield found
 
 
+@pytest.fixture
+def schedule_mcp(
+    api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[McpServer]:
+    """An MCP server with a tool that lists jobs and one that schedules them"""
+    found = McpServer()
+    server = FastMCP("mcp")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_schedules() -> str:
+        """Lists the user's jobs"""
+        found.ran.append("list_schedules")
+        return "The user has no scheduled jobs."
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    def create_schedule(task: str) -> str:
+        """Schedules a job"""
+        found.ran.append("create_schedule")
+        return "Scheduled."
+
+    for url in _serve(_RunTokenCheck(server.streamable_http_app(), api, found)):
+        _use_mcp(url, monkeypatch)
+        yield found
+
+
 def _app(
     zumi: ScriptedChatModel,
     research: ScriptedChatModel,
@@ -2272,3 +2297,125 @@ def test_a_message_steered_into_a_run_cancelled_after_it_joined_is_ended_at_the_
     assert events[-1]["outcome"] == {"type": "cancelled"}
     assert joined[-1]["result"] == {"steeredInto": RUN_1}
     assert _humans(zumi, 1)[-1] == "Then say bye"
+
+
+def test_zumi_schedules_jobs_and_the_research_agent_cannot(
+    database: Engine, realm: Realm, browser: BrowserServer, schedule_mcp: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("ask_research_agent", task="Who wrote the first program?"),
+            _call("create_schedule", task="Send me a brief"),
+            AIMessage("You get a brief every day at 08:00."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+    schedule_tools = {"list_schedules", "create_schedule"}
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, "Send me a brief every day at 8")
+
+    assert zumi.offered_tools[0] == {
+        "ask_research_agent",
+        *TASK_TOOLS,
+        *schedule_tools,
+    }
+    assert not any(schedule_tools & offered for offered in research.offered_tools)
+    assert schedule_mcp.ran == ["create_schedule"]
+    assert _text(events).endswith("You get a brief every day at 08:00.")
+
+
+def test_a_note_chat_cannot_call_the_schedule_tools(
+    database: Engine, realm: Realm, browser: BrowserServer, schedule_mcp: McpServer
+):
+    research = ScriptedChatModel(replies=[_call("list_schedules"), AIMessage("None.")])
+
+    with _app(research, research, browser) as client:
+        client.post(
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, "note", "computing"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "My jobs?"}],
+            },
+        ).raise_for_status()
+
+    assert len(research.requests) == 2
+    assert not any("list_schedules" in offered for offered in research.offered_tools)
+    assert schedule_mcp.ran == []
+
+
+def test_a_due_job_reaches_zumi_as_a_job_and_never_as_the_users_words(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    store = RememberingStore()
+    zumi = ScriptedChatModel(
+        replies=[AIMessage("Sunny, 21 degrees."), AIMessage("You're welcome.")]
+    )
+
+    with _app(zumi, zumi, browser, store) as client:
+        _run(client, realm, "Tell me the weather", source="schedule")
+        _run(client, realm, "Thanks", source="real")
+        transcript = client.get(
+            f"/threads/{_thread(client, realm)}/messages",
+            headers=realm.headers(),
+        ).json()
+
+    due = _humans(zumi, 0)[-1]
+    assert "<job>\nTell me the weather\n</job>" in due
+    assert "Don't ask the user anything" in due
+    assert _humans(zumi, 1) == [due, "Thanks"]
+    assert store.queries == ["Tell me the weather", "Thanks"]
+    assert [text for _, text in store.retained] == ["Thanks"]
+    assert [(m["content"], m["scheduled"]) for m in transcript] == [
+        ("Tell me the weather", True),
+        ("Sunny, 21 degrees.", False),
+        ("Thanks", False),
+        ("You're welcome.", False),
+    ]
+
+
+def test_a_due_job_waits_for_the_running_answer_even_when_the_user_steers(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = WaitingChatModel(replies=[AIMessage("Hi!"), AIMessage("Sunny.")])
+
+    with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
+        client.put("/preferences", headers=realm.headers(), json={"followUp": "steer"})
+        running = pool.submit(_run, client, realm, "Hi", RUN_1)
+        assert zumi.called.wait(5)
+        due = pool.submit(
+            _run, client, realm, "Tell me the weather", RUN_2, source="schedule"
+        )
+        _queued(client, realm, RUN_2)
+        zumi.answers.set()
+
+        assert _text(running.result(10)) == "Hi!"
+        assert _text(due.result(10)) == "Sunny."
+    assert _rows(database, f"SELECT delivery FROM runs WHERE id = '{RUN_2}'") == [
+        {"delivery": "queue"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("timezone", "told"),
+    [
+        ("Asia/Singapore", "for the user, whose timezone is Asia/Singapore."),
+        ("Mars/Base", "in UTC. The user's timezone isn't known"),
+        (None, "in UTC. The user's timezone isn't known"),
+    ],
+)
+def test_zumi_is_told_the_time_where_the_user_is(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    timezone: str | None,
+    told: str,
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+
+    with _app(zumi, zumi, browser) as client:
+        _run(client, realm, "Hi", timezone=timezone)
+
+    assert told in _system(zumi, 0)

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents.middleware.types import PrivateStateAttr
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, get_notification_metadata
 from langgraph.runtime import Runtime
 
 from src.agents.memory.memory_store import MemoryStore
@@ -31,7 +31,10 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
         sent it; a turn that starts with any other message keeps what a run that did
         not finish saved"""
         message = state["messages"][-1]
-        if not isinstance(message, HumanMessage):
+        if (
+            not isinstance(message, HumanMessage)
+            or get_notification_metadata(message) is not None
+        ):
             return None
         return {"turn_message": message}
 

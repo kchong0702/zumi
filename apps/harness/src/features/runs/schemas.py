@@ -203,9 +203,14 @@ class ForwardedProps(BaseModel):
     """The cited source a run on a source refresh thread refreshes, given on those
     threads only"""
 
-    source: Literal["real", "eval"] = "real"
-    """Whether a user asked, or an eval command, whose run's trace stays out of the
-    online judges and the review queue; eval only from the eval commands' client"""
+    source: Literal["real", "eval", "schedule"] = "real"
+    """What started the run: the user, a due job or source refresh, or an eval command,
+    whose traces stay out of the online judges and the review queue"""
+
+    timezone: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_+/-]+$"
+    )
+    """The IANA name of the timezone the user is in, such as Europe/Paris"""
 
     save: str | None = Field(default=None, min_length=1)
     """The id of an earlier answer of the research agent's in the thread to save as a

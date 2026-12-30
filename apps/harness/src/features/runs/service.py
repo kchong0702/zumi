@@ -12,6 +12,7 @@ from src.app.agui.served_agent import ServedAgent
 from src.app.preferences import get_preferences
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
+from src.features.runs.enums import Delivery
 from src.features.runs.errors import RunExists, RunNotQueued, RunRefused, ThreadBusy
 from src.features.runs.repository import get_answer_text, get_run, update_queued_message
 from src.features.runs.schemas import ForwardedProps, RunRead
@@ -138,7 +139,9 @@ class RunService:
                 turn,
                 None if message is None else user_text(message),
                 token,
-                (await get_preferences(self._learner_store(), user.id)).follow_up,
+                Delivery.queue
+                if props.source == "schedule"
+                else (await get_preferences(self._learner_store(), user.id)).follow_up,
             )
         except RunExists as error:
             if error.thread_id == thread.id:
