@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import json
 import re
 import threading
@@ -522,6 +524,42 @@ def test_in_research_mode_zumis_first_call_must_hand_the_message_to_the_research
     assert not any(e["type"] == "CUSTOM" for e in events)
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace, in 1843."}
+    ]
+
+
+def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
+    database: Engine,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+    browser: BrowserServer,
+):
+    picture = b"\x89PNG a cat"
+    sha256 = hashlib.sha256(picture).hexdigest()
+    api.uploads[USER, sha256] = ("image/png", picture)
+    link = f"![cat.png](asset:{sha256})"
+    zumi = HandingOverChatModel(
+        replies=[
+            _call("ask_research_agent", task=f"Which breed is this cat? {link}"),
+            AIMessage("A Bengal."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("A Bengal.")])
+
+    with _app(zumi, research, browser) as client:
+        events = _run(client, realm, f"Which breed?\n\n{link}")
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    shown = {
+        "type": "image",
+        "base64": base64.b64encode(picture).decode(),
+        "mime_type": "image/png",
+    }
+    for asked in (zumi.requests[0], zumi.requests[1], research.requests[0]):
+        [message] = [message for message in asked if message.type == "human"]
+        assert message.content[1] == shown
+    assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
+        {"content": f"Which breed?\n\n{link}"}
     ]
 
 

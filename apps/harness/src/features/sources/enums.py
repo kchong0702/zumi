@@ -8,6 +8,9 @@ class SourceKind(StrEnum):
     pdf = "pdf"
     """A PDF, read by Docling in the run's sandbox"""
 
+    word = "word"
+    """A Word document, read by Docling in the run's sandbox"""
+
     transcript = "transcript"
     """A video's captions, one line each with its time"""
 
