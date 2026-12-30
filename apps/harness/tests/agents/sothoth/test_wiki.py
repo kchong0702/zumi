@@ -341,6 +341,7 @@ def _open(
         experiments=settings.experiments,
         slots=ExperimentSlots(settings.experiments),
         diagrams=settings.diagrams,
+        pictures=settings.pictures,
         visuals=settings.visuals,
         maths=settings.maths,
         refresh=settings.source_refresh,

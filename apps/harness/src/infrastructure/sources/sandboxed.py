@@ -41,16 +41,16 @@ class _Read(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    pages: int
-    """How many pages the PDF has"""
+    pages: int | None
+    """How many pages the PDF has, none for a Word document"""
 
     blocks: tuple[_Block, ...]
-    """The PDF's text, tables, formulas and code in reading order"""
+    """The file's text, tables, formulas and code in reading order"""
 
 
 @cache
 def _docling_script() -> bytes:
-    """The script that reads a PDF with Docling inside the sandbox"""
+    """The script that reads a PDF or Word document with Docling inside the sandbox"""
     return (Path(__file__).parents[3] / "sandbox" / "docling_blocks.py").read_bytes()
 
 
@@ -97,10 +97,11 @@ async def _in_sandbox(
     return content
 
 
-def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
-    """Docling's blocks split into sentences, table rows, code lines and formulas,
-    marking the formulas its model read when formulas is set and splitting at most
-    split_chars characters into sentences at once"""
+def _block_lines(
+    kind: SourceKind, read: _Read, formulas: bool, split_chars: int
+) -> Extracted:
+    """The lines of a file of kind from Docling's blocks, its formulas marked as machine
+    read when formulas is set, splitting at most split_chars characters at once"""
     lines: list[str] = []
     machine_read: list[int] = []
     for block in read.blocks:
@@ -122,25 +123,30 @@ def _block_lines(read: _Read, formulas: bool, split_chars: int) -> Extracted:
             case _:
                 lines.extend(sentences(block.text, split_chars))
     return Extracted(
-        kind=SourceKind.pdf,
+        kind=kind,
         lines=tuple(lines),
         machine_read=tuple(machine_read),
     )
 
 
-async def pdf_lines(
-    sandbox: Sandbox, pdf: bytes, settings: SourcesSettings, max_pages: int | None
+async def document_lines(
+    sandbox: Sandbox,
+    kind: Literal[SourceKind.pdf, SourceKind.word],
+    content: bytes,
+    settings: SourcesSettings,
+    max_pages: int | None,
 ) -> Extracted:
-    """The text of a PDF read by Docling in the sandbox, its formulas read into LaTeX
-    when settings.pdf_formulas is set; raises SourceUnreadable for one with more than
-    max_pages pages"""
+    """The text of a PDF or Word document read by Docling in the sandbox; raises
+    SourceUnreadable for a PDF with more than max_pages pages"""
+    suffix = "pdf" if kind == SourceKind.pdf else "docx"
+    formulas = kind == SourceKind.pdf and settings.pdf_formulas
     try:
         read = _Read.model_validate_json(
             await _in_sandbox(
                 sandbox,
-                {"source.pdf": pdf, "docling_blocks.py": _docling_script()},
-                "python3 docling_blocks.py source.pdf blocks.json "
-                + ("formulas" if settings.pdf_formulas else "text")
+                {f"source.{suffix}": content, "docling_blocks.py": _docling_script()},
+                f"python3 docling_blocks.py source.{suffix} blocks.json "
+                + ("formulas" if formulas else "text")
                 + ("" if max_pages is None else f" {max_pages}"),
                 "blocks.json",
                 settings.pdf_timeout_s,
@@ -149,13 +155,13 @@ async def pdf_lines(
         )
     except ValidationError as error:
         raise SourceUnreadable("Docling's answer could not be read") from error
-    if max_pages is not None and read.pages > max_pages:
+    if max_pages is not None and read.pages is not None and read.pages > max_pages:
         raise SourceUnreadable(
             f"The PDF has {read.pages} pages, more than the {max_pages} an uploaded "
             "file may have"
         )
     return await asyncio.to_thread(
-        _block_lines, read, settings.pdf_formulas, settings.split_chars
+        _block_lines, kind, read, formulas, settings.split_chars
     )
 
 

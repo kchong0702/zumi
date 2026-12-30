@@ -473,6 +473,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         experiments=settings.experiments,
         slots=ExperimentSlots(settings.experiments),
         diagrams=settings.diagrams,
+        pictures=settings.pictures,
         visuals=settings.visuals,
         maths=settings.maths,
         refresh=settings.source_refresh,

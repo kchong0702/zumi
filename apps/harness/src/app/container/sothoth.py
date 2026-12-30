@@ -24,6 +24,7 @@ from src.agents.memory import (
     MemoryRetainMiddleware,
     MemoryStore,
 )
+from src.agents.pictures import PicturesMiddleware
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
@@ -102,6 +103,7 @@ from src.core.config import (
     LearnerSettings,
     MathsSettings,
     McpSettings,
+    PicturesSettings,
     QuickResearchSettings,
     QuizSettings,
     SandboxSettings,
@@ -171,6 +173,7 @@ async def open_sothoth(
     experiments: ExperimentSettings,
     slots: ExperimentSlots,
     diagrams: DiagramSettings,
+    pictures: PicturesSettings,
     visuals: VisualsSettings,
     maths: MathsSettings,
     refresh: SourceRefreshSettings,
@@ -282,6 +285,11 @@ async def open_sothoth(
             partial(write_page_note, note_model),
         )
         stack.push_async_callback(reader.aclose)
+        shows_pictures = (
+            []
+            if run_tokens is None
+            else [PicturesMiddleware(run_tokens.read_upload, pictures)]
+        )
         tool_calls = [
             ToolErrorMiddleware(
                 lambda error, request: {
@@ -407,6 +415,7 @@ async def open_sothoth(
                     ),
                     tell_subject,
                     tell_earlier_answer,
+                    *shows_pictures,
                     *tool_calls,
                     FindingsMiddleware(reader, gate.max_cited_lines),
                     *(
@@ -505,7 +514,7 @@ async def open_sothoth(
                     {
                         **GENERAL_PURPOSE_SUBAGENT,
                         "skills": ["/"],
-                        "middleware": tool_calls,
+                        "middleware": [*shows_pictures, *tool_calls],
                     },
                     researcher_subagent(
                         model(),
@@ -514,11 +523,15 @@ async def open_sothoth(
                             *(tool for tool in mcp_tools if tool.name == "web_search"),
                         ],
                         [
-                            middleware
-                            for middleware in tool_calls
-                            if not isinstance(
-                                middleware, (WikiFirstMiddleware, NotePlanMiddleware)
-                            )
+                            *shows_pictures,
+                            *(
+                                middleware
+                                for middleware in tool_calls
+                                if not isinstance(
+                                    middleware,
+                                    (WikiFirstMiddleware, NotePlanMiddleware),
+                                )
+                            ),
                         ],
                         deep_research,
                         gate.max_cited_lines,
@@ -680,6 +693,7 @@ class SothothContainer(containers.DeclarativeContainer):
             experiments=settings.provided.experiments,
             slots=experiment_slots,
             diagrams=settings.provided.diagrams,
+            pictures=settings.provided.pictures,
             visuals=settings.provided.visuals,
             maths=settings.provided.maths,
             refresh=settings.provided.source_refresh,
