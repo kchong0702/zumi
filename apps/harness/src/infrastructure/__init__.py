@@ -10,6 +10,7 @@ from src.infrastructure.observability.metrics import (
     get_meter,
     shutdown_metrics,
 )
+from src.infrastructure.observability.private_answers import PRIVATE
 from src.infrastructure.observability.run_traces import (
     configure_run_traces,
     log_check,
@@ -24,6 +25,7 @@ from src.infrastructure.observability.tracing import (
 )
 
 __all__ = [
+    "PRIVATE",
     "MlflowUnreachable",
     "RunsNotTraced",
     "TraceNotFound",
