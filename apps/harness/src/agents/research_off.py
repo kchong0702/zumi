@@ -46,8 +46,6 @@ async def research_modes_off(
 
 
 class ResearchOffMiddleware(AgentMiddleware[ResearchOffState]):
-    """Ends the research agent's turns, but not a refresh run, with RESEARCH_OFF"""
-
     state_schema = ResearchOffState
 
     @override
