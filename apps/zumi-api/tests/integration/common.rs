@@ -35,8 +35,8 @@ use zumi_api::{
     background::Background,
     config::{
         App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
-        Mcp, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi,
-        Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
+        Mcp, NatsServer, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings,
+        Rerank, RerankApi, Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
     },
 };
 
@@ -727,6 +727,18 @@ pub fn search(url: &str) -> Search {
     }
 }
 
+fn observability() -> telemetry::Config {
+    telemetry::Config {
+        service_name: "zumi-api".into(),
+        log_level: "info".into(),
+        log_format: telemetry::LogFormat::Text,
+        tracing_enabled: false,
+        trace_level: "info".into(),
+        metrics_enabled: false,
+        otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
+    }
+}
+
 fn rerank() -> Rerank {
     Rerank {
         url: String::new(),
@@ -755,15 +767,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_timeout: Duration::from_secs(5),
             shutdown_timeout: Duration::from_secs(5),
         },
-        observability: telemetry::Config {
-            service_name: "zumi-api".into(),
-            log_level: "info".into(),
-            log_format: telemetry::LogFormat::Text,
-            tracing_enabled: false,
-            trace_level: "info".into(),
-            metrics_enabled: false,
-            otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
-        },
+        observability: observability(),
         database: Database {
             url: SecretString::default(),
             schema_name: "zumi_api".into(),
@@ -781,6 +785,14 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             audience: "zumi-harness".into(),
             answer_timeout: Duration::from_secs(5),
             run_timeout: Duration::from_secs(5),
+        },
+        nats: NatsServer {
+            url: None,
+            credentials: None,
+            citations_refresh_stream: "citations.refresh".into(),
+            citations_refresh_consumer: "zumi-api".into(),
+            ack_wait: Duration::from_secs(5),
+            retry_every: Duration::from_millis(100),
         },
         mcp: Mcp {
             audience: "zumi-mcp".into(),

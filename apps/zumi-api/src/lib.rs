@@ -12,6 +12,7 @@ mod history;
 mod learner;
 mod marketplace;
 mod mcp;
+mod refreshes;
 mod router;
 mod schedules;
 mod search;
