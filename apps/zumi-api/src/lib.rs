@@ -4,6 +4,7 @@ pub mod cli;
 mod clients;
 pub mod config;
 pub mod db;
+mod experiments;
 mod history;
 mod learner;
 mod mcp;
