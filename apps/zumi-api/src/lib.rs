@@ -8,6 +8,7 @@ mod domain;
 mod experiments;
 mod history;
 mod learner;
+mod marketplace;
 mod mcp;
 mod router;
 mod schedules;
@@ -17,5 +18,6 @@ mod sources;
 mod state;
 mod wiki;
 
+pub use marketplace::{CatalogError, Problem, SkillError};
 pub use mcp::{RUN_ID, TOOL_CALL_ID};
 pub use wiki::delete_old_wiki_tokens;
