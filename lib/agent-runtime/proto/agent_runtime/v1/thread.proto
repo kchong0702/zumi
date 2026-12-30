@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+enum ThreadStatus {
+  THREAD_STATUS_UNSPECIFIED = 0;
+  THREAD_STATUS_IDLE = 1;
+  THREAD_STATUS_BUSY = 2;
+  THREAD_STATUS_INTERRUPTED = 3;
+}
+
+message Thread {
+  string thread_id = 1;
+  ThreadStatus status = 2;
+  optional string active_run_id = 3;
+  optional string interrupted_by = 4;
+}

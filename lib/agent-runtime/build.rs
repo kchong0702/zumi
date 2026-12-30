@@ -1,11 +1,10 @@
 use std::error::Error;
 
 const PROTOS: &[&str] = &[
-    "agent_runtime/v1/runs.proto",
-    "agent_runtime/v1/threads.proto",
-    "agent_runtime/v1/worker.proto",
-    "agent_runtime/v1/ends.proto",
-    "agent_runtime/v1/checkpoints.proto",
+    "agent_runtime/v1/run_service.proto",
+    "agent_runtime/v1/thread_service.proto",
+    "agent_runtime/v1/checkpoint_service.proto",
+    "agent_runtime/v1/worker_service.proto",
 ];
 
 fn main() -> Result<(), Box<dyn Error>> {

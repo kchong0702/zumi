@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_QUEUED = 1;
+  RUN_STATUS_PENDING = 2;
+  RUN_STATUS_RUNNING = 3;
+  RUN_STATUS_SUCCESS = 4;
+  RUN_STATUS_ERROR = 5;
+  RUN_STATUS_INTERRUPTED = 6;
+  RUN_STATUS_CANCELLED = 7;
+}
+
+enum MultitaskStrategy {
+  MULTITASK_STRATEGY_UNSPECIFIED = 0;
+  MULTITASK_STRATEGY_REJECT = 1;
+  MULTITASK_STRATEGY_ENQUEUE = 2;
+  MULTITASK_STRATEGY_STEER = 3;
+  MULTITASK_STRATEGY_NOW = 4;
+}
+
+enum CancelReason {
+  CANCEL_REASON_UNSPECIFIED = 0;
+  CANCEL_REASON_REQUESTED = 1;
+  CANCEL_REASON_SUPERSEDED = 2;
+  CANCEL_REASON_TAKEN = 3;
+}
+
+message Run {
+  string run_id = 1;
+  string thread_id = 2;
+  string graph_id = 3;
+  RunStatus status = 4;
+  MultitaskStrategy multitask_strategy = 5;
+  bool yields = 6;
+  int32 attempt = 7;
+  int32 drains = 8;
+  optional CancelReason cancel_reason = 9;
+  optional string error_code = 10;
+  optional string error = 11;
+  optional bytes result = 12;
+  optional string taken_by = 13;
+  optional string traceparent = 14;
+  google.protobuf.Timestamp created_at = 15;
+  optional google.protobuf.Timestamp started_at = 16;
+  optional google.protobuf.Timestamp ended_at = 17;
+}
+
+message TakenRun {
+  string run_id = 1;
+  bytes input = 2;
+}

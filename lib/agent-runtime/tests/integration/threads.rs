@@ -14,7 +14,7 @@ async fn an_unknown_thread_is_not_found(_: PgPoolOptions, options: PgConnectOpti
     let missing = runtime
         .threads
         .clone()
-        .get(GetThreadRequest { thread_id: id() })
+        .get_thread(GetThreadRequest { thread_id: id() })
         .await
         .unwrap_err();
 
@@ -48,12 +48,14 @@ async fn cancelling_a_thread_ends_its_waiting_runs_and_stops_the_running_one(
     let thread = runtime
         .threads
         .clone()
-        .cancel(CancelThreadRequest {
+        .cancel_thread(CancelThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .thread
+        .unwrap();
 
     let running = runtime.run(&running.run_id).await;
     let queued = runtime.run(&queued.run_id).await;
@@ -86,12 +88,14 @@ async fn cancelling_a_thread_with_a_pending_run_leaves_it_idle(
     let thread = runtime
         .threads
         .clone()
-        .cancel(CancelThreadRequest {
+        .cancel_thread(CancelThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .thread
+        .unwrap();
 
     assert_eq!(thread.status(), ThreadStatus::Idle);
     assert_eq!(
@@ -126,13 +130,23 @@ async fn a_deleted_thread_is_gone_and_its_runs_end(_: PgPoolOptions, options: Pg
         thread_id: thread_id.clone(),
     };
 
-    runtime.threads.clone().delete(delete()).await.unwrap();
-    runtime.threads.clone().delete(delete()).await.unwrap();
+    runtime
+        .threads
+        .clone()
+        .delete_thread(delete())
+        .await
+        .unwrap();
+    runtime
+        .threads
+        .clone()
+        .delete_thread(delete())
+        .await
+        .unwrap();
 
     let missing = runtime
         .threads
         .clone()
-        .get(GetThreadRequest {
+        .get_thread(GetThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await
@@ -193,7 +207,7 @@ async fn a_deleted_thread_with_no_end_notices_is_purged_at_once(
     runtime
         .threads
         .clone()
-        .delete(DeleteThreadRequest {
+        .delete_thread(DeleteThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await

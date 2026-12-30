@@ -17,10 +17,13 @@ use tonic::{Request, Response, Status};
 use crate::{
     config::Streams,
     domain,
+    ends::EndsService,
     proto::{
-        self, CancelRunRequest, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
-        ListRunsRequest, ListRunsResponse, Run, SendNowRequest, StreamFrame, StreamRunRequest,
-        UpdateRunRequest, parse_id, runs_server,
+        self, AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, CancelRunRequest,
+        CancelRunResponse, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
+        ListRunsRequest, ListRunsResponse, PullEndedRunsRequest, PullEndedRunsResponse,
+        SendRunNowRequest, SendRunNowResponse, StreamRunRequest, StreamRunResponse,
+        UpdateRunRequest, UpdateRunResponse, parse_id, run_service_server,
     },
     signals::Signals,
 };
@@ -131,6 +134,7 @@ pub struct RunsService {
     pool: PgPool,
     signals: Signals,
     streams: Streams,
+    ends: EndsService,
     tasks: TaskTracker,
     stopping: CancellationToken,
 }
@@ -141,6 +145,7 @@ impl RunsService {
         pool: PgPool,
         signals: Signals,
         streams: Streams,
+        ends: EndsService,
         tasks: TaskTracker,
         stopping: CancellationToken,
     ) -> Self {
@@ -148,6 +153,7 @@ impl RunsService {
             pool,
             signals,
             streams,
+            ends,
             tasks,
             stopping,
         }
@@ -155,10 +161,10 @@ impl RunsService {
 }
 
 #[tonic::async_trait]
-impl runs_server::Runs for RunsService {
-    type StreamStream = ReceiverStream<Result<StreamFrame, Status>>;
+impl run_service_server::RunService for RunsService {
+    type StreamRunStream = ReceiverStream<Result<StreamRunResponse, Status>>;
 
-    async fn create(
+    async fn create_run(
         &self,
         request: Request<CreateRunRequest>,
     ) -> Result<Response<CreateRunResponse>, Status> {
@@ -177,7 +183,7 @@ impl runs_server::Runs for RunsService {
         }))
     }
 
-    async fn get(
+    async fn get_run(
         &self,
         request: Request<GetRunRequest>,
     ) -> Result<Response<GetRunResponse>, Status> {
@@ -192,7 +198,7 @@ impl runs_server::Runs for RunsService {
         }))
     }
 
-    async fn list(
+    async fn list_runs(
         &self,
         request: Request<ListRunsRequest>,
     ) -> Result<Response<ListRunsResponse>, Status> {
@@ -208,36 +214,51 @@ impl runs_server::Runs for RunsService {
         }))
     }
 
-    async fn update(&self, request: Request<UpdateRunRequest>) -> Result<Response<Run>, Status> {
+    async fn update_run(
+        &self,
+        request: Request<UpdateRunRequest>,
+    ) -> Result<Response<UpdateRunResponse>, Status> {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
         let run = create::update(&self.pool, run_id, request.input).await?;
 
-        Ok(Response::new(run.into()))
+        Ok(Response::new(UpdateRunResponse {
+            run: Some(run.into()),
+        }))
     }
 
-    async fn send_now(&self, request: Request<SendNowRequest>) -> Result<Response<Run>, Status> {
+    async fn send_run_now(
+        &self,
+        request: Request<SendRunNowRequest>,
+    ) -> Result<Response<SendRunNowResponse>, Status> {
         let run_id = parse_id("run_id", &request.get_ref().run_id)?;
 
         let run = create::send_now(&self.pool, run_id).await?;
 
-        Ok(Response::new(run.into()))
+        Ok(Response::new(SendRunNowResponse {
+            run: Some(run.into()),
+        }))
     }
 
-    async fn cancel(&self, request: Request<CancelRunRequest>) -> Result<Response<Run>, Status> {
+    async fn cancel_run(
+        &self,
+        request: Request<CancelRunRequest>,
+    ) -> Result<Response<CancelRunResponse>, Status> {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
         let run = create::cancel(&self.pool, run_id, request.queued_only).await?;
 
-        Ok(Response::new(run.into()))
+        Ok(Response::new(CancelRunResponse {
+            run: Some(run.into()),
+        }))
     }
 
-    async fn stream(
+    async fn stream_run(
         &self,
         request: Request<StreamRunRequest>,
-    ) -> Result<Response<Self::StreamStream>, Status> {
+    ) -> Result<Response<Self::StreamRunStream>, Status> {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
@@ -257,5 +278,19 @@ impl runs_server::Runs for RunsService {
         ));
 
         Ok(Response::new(ReceiverStream::new(frames)))
+    }
+
+    async fn pull_ended_runs(
+        &self,
+        request: Request<PullEndedRunsRequest>,
+    ) -> Result<Response<PullEndedRunsResponse>, Status> {
+        self.ends.pull(request).await
+    }
+
+    async fn acknowledge_ended_runs(
+        &self,
+        request: Request<AcknowledgeEndedRunsRequest>,
+    ) -> Result<Response<AcknowledgeEndedRunsResponse>, Status> {
+        self.ends.acknowledge(request).await
     }
 }

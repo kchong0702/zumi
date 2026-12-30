@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use agent_runtime::proto::{
-    CancelRunRequest, DeleteThreadRequest, MultitaskStrategy, Run, RunStatus, SettleEndsRequest,
-    TakeEndsRequest,
+    AcknowledgeEndedRunsRequest, CancelRunRequest, DeleteThreadRequest, MultitaskStrategy,
+    PullEndedRunsRequest, Run, RunStatus,
     lease_request::{self, Finish},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -11,19 +11,19 @@ use tonic::Code;
 
 use crate::common::{GRAPH, Lessee, RETRY_AFTER, Runtime, WAIT, id, new_run};
 
-fn take(wait: Duration) -> TakeEndsRequest {
-    TakeEndsRequest {
+fn pull(wait: Duration) -> PullEndedRunsRequest {
+    PullEndedRunsRequest {
         graph_ids: vec![GRAPH.into()],
         limit: 10,
         wait: Some(wait.try_into().unwrap()),
     }
 }
 
-async fn taken(runtime: &Runtime, wait: Duration) -> Vec<Run> {
+async fn pulled(runtime: &Runtime, wait: Duration) -> Vec<Run> {
     runtime
-        .ends
+        .runs
         .clone()
-        .take(take(wait))
+        .pull_ended_runs(pull(wait))
         .await
         .unwrap()
         .into_inner()
@@ -34,7 +34,7 @@ async fn cancel(runtime: &Runtime, run_id: &str) {
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: run_id.to_owned(),
             queued_only: false,
         })
@@ -43,7 +43,7 @@ async fn cancel(runtime: &Runtime, run_id: &str) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_ended_run_is_handed_out_until_it_is_settled(
+async fn an_ended_run_is_handed_out_until_it_is_acknowledged(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -55,17 +55,17 @@ async fn an_ended_run_is_handed_out_until_it_is_settled(
 
     cancel(&runtime, &run.run_id).await;
 
-    let first = taken(&runtime, Duration::ZERO).await;
-    let hidden = taken(&runtime, Duration::ZERO).await;
+    let first = pulled(&runtime, Duration::ZERO).await;
+    let hidden = pulled(&runtime, Duration::ZERO).await;
 
     sleep(RETRY_AFTER).await;
 
-    let again = taken(&runtime, Duration::ZERO).await;
+    let again = pulled(&runtime, Duration::ZERO).await;
 
     runtime
-        .ends
+        .runs
         .clone()
-        .settle(SettleEndsRequest {
+        .acknowledge_ended_runs(AcknowledgeEndedRunsRequest {
             run_ids: vec![run.run_id.clone()],
         })
         .await
@@ -73,29 +73,29 @@ async fn an_ended_run_is_handed_out_until_it_is_settled(
 
     sleep(RETRY_AFTER).await;
 
-    let settled = taken(&runtime, Duration::ZERO).await;
+    let acknowledged = pulled(&runtime, Duration::ZERO).await;
 
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].run_id, run.run_id);
     assert_eq!(first[0].status(), RunStatus::Cancelled);
     assert_eq!(hidden, []);
     assert_eq!(again.len(), 1);
-    assert_eq!(settled, []);
+    assert_eq!(acknowledged, []);
 
     runtime.stop().await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_waiting_take_returns_when_a_run_ends(_: PgPoolOptions, options: PgConnectOptions) {
+async fn a_waiting_pull_returns_when_a_run_ends(_: PgPoolOptions, options: PgConnectOptions) {
     let runtime = Runtime::start(options).await;
     let run = runtime
         .create(new_run(&id(), MultitaskStrategy::Enqueue))
         .await
         .unwrap();
 
-    let mut ends = runtime.ends.clone();
+    let mut runs = runtime.runs.clone();
     let started = Instant::now();
-    let waiting = tokio::spawn(async move { ends.take(take(WAIT)).await });
+    let waiting = tokio::spawn(async move { runs.pull_ended_runs(pull(WAIT)).await });
 
     sleep(Duration::from_millis(100)).await;
     cancel(&runtime, &run.run_id).await;
@@ -109,14 +109,14 @@ async fn a_waiting_take_returns_when_a_run_ends(_: PgPoolOptions, options: PgCon
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_take_with_nothing_ended_returns_empty_after_its_wait(
+async fn a_pull_with_nothing_ended_returns_empty_after_its_wait(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let runtime = Runtime::start(options).await;
     let started = Instant::now();
 
-    let runs = taken(&runtime, Duration::from_millis(300)).await;
+    let runs = pulled(&runtime, Duration::from_millis(300)).await;
 
     assert_eq!(runs, []);
     assert!(started.elapsed() >= Duration::from_millis(300));
@@ -125,20 +125,25 @@ async fn a_take_with_nothing_ended_returns_empty_after_its_wait(
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_take_needs_graphs_and_a_limit(_: PgPoolOptions, options: PgConnectOptions) {
+async fn a_pull_needs_graphs_and_a_limit(_: PgPoolOptions, options: PgConnectOptions) {
     let runtime = Runtime::start(options).await;
 
-    let no_graphs = TakeEndsRequest {
+    let no_graphs = PullEndedRunsRequest {
         graph_ids: Vec::new(),
-        ..take(Duration::ZERO)
+        ..pull(Duration::ZERO)
     };
-    let no_limit = TakeEndsRequest {
+    let no_limit = PullEndedRunsRequest {
         limit: 0,
-        ..take(Duration::ZERO)
+        ..pull(Duration::ZERO)
     };
 
     for request in [no_graphs, no_limit] {
-        let refused = runtime.ends.clone().take(request).await.unwrap_err();
+        let refused = runtime
+            .runs
+            .clone()
+            .pull_ended_runs(request)
+            .await
+            .unwrap_err();
 
         assert_eq!(refused.code(), Code::InvalidArgument);
     }
@@ -147,7 +152,7 @@ async fn a_take_needs_graphs_and_a_limit(_: PgPoolOptions, options: PgConnectOpt
 }
 
 #[sqlx::test(migrations = false)]
-async fn settling_the_last_end_of_a_deleted_thread_purges_it(
+async fn acknowledging_the_last_end_of_a_deleted_thread_purges_it(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -162,18 +167,18 @@ async fn settling_the_last_end_of_a_deleted_thread_purges_it(
     runtime
         .threads
         .clone()
-        .delete(DeleteThreadRequest {
+        .delete_thread(DeleteThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await
         .unwrap();
 
-    let ended = taken(&runtime, Duration::ZERO).await;
+    let ended = pulled(&runtime, Duration::ZERO).await;
 
     runtime
-        .ends
+        .runs
         .clone()
-        .settle(SettleEndsRequest {
+        .acknowledge_ended_runs(AcknowledgeEndedRunsRequest {
             run_ids: ended.iter().map(|run| run.run_id.clone()).collect(),
         })
         .await
@@ -213,7 +218,7 @@ async fn a_run_its_worker_finished_is_handed_out_with_its_result(
         .await;
     worker.done().await;
 
-    let ended = taken(&runtime, WAIT).await;
+    let ended = pulled(&runtime, WAIT).await;
 
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].run_id, run.run_id);
@@ -236,7 +241,7 @@ async fn a_run_the_runtime_ended_itself_is_handed_out(_: PgPoolOptions, options:
     worker.leased().await;
     drop(worker);
 
-    let ended = taken(&runtime, WAIT).await;
+    let ended = pulled(&runtime, WAIT).await;
 
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].run_id, run.run_id);

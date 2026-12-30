@@ -1,6 +1,6 @@
 use agent_runtime::proto::{
-    Blob, CheckpointTuple, DeleteThreadCheckpointsRequest, GetDeltaChannelHistoryRequest,
-    GetTupleRequest, ListCheckpointsRequest, MultitaskStrategy, PutCheckpoint,
+    Blob, CheckpointTuple, DeleteThreadCheckpointsRequest, GetCheckpointTupleRequest,
+    GetDeltaChannelHistoryRequest, ListCheckpointsRequest, MultitaskStrategy, PutCheckpoint,
     PutCheckpointRequest, PutWrites, PutWritesRequest, TypedValue, Write,
 };
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ impl Runtime {
     async fn put(&self, thread_id: &str, checkpoint: PutCheckpoint) {
         self.checkpoints
             .clone()
-            .put(PutCheckpointRequest {
+            .put_checkpoint(PutCheckpointRequest {
                 thread_id: thread_id.to_owned(),
                 checkpoint: Some(checkpoint),
             })
@@ -82,7 +82,7 @@ impl Runtime {
     async fn tuple(&self, thread_id: &str, checkpoint_id: Option<&str>) -> Option<CheckpointTuple> {
         self.checkpoints
             .clone()
-            .get_tuple(GetTupleRequest {
+            .get_checkpoint_tuple(GetCheckpointTupleRequest {
                 thread_id: thread_id.to_owned(),
                 checkpoint_ns: String::new(),
                 checkpoint_id: checkpoint_id.map(str::to_owned),
@@ -97,15 +97,15 @@ impl Runtime {
         let mut stream = self
             .checkpoints
             .clone()
-            .list(request)
+            .list_checkpoints(request)
             .await
             .unwrap()
             .into_inner();
 
         let mut ids = Vec::new();
 
-        while let Some(tuple) = stream.next().await {
-            ids.push(tuple.unwrap().checkpoint_id);
+        while let Some(response) = stream.next().await {
+            ids.push(response.unwrap().tuple.unwrap().checkpoint_id);
         }
 
         ids
@@ -266,7 +266,7 @@ async fn a_checkpoint_outside_a_lease_waits_for_an_idle_thread(
     let refused = runtime
         .checkpoints
         .clone()
-        .put(PutCheckpointRequest {
+        .put_checkpoint(PutCheckpointRequest {
             thread_id: thread_id.clone(),
             checkpoint: Some(checkpoint("1", None, &json!({}))),
         })
@@ -279,7 +279,7 @@ async fn a_checkpoint_outside_a_lease_waits_for_an_idle_thread(
     let bad = runtime
         .checkpoints
         .clone()
-        .put(PutCheckpointRequest {
+        .put_checkpoint(PutCheckpointRequest {
             thread_id: id(),
             checkpoint: Some(not_json),
         })
@@ -311,7 +311,7 @@ async fn a_threads_checkpoints_are_deleted(_: PgPoolOptions, options: PgConnectO
     runtime
         .checkpoints
         .clone()
-        .delete_thread(DeleteThreadCheckpointsRequest {
+        .delete_thread_checkpoints(DeleteThreadCheckpointsRequest {
             thread_id: thread_id.clone(),
         })
         .await
