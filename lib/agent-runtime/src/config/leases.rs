@@ -19,7 +19,7 @@ fn validate_leases(leases: &Leases) -> Result<(), ValidationError> {
     Err(ValidationError::new("leases").with_message(rule.into()))
 }
 
-#[derive(Deserialize, Validate)]
+#[derive(Clone, Copy, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 #[validate(schema(function = "validate_leases"))]
 pub struct Leases {

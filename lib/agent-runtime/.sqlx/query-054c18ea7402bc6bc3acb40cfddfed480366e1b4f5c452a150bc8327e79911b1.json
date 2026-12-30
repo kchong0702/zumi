@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET status = 'running', attempt = attempt + 1, heartbeat_at = now(),\n                started_at = coalesce(started_at, now())\n            WHERE id = (\n                SELECT id FROM runs\n                WHERE status = 'pending' AND graph_id = ANY($1)\n                ORDER BY created_at, id\n                LIMIT 1\n                FOR NO KEY UPDATE SKIP LOCKED\n            )\n            RETURNING id AS \"id: RunId\", thread_id AS \"thread_id: ThreadId\", attempt, input\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "thread_id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "input",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "input"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "054c18ea7402bc6bc3acb40cfddfed480366e1b4f5c452a150bc8327e79911b1"
+}

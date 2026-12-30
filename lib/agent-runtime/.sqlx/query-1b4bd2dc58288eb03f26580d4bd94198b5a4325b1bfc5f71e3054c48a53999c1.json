@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET status = 'queued', heartbeat_at = NULL, cancel_reason = NULL,\n                drains = drains + CASE WHEN status = 'running' THEN 1 ELSE 0 END\n            WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1b4bd2dc58288eb03f26580d4bd94198b5a4325b1bfc5f71e3054c48a53999c1"
+}

@@ -2,9 +2,9 @@
 
 The agent runtime is the Rust core that keeps the Zumi harness's runs. It holds each thread's run queue, the notices that a run ended, and the LangGraph checkpoints, all in Postgres. The harness starts it as a child process and calls it over gRPC on a private Unix socket.
 
-This first version serves `Runs`, `Threads`, `Ends`, `Checkpoints` and `grpc.health.v1.Health`. The `Worker` service, which leases runs to the harness, and `Runs.Stream` come in a later change; `Runs.Stream` answers `UNIMPLEMENTED` until then.
+It serves `Runs`, `Threads`, `Worker`, `Ends`, `Checkpoints` and `grpc.health.v1.Health`.
 
-- [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, and the checkpoints.
+- [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, leases, streams and the checkpoints.
 - [Getting started](docs/development/getting-started.md): running it locally, migrations and checks.
 
 ```bash
@@ -19,17 +19,18 @@ pnpm exec nx run-many -t lint format:check test -p agent-runtime
 
 The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
 
-| Path                      | What it holds                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------- |
-| `proto/agent_runtime/v1/` | The gRPC contract, one file per service                                               |
-| `migrations/`             | The tables, in the `agent_runtime` schema                                             |
-| `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin          |
-| `src/runs/`               | `Runs`, the queue order, promotion, yields, the pause, and the one end procedure      |
-| `src/threads/`            | `Threads`, and deleting a thread                                                      |
-| `src/ends.rs`             | `Ends`, which hands out and settles the notices that a run ended                      |
-| `src/checkpoints/`        | `Checkpoints`, and the delta channel history in `delta.rs`                            |
-| `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                              |
-| `tests/integration/`      | One test program that starts the server on a temporary socket against a test database |
+| Path                      | What it holds                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `proto/agent_runtime/v1/` | The gRPC contract, one file per service                                                    |
+| `migrations/`             | The tables, in the `agent_runtime` schema                                                  |
+| `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin               |
+| `src/runs/`               | `Runs`, the queue order, promotion, yields, the pause, the one end procedure, and `Stream` |
+| `src/worker/`             | `Worker.Lease`, the lease registry, the heartbeat, fail-stop and the sweep                 |
+| `src/threads/`            | `Threads`, and deleting a thread                                                           |
+| `src/ends.rs`             | `Ends`, which hands out and settles the notices that a run ended                           |
+| `src/checkpoints/`        | `Checkpoints`, and the delta channel history in `delta.rs`                                 |
+| `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                   |
+| `tests/integration/`      | One test program that starts the server on a temporary socket against a test database      |
 
 ## Libraries
 
