@@ -93,6 +93,15 @@ async def test_a_run_streams_its_events_then_its_end(runtime: AgentRuntime) -> N
             None,
         ),
         (
+            GraphHandler(
+                sleep, timeout=timedelta(milliseconds=100), retry_on=(TimeoutError,)
+            ),
+            RunStatus.error,
+            "timeout",
+            None,
+            None,
+        ),
+        (
             GraphHandler(chatter, timeout=timedelta(milliseconds=100)),
             RunStatus.error,
             "timeout",
