@@ -20,22 +20,22 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                    |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `main.rs`       | The binary: loads the config, then serves                                                                                |
-| `lib.rs`        | The module list, nothing else                                                                                            |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                             |
-| `router`        | The routes, `/health` and `/ws`                                                                                          |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                     |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                         |
-| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events               |
-| `domain`        | The types several modules share: `AgentRunId`, `AgentRunSource` and `AgentRunStatus`                                     |
-| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations |
-| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                           |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes            |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                          |
-| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                   |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                            |
+| Module          | Holds                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: loads the config, then serves                                                                                                                         |
+| `lib.rs`        | The module list, nothing else                                                                                                                                     |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                                                                      |
+| `router`        | The routes, `/health` and `/ws`                                                                                                                                   |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                                              |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                                  |
+| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events                                                        |
+| `domain`        | The types several modules share: `AgentRun`, with the rules for leasing, recording progress and finishing it; `AgentRunId`, `AgentRunSource` and `AgentRunStatus` |
+| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations                                          |
+| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                                                                    |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes                                                     |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                                                                   |
+| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                                                            |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                                                                     |
 
 `Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as WhatsApp, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
@@ -152,9 +152,9 @@ The service's tables live in the `channel` schema (`[database] schema_name`), cr
 | `owner`, `heartbeat_at`                  | The process relaying the run, and when it last leased or recorded the run                                                                                                                                          |
 | `created_at`, `active_at`, `finished_at` | When the run was recorded, last relayed an event, and ended                                                                                                                                                        |
 
-`agent_runs` is indexed, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner, and a relay that follows an existing run leases it first by setting `owner` and `heartbeat_at`. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing, the relay stops without sending the event, and the other process relays the run. A write to a row that doesn't exist, because recording the run failed, counts as held. When the lease itself fails, the relay sends `internal` and stops, and the app can `resume`. `heartbeat_at` moves only when the relay leases the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
+`agent_runs` is indexed, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner. A relay that follows an existing run leases it first by setting `owner` and `heartbeat_at`, fenced on the owner it read, so of two processes that lease a run at once only one wins and the other stops. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing, the relay stops without sending the event, and the other process relays the run. A write to a row that doesn't exist, because recording the run failed, counts as held. When the lease itself fails, the relay sends `internal` and stops, and the app can `resume`. A run ends once: `AgentRun::finish` refuses a run that isn't `running`, and the relay logs it and goes on. `heartbeat_at` moves only when the relay leases the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
 
-A relay writes `last_event_id` and `active_at` at most once every `[relay] persist_interval` (1 s), and once more when it stops. It records the run's end, with its status and the terminal event's id, before it sends that event, so an app that closes its socket on `RUN_FINISHED` can't cut the write short. A failed write is logged and the relay goes on, since `resume` uses the app's own `lastEventId`.
+A relay writes `last_event_id` at most once every `[relay] persist_interval` (1 s), and once more when it stops, and moves `active_at` only when `last_event_id` advances or the run ends. It records the run's end, with its status and the terminal event's id, before it sends that event, so an app that closes its socket on `RUN_FINISHED` can't cut the write short. A failed write is logged and the relay goes on, since `resume` uses the app's own `lastEventId`.
 
 A run whose end no relay sees, because the app left before it ended and never resumed it, stays `running`. The lease sweeper (#25) will reconcile such runs with the harness.
 

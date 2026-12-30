@@ -27,6 +27,20 @@ These rules apply to all code in the channel service. For how the service is put
 ## Modules
 
 - Give each concept one module, such as `socket`, `relay` or `agent_runs`, holding its types, its logic and its errors. Don't group files by kind, such as `models/` or `utils/`.
+- A feature's own file, such as `name.rs`, holds only `mod` and `pub use` lines. Its `name/` folder holds only the role files the feature needs:
+  - `domain.rs`: the feature's types and their pure rules, such as which status changes are allowed. It never imports sqlx. A large domain splits by sub-concept under `domain/`.
+  - `repository.rs`: the feature's SQL, in a `<Thing>Repository` that maps rows to domain types.
+  - `service.rs`: a use case that does input and output.
+  - `handlers.rs`: the feature's axum handlers and its `router()`.
+  - `error.rs`: the feature's `thiserror` enum.
+- Name repository methods generically: `find`, `find_all`, `find_by_<x>`, `insert`, `update` and `delete`. A fenced write is `update(&thing, expected_owner_or_version)`. Intent-named methods, such as `lease`, `finish` or `claim`, aren't repository methods: put the rule in the domain and the use case in the service.
+- A `find` never writes, and an `update` saves the state the domain set. No SQL bakes in an intent, such as `SET ended_at = now()` or extending a session inside a find: the domain method changes the value, such as `grant.end(now)` or `session.extend(now, idle)`, and `update(&thing, expected)` saves it, fenced where a race is possible. Times are `time::OffsetDateTime`, except schedules, which use jiff for cron and time-zone maths.
+- A `repository.rs` holds only repository structs and their impls; an enum's database text form is derived on the enum in its domain file with strum.
+- Give an outside server that several features call a client in `src/clients/`: `clients.rs` holds only `mod` and `pub use` lines, beside `clients/<server>.rs` and `clients/<server>/error.rs`. A client that one feature uses stays in that feature, in a file named after the provider.
+- A client in `src/clients/` never imports a feature; a type a client and a feature share lives in `src/domain/`.
+- Put domain types that several features share in `src/domain/`: `domain.rs` holds only `mod` and `pub use` lines, beside one file per concept. It never imports axum, sqlx, reqwest or Tokio I/O.
+- A domain file never imports clients, repositories or services.
+- Keep shared setup that isn't a server flat in `src/`, such as `config`, `db`, `cli`, `router` and `server`.
 
 ## Inside a file
 

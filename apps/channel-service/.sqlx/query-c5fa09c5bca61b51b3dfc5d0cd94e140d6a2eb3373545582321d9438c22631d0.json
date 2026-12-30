@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT id AS \"id: AgentRunId\", user_id, source AS \"source: AgentRunSource\",\n                    status AS \"status: AgentRunStatus\"\n                FROM agent_runs WHERE id = $1\n            ",
+  "query": "SELECT user_id, source, status, owner, last_event_id FROM agent_runs WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id: AgentRunId",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "agent_runs",
-            "name": "id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "user_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,8 +15,8 @@
         }
       },
       {
-        "ordinal": 2,
-        "name": "source: AgentRunSource",
+        "ordinal": 1,
+        "name": "source",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,13 +26,35 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "status: AgentRunStatus",
+        "ordinal": 2,
+        "name": "status",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "agent_runs",
             "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "owner",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "owner"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_event_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "agent_runs",
+            "name": "last_event_id"
           }
         }
       }
@@ -57,8 +68,9 @@
       false,
       false,
       false,
+      true,
       false
     ]
   },
-  "hash": "03550056113802057fbf135d6ac0fb2e677be068b2c188e4324429c3f7a4ccbf"
+  "hash": "c5fa09c5bca61b51b3dfc5d0cd94e140d6a2eb3373545582321d9438c22631d0"
 }
