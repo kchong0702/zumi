@@ -116,13 +116,18 @@ async def list_research_thread_ids(
 
 async def get_research_question(
     sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: UUID
-) -> tuple[str, datetime] | None:
+) -> tuple[str, float] | None:
     """The thread's latest message from the user written no later than the run, and
-    when; none when there is none"""
+    how many seconds ago; none when there is none"""
     async with sessions() as session:
         row = (
             await session.execute(
-                select(models.Message.content, models.Message.created_at)
+                select(
+                    models.Message.content,
+                    func.extract("epoch", func.now() - models.Message.created_at).label(
+                        "elapsed_s"
+                    ),
+                )
                 .where(
                     models.Message.thread_id == thread_id,
                     models.Message.role == MessageRole.user,
@@ -133,7 +138,7 @@ async def get_research_question(
                 .limit(1)
             )
         ).first()
-    return None if row is None else (row.content, row.created_at)
+    return None if row is None else (row.content, float(row.elapsed_s))
 
 
 async def list_threads(

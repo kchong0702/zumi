@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID
 
 from agent_runtime import RunStatus
@@ -149,7 +149,7 @@ class ThreadService:
             asked = await get_research_question(self._sessions, thread_id, run.id)
             if asked is None:
                 continue
-            question, asked_at = asked
+            question, elapsed_s = asked
             found.append(
                 await self._progress(
                     DeepResearchProgress(
@@ -157,7 +157,7 @@ class ThreadService:
                         run_id=run.id,
                         status=_SHOWN[run.status],
                         question=question,
-                        elapsed_s=(datetime.now(UTC) - asked_at).total_seconds(),
+                        elapsed_s=elapsed_s,
                         steps=None,
                         round=None,
                         max_rounds=None,
