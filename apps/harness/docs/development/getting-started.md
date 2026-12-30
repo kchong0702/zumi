@@ -89,7 +89,7 @@ The research agent reads sources with `fetch_source` (see [sources](../architect
 
 The ledger is the `research_sources`, `research_source_versions`, `research_snapshots` and `research_reads` tables, which `harness:migrate` creates. The raw files go to the Zumi API's `PUT /api/sources/<sha256>`, which needs a bucket (see [the Zumi API's source files](../../../zumi-api/docs/development/getting-started.md#source-files)): without one each read logs "the source's raw file was not kept".
 
-A file the user uploads reaches the research agent as `asset:<sha256>` in their message, and `fetch_source` fetches it from the Zumi API's `GET /api/uploads/<sha256>` with the run's token (see [uploads](../architecture/overview.md#uploads)). Neither that endpoint nor the app's upload is built yet, so locally `fetch_source` answers that the file isn't one the user uploaded, or that the run can't reach the Zumi API.
+A file the user uploads reaches the research agent as `[name](asset:<sha256>)` in their message, and `fetch_source` fetches it from the Zumi API's `GET /api/uploads/<sha256>` with the run's token (see [uploads](../architecture/overview.md#uploads)). The Zumi API keeps uploads in the same bucket as the raw files, so without one the app says that the file couldn't be uploaded.
 
 The sources tests use a stand-in website, YouTube and sandbox. The visuals tests answer with YouTube's oEmbed, Wikimedia Commons' and Openverse's answers as recorded in `tests/infrastructure/sources/fixtures/`, so no test calls them. Two run the sandbox's own steps in Docker containers instead of E2B, when `ZUMI_HARNESS_TEST_DOCLING_CONTAINER` names a running container with Docling and `ZUMI_HARNESS_TEST_CHROMIUM_CONTAINER` one with `chromium-headless-shell`:
 
