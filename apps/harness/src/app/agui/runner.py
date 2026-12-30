@@ -36,6 +36,7 @@ from src.features.runs.repository import (
     create_run,
     delete_queued_message,
     get_run,
+    get_run_traceparent,
     lease_pending,
     lease_stale,
     list_expired_runs,
@@ -48,6 +49,7 @@ from src.features.runs.repository import (
     update_run_sent_now,
 )
 from src.features.threads.repository import get_thread_by_id
+from src.infrastructure import get_traceparent
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.infrastructure.message_queues import MessageQueue
 from src.shared.outbox.constants import QUEUE_SUBJECTS
@@ -229,10 +231,10 @@ class Runner:
         started_at: datetime,
         resumed: bool,
         client_id: str,
+        traceparent: str | None,
     ) -> None:
-        """Starts the task that records the turn's run on the agent for user_id, sent
-        by client_id, which asks for run tokens only when the Zumi API registered it,
-        in a context of its own so a run another run starts is traced apart"""
+        """Starts the task that records user_id's turn, sent by client_id, in
+        traceparent's trace, in a context of its own so MLflow traces it apart"""
         task = asyncio.create_task(
             record_run(
                 self._sessions,
@@ -249,6 +251,7 @@ class Runner:
                 lambda: self._workers.pop(turn.run_id, None),
                 self._spawn,
                 self._on_end,
+                traceparent,
                 self._spend,
             ),
             context=contextvars.Context(),
@@ -325,6 +328,7 @@ class Runner:
                     started_at,
                     resumed=False,
                     client_id=run.client_id,
+                    traceparent=run.traceparent,
                 )
                 started.add(run.id)
         return started
@@ -377,6 +381,7 @@ class Runner:
         user_text: str | None,
         access_token: str | None,
         delivery: Delivery = Delivery.queue,
+        traceparent: str | None = None,
     ) -> None:
         """Records user_id's new run from client_id with its RUN_STARTED, as registering
         when the registry is set and the caller's access_token is given, none for a run
@@ -414,6 +419,7 @@ class Runner:
                         else None,
                         queued,
                         delivery,
+                        traceparent or get_traceparent(),
                         self._approval_expires_after if served.asks_approval else None,
                     )
                     break
@@ -548,6 +554,7 @@ class Runner:
                 context=[],
                 forwarded_props={"mode": Mode.normal},
             )
+            traceparent = await get_run_traceparent(self._sessions, wake.run_id)
             while True:
                 async with self._sessions() as session:
                     if await list_waiting_approvals(
@@ -565,6 +572,7 @@ class Runner:
                         turn,
                         None,
                         None,
+                        traceparent=traceparent,
                     )
                     break
                 except ThreadBusy as busy:
@@ -650,6 +658,7 @@ class Runner:
                         started_at,
                         resumed=True,
                         client_id=run.client_id,
+                        traceparent=run.traceparent,
                     )
 
     async def sweep(self) -> None:

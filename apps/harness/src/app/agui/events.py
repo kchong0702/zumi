@@ -63,7 +63,7 @@ from src.features.runs.enums import Delivery, RunErrorCode, RunStatus
 from src.features.runs.errors import RunLost
 from src.features.runs.repository import create_run_event, update_run_end
 from src.features.runs.schemas import LeasedRun, RunResult
-from src.infrastructure import traced_run
+from src.infrastructure import run_span, traced_run
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
 
 NOT_FINISHED = (
@@ -729,11 +729,11 @@ async def record_run(
     ended: Callable[[], None],
     spawn: Callable[[Coroutine[None, None, None]], None],
     on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    traceparent: str | None,
     spend: SpendSettings,
 ) -> None:
-    """Runs user_id's turn as _record does, traced with the run's answer as the
-    trace's output, as an eval run when its forwardedProps say source eval, else as a
-    real run"""
+    """Runs user_id's turn as _record does, in traceparent's trace, and traced in MLflow
+    with its answer, as an eval run when its forwardedProps say so, else a real one"""
     set_actor(user_actor(user_id))
     usage = RunUsage(
         served.name,
@@ -744,17 +744,20 @@ async def record_run(
     tally = _RunTally(served, started_at, usage)
     props = turn.forwarded_props or {}
     source = "eval" if props.get("source") == "eval" else "real"
-    with traced_run(
-        served.name,
-        str(user_id),
-        turn.thread_id,
-        turn.run_id,
-        str(props.get("mode", "normal")),
-        source,
-        user_text(turn.messages[-1])
-        if turn.messages and isinstance(turn.messages[-1], UserMessage)
-        else "",
-    ) as span:
+    with (
+        run_span(served.name, turn.run_id, traceparent),
+        traced_run(
+            served.name,
+            str(user_id),
+            turn.thread_id,
+            turn.run_id,
+            str(props.get("mode", "normal")),
+            source,
+            user_text(turn.messages[-1])
+            if turn.messages and isinstance(turn.messages[-1], UserMessage)
+            else "",
+        ) as span,
+    ):
         await _record(
             sessions,
             event_stream,

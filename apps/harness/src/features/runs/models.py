@@ -67,6 +67,7 @@ class Run(AuditMixin, Base):
     delivery: Mapped[Delivery] = mapped_column(
         EnumText(Delivery), server_default="queue"
     )
+    traceparent: Mapped[str | None]
 
 
 class RunEvent(AuditMixin, Base):
