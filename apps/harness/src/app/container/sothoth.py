@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
@@ -218,6 +219,8 @@ async def open_sothoth(
     )
     mcp_tools = [tool for tool in loaded_tools if tool.name == "web_search"]
     async with AsyncExitStack() as stack:
+        stops: list[asyncio.Task[None]] = []
+        stack.push_async_callback(lambda: asyncio.shield(asyncio.gather(*stops)))
         checkout: Checkout | None = None
         if run_tokens is not None:
             try:
@@ -229,14 +232,19 @@ async def open_sothoth(
                     "the run runs without the wiki: cloning it failed", exc_info=True
                 )
         browser_tools = await stack.enter_async_context(
-            open_browser(browser, run_id, bill)
+            open_browser(browser, run_id, bill, stops)
         )
         extraction = (
             None
             if e2b_api_key is None
             else await stack.enter_async_context(
                 open_sandbox(
-                    sandbox, sandbox.extract_template, e2b_api_key, run_id, bill
+                    sandbox,
+                    sandbox.extract_template,
+                    e2b_api_key,
+                    run_id,
+                    bill,
+                    stops=stops,
                 )
             )
         )
@@ -258,7 +266,14 @@ async def open_sothoth(
             None
             if e2b_api_key is None or checkout is None
             else await stack.enter_async_context(
-                open_sandbox(sandbox, sandbox.draw_template, e2b_api_key, run_id, bill)
+                open_sandbox(
+                    sandbox,
+                    sandbox.draw_template,
+                    e2b_api_key,
+                    run_id,
+                    bill,
+                    stops=stops,
+                )
             )
         )
         visual_tools: list[BaseTool] = []
@@ -270,6 +285,7 @@ async def open_sothoth(
                     e2b_api_key,
                     run_id,
                     bill,
+                    stops=stops,
                 )
             )
             written: set[Path] = set()
@@ -283,7 +299,7 @@ async def open_sothoth(
             None
             if e2b_api_key is None
             else await stack.enter_async_context(
-                open_lean_proofs(sandbox, e2b_api_key, run_id, bill)
+                open_lean_proofs(sandbox, e2b_api_key, run_id, bill, stops)
             )
         )
         reader = SourceReader(

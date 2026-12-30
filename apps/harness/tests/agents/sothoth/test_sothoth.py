@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import sys
@@ -219,6 +220,7 @@ RUN_ID = uuid4()
 class LeanSandbox:
     sandbox_id: str
     created_with: dict[str, object]
+    all_stopping: asyncio.Barrier
     written: dict[str, str | bytes] = field(default_factory=dict)
     ran: list[str] = field(default_factory=list)
     killed: bool = False
@@ -262,6 +264,9 @@ class LeanSandbox:
         self.written[path] = content
 
     async def kill(self) -> None:
+        """Stops only while every other sandbox of the run stops too"""
+        async with asyncio.timeout(5):
+            await self.all_stopping.wait()
         self.killed = True
 
 
@@ -271,9 +276,10 @@ async def _prove_in_sothoth(
     """Runs sothoth reading prove-maths then checking PROOF, with E2B starting
     sandboxes that answer as the Lean template does"""
     sandboxes: list[LeanSandbox] = []
+    all_stopping = asyncio.Barrier(2)
 
     async def create(**kwargs: object) -> LeanSandbox:
-        sandboxes.append(LeanSandbox(f"sbx-{len(sandboxes)}", kwargs))
+        sandboxes.append(LeanSandbox(f"sbx-{len(sandboxes)}", kwargs, all_stopping))
         return sandboxes[-1]
 
     monkeypatch.setattr(AsyncSandbox, "create", create)
