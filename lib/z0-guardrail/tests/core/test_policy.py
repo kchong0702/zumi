@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from x0_guardrail import Policy
+from z0_guardrail import Policy
 
 
 def test_a_policy_loads_from_yaml(tmp_path: Path):

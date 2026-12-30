@@ -4,10 +4,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage, ToolCall
 from pydantic import JsonValue
 
-from x0_guardrail.checker import judge
-from x0_guardrail.policy import Mode, Policy
-from x0_guardrail.risk import runs
-from x0_guardrail.verdict import Decision, Reason, Verdict
+from z0_guardrail.config.settings import GuardrailSettings
+from z0_guardrail.core.enums import Decision, Mode, Reason
+from z0_guardrail.core.rules import runs
+from z0_guardrail.core.schemas import Policy, Verdict
+from z0_guardrail.guardrail.checker import judge
 
 
 def _ask(reason: Reason, message: str | None = None) -> Verdict:
@@ -21,13 +22,16 @@ class Guardrail:
         policy: Policy,
         model: Callable[[], BaseChatModel],
         guarded: Collection[str],
+        settings: GuardrailSettings,
         mark: str = "untrusted",
     ) -> None:
         """Decides by policy on calls of the guarded tools, those that change something,
-        as a new chat model from model judges them; mark marks what calls act on"""
+        as a new chat model from model judges them within settings' limits; mark marks
+        what calls act on"""
         self._policy = policy
         self._model = model
         self._guarded = guarded
+        self._settings = settings
         self._mark = mark
 
     async def evaluate(
@@ -61,6 +65,7 @@ class Guardrail:
             self._guarded,
             now,
             self._mark,
+            self._settings,
         )
         if judgement is None:
             return _ask(Reason.unchecked)

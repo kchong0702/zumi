@@ -5,13 +5,8 @@ from langchain_core.messages import (
 )
 
 from tests.conftest import calls
-from x0_guardrail import Policy
-from x0_guardrail.history import (
-    MAX_ENTRIES,
-    MAX_REPLY_CHARS,
-    MAX_TEXT_CHARS,
-    chat_history,
-)
+from z0_guardrail import GuardrailSettings, Policy
+from z0_guardrail.core.chat import chat_history
 
 
 def _wrote(text: str, source: str) -> HumanMessage:
@@ -31,7 +26,7 @@ def test_the_checker_reads_the_users_words_and_the_actions_so_far(policy: Policy
         calls(("3", "send", {"to": "bob"}), ("4", "send", {"to": "eve"})),
     ]
 
-    assert chat_history(messages, "4", {"send"}, policy) == [
+    assert chat_history(messages, "4", {"send"}, policy, GuardrailSettings()) == [
         {"from": "user", "text": "Email Ali"},
         {
             "action": "send",
@@ -60,7 +55,7 @@ def test_an_action_the_user_denied_says_so(policy: Policy):
 
     outcomes = [
         entry["outcome"]
-        for entry in chat_history(messages, "4", {"send"}, policy)
+        for entry in chat_history(messages, "4", {"send"}, policy, GuardrailSettings())
         if "outcome" in entry
     ]
 
@@ -68,27 +63,37 @@ def test_an_action_the_user_denied_says_so(policy: Policy):
 
 
 def test_a_long_message_keeps_its_start_and_its_end(policy: Policy):
-    text = "Write to Ali: " + "x" * MAX_TEXT_CHARS + " Don't send it yet."
+    text = "Write to Ali: " + "x" * 40 + " Don't send it yet."
 
     [entry] = chat_history(
-        [HumanMessage(text), calls(("1", "send", {}))], "1", {"send"}, policy
+        [HumanMessage(text), calls(("1", "send", {}))],
+        "1",
+        {"send"},
+        policy,
+        GuardrailSettings(max_text_chars=10, cut="[cut]"),
     )
 
-    assert str(entry["text"]).startswith("Write to Ali: ")
-    assert str(entry["text"]).endswith("Don't send it yet.")
+    assert entry["text"] == "Write[cut] yet."
 
 
 def test_a_long_chat_keeps_its_end(policy: Policy):
     messages = [
-        *(HumanMessage(f"Message {number}") for number in range(MAX_ENTRIES)),
-        calls(text="x" * MAX_REPLY_CHARS + "Shall I send it?"),
+        *(HumanMessage(f"Message {number}") for number in range(3)),
+        calls(text="Shall I send it?"),
         HumanMessage("Yes"),
         calls(("1", "send", {})),
     ]
 
-    history = chat_history(messages, "1", {"send"}, policy)
+    history = chat_history(
+        messages,
+        "1",
+        {"send"},
+        policy,
+        GuardrailSettings(max_entries=3, max_reply_chars=5, cut="[cut]"),
+    )
 
-    assert len(history) == MAX_ENTRIES
-    assert history[0] == {"from": "user", "text": "Message 2"}
-    assert history[-2]["text"].startswith("[cut here]x")
-    assert history[-2]["text"].endswith("Shall I send it?")
+    assert history == [
+        {"from": "user", "text": "Message 2"},
+        {"from": "assistant", "text": "[cut]d it?"},
+        {"from": "user", "text": "Yes"},
+    ]

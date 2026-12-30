@@ -11,7 +11,7 @@ resolution-markers = [
 [manifest]
 members = [
     "harness",
-    "x0-guardrail",
+    "z0-guardrail",
     "zumi-workspace",
 ]
 
@@ -4162,9 +4162,9 @@ wheels = [
 ]
 
 [[package]]
-name = "x0-guardrail"
+name = "z0-guardrail"
 version = "0.1.0"
-source = { editable = "lib/x0-guardrail" }
+source = { editable = "lib/z0-guardrail" }
 dependencies = [
     { name = "langchain" },
     { name = "langchain-core" },

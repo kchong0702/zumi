@@ -8,7 +8,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
 from pydantic import Field
 
-from x0_guardrail import Policy
+from z0_guardrail import Policy
 
 
 class ScriptedModel(BaseChatModel):
