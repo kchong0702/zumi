@@ -532,6 +532,7 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     assert [(entry["status"], entry["steps"]) for entry in listed] == [
         ("awaiting_approval", _steps("open", "open"))
     ]
+    assert listed[0]["interruptId"] is not None
     assert REPORT in zumi.requests[-1][-1].text
     assert [
         get_notification_metadata(request[-1])["data"]["status"]
