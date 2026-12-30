@@ -249,6 +249,7 @@ Errors are those of [chat history](#chat-history), with these besides:
 
 | Status | `code`                   | When                                                                                             |
 | ------ | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| 402    | `daily_limit_reached`    | A run at the user's daily limit                                                                  |
 | 404    | `not_found`              | An unknown experiment, result or note, or another user's                                         |
 | 404    | `not_found`              | A save to a file that doesn't exist or outside the experiment's folder                           |
 | 409    | `result_edited`          | The user changed the result in the note, so nothing was changed                                  |
