@@ -25,6 +25,7 @@ fn message(role: &str, content: &str) -> Value {
         "runId": "run-1",
         "role": role,
         "content": content,
+        "scheduled": false,
         "createdAt": "2026-12-10T01:00:01.25Z",
     })
 }

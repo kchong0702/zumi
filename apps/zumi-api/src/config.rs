@@ -5,6 +5,7 @@ mod harness;
 mod mcp;
 mod rerank;
 mod runs;
+mod schedules;
 mod search;
 mod sign_in;
 mod sources;
@@ -25,6 +26,7 @@ pub use harness::HarnessServer;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
+pub use schedules::Schedules;
 pub use search::{Provider, ProviderSettings, Search, Site};
 pub use sign_in::{OfflineTokenEncryptionKey, SignIn};
 pub use sources::Sources;
@@ -52,6 +54,8 @@ pub struct Config {
     pub sign_in: SignIn,
     #[validate(nested)]
     pub runs: Runs,
+    #[validate(nested)]
+    pub schedules: Schedules,
     #[validate(nested)]
     pub gitea: GiteaServer,
     #[validate(nested)]
@@ -152,6 +156,16 @@ mod tests {
             "runs.max_age",
         ),
         (
+            "no room for scheduled jobs",
+            ("ZUMI_API_SCHEDULES__MAX_PER_USER", "0"),
+            "schedules.max_per_user",
+        ),
+        (
+            "a zero wait between tries to start a job",
+            ("ZUMI_API_SCHEDULES__RETRY_EVERY", "0s"),
+            "schedules.retry_every",
+        ),
+        (
             "no run scopes",
             ("ZUMI_API_RUNS__SCOPES", "[]"),
             "runs.scopes",
@@ -239,7 +253,8 @@ mod tests {
             assert_eq!(config.sign_in.client_id, "zumi-app");
             assert_eq!(config.sign_in.offline_token_encryption_key.0, [0; 32]);
             assert_eq!(config.runs.client_id, "zumi-harness");
-            assert_eq!(config.runs.scopes, ["search", "browse"]);
+            assert_eq!(config.runs.scopes, ["search", "browse", "schedule"]);
+            assert_eq!(config.schedules.max_per_user, 50);
             assert_eq!(config.gitea.token_ttl.as_secs(), 86_400);
             assert_eq!(config.sources.max_bytes, 50_000_000);
 
