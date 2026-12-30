@@ -2,7 +2,6 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from deepagents import HarnessProfileConfig, register_harness_profile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agents.prompt import is_active
@@ -88,10 +87,3 @@ class Agent(BaseModel):
 def load_agents(agents: tuple[AgentSettings, ...]) -> dict[str, Agent]:
     """Every agent the settings list, by name"""
     return {settings.name: Agent.load(settings) for settings in agents}
-
-
-def register_harness_profiles(path: Path) -> None:
-    """Registers each model's harness profile in path, by provider or
-    provider:model; the app does it once at startup, before building any agent"""
-    for key, profile in yaml.safe_load(path.read_text()).items():
-        register_harness_profile(key, HarnessProfileConfig.from_dict(profile))
