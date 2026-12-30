@@ -36,7 +36,7 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 | `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                        |
 | `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                 |
 
-`Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as a WhatsApp channel or a schedule, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
+`Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as WhatsApp, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
 ## Libraries
 
@@ -144,8 +144,8 @@ The service's tables live in the `channel` schema (`[database] schema_name`), cr
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `id`                                     | The run's id, the same at the harness                                                                                                                                                                              |
 | `user_id`                                | The user's Keycloak id                                                                                                                                                                                             |
-| `source`                                 | `app`, `channel` or `schedule`                                                                                                                                                                                     |
-| `channel_id`                             | Set exactly when `source` is `channel`, which a `CHECK` enforces                                                                                                                                                   |
+| `source`                                 | `app` or `whatsapp`                                                                                                                                                                                                |
+| `channel_id`                             | Empty exactly when `source` is `app`, which a `CHECK` enforces                                                                                                                                                     |
 | `status`                                 | A `AgentRunStatus` as text, with a `CHECK`: `running`, then `finished` (`RUN_FINISHED`), `cancelled` (`RUN_FINISHED` whose `outcome.type` is `cancelled`) or `error` (`RUN_ERROR`, giving up or a malformed event) |
 | `last_event_id`                          | The highest event id relayed, at most `[relay] persist_interval` behind while the run is relayed                                                                                                                   |
 | `owner`, `heartbeat_at`                  | The process relaying the run, and when it last leased or recorded the run                                                                                                                                          |

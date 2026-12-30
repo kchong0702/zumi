@@ -59,9 +59,8 @@ async fn only_a_channel_run_has_a_channel_id(_: PgPoolOptions, options: PgConnec
     let cases = [
         ("app", None, true),
         ("app", Some(Uuid::new_v4()), false),
-        ("schedule", None, true),
-        ("channel", Some(Uuid::new_v4()), true),
-        ("channel", None, false),
+        ("whatsapp", Some(Uuid::new_v4()), true),
+        ("whatsapp", None, false),
         ("email", None, false),
     ];
 
