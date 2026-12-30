@@ -95,6 +95,18 @@ class ExperimentRunRead(BaseModel):
     """Why the run failed, none unless the verdict is failed"""
 
 
+class ThreadExperiment(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: ExperimentRead
+    """The experiment"""
+
+    run: ExperimentRunRead | None
+    """One of its runs, none until one ended"""
+
+
 class ExperimentCard(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -159,3 +171,56 @@ class ExperimentView(BaseModel):
     edited: bool
     """Whether the user edited its code since its last run, so its notes show Edited
     by you, run again to update"""
+
+
+class ShownPrediction(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    metric: str
+    """The metric that decides the verdict"""
+
+    operator: Comparison
+    """How the metric must compare with threshold for the claim to hold"""
+
+    threshold: str
+    """The number the metric is compared with"""
+
+
+class ShownExperiment(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    run_id: UUID
+    """The research agent's run that declared it"""
+
+    name: str
+    """The experiment's name"""
+
+    claim: str
+    """The hypothesis the experiment tests"""
+
+    prediction: ShownPrediction
+    """What the result must be for the claim to hold"""
+
+    run: str | None
+    """The experiment run's id, such as run_12, none until it ended"""
+
+    verdict: Verdict | None
+    """Whether the result met the prediction or the run failed, none until it ended"""
+
+    result: dict[str, str]
+    """Each metric the run logged"""
+
+    duration_ms: int | None
+    """How long its script ran, none until it ended"""
+
+    code_path: str | None
+    """The folder in the user's wiki its code was saved in, none until the research
+    agent's run ends, which saves it"""

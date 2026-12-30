@@ -1,18 +1,26 @@
 from collections.abc import AsyncIterator
 from contextlib import ExitStack, aclosing
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 
 from src.auth.dependencies import bearer, current_user
 from src.auth.schemas import User
+from src.core.runners.runner import Runner
 from src.features.experiments.domain import is_note
-from src.features.experiments.schemas import ExperimentRead, ExperimentView
+from src.features.experiments.schemas import (
+    ExperimentRead,
+    ExperimentView,
+    ShownExperiment,
+)
 from src.features.experiments.service import ExperimentService
+from src.features.runs.router import runner
 from src.infrastructure.experiments import NAME_PATTERN, ExperimentUnrunnable
 
 router = APIRouter(prefix="/experiments")
@@ -28,6 +36,9 @@ def _note_path(path: str) -> str:
 Name = Annotated[str, Path(pattern=NAME_PATTERN)]
 """An experiment's name in a path"""
 
+RUN_PATTERN = r"^run_[0-9]+$"
+"""An experiment run's id, such as run_12"""
+
 NotePath = Annotated[
     str, Field(pattern=r"^[^/.][^\\]*\.md$"), AfterValidator(_note_path)
 ]
@@ -42,13 +53,27 @@ class AddToNote(BaseModel):
     note: NotePath
     """The note to add it to"""
 
-    run: str = Field(pattern=r"^run_[0-9]+$")
+    run: str = Field(pattern=RUN_PATTERN)
     """The run whose card was added, such as run_12"""
 
 
 def experiments(request: Request) -> ExperimentService:
     """How the harness runs and files experiments"""
     return request.app.state.experiments
+
+
+@router.get("")
+async def thread_experiments(
+    thread_id: UUID,
+    user: Annotated[User, Depends(current_user)],
+    service: Annotated[ExperimentService, Depends(experiments)],
+    runs: Annotated[Runner, Depends(runner)],
+    before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ShownExperiment]:
+    """The experiments the caller's runs did, oldest first, of the page of the thread's
+    messages before and limit name, with those of a run that is still going"""
+    return await service.thread_experiments(user.id, thread_id, before, limit, runs)
 
 
 @router.get("/{name}")
@@ -129,8 +154,24 @@ async def add_to_note(
     service: Annotated[ExperimentService, Depends(experiments)],
 ) -> ExperimentView:
     """Files the run of the caller's experiment into the note, in place of its earlier
-    result there; 404 when either is missing, 422 for a path that holds no notes, 503
-    when their wiki can't be reached"""
+    result there; 404 when either is missing, 409 when they changed the result there,
+    422 for a path that holds no notes, 503 when their wiki can't be reached"""
     return await service.add_to_note(
         user.id, credentials.credentials, name, added.note, added.run
+    )
+
+
+@router.delete("/{name}/note")
+async def undo_add_to_note(
+    name: Name,
+    run: Annotated[str, Query(pattern=RUN_PATTERN)],
+    note: Annotated[NotePath, Query()],
+    user: Annotated[User, Depends(current_user)],
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
+    service: Annotated[ExperimentService, Depends(experiments)],
+) -> ExperimentView:
+    """Puts back the result the note showed before run was first added, or takes run's
+    out, and does nothing when the note doesn't show run; the errors are add_to_note's"""
+    return await service.undo_add_to_note(
+        user.id, credentials.credentials, name, run, note
     )

@@ -185,6 +185,38 @@ async def last_author(
     return email.strip() or None
 
 
+async def page_before(
+    settings: WikiSettings, checkout: Checkout, page: str, added: str
+) -> str | None:
+    """The text page had just before the commit that first put added in it, followed
+    through renames, none when no commit did or the page wasn't there yet"""
+    _, found = await _git(
+        settings,
+        checkout.path,
+        "log",
+        "--follow",
+        f"-S{added}",
+        "--format=%H",
+        "--name-only",
+        "-z",
+        "HEAD",
+        "--",
+        page,
+        names=True,
+    )
+    if not found:
+        return None
+    commit, path = found.split("\0")[-3:-1]
+    code, text = await _git(
+        settings,
+        checkout.path,
+        "show",
+        f"{commit}^:{path.removeprefix('\n')}",
+        check=False,
+    )
+    return text if code == 0 else None
+
+
 async def _stage(
     settings: WikiSettings, path: Path, stage: int, page: str
 ) -> str | None:
@@ -636,9 +668,11 @@ async def save_checkout(
     redo: Redo,
     checks: Sequence[PageCheck],
     message: str,
+    *,
+    asked_for: bool = False,
 ) -> None:
     """Commits the run's edits as the research agent and pushes them once they pass the
-    checks, else uncommits them, rebasing on other edits after each rejected push"""
+    checks and, unless asked_for by the user, keep the user's lines, rebasing as needed"""
     path = checkout.path
     upstream = f"refs/remotes/origin/{settings.branch}"
     await _git(settings, path, "add", "--all")
@@ -744,7 +778,7 @@ async def save_checkout(
         fetched: dict[str, str] = {}
         for page in pages.split("\0")[:-1]:
             reasons: list[str] = []
-            if has_upstream and page.split("/")[0] != SOURCES:
+            if has_upstream and not asked_for and page.split("/")[0] != SOURCES:
                 if page.endswith(".md"):
                     reasons, text = await _check_user_lines(
                         settings, path, upstream, page
