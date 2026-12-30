@@ -16,6 +16,22 @@ members = [
 ]
 
 [[package]]
+name = "a2ui-core"
+version = "0.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "babel" },
+    { name = "jsonschema" },
+    { name = "pydantic" },
+    { name = "referencing" },
+    { name = "regex" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cc/0e/60b221758a0dc15de4b9dfccf5036dbc9f296692793de53efb875a4ebea1/a2ui_core-0.10.0.tar.gz", hash = "sha256:76f82e4ca378e9560001318381da70d5536bdd1985093a62e52919cd1b801cad", size = 466873, upload-time = "2026-12-22T00:34:07.349Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cf/7f/78a9d93c44b7e7c131568c03bb0d50cd7eacb3142ed043f851a60eff6494/a2ui_core-0.10.0-py3-none-any.whl", hash = "sha256:2c167313edf320824f8a1fc57589e4a76a67f8576577616dcabd098fa30a53df", size = 336326, upload-time = "2026-12-22T00:34:03.71Z" },
+]
+
+[[package]]
 name = "ag-ui-a2ui-toolkit"
 version = "0.0.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1056,6 +1072,7 @@ name = "harness"
 version = "0.1.0"
 source = { virtual = "apps/harness" }
 dependencies = [
+    { name = "a2ui-core" },
     { name = "ag-ui-langgraph" },
     { name = "ag-ui-protocol" },
     { name = "alembic" },
@@ -1120,6 +1137,7 @@ evals = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2ui-core", specifier = ">=0.10.0" },
     { name = "ag-ui-langgraph", specifier = ">=0.0.48" },
     { name = "ag-ui-protocol", specifier = ">=1.0.0" },
     { name = "alembic", specifier = ">=1.20.1" },
