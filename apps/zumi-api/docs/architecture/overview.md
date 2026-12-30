@@ -527,7 +527,7 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers only the tools marked read-only, and Zumi the others too, each of which it asks the user about first when it matters (see the harness's [approvals](../../../harness/docs/architecture/overview.md#approvals)).
 - **Names.** The MCP server's own tools, such as `web_search`, have no prefix. The tools of a user's connected items are named by the item's catalog id, such as `gmail_search_threads` and `google_calendar_list_events`. The service doesn't start with a catalog in which two of those names, or one of them and one of the MCP server's own, are the same. An id can't be read back from a name exactly, so each connected item's tool also has the id in its `_meta` under `com.zumi/marketplace-item`, by which the harness leaves out the tools of an item the user switched off. The MCP server's own tools have none.
 - **Errors.** A call the MCP server can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The MCP server could not run the tool. Try again." when the call carries no verified user or the result can't be encoded. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
-- **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
+- **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage. `web_search` also lists every service it asked in `tried` (see [Web search](#web-search)).
 
 ### Connected items
 
@@ -618,7 +618,7 @@ sequenceDiagram
     R-->>P: a score for each, or a failure that keeps the provider's order
     P->>D: store (user, call id, web_search, result)
   end
-  P-->>H: CallToolResult: text, structuredContent.provider
+  P-->>H: CallToolResult: text, structuredContent.provider and tried
 ```
 
 ### Web search
@@ -649,7 +649,7 @@ The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and
 
 `[search] timeout` (4s) bounds each request to a provider, from connecting to the last byte, the public sites' included. The providers before the public sites are asked in turn and the public sites at once, so with the checked-in order a search takes at most five timeouts, 20s, then `[rerank] timeout` (5s), and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 29s in all. Keep that under the harness's `[mcp] timeout_s` (30s), its longest wait on the MCP server, or the harness gives up on a search that would still have answered.
 
-The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the public sites, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `public_sites`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the public sites, `site`.
+The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the public sites, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `public_sites`), `fallbackQuality`, true only for SearXNG, `results`, each with `title`, `url`, `text` and, from the public sites, `site`, and `tried`, every service the search asked, which the harness counts and prices: each with its `provider`, whether it `failed`, and how many `results` it returned, before repeated URLs were dropped. A provider without a key or URL was never asked, so it isn't in it. The reranker is the last, as `cohere`, when `[rerank] api` is `cohere`, with the number of results it was sent; TEI is self-hosted and costs nothing, so it is left out. A search every provider failed holds only `tried`.
 
 The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__PROVIDERS__EXA__API_KEY`, `ZUMI_API_SEARCH__PROVIDERS__TAVILY__API_KEY` and `ZUMI_API_SEARCH__PROVIDERS__BRAVE__API_KEY`; the harness holds none.
 
