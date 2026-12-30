@@ -25,6 +25,7 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+from z0_guardrail import GuardrailSettings
 
 _APP_NAME = "harness"
 
@@ -1033,6 +1034,27 @@ class QuizSettings(BaseModel):
     """Most tokens the marking model may write for one answer"""
 
 
+class ApprovalSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    expires_after: timedelta = Field(default=timedelta(hours=24), gt=timedelta())
+    """How long an action waits for the user before it is given up"""
+
+    check_model: str = "glm-5.3"
+    """The model that judges an action; one [models] offers"""
+
+    check_reasoning_effort: ReasoningEffort = "low"
+    """How hard the checker reasons before answering; glm ignores it"""
+
+    check_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens that model may write for one action"""
+
+    guardrail: GuardrailSettings = Field(default_factory=GuardrailSettings)
+    """How much of the chat the checker reads"""
+
+
 class EvalsSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1256,6 +1278,9 @@ class Settings(BaseSettings):
     quiz: QuizSettings = Field(default_factory=QuizSettings)
     """How quizzes and check questions are built and marked"""
 
+    approvals: ApprovalSettings = Field(default_factory=ApprovalSettings)
+    """How Zumi asks the user before it changes something"""
+
     deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
     """How deep research runs its plan"""
 
@@ -1373,8 +1398,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
         """Refuses an agent, the wiki's merge or writer model, the completion gate's
-        support model, the page note model, the topic tagger or the quiz marker on a
-        model [models] does not offer"""
+        support model, the page note model, the topic tagger, the quiz marker or the
+        approval checker on a model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models:
                 raise ValueError(
@@ -1404,6 +1429,10 @@ class Settings(BaseSettings):
         if self.quiz.mark_model not in self.models:
             raise ValueError(
                 f"quiz answers are marked by {self.quiz.mark_model}, which [models] does not offer"
+            )
+        if self.approvals.check_model not in self.models:
+            raise ValueError(
+                f"actions are checked by {self.approvals.check_model}, which [models] does not offer"
             )
         return self
 

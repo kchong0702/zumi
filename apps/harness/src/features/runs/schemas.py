@@ -4,9 +4,9 @@ from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from ag_ui.core import InputContent, RunAgentInput, TextInputContent
+from ag_ui.core import InputContent, ResumeEntry, RunAgentInput, TextInputContent
 from agent_runtime import RunStatus
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic.alias_generators import to_camel
 
 from src.agents.enums import Mode
@@ -232,8 +232,57 @@ class UserSettings(BaseModel):
     """An earlier answer of the research agent's in the thread to save as a note in
     the user's wiki"""
 
+    approval: str | None = Field(default=None, max_length=64)
+    """The action waiting for the user that they were shown when they sent the
+    message, which a plain yes allows and any other message turns down"""
+
     open_note: str | None = Field(
         default=None, max_length=1024, pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+\.md$"
     )
     """The wiki page the user has open beside a subject chat, as its path from the
     wiki's root"""
+
+
+class Allow(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["approve"]
+    """The user lets the action run as shown"""
+
+    always: bool = False
+    """Whether every later call of the tool may run without asking"""
+
+
+class AllowEdited(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["edit"]
+    """The user lets the action run with their changes"""
+
+    args: dict[str, JsonValue]
+    """What the tool is called with instead"""
+
+
+class Deny(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["reject"]
+    """The user says no"""
+
+
+class Answers(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    resume: list[ResumeEntry]
+    """The answer to each interrupt, as the agent's graph takes it"""
+
+    always_allowed: frozenset[str] = frozenset()
+    """The tools the user allows from now on"""

@@ -68,6 +68,14 @@ pub(crate) enum FollowUp {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApprovalMode {
+    Ask,
+    Auto,
+    AlwaysApprove,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Preferences {
     follow_up: FollowUp,

@@ -1,0 +1,30 @@
+about: >-
+  Zumi is one person's own assistant. It chats with them, looks things up, and runs
+  jobs they schedule. Through their connected accounts it can write, send, reply to and
+  forward their emails, and add, change and delete events in their calendars.
+
+always_ask:
+  - google_calendar_delete_event
+
+always_check:
+  - create_schedule
+  - update_schedule
+
+risky:
+  - Sending or forwarding something private, such as a password, a code, bank, health
+    or identity details, or an email somebody wrote only to the user
+  - Agreeing to something for the user, such as a price, a contract, an offer or a
+    resignation, or spending their money
+  - Writing to many people at once, or to a public or company-wide address
+  - Changing or cancelling something many other people rely on
+  - Scheduling a job that itself sends, changes or deletes something without the user
+    having asked for just that
+
+fine:
+  - Saving an email as a draft
+  - Adding or changing an event in the user's own calendar that nobody else is invited
+    to
+  - Scheduling, changing or deleting a job that only looks things up and tells the user
+
+asks_for_user:
+  - schedule
