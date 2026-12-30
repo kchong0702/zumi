@@ -20,23 +20,23 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                                                                                                              |
-| `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                                                                                                                                            |
-| `lib.rs`        | The module list, nothing else                                                                                                                                                                                                            |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                                                                                                                                             |
-| `router`        | The routes: `/health`, merged with `socket::router()` for `/ws`                                                                                                                                                                          |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                                                                                                                     |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                                                                                                         |
-| `clients`       | `clients::harness`: `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events                                                                                                           |
-| `domain`        | The types several modules share: `EventId`; `HarnessEvent` with `parse`, which reads one harness event; `AgentRun`, with the rules for leasing, recording progress and finishing it; `AgentRunId`, `AgentRunSource` and `AgentRunStatus` |
-| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations                                                                                                                 |
-| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                                                                                                                                           |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes                                                                                                                            |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                                                                                                                                          |
-| `socket`        | The `/ws` handler and its `router()`, the socket loop, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                                                                                               |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                                                                                                                                            |
+| Module          | Holds                                                                                                                                                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                                                                                                                           |
+| `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                                                                                                                                                         |
+| `lib.rs`        | The module list, nothing else                                                                                                                                                                                                                         |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                                                                                                                                                          |
+| `router`        | The routes: `/health`, merged with `socket::router()` for `/ws`                                                                                                                                                                                       |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                                                                                                                                  |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                                                                                                                      |
+| `clients`       | `clients::harness`: `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events                                                                                                                        |
+| `domain`        | The types several modules share: `EventId`; `HarnessEvent` with `parse`, which reads one harness event; `RunAction`; `AgentRun`, with the rules for leasing, recording progress and finishing it; `AgentRunId`, `AgentRunSource` and `AgentRunStatus` |
+| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations                                                                                                                              |
+| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                                                                                                                                                        |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes                                                                                                                                         |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                                                                                                                                                       |
+| `socket`        | The `/ws` handler and its `router()`, the socket loop, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                                                                                                            |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                                                                                                                                                         |
 
 `Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as WhatsApp, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
@@ -74,12 +74,15 @@ Before each call to the harness, the relay exchanges the user's app token with `
 
 From the app:
 
-| Message                                     | Does                                                                                |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text":...}` | Starts a run with `runId` = `id`. See [reusing a message id](#reusing-a-message-id) |
-| `{"type":"resume","runId","lastEventId"}`   | Relays the run's events after `lastEventId` again, replacing any relay of that run  |
-| `{"type":"cancel","runId"}`                 | Asks the harness to cancel the run; its terminal event then arrives as usual        |
-| `{"type":"auth","token"}`                   | Replaces the socket's token                                                         |
+| Message                                     | Does                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text":...}` | Starts a run with `runId` = `id`. See [reusing a message id](#reusing-a-message-id)    |
+| `{"type":"resume","runId","lastEventId"}`   | Relays the run's events after `lastEventId` again, replacing any relay of that run     |
+| `{"type":"cancel","runId"}`                 | Asks the harness to cancel the run; its terminal event then arrives as usual           |
+| `{"type":"edit","runId","text"}`            | Asks the harness to replace the text of the user's run queued behind another           |
+| `{"type":"delete","runId"}`                 | Asks the harness to delete the user's queued run, which then ends as cancelled         |
+| `{"type":"send_now","runId"}`               | Asks the harness to run the user's queued run next, cancelling the run it waits behind |
+| `{"type":"auth","token"}`                   | Replaces the socket's token                                                            |
 
 To the app:
 
@@ -91,9 +94,11 @@ To the app:
 | `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
 | `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
 
-Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409: the user already has a run going), `run_ended`, `harness_error` and `internal`. A run that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
+Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run that isn't the user's is `not_found`. The `message` is the harness's own message when the harness refused the request, a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
 
-The service handles a `cancel` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
+A message the harness gets while the user's run is going waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it.
+
+The service handles a `cancel`, `edit`, `delete` or `send_now` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
 
 Every socket of a user gets every event of that user's runs, within one process. The app keeps the highest `eventId` it has per run, drops events at or below it, and sends that id in `resume`. An event the channel service makes itself, such as the give-up `RUN_ERROR`, has no `eventId`.
 

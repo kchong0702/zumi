@@ -12,9 +12,9 @@ use axum::{
     Form, Json, Router,
     body::{Body, Bytes},
     extract::{Path, State},
-    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderMap, Method, StatusCode, Uri, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
 use futures_util::stream;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -178,6 +178,7 @@ pub struct Script {
     pub post_then: Vec<Chunk>,
     pub events_failures: usize,
     pub events_replay: bool,
+    pub action_status: Option<StatusCode>,
 }
 
 #[derive(Debug, Clone)]
@@ -331,7 +332,29 @@ async fn cancel_run(
         None,
     );
 
-    StatusCode::ACCEPTED
+    let status = harness.script.lock().unwrap().action_status;
+
+    status.unwrap_or(StatusCode::ACCEPTED)
+}
+
+async fn act_on_run(
+    State(harness): State<Arc<FakeHarness>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> StatusCode {
+    record(
+        &harness,
+        method.as_str(),
+        uri.path().to_owned(),
+        &headers,
+        body.map(|Json(body)| body),
+    );
+
+    let status = harness.script.lock().unwrap().action_status;
+
+    status.unwrap_or(StatusCode::NO_CONTENT)
 }
 
 impl FakeHarness {
@@ -366,6 +389,9 @@ impl FakeHarness {
             .route("/runs", post(post_run))
             .route("/runs/{run_id}/events", get(run_events))
             .route("/runs/{run_id}/cancel", post(cancel_run))
+            .route("/runs/{run_id}", delete(act_on_run))
+            .route("/runs/{run_id}/message", put(act_on_run))
+            .route("/runs/{run_id}/send-now", post(act_on_run))
             .with_state(Arc::clone(&harness));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
