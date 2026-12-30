@@ -21,6 +21,7 @@ pub(crate) enum Input {
     Message {
         mode: Mode,
         open_note: Option<String>,
+        timezone: Option<String>,
         text: String,
     },
     PlanDecision {

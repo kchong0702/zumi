@@ -74,16 +74,16 @@ Before each call to the harness, the relay exchanges the user's app token with `
 
 From the app:
 
-| Message                                                                         | Does                                                                                                                                                                        |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote"}`     | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
-| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}` | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
-| `{"type":"resume","runId","lastEventId"}`                                       | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
-| `{"type":"cancel","runId"}`                                                     | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
-| `{"type":"edit","runId","text"}`                                                | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
-| `{"type":"delete","runId"}`                                                     | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
-| `{"type":"send_now","runId"}`                                                   | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
-| `{"type":"auth","token"}`                                                       | Replaces the socket's token                                                                                                                                                 |
+| Message                                                                                | Does                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote","timezone"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`        | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
+| `{"type":"resume","runId","lastEventId"}`                                              | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
+| `{"type":"cancel","runId"}`                                                            | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
+| `{"type":"edit","runId","text"}`                                                       | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
+| `{"type":"delete","runId"}`                                                            | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
+| `{"type":"send_now","runId"}`                                                          | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
+| `{"type":"auth","token"}`                                                              | Replaces the socket's token                                                                                                                                                 |
 
 To the app:
 
@@ -108,8 +108,9 @@ Every socket of a user gets every event of that user's runs, within one process.
 - **`threadId`**, required, is one of the user's threads. The app opens and lists threads through the Zumi API's `/api/threads`. The harness checks the thread, so another user's thread is `not_found`.
 - **`mode`** is `normal` (the default), `research` or `deep_research`. The harness gets it in `forwardedProps`. It counts only in the general chat.
 - **`openNote`**, optional, is the path of the note the user has open beside a subject's chat, such as `Kubernetes/Pods.md`. The harness gets it in `forwardedProps` as `open_note`. It counts only in a subject's chat.
+- **`timezone`**, optional, is the IANA name of the timezone the user is in, such as `Europe/Paris`. The harness gets it in `forwardedProps`. It tells Zumi the user's time when they schedule a job.
 
-The thread, the mode and the open note aren't recorded: only posting the run needs them.
+The thread, the mode, the open note and the timezone aren't recorded: only posting the run needs them.
 
 ### Deciding on a plan
 
