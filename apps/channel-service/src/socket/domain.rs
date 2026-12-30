@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::domain::{AgentRunId, EventId, Mode};
+use crate::domain::{AgentRunId, EventId, Mode, PlanDecision};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +66,12 @@ pub(crate) enum ClientMessage {
         #[serde(default)]
         text: String,
     },
+    DecidePlan {
+        id: AgentRunId,
+        thread_id: Uuid,
+        interrupt_id: String,
+        decision: PlanDecision,
+    },
     Resume {
         run_id: AgentRunId,
         #[serde(default)]
@@ -94,6 +100,9 @@ impl ClientMessage {
             Ok(tagged) => match tagged.kind.as_str() {
                 "auth" => "auth needs a token.".to_owned(),
                 "message" => "message needs a UUID id and threadId, and a known mode.".to_owned(),
+                "decide_plan" => "decide_plan needs a UUID id and threadId, an \
+                    interruptId and a decision: start, edit with a change, or discard."
+                    .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "cancel" | "edit" | "delete" | "send_now" => {
                     format!("{} needs a runId.", tagged.kind)
