@@ -43,11 +43,17 @@ pub(crate) async fn take_steers(
 
     lock_thread(&mut transaction, thread_id).await?;
 
-    if !fence(&mut transaction, lease).await? {
+    let Some(cancel_reason) = fence(&mut transaction, lease).await? else {
         return Ok(None);
-    }
+    };
 
     insert_events(&mut transaction, lease, events).await?;
+
+    if cancel_reason.is_some() {
+        transaction.commit().await?;
+
+        return Ok(Some(Vec::new()));
+    }
 
     let steers = sqlx::query!(
         r#"

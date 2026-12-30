@@ -81,13 +81,13 @@ A worker opens `Worker.Lease`, a stream both ways, and sends `Acquire` with the 
 
 While it holds the lease the worker sends:
 
-| Frame                        | What the runtime does                                                                                                                                                                  |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Events`                     | Buffers the events and writes them once `streams.batch_size` events or `streams.batch_bytes` bytes wait, or `streams.batch_linger` after the first                                     |
-| `PutCheckpoint`, `PutWrites` | Writes the buffered events and the checkpoint in one transaction, then answers `Saved`                                                                                                 |
-| `TakeSteers`                 | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `Steers` with their inputs, oldest first |
-| `Finish`                     | Writes the buffered events, ends the run with the status, result or error given, and answers `Done`                                                                                    |
-| `Requeue`                    | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `Done`                                                                                     |
+| Frame                        | What the runtime does                                                                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Events`                     | Buffers the events and writes them once `streams.batch_size` events or `streams.batch_bytes` bytes wait, or `streams.batch_linger` after the first                                                                                             |
+| `PutCheckpoint`, `PutWrites` | Writes the buffered events and the checkpoint in one transaction, then answers `Saved`                                                                                                                                                         |
+| `TakeSteers`                 | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `Steers` with their inputs, oldest first. A run asked to stop takes none, so they start after it |
+| `Finish`                     | Writes the buffered events, ends the run with the status, result or error given, and answers `Done`                                                                                                                                            |
+| `Requeue`                    | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `Done`                                                                                                                                             |
 
 Every write first checks, under a row lock, that the run is still `running` at the lease's attempt. When it is not, the worker gets `Lost` and the write is dropped.
 
