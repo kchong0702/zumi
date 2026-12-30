@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, true
+from sqlalchemy import and_, func, select, true
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -182,6 +182,9 @@ async def list_thread_messages(
             models.Message.run_id,
             models.Message.role,
             models.Message.content,
+            and_(models.Message.role == MessageRole.user, Run.scheduled).label(
+                "scheduled"
+            ),
             models.Message.created_at,
         )
         .where(models.Message.thread_id == thread_id)
