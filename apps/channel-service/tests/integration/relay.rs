@@ -676,7 +676,8 @@ async fn handles_a_reused_message_id(_: PgPoolOptions, options: PgConnectOptions
         let (run_id, seeded_owner) = (Uuid::new_v4(), Uuid::new_v4());
         seed(&env, run_id, owner, status, seeded_owner).await;
 
-        client.send(user_message(run_id, "Hi again")).await;
+        let message = user_message(run_id, "Hi again");
+        client.send(message).await;
 
         if let Some(code) = want {
             let error = client.expect("error").await;
