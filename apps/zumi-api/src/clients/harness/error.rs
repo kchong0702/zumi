@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::rejection::{PathRejection, QueryRejection},
+    extract::rejection::{JsonRejection, PathRejection, QueryRejection},
     http::{StatusCode, header::WWW_AUTHENTICATE},
     response::{IntoResponse, Response},
 };
@@ -22,8 +22,8 @@ impl ErrorCode {
         match self {
             Self::Unauthorized => "Your session has ended. Sign in again.",
             Self::NotFound => "There is no such thread.",
-            Self::InvalidRequest => "The query is not valid.",
-            Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
+            Self::InvalidRequest => "The request is not valid.",
+            Self::HarnessUnavailable => "The harness is unavailable right now. Try again.",
         }
     }
 
@@ -36,7 +36,7 @@ impl ErrorCode {
 pub(crate) enum Error {
     #[error("no such thread")]
     NotFound,
-    #[error("the query is invalid")]
+    #[error("the request is invalid")]
     Invalid,
     #[error("could not exchange the app's token: {0}")]
     Exchange(#[from] ExchangeError),
@@ -48,6 +48,12 @@ pub(crate) enum Error {
 
 impl From<QueryRejection> for Error {
     fn from(_: QueryRejection) -> Self {
+        Self::Invalid
+    }
+}
+
+impl From<JsonRejection> for Error {
+    fn from(_: JsonRejection) -> Self {
         Self::Invalid
     }
 }

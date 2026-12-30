@@ -4,11 +4,12 @@ use axum::{
     Json, Router,
     extract::{
         Path, Query, State,
-        rejection::{PathRejection, QueryRejection},
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     routing::get,
 };
 use keycloak_auth::User;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::Message;
+use super::domain::{Message, Preferences};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
@@ -63,8 +64,32 @@ async fn messages(
     ))
 }
 
+async fn preferences(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+) -> Result<Json<Preferences>, Error> {
+    let request = harness.request(Method::GET, "preferences");
+
+    Ok(Json(harness.send(&user, request).await?))
+}
+
+async fn set_preferences(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    preferences: Result<Json<Preferences>, JsonRejection>,
+) -> Result<Json<Preferences>, Error> {
+    let Json(preferences) = preferences?;
+
+    let request = harness
+        .request(Method::PUT, "preferences")
+        .json(&preferences);
+
+    Ok(Json(harness.send(&user, request).await?))
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/preferences", get(preferences).put(set_preferences))
         .route("/api/threads", get(threads))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }
