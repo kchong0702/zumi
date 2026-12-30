@@ -124,6 +124,27 @@ def test_run_failed_refuses_the_reserved_codes() -> None:
         RunFailed("timeout")
 
 
+@pytest.mark.parametrize(
+    ("handlers", "concurrency", "end_concurrency"),
+    [
+        ({}, 1, 1),
+        ({"echo": GraphHandler(echo)}, 0, 1),
+        ({"echo": GraphHandler(echo)}, 1, 0),
+    ],
+)
+async def test_a_worker_refuses_what_it_cannot_run(
+    runtime: AgentRuntime,
+    handlers: dict[str, GraphHandler],
+    concurrency: int,
+    end_concurrency: int,
+) -> None:
+    with pytest.raises(ValueError, match="a worker needs"):
+        async with runtime.worker(
+            handlers, concurrency=concurrency, end_concurrency=end_concurrency
+        ):
+            pass
+
+
 async def test_a_cancelled_run_may_emit_before_it_ends(runtime: AgentRuntime) -> None:
     started = asyncio.Event()
 
