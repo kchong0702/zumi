@@ -60,6 +60,9 @@ class Approval(BaseModel):
     args: dict[str, JsonValue]
     """What it is called with, as the user edited it when they did"""
 
+    details: str | None
+    """What the call is about when its arguments don't say, such as the job to delete"""
+
     reason: str | None
     """The checker's sentence to the user; none when it wasn't asked or failed"""
 

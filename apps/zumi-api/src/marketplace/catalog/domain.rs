@@ -37,8 +37,11 @@ pub(crate) enum Kind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Write {
     pub(crate) name: String,
+    pub(crate) tool: Option<String>,
+    pub(crate) description: Option<String>,
     #[serde(default)]
     pub(crate) arguments: Vec<String>,
+    pub(crate) markdown: Option<String>,
 }
 
 #[derive(Deserialize)]
