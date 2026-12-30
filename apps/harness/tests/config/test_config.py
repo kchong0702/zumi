@@ -133,6 +133,14 @@ def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
         Settings()
 
 
+def test_a_memory_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__URL", "http://127.0.0.1:8890")
+    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__MODEL", "gpt-9")
+
+    with pytest.raises(ValidationError, match="the memory model gpt-9 has no price"):
+        Settings()
+
+
 def test_an_e2b_key_without_a_sandbox_price_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

@@ -90,7 +90,9 @@ class Container(containers.DeclarativeContainer):
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
 
-    clients = providers.Container(ClientsContainer, settings=settings)
+    clients = providers.Container(
+        ClientsContainer, settings=settings, sessions=sessions
+    )
     """Clients of the services outside the harness"""
 
     experiment_slots = providers.Singleton(
