@@ -9,7 +9,6 @@ from uuid import UUID
 
 import anthropic
 import httpx
-import httpx2
 import openai
 import structlog
 from langchain_core.callbacks import AsyncCallbackHandler
@@ -92,14 +91,6 @@ def _estimated(call: _ModelCall, answer: AIMessage | None) -> UsageMetadata:
         "output_tokens": written,
         "total_tokens": reported["input_tokens"] + written,
     }
-
-
-def _unreached(error: BaseException | None) -> bool:
-    """Whether error comes from a connection that was never made"""
-    return error is not None and (
-        isinstance(error, httpx2.ConnectError | httpx2.ConnectTimeout)
-        or _unreached(error.__cause__)
-    )
 
 
 class RunUsage(AsyncCallbackHandler):
@@ -254,15 +245,12 @@ class RunUsage(AsyncCallbackHandler):
     async def on_llm_error(
         self, error: BaseException, *, run_id: UUID, **kwargs: object
     ) -> None:
-        """Counts an estimate of the call that failed or was stopped, unless it never
-        reached its provider or was refused before any answer, which costs nothing"""
+        """Counts an estimate of the call that failed or was stopped, unless its
+        provider refused it before it answered anything, which costs nothing"""
         call = self._models.pop(run_id, None)
         if call is None or (
-            not call.received
-            and (
-                isinstance(error, (anthropic.APIStatusError, openai.APIStatusError))
-                or _unreached(error)
-            )
+            isinstance(error, (anthropic.APIStatusError, openai.APIStatusError))
+            and not call.received
         ):
             return
         await self._count_estimated(call, _joined(call.received))

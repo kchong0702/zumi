@@ -44,7 +44,7 @@ from src.infrastructure.sources import SourceReader
 from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
 from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader
-from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
+from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES, Uploads
 
 pytestmark = [
@@ -95,7 +95,7 @@ class _Researchers(ScriptedChatModel):
         return ChatResult(
             generations=[
                 ChatGeneration(
-                    message=with_usage(reply),
+                    message=reply,
                     generation_info={
                         "normalized_finish_reason": "tool_call"
                         if reply.tool_calls

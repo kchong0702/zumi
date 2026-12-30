@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import current_actor
 from src.features.runs import models
-from src.features.runs.constants import WAKE_CLIENT
+from src.features.runs.constants import MEMORY_AGENT, WAKE_CLIENT
 from src.features.runs.enums import RunSignal
 from src.features.runs.schemas import ModelUsage, RunInputWrite, RunRead, ToolUsage
 from src.features.runs.selects import page_start
@@ -57,6 +57,52 @@ async def create_usage(
     async with sessions.begin() as session:
         if await session.scalar(select(table.id).filter_by(**row)) is None:
             await session.execute(insert(table).values(row))
+
+
+async def create_memory_usage(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    usages: dict[UUID, ModelUsage],
+) -> set[UUID]:
+    """Adds each call made for the user's memories, by its id in Hindsight, that isn't
+    there yet, and returns the ids it added"""
+    async with sessions.begin() as session:
+        await session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext(f"memory {user_id}")))
+        )
+        added = usages.keys() - set(
+            await session.scalars(
+                select(models.RunModelUsage.run_id).where(
+                    models.RunModelUsage.run_id.in_(usages)
+                )
+            )
+        )
+        if added:
+            await session.execute(
+                insert(models.RunModelUsage),
+                [
+                    {
+                        "user_id": user_id,
+                        "run_id": call_id,
+                        **usages[call_id].model_dump(),
+                    }
+                    for call_id in added
+                ],
+            )
+    return added
+
+
+async def get_last_memory_call(
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID
+) -> datetime | None:
+    """When the latest saved call for the user's memories ended, none before one"""
+    async with sessions() as session:
+        return await session.scalar(
+            select(func.max(models.RunModelUsage.created_at)).where(
+                models.RunModelUsage.user_id == user_id,
+                models.RunModelUsage.agent == MEMORY_AGENT,
+            )
+        )
 
 
 async def get_spend(

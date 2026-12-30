@@ -27,7 +27,6 @@ from e2b import AsyncSandbox
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel, LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
-from langchain_core.messages.ai import UsageMetadata
 from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
@@ -237,15 +236,6 @@ def _outside_any_repo(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key)
 
 
-def with_usage(reply: AIMessage) -> AIMessage:
-    """reply reporting its usage as a provider does, no tokens when its script gives
-    none"""
-    if reply.usage_metadata is not None:
-        return reply
-    none = UsageMetadata(input_tokens=0, output_tokens=0, total_tokens=0)
-    return reply.model_copy(update={"usage_metadata": none})
-
-
 class ScriptedChatModel(BaseChatModel):
     replies: list[AIMessage]
     requests: list[list[BaseMessage]] = Field(default_factory=list)
@@ -290,7 +280,7 @@ class ScriptedChatModel(BaseChatModel):
         return ChatResult(
             generations=[
                 ChatGeneration(
-                    message=with_usage(reply),
+                    message=reply,
                     generation_info={
                         "normalized_finish_reason": "tool_call"
                         if reply.tool_calls
@@ -309,8 +299,8 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         reply = self._generate(messages, stop, run_manager, **kwargs).generations[0]
-        assert isinstance(reply.message, AIMessage)
-        message = with_usage(reply.message)
+        message = reply.message
+        assert isinstance(message, AIMessage)
         yield ChatGenerationChunk(
             generation_info=reply.generation_info,
             message=AIMessageChunk(
