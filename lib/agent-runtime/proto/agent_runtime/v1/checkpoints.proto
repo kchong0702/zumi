@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "google/protobuf/empty.proto";
+
+service Checkpoints {
+  rpc GetTuple(GetTupleRequest) returns (GetTupleResponse);
+  rpc List(ListCheckpointsRequest) returns (stream CheckpointTuple);
+  rpc GetDeltaChannelHistory(GetDeltaChannelHistoryRequest) returns (GetDeltaChannelHistoryResponse);
+  rpc Put(PutCheckpointRequest) returns (google.protobuf.Empty);
+  rpc PutWrites(PutWritesRequest) returns (google.protobuf.Empty);
+  rpc DeleteThread(DeleteThreadCheckpointsRequest) returns (google.protobuf.Empty);
+}
+
+message TypedValue {
+  string type = 1;
+  bytes value = 2;
+}
+
+message Blob {
+  string channel = 1;
+  string version = 2;
+  string type = 3;
+  optional bytes value = 4;
+}
+
+message Write {
+  int32 idx = 1;
+  string channel = 2;
+  string type = 3;
+  bytes value = 4;
+}
+
+message PendingWrite {
+  string task_id = 1;
+  string channel = 2;
+  string type = 3;
+  bytes value = 4;
+}
+
+message PutCheckpoint {
+  string checkpoint_ns = 1;
+  string checkpoint_id = 2;
+  optional string parent_checkpoint_id = 3;
+  TypedValue checkpoint = 4;
+  bytes channel_versions = 5;
+  bytes metadata = 6;
+  repeated Blob blobs = 7;
+}
+
+message PutWrites {
+  string checkpoint_ns = 1;
+  string checkpoint_id = 2;
+  string task_id = 3;
+  string task_path = 4;
+  repeated Write writes = 5;
+  bool replace = 6;
+}
+
+message CheckpointTuple {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  string checkpoint_id = 3;
+  optional string parent_checkpoint_id = 4;
+  TypedValue checkpoint = 5;
+  bytes channel_versions = 6;
+  bytes metadata = 7;
+  repeated Blob blobs = 8;
+  repeated PendingWrite pending_writes = 9;
+}
+
+message ChannelHistory {
+  optional TypedValue seed = 1;
+  repeated PendingWrite writes = 2;
+}
+
+message GetTupleRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  optional string checkpoint_id = 3;
+}
+
+message GetTupleResponse {
+  optional CheckpointTuple tuple = 1;
+}
+
+message ListCheckpointsRequest {
+  optional string thread_id = 1;
+  optional string checkpoint_ns = 2;
+  optional bytes metadata_filter = 3;
+  optional string before_checkpoint_id = 4;
+  optional int32 limit = 5;
+}
+
+message GetDeltaChannelHistoryRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  optional string checkpoint_id = 3;
+  repeated string channels = 4;
+}
+
+message GetDeltaChannelHistoryResponse {
+  map<string, ChannelHistory> channels = 1;
+}
+
+message PutCheckpointRequest {
+  string thread_id = 1;
+  PutCheckpoint checkpoint = 2;
+}
+
+message PutWritesRequest {
+  string thread_id = 1;
+  PutWrites writes = 2;
+}
+
+message DeleteThreadCheckpointsRequest {
+  string thread_id = 1;
+}

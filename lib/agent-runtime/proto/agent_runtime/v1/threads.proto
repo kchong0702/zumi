@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "google/protobuf/empty.proto";
+
+service Threads {
+  rpc Get(GetThreadRequest) returns (Thread);
+  rpc Cancel(CancelThreadRequest) returns (Thread);
+  rpc Release(ReleaseThreadRequest) returns (Thread);
+  rpc Delete(DeleteThreadRequest) returns (google.protobuf.Empty);
+}
+
+enum ThreadStatus {
+  THREAD_STATUS_UNSPECIFIED = 0;
+  THREAD_STATUS_IDLE = 1;
+  THREAD_STATUS_BUSY = 2;
+  THREAD_STATUS_INTERRUPTED = 3;
+}
+
+message Thread {
+  string thread_id = 1;
+  ThreadStatus status = 2;
+  optional string active_run_id = 3;
+  optional string interrupted_by = 4;
+}
+
+message GetThreadRequest {
+  string thread_id = 1;
+}
+
+message CancelThreadRequest {
+  string thread_id = 1;
+}
+
+message ReleaseThreadRequest {
+  string thread_id = 1;
+  string interrupted_by = 2;
+}
+
+message DeleteThreadRequest {
+  string thread_id = 1;
+}

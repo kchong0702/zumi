@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT t.id AS \"id: ThreadId\"\n            FROM threads t\n            WHERE t.status = 'deleted'\n                AND t.id IN (SELECT r.thread_id FROM runs r WHERE r.id = ANY($1))\n            ORDER BY t.id\n            FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "threads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "211fed5abda5d5b8a7675a7ec1f34d9a3d1a3ab35786f0eee049a109f06533e3"
+}
