@@ -24,6 +24,8 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 | `proto/agent_runtime/v1/` | The gRPC contract, one file per service                                                    |
 | `migrations/`             | The tables, in the `agent_runtime` schema                                                  |
 | `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin               |
+| `src/domain/`             | Ids, statuses and the run and thread types, with no database or gRPC code                  |
+| `src/db.rs`, `src/db/`    | The pool, the migrations, and how ids and statuses are stored as columns                   |
 | `src/runs/`               | `Runs`, the queue order, promotion, yields, the pause, the one end procedure, and `Stream` |
 | `src/worker/`             | `Worker.Lease`, the lease registry, the heartbeat, fail-stop and the sweep                 |
 | `src/threads/`            | `Threads`, and deleting a thread                                                           |
