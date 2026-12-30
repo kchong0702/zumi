@@ -21,6 +21,16 @@ x-harness: &harness
     MLFLOW_TRACKING_URI: http://mlflow:5000
 
 services:
+  agent-runtime-migrate:
+    <<: *harness
+    command: ["agent-runtime", "migrate"]
+    restart: "no"
+    environment:
+      AGENT_RUNTIME_DATABASE__URL: postgresql://${POSTGRES_USER:-zumi}:${POSTGRES_PASSWORD:-zumi}@postgres:5432/${POSTGRES_DB:-zumi}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   harness-migrate:
     <<: *harness
     command: ["alembic", "upgrade", "head"]
@@ -37,6 +47,8 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      agent-runtime-migrate:
+        condition: service_completed_successfully
       harness-migrate:
         condition: service_completed_successfully
     healthcheck:

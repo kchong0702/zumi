@@ -196,6 +196,18 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
 
+class AgentRuntimeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    schema_name: str = Field(default="agent_runtime", pattern=r"^[a-z_][a-z0-9_]*$")
+    """The schema in the harness's database that holds the runtime's tables"""
+
+    overrides: dict[str, str] = {}
+    """More runtime settings by section and key, such as leases.heartbeat = 10s"""
+
+
 class RunSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1341,6 +1353,9 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     """The Postgres that keeps threads, runs, transcripts and checkpoints"""
+
+    agent_runtime: AgentRuntimeSettings = Field(default_factory=AgentRuntimeSettings)
+    """The agent runtime, which keeps runs and checkpoints in the harness's database"""
 
     runs: RunSettings = Field(default_factory=RunSettings)
     """How processes keep their runs alive and take over those of stopped ones"""

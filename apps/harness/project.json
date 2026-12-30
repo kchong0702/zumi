@@ -4,7 +4,7 @@
   "projectType": "application",
   "sourceRoot": "apps/harness/src",
   "tags": ["type:app", "scope:backend"],
-  "implicitDependencies": ["mathjax-check"],
+  "implicitDependencies": ["mathjax-check", "agent-runtime"],
   "targets": {
     "bootstrap": {
       "executor": "nx:run-commands",
@@ -30,6 +30,7 @@
     },
     "migrate": {
       "executor": "nx:run-commands",
+      "dependsOn": [{ "projects": ["agent-runtime"], "target": "migrate" }],
       "options": {
         "command": "uv run alembic upgrade head",
         "cwd": "apps/harness"
@@ -68,7 +69,7 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "uv"],
+      "inputs": ["default", "^default", "cargo", "uv"],
       "options": {
         "command": "uv run pytest",
         "cwd": "apps/harness"

@@ -1,9 +1,11 @@
 from functools import partial
 
+from agent_runtime import RuntimeObservabilitySettings, RuntimeSettings
 from dependency_injector import containers, providers
 from jwt import PyJWKClient
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
@@ -15,8 +17,9 @@ from src.app.experiments import Experiments
 from src.clients.hindsight import hindsight_memory
 from src.clients.llm_providers import llm_provider
 from src.clients.zumi_api import zumi_api_client
-from src.core.config import get_settings
+from src.core.config import Settings, get_settings
 from src.db import create_engine
+from src.db.engine import psycopg_url
 from src.features.runs.repository import get_last_memory_call
 from src.features.runs.usage import save_memory
 from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
@@ -29,6 +32,24 @@ from src.infrastructure.sources import (
     youtube_transcript,
 )
 from src.infrastructure.stores import create_pool
+
+
+def agent_runtime_settings(settings: Settings) -> RuntimeSettings:
+    """The agent runtime's settings, on the harness's database and with its telemetry's
+    format and exporters"""
+    return RuntimeSettings(
+        database_url=SecretStr(psycopg_url(settings.database)),
+        schema_name=settings.agent_runtime.schema_name,
+        observability=RuntimeObservabilitySettings(
+            log_format="text"
+            if settings.observability.log_format == "console"
+            else "json",
+            tracing_enabled=settings.observability.tracing_enabled,
+            metrics_enabled=settings.observability.metrics_enabled,
+            otlp_endpoint=settings.observability.otlp_endpoint,
+        ),
+        overrides=settings.agent_runtime.overrides,
+    )
 
 
 class Container(containers.DeclarativeContainer):
@@ -45,6 +66,9 @@ class Container(containers.DeclarativeContainer):
 
     sessions = providers.Singleton(async_sessionmaker, engine)
     """Sessions on the harness's own tables"""
+
+    runtime_settings = providers.Singleton(agent_runtime_settings, settings)
+    """The agent runtime's settings"""
 
     event_stream = providers.Singleton(
         PostgresRunEventStream,

@@ -31,6 +31,10 @@ url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
 
+[agent_runtime]
+schema_name = "agent_runtime"
+overrides = {}
+
 [runs]
 heartbeat_s = 10
 sweep_s = 15
