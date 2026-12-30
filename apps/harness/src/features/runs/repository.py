@@ -195,9 +195,8 @@ async def list_page_runs(
     before: datetime | None,
     limit: int,
 ) -> list[UUID]:
-    """The thread's runs, oldest first, from the first with a user message among its
-    latest limit messages, written before before when given, until the next run with a
-    user message after them"""
+    """The thread's runs, oldest first, that hold a page of its latest limit messages
+    written before before when given"""
     asked = exists().where(
         Message.run_id == models.Run.id, Message.role == MessageRole.user
     )

@@ -106,9 +106,8 @@ class ApprovalService:
     async def _latest(
         self, thread_id: UUID
     ) -> tuple[CheckpointTuple | None, datetime | None]:
-        """The thread's latest checkpoint, and until when the approvals it asked about
-        wait for the user: expires_after from the end of the run that paused the
-        thread, none once that passed or when the thread isn't paused"""
+        """The thread's latest checkpoint, and until when its approvals wait for the
+        user, none once that passed or when the thread isn't paused"""
         latest = await self._checkpointer().aget_tuple(
             {"configurable": {"thread_id": str(thread_id), "checkpoint_ns": ""}}
         )
@@ -131,9 +130,8 @@ class ApprovalService:
     async def list(
         self, thread_id: UUID, before: datetime | None, limit: int
     ) -> list[Approval]:
-        """The approvals that belong to a page of the thread's messages, the latest limit
-        written before before when given, oldest first: for each run the actions that ran
-        without asking, then those it asked about"""
+        """The approvals of a page of the thread's latest limit messages before before,
+        oldest first: each run's actions that ran unasked, then those it asked about"""
         latest, waits_until = await self._latest(thread_id)
         run_ids = await list_page_runs(self._sessions, thread_id, before, limit)
         if not run_ids:

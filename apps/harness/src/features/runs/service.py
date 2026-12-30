@@ -76,9 +76,8 @@ class RunService:
         approvals: ApprovalService,
         learner_store: Callable[[], BaseStore],
     ) -> None:
-        """Holds the sessions on the harness's tables, the runner, where users' runs are
-        registered, the agent serving each kind, the thread and approval services and
-        users' preferences"""
+        """Holds the sessions, the runner, the run registry, the agent of each thread
+        kind, the thread and approval services and users' preferences"""
         self._sessions = sessions
         self._runner = runner
         self._registry = registry

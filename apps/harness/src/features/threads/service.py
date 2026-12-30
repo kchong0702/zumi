@@ -43,9 +43,8 @@ class ThreadService:
         checkpointer: Callable[[], BaseCheckpointSaver],
         max_rounds: int,
     ) -> None:
-        """Holds the sessions on the harness's tables, the runner, the agent serving
-        each thread kind, the threads' checkpoints and how many rounds deep research
-        takes"""
+        """Holds the sessions, the runner, the agent of each thread kind, the threads'
+        checkpoints and how many rounds deep research takes"""
         self._sessions = sessions
         self._runner = runner
         self._agents = agents

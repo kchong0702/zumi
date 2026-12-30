@@ -305,9 +305,8 @@ class Runner:
         return text or None
 
     async def handle_end(self, run: RuntimeRunRead) -> None:
-        """Handles the run's end once, however often it is called: keeps the run here,
-        marks its end, wakes its thread's parent and checks its sources, then ends it at
-        the registry"""
+        """Records the run's end once, however often it is called, wakes its thread's
+        parent, checks its sources and ends it at the registry"""
         written = RunInputWrite.model_validate_json(
             await self.runtime.runs.get_input(run.run_id)
         )

@@ -310,12 +310,11 @@ sequenceDiagram
   participant A as Zumi API
   participant M as MCP server
   C->>H: POST /runs {runId}, Bearer caller's token
-  H->>H: record the run as registering
   H->>K: token exchange of the caller's token, aud zumi-api
   K-->>H: user's token for zumi-api
   H->>A: PUT /api/runs/{runId}, up to 3 tries
   A-->>H: 204
-  H->>H: the run moves to pending, a worker starts it
+  H->>H: create the run in the agent runtime and record it; a worker leases it
   H->>K: client credentials, zumi-harness (kept until near expiry)
   K-->>H: harness token
   H->>A: POST /api/run-tokens {runId, userId}, harness token
@@ -586,7 +585,7 @@ sequenceDiagram
   Z-->>C: Zumi tells the user it is done
 ```
 
-**Spike 1: async subagents.** deepagents' `AsyncSubAgentMiddleware` talks to an Agent Protocol server through the LangGraph SDK client, cached in its private `_ClientCache`; the harness serves AG-UI, not the Agent Protocol. So `AsyncTasksMiddleware` (`src/agents/zumi/async_tasks.py`) keeps deepagents' tool names, argument schemas and `async_tasks` state (`AsyncSubAgentState`, `AsyncTask`), and backs them with the `Runner` and the agent runtime instead of the SDK: `start_async_task` makes a `research` thread whose `parent_thread_id` is Zumi's thread and queues a detached run on it as client `harness` (see [The queue](#the-queue)), so a full harness never refuses a task: the task is `pending` until a worker starts its run, and `start_async_task` says whether it started or was queued; `check_async_task` and `list_async_tasks` read the thread's latest run; `update_async_task` queues a new run with the follow-up once the task ended; `cancel_async_task` first ends the runs queued on the task's thread as cancelled, so the research doesn't go on with them, then ends a pending run at once, or cancels the running run and waits up to `[runs] cancel_wait_s` seconds, 20 by default, for it to end; it then reads how the run ended, and answers with the report, as `check_async_task` does, when the run succeeded meanwhile. A run still running then is recorded `running`, and Zumi is told how it ends. The task's id is its thread's id, and its only agent is `research-agent`. The thread's id is the UUIDv5 of Zumi's run id and the tool call id in the namespace of Zumi's thread id, made on first use, and the task's first run takes the same id, which the agent runtime creates once, so a resumed step that calls `start_async_task` again returns the task it started and starts no second one. Deep research mode keys its task on Zumi's run id alone, since its turn starts one task, so a resumed turn that starts again from its input, and calls Zumi's model again with a new tool call id, starts none either. When the user discards a task's plan, Sothoth sends the `CUSTOM` event `deep_research_discarded` and the run's result is the cancelled outcome, and the agent runtime ends it `success`, so the task is `success` too.
+**Spike 1: async subagents.** deepagents' `AsyncSubAgentMiddleware` talks to an Agent Protocol server through the LangGraph SDK client, cached in its private `_ClientCache`; the harness serves AG-UI, not the Agent Protocol. So `AsyncTasksMiddleware` (`src/agents/zumi/async_tasks.py`) keeps deepagents' tool names, argument schemas and `async_tasks` state (`AsyncSubAgentState`, `AsyncTask`), and backs them with the `Runner` and the agent runtime instead of the SDK: `start_async_task` makes a `research` thread whose `parent_thread_id` is Zumi's thread and queues a detached run on it as client `harness` (see [The queue](#the-queue)), so a full harness never refuses a task: the task is `pending` until a worker starts its run, and `start_async_task` says whether it started or was queued; `check_async_task` and `list_async_tasks` read the thread's latest run; `update_async_task` queues a new run with the follow-up once the task ended; `cancel_async_task` first ends the runs queued on the task's thread as cancelled, so the research doesn't go on with them, then ends a pending run at once, or cancels the running run and waits up to `[runs] cancel_wait_s` seconds, 20 by default, for it to end; it then reads how the run ended, and answers with the report, as `check_async_task` does, when the run succeeded meanwhile. A run still running then is recorded `running`, and Zumi is told how it ends. The task's id is its thread's id, and its only agent is `research-agent`. The thread's id is the UUIDv5 of Zumi's run id and the tool call id in the namespace of Zumi's thread id, made on first use, and the task's first run takes the same id, which the agent runtime creates once, so a resumed step that calls `start_async_task` again returns the task it started and starts no second one. Deep research mode keys its task on Zumi's run id alone, since its turn starts one task, so a resumed turn that starts again from its input, and calls Zumi's model again with a new tool call id, starts none either. When the user discards a task's plan, Sothoth sends the `CUSTOM` event `deep_research_discarded` and the run's result is the cancelled outcome, and the agent runtime ends it `success`; the harness reads a success with the cancelled outcome as `cancelled`, so the task is `cancelled`.
 
 **Spike 2: runs with no caller's token.** A run the harness starts, as client `harness` (a task's planning or follow-up run) or `harness-wake` (a wake), has no caller's token, so it registers no run with the Zumi API and asks it for no run tokens, a takeover of it included: it runs without the MCP server's tools or a wiki checkout, and the plan needs neither. The research run is the user's own `POST /runs` with the resume, so it registers with the user's token and gets run tokens, which a takeover keeps.
 
@@ -738,22 +737,27 @@ Each feature's `router.py` parses the request and calls the feature's service, s
 | `POST /experiments/<name>/note`           | Takes `{"note", "run"}` and files that run's result into the note                                                                                                                                                                                                                                                                                                             |
 | `DELETE /experiments/<name>/note`         | With `?run=run_12&note=k8s/pods.md`, undoes adding that run to the note, which shows its earlier result again, if any; nothing changes when the note doesn't show the run                                                                                                                                                                                                     |
 
-`GET /health` reports that the server is up, with the app's version, and needs no token. `open_graph` is an async context manager that opens the agent's graph for one run, together with anything the run holds open, such as a browser. It gets the run's `RunTokenAuth`, or none when `[mcp] url` is not set, and the id of the run's user, which names the user's memory bank. It closes them when the run ends, including when the run fails, is cancelled or its process stops. Build the graph inside `open_graph` and ask the checkpointer's provider for the saver there, as `open_sothoth` does. The app makes the saver when it starts, inside the running event loop, as `AsyncPostgresSaver` must be.
+`GET /health` reports that the server is up, with the app's version, and needs no token. `open_graph` is an async context manager that opens the agent's graph for one run, together with anything the run holds open, such as a browser. It gets the run's `RunTokenAuth`, or none when `[mcp] url` is not set, and the id of the run's user, which names the user's memory bank. It closes them when the run ends, including when the run fails, is cancelled or its process stops. Build the graph inside `open_graph` and ask the checkpointer's provider for the saver there, as `open_sothoth` does. The container makes the saver, the agent runtime's `RuntimeCheckpointer`, inside the running event loop, as it must be.
 
 ```mermaid
 flowchart LR
   channel[channel service] -- "Bearer token, RunAgentInput" --> router["POST /runs"]
-  router -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
-  router --> runner[Runner: workers, heartbeat, sweep]
-  runner --> agent[LangGraphAgent and the agent's graph]
-  agent --> checkpointer[(harness schema: LangGraph checkpoints)]
-  runner -- "token exchange, client credentials" --> keycloak
-  runner -- "register and end the run, run tokens" --> api[Zumi API]
+  router -- "JWKS, cached, and token exchange" --> keycloak[Keycloak realm zumi]
+  router -- "register the run" --> api[Zumi API]
+  router --> runner[Runner]
+  runner -- "runs.create, runs.join_stream" --> runtime[agent runtime]
+  runtime --> core[(agent_runtime schema: runs, events, checkpoints)]
+  runtime -- "leases the run" --> handler[graph handler]
+  handler --> agent[LangGraphAgent and the agent's graph]
+  agent -- "checkpoints" --> runtime
+  handler -- "ctx.emit, the terminal event" --> runtime
+  runtime -- "on_end: handle_end" --> runner
+  agent -- "client credentials" --> keycloak
+  agent -- "run tokens" --> api
   agent -- "MCP with the run token, Run-Id and Idempotency-Key" --> mcp[Zumi API MCP server]
-  runner -- "runs with RUN_STARTED, events, NOTIFY" --> tables[(harness schema: threads, runs, run_events, messages, usage)]
-  tables -- "notifications, on one LISTEN connection per process" --> runner
-  tables -- "replay and follow" --> router
-  router -- "SSE, id = run_events.id" --> channel
+  runner -- "end the run" --> api
+  runner --> tables[(harness schema: threads, runs, messages, usage, outbox)]
+  router -- "SSE, id = the core's event id" --> channel
 ```
 
 ### Tokens
@@ -1070,7 +1074,7 @@ Zumi's lifelong general thread uses LangChain's `SummarizationMiddleware` instea
 
 ### The container
 
-`Container` wires the settings, the agent registry, the engine on the harness's tables, its sessions, the `runtime`, the checkpointer, the realm's keys, the `agents` list, `zumi_api`, the Zumi API's client, which is None when `[mcp] url` is not set, the `research_source_checker`, which `python -m src.jobs` uses, the `message_queue` and its `relay`, the `runner`, which takes the runtime, the relay, the `[runs]` settings, `zumi_api` as its `RunRegistry`, the protocol in `src/app/agui/run_registry.py` for registering and ending a run and giving its tokens, and `record_cited_sources` as `on_end`, what a run's end does in its transaction, the `wakes` worker, which runs `Runner.wake`, and `graph_handlers`, one `GraphHandler` per served agent. The `runtime` is a `Dependency`: the app's lifespan starts the agent runtime with `AgentRuntime.start` in its own task, so the core's exit cancels that task, and provides it to the container before it reads anything that needs it. The lifespan then connects the message queue, starts the worker with `graph_handlers` and `[runs] max_workers`, and runs the wake worker, the relay when NATS is connected, and the runner's `run_wakes` listener beside it. It is the only place that reads the settings: `create_app` puts the sessions, the keys, the `[auth]` settings, the agents and the runner on `app.state`, and its lifespan the checkpointer, which `ApprovalService` and `ThreadService` read, and each agent's container passes the settings its model, tools and graph need. To serve a new agent, add `src/app/container/<agent>.py` with a `<Agent>Container` that takes the settings, the registry and the checkpointer as dependencies and provides the agent's `ServedAgent`, with its `model_provider` from the registry, and a `model` factory on `llm_provider`. Wire it in `Container` with `providers.Container`, and add its `served` to `agents`. `ZumiContainer` also takes Sothoth's `open_graph`, so `Container` wires Sothoth first.
+`Container` wires the settings, the agent registry, the engine on the harness's tables, its sessions, the `runtime`, the checkpointer, the realm's keys, the `agents` list, `zumi_api`, the Zumi API's client, which is None when `[mcp] url` is not set, the `research_source_checker`, which `python -m src.jobs` uses, the `message_queue` and its `relay`, the `runner`, which takes the runtime, the relay, the `[runs]` settings, `zumi_api` as its `RunRegistry`, the protocol in `src/app/agui/run_registry.py` for registering and ending a run and giving its tokens, and `record_cited_sources` as `on_end`, what a run's end does in its transaction, the `wakes` worker, which runs `Runner.wake`, and `graph_handlers`, one `GraphHandler` per served agent. The `runtime` is a `Dependency`: the app's lifespan starts the agent runtime with `AgentRuntime.start` in its own task, so the core's exit cancels that task, and provides it to the container before it reads anything that needs it. The lifespan then connects the message queue, starts the worker with `graph_handlers` and `[runs] max_workers`, and runs the wake worker, the relay when NATS is connected, and the runner's `follow_wakes` listener beside it. It is the only place that reads the settings: `create_app` puts the sessions, the keys, the `[auth]` settings, the agents and the runner on `app.state`, and its lifespan the checkpointer, which `ApprovalService` and `ThreadService` read, and each agent's container passes the settings its model, tools and graph need. To serve a new agent, add `src/app/container/<agent>.py` with a `<Agent>Container` that takes the settings, the registry and the checkpointer as dependencies and provides the agent's `ServedAgent`, with its `model_provider` from the registry, and a `model` factory on `llm_provider`. Wire it in `Container` with `providers.Container`, and add its `served` to `agents`. `ZumiContainer` also takes Sothoth's `open_graph`, so `Container` wires Sothoth first.
 
 ## Wiki
 

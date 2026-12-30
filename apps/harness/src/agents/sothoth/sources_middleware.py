@@ -253,9 +253,8 @@ class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Marks cited the run's reads of the snapshots the answer since the message
-        the agent started on cites, but a refresh run's report, and of those and the
-        images the wiki's pages cite or show"""
+        """Marks cited the run's reads of the snapshots the answer, unless the run is a
+        refresh, and the wiki's pages cite or show"""
         await self._reader.mark_cited("" if state.get("refresh") else _answer(state))
         return None
 

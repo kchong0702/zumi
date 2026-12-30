@@ -18,9 +18,8 @@ class SteerMiddleware(AgentMiddleware):
     async def abefore_model(
         self, state: AgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Adds the messages queued to steer the run's thread to its conversation,
-        oldest first, with those an earlier attempt took but didn't add, and tells the
-        client which runs they were"""
+        """Adds the messages queued to steer the run, those an earlier attempt took
+        included, and tells the client which runs they were"""
         ctx = current_run()
         if ctx is None:
             return None

@@ -1309,7 +1309,8 @@ class Settings(BaseSettings):
     """The agent runtime, which keeps runs and checkpoints in the harness's database"""
 
     runs: RunSettings = Field(default_factory=RunSettings)
-    """How processes keep their runs alive and take over those of stopped ones"""
+    """How many runs a process works on at once, how it holds and retries the outbox's
+    wakes, and how long a cancelled task is waited for"""
 
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""

@@ -55,10 +55,8 @@ def create_app(container: Container | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        """Opens Postgres, starts the agent runtime and works on the agents' runs; on
-        shutdown lets its runs go, waits for retains, stops the runtime, closes Postgres
-        and flushes metrics and traces. When the runtime stops on its own the process
-        ends, so its supervisor starts it again"""
+        """Starts the agent runtime and works on the agents' runs until shutdown, and
+        ends the process when the runtime stops on its own"""
         await setup_postgres(
             container.engine(),
             container.pool(),
