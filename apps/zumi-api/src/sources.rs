@@ -1,3 +1,4 @@
+mod domain;
 mod error;
 mod handlers;
 

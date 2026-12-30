@@ -770,6 +770,18 @@ pub fn search(url: &str) -> Search {
     }
 }
 
+fn observability() -> telemetry::Config {
+    telemetry::Config {
+        service_name: "zumi-api".into(),
+        log_level: "info".into(),
+        log_format: telemetry::LogFormat::Text,
+        tracing_enabled: false,
+        trace_level: "info".into(),
+        metrics_enabled: false,
+        otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
+    }
+}
+
 fn rerank() -> Rerank {
     Rerank {
         url: String::new(),
@@ -791,15 +803,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_timeout: Duration::from_secs(5),
             shutdown_timeout: Duration::from_secs(5),
         },
-        observability: telemetry::Config {
-            service_name: "zumi-api".into(),
-            log_level: "info".into(),
-            log_format: telemetry::LogFormat::Text,
-            tracing_enabled: false,
-            trace_level: "info".into(),
-            metrics_enabled: false,
-            otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
-        },
+        observability: observability(),
         database: Database {
             url: SecretString::default(),
             schema_name: "zumi_api".into(),
@@ -875,7 +879,10 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             link_ttl: Duration::from_mins(5),
             upload_timeout: Duration::from_secs(5),
         },
-        uploads: Uploads { max_bytes: 64 },
+        uploads: Uploads {
+            max_bytes: 64,
+            max_picture_bytes: 16,
+        },
     }
 }
 
