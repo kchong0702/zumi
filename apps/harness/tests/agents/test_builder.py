@@ -7,6 +7,7 @@ from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
+from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent, model_call_middleware
 from src.core.config import AgentSettings, ModelRetrySettings, ModelSettings
@@ -565,3 +566,23 @@ async def test_a_model_call_that_keeps_failing_falls_back_to_the_next_model_in_t
     assert greeted.text == "Hello, Ada!"
     assert result["messages"][-1].text == "The subagent greeted her."
     assert model.calls == 9
+
+
+async def test_a_model_call_that_hits_a_brief_database_error_is_not_tried_again():
+    model = FailingChatModel(
+        failing={1},
+        error=lambda: OperationalError("SELECT", {}, ConnectionError("dropped")),
+        replies=[AIMessage("Hello, Ada!")],
+    )
+
+    with pytest.raises(OperationalError):
+        await _ask(
+            model,
+            model_middleware=model_call_middleware(
+                Agent.load(GREETER, GPT),
+                lambda name, reasoning_effort: model,
+                ModelRetrySettings(initial_delay_s=0),
+            ),
+        )
+
+    assert model.calls == 1

@@ -19,6 +19,7 @@ from langchain.agents.middleware import (
     ModelRetryMiddleware,
     ModelRouterMiddleware,
 )
+from langchain.agents.middleware._retry import default_retry_on
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
@@ -28,6 +29,7 @@ from src.agents.chat_model_classifier import ChatModelClassifier
 from src.agents.prompt import read_prompt
 from src.agents.registry import Agent
 from src.core.config import ModelRetrySettings, ModelRouterSettings, ModelSettings
+from src.db.engine import BRIEF_DATABASE_ERRORS
 
 
 def described(tool: BaseTool, descriptions: Mapping[str, str]) -> BaseTool:
@@ -48,7 +50,9 @@ def model_call_middleware(
     retry: ModelRetrySettings,
 ) -> list[AgentMiddleware]:
     """LangChain's retry of agent's failed model call as retry says, then its fallback
-    to agent's next model, new from model, ending the run once the last one fails"""
+    to agent's next model, new from model, ending the run once the last one fails; a
+    brief database error is raised at once, for the agent runtime to run the run
+    again"""
     return [
         *(
             [
@@ -67,6 +71,9 @@ def model_call_middleware(
         ),
         ModelRetryMiddleware(
             max_retries=retry.max_retries,
+            retry_on=lambda error: (
+                not isinstance(error, BRIEF_DATABASE_ERRORS) and default_retry_on(error)
+            ),
             on_failure="error",
             backoff_factor=retry.backoff_factor,
             initial_delay=retry.initial_delay_s,
