@@ -1,8 +1,11 @@
 import re
 
-from src.features.experiments.schemas import ExperimentRead, ExperimentRunRead
+from src.features.experiments.schemas import (
+    ExperimentCard,
+    ExperimentRead,
+    ExperimentRunRead,
+)
 from src.infrastructure.experiments.code import EXPERIMENTS
-from src.infrastructure.experiments.schemas import ExperimentCard
 
 
 def rendered(value: float) -> str:
