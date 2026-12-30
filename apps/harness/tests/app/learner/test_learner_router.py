@@ -3,12 +3,15 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from dependency_injector import providers
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langchain_core.messages.ai import UsageMetadata
 from sqlalchemy import Engine, text
 
 from src.app.app import create_app
 from src.app.container import Container
+from src.core.config import BrowserServer
 from src.features.quizzes.enums import QuestionFormat, QuizType
 from src.features.quizzes.repository import create_quiz
 from src.features.quizzes.schemas import (
@@ -17,6 +20,10 @@ from src.features.quizzes.schemas import (
     QuizQuestionWrite,
     QuizWrite,
 )
+from tests.agents.zumi import test_zumi
+from tests.agents.zumi.test_capabilities import _spent
+from tests.agents.zumi.test_zumi import _app, _call, _run_subject
+from tests.app.test_usage import _midnight, _used
 from tests.conftest import (
     DATABASE_URL,
     USER,
@@ -24,6 +31,7 @@ from tests.conftest import (
     RememberingStore,
     ScriptedChatModel,
 )
+from tests.features.conftest import _rows
 
 pytestmark = [
     pytest.mark.postgres,
@@ -31,6 +39,8 @@ pytestmark = [
         not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
     ),
 ]
+
+browser = test_zumi.browser
 
 SOURCE = uuid4()
 
@@ -355,3 +365,172 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
     ]
     assert someone_elses.json() == []
     assert another_chats.json() == []
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_only_a_choice_is_marked_outside_a_run_at_the_daily_limit(
+    database: Engine, realm: Realm
+):
+    quiz = _check(uuid4()).model_copy(
+        update={"type": QuizType.full, "questions": (CHOICE, OPEN)}
+    )
+    _spent(database, "5")
+    marker = ScriptedChatModel(replies=[])
+
+    def answer(client: TestClient, *answers: dict[str, object]) -> httpx.Response:
+        return client.post(
+            f"/learner/quizzes/{quiz.id}/answers",
+            headers=realm.headers(),
+            json=answers,
+        )
+
+    with TestClient(create_app(Container())) as client:
+        client.app.state.mark_model = lambda: marker
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        both = answer(
+            client,
+            {"question": 1, "choice": 1},
+            {"question": 2, "text": "To group containers"},
+        )
+        choice = answer(client, {"question": 1, "choice": 1})
+        opened = answer(client, {"question": 2, "text": "To group containers"})
+
+    assert [both.status_code, choice.status_code, opened.status_code] == [402, 200, 402]
+    assert opened.json()["detail"] == (
+        "You've reached your daily limit of $5.00. You can raise it in Usage, or carry "
+        "on after it resets."
+    )
+    assert marker.requests == []
+
+
+def _marking(*tool_calls: dict[str, object]) -> AIMessage:
+    """What the marking model answers, for 1,000 tokens read and 10,000 written, $0.0051
+    in all"""
+    return AIMessage(
+        "",
+        tool_calls=list(tool_calls),
+        usage_metadata=UsageMetadata(
+            input_tokens=1_000, output_tokens=10_000, total_tokens=11_000
+        ),
+    )
+
+
+RIGHT = _marking(
+    {"id": "mark", "name": "AnswerMark", "args": {"reason": "Yes.", "right": True}}
+)
+
+
+def _open_quiz(run_id: str | None) -> QuizWrite:
+    """A quiz of run_id's with two open questions"""
+    return _check(uuid4()).model_copy(
+        update={"run_id": run_id, "type": QuizType.full, "questions": (OPEN, OPEN)}
+    )
+
+
+def _mark_open(client: TestClient, realm: Realm, quiz: QuizWrite, question: int) -> int:
+    """Answers the open question of the quiz, returning the status"""
+    return client.post(
+        f"/learner/quizzes/{quiz.id}/answers",
+        headers=realm.headers(),
+        json=[{"question": question, "text": "To group containers"}],
+    ).status_code
+
+
+@pytest.mark.usefixtures("snapshot")
+@pytest.mark.parametrize("ended", [0, 2], ids=["same day", "days later"])
+def test_what_marking_costs_counts_today_under_the_run_that_wrote_the_quiz(
+    database: Engine, realm: Realm, ended: int
+):
+    run = _used(database, _midnight(ended), ("sothoth", "gpt-6-luna", 0, 20_000, "0.2"))
+    quiz = _open_quiz(run)
+
+    with TestClient(create_app(Container())) as client:
+        client.app.state.mark_model = lambda: ScriptedChatModel(replies=[RIGHT])
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        marked = [_mark_open(client, realm, quiz, question) for question in (1, 2)]
+        usage = client.get("/usage", headers=realm.headers()).json()
+
+    assert marked == [200, 200]
+    assert {day["day"]: day["cost"] for day in usage["days"] if day["cost"]} == (
+        {_midnight(0).date().isoformat(): pytest.approx(0.2102)}
+        if ended == 0
+        else {
+            _midnight(ended).date().isoformat(): pytest.approx(0.2),
+            _midnight(0).date().isoformat(): pytest.approx(0.0102),
+        }
+    )
+    assert sum(day["runs"] for day in usage["days"]) == (1 if ended == 0 else 2)
+    assert [(top["runId"], top["cost"], top["tokens"]) for top in usage["topRuns"]] == [
+        (run, pytest.approx(0.2102), 42_000)
+    ]
+    assert [(m["agent"], m["tokens"]) for m in usage["models"]] == [("sothoth", 42_000)]
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_marking_a_quiz_whose_run_was_deleted_reaches_the_daily_limit(
+    database: Engine, realm: Realm
+):
+    quiz = _open_quiz(None)
+    _spent(database, "4.996")
+
+    with TestClient(create_app(Container())) as client:
+        client.app.state.mark_model = lambda: ScriptedChatModel(replies=[RIGHT])
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        marked = [_mark_open(client, realm, quiz, question) for question in (1, 2)]
+
+    assert marked == [200, 402]
+    assert _rows(
+        database,
+        "SELECT user_id::text, input_tokens, output_tokens FROM run_model_usage"
+        " WHERE run_id = :quiz",
+        quiz=str(quiz.id),
+    ) == [{"user_id": USER, "input_tokens": 1_000, "output_tokens": 10_000}]
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_a_marking_that_fails_after_the_model_answered_still_counts(
+    database: Engine, realm: Realm
+):
+    quiz = _open_quiz(None)
+
+    with TestClient(create_app(Container()), raise_server_exceptions=False) as client:
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        marked = []
+        for reply in (_marking(), RIGHT):
+            client.app.state.mark_model = lambda reply=reply: ScriptedChatModel(
+                replies=[reply]
+            )
+            marked.append(_mark_open(client, realm, quiz, 1))
+        usage = client.get("/usage", headers=realm.headers()).json()
+
+    assert marked == [500, 200]
+    assert usage["days"][-1]["cost"] == pytest.approx(0.0102)
+
+
+@pytest.mark.usefixtures("snapshot")
+def test_marking_inside_a_run_counts_once(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    quiz = _open_quiz(None)
+    research = ScriptedChatModel(
+        replies=[
+            _call("read_file", file_path="/quiz/SKILL.md"),
+            _call(
+                "mark_quiz",
+                quiz_id=str(quiz.id),
+                answers=[{"question": 1, "text": "To group containers"}],
+            ),
+            AIMessage("Right."),
+        ]
+    )
+
+    with _app(ScriptedChatModel(replies=[]), research, browser) as client:
+        client.app.state.mark_model.override(
+            providers.Object(ScriptedChatModel(replies=[RIGHT]))
+        )
+        client.portal.call(create_quiz, client.app.state.sessions, quiz)
+        run = _run_subject(client, realm, "pods", "To group containers")
+
+    assert _rows(
+        database, "SELECT run_id, input_tokens, output_tokens FROM run_model_usage"
+    ) == [{"run_id": run, "input_tokens": 1_000, "output_tokens": 10_000}]
