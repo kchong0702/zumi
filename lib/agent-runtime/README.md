@@ -4,6 +4,30 @@ The agent runtime is the Rust core that keeps the Zumi harness's runs. It holds 
 
 It serves `RunService`, `ThreadService`, `CheckpointService`, `WorkerService` and `grpc.health.v1.Health`.
 
+The `agent-runtime` wheel holds the binary and the `agent_runtime` Python package, which a harness uses to start the runtime, call it, run its graphs' runs and keep LangGraph checkpoints in it:
+
+```python
+from contextlib import aclosing
+
+from agent_runtime import AgentRuntime, GraphHandler, RunContext
+from agent_runtime.langgraph import RuntimeCheckpointer, run_graph
+
+
+async def chat(ctx: RunContext) -> bytes | None:
+    async with aclosing(run_graph(ctx, graph, decode(ctx.input))) as parts:
+        async for namespace, mode, chunk in parts:
+            await ctx.emit(mode, encode(chunk))
+    return None
+
+
+async with AgentRuntime.start(settings) as runtime:
+    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    async with runtime.worker({"chat": GraphHandler(chat)}):
+        await runtime.runs.create(thread_id, "chat", run_id=run_id, input=body)
+        async for frame in runtime.runs.join_stream(run_id):
+            ...
+```
+
 - [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, dispatch, streams and the checkpoints.
 - [Getting started](docs/development/getting-started.md): running it locally, migrations and checks.
 
@@ -12,12 +36,12 @@ pnpm exec nx run agent-runtime:migrate
 ```
 
 ```bash
-pnpm exec nx run-many -t lint format:check test -p agent-runtime
+pnpm exec nx run-many -t lint format:check typecheck test check-generated -p agent-runtime
 ```
 
 ## Layout
 
-The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. Only `repositories/` and `db/` contain SQL: the rules are in `services/`, which opens the transactions and calls `repositories/`. River keeps its types at the crate root and has no domain or services layer; `domain/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. Only `repositories/` and `db/` contain SQL: the rules are in `services/`, which opens the transactions and calls `repositories/`. River keeps its types at the crate root and has no domain or services layer; `domain/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md), and the Python code [the harness's coding guidelines](../../apps/harness/docs/development/coding-guidelines.md).
 
 | Path                               | What it holds                                                                                                                                                                                                                                                    |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,6 +54,8 @@ The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Ru
 | `src/services/`                    | One file per gRPC service: `RunService` with `StreamRun`, `ThreadService`, `CheckpointService`, and `WorkerService` with `Dispatch` and the ended runs; `queue.rs` holds what they share: starting a run, promotion, yields, the pause and the one end procedure |
 | `src/services/worker/`             | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                                                                                                                                          |
 | `tests/integration/`               | One test program that starts the server on a temporary socket against a test database                                                                                                                                                                            |
+| `python/agent_runtime/`            | The Python package; `generated/` holds the gRPC stubs, made by the `proto` target                                                                                                                                                                                |
+| `python/tests/`                    | pytest tests that start the built binary against a test database, with fake graphs only                                                                                                                                                                          |
 
 ## Libraries
 
@@ -39,6 +65,9 @@ The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Ru
 | Proto compiling | `protox`, so the build needs no `protoc`                     |
 | Postgres        | `sqlx`, with `query!` checked against `.sqlx/`               |
 | Trace of a call | `telemetry`'s `OtelGrpcLayer`                                |
+| Python wheel    | `maturin`, with `bindings = "bin"`                           |
+| Python gRPC     | `grpcio`, with stubs from `grpcio-tools` and `mypy-protobuf` |
+| Python models   | `pydantic`                                                   |
 
 ## Attribution
 

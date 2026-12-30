@@ -1,0 +1,75 @@
+import asyncio
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from typing import Self
+
+import grpc
+
+from agent_runtime.config import RuntimeSettings
+from agent_runtime.ended_runs import serve_ended_runs
+from agent_runtime.errors import RuntimeExited
+from agent_runtime.process import open_channel, spawn
+from agent_runtime.runs import RunsClient
+from agent_runtime.threads import ThreadsClient
+from agent_runtime.worker import GraphHandler, Worker
+
+
+class AgentRuntime:
+    def __init__(self, channel: grpc.aio.Channel, settings: RuntimeSettings) -> None:
+        """Call the runtime over the channel"""
+        self.channel = channel
+        self.settings = settings
+        self.runs = RunsClient(channel)
+        self.threads = ThreadsClient(channel)
+
+    @classmethod
+    @asynccontextmanager
+    async def start(cls, settings: RuntimeSettings) -> AsyncIterator[Self]:
+        """Run the runtime while the block runs; RuntimeExited ends the block if it dies"""
+        host = asyncio.current_task()
+        assert host is not None
+        exited_early = False
+
+        def end_block(_: asyncio.Task[int]) -> None:
+            nonlocal exited_early
+            exited_early = True
+            host.cancel()
+
+        async with (
+            spawn(settings) as (socket, exited),
+            open_channel(socket, settings.max_message_size) as channel,
+        ):
+            exited.add_done_callback(end_block)
+            try:
+                yield cls(channel, settings)
+            except asyncio.CancelledError:
+                if not exited_early or host.uncancel() > 0:
+                    raise
+                raise RuntimeExited(
+                    f"agent-runtime exited with code {exited.result()}"
+                ) from None
+            finally:
+                exited.remove_done_callback(end_block)
+
+    @asynccontextmanager
+    async def worker(
+        self,
+        handlers: Mapping[str, GraphHandler],
+        *,
+        concurrency: int = 10,
+        shutdown_grace: timedelta = timedelta(seconds=25),
+        end_concurrency: int = 4,
+    ) -> AsyncIterator[None]:
+        """Run the handlers' runs and end hooks while the block runs, then drain"""
+        async with (
+            serve_ended_runs(self.channel, handlers, concurrency=end_concurrency),
+            Worker(
+                self.channel,
+                handlers,
+                concurrency=concurrency,
+                shutdown_grace=shutdown_grace,
+                max_message_size=self.settings.max_message_size,
+            ).serve(),
+        ):
+            yield
