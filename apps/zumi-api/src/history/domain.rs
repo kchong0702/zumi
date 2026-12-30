@@ -20,3 +20,16 @@ pub(crate) struct Message {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FollowUp {
+    Queue,
+    Steer,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Preferences {
+    follow_up: FollowUp,
+}
