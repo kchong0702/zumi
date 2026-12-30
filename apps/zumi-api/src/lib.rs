@@ -5,6 +5,7 @@ mod clients;
 pub mod config;
 pub mod db;
 mod history;
+mod learner;
 mod mcp;
 mod router;
 mod search;

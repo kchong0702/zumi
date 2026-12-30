@@ -1,6 +1,6 @@
 mod error;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
 use keycloak_auth::{Keycloak, User};
@@ -16,6 +16,7 @@ pub(crate) struct Harness {
     http: reqwest::Client,
     url: String,
     audience: String,
+    answer_timeout: Duration,
 }
 
 impl Harness {
@@ -29,11 +30,16 @@ impl Harness {
             http,
             url: config.url.as_str().trim_end_matches('/').to_owned(),
             audience: config.audience,
+            answer_timeout: config.answer_timeout,
         }
     }
 
     pub(crate) fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http.request(method, format!("{}/{path}", self.url))
+    }
+
+    pub(crate) fn answer_timeout(&self) -> Duration {
+        self.answer_timeout
     }
 
     pub(crate) async fn send<T: DeserializeOwned>(

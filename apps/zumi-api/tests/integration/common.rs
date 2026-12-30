@@ -15,7 +15,7 @@ use axum::{
     Form, Json, Router,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderMap, StatusCode, Uri, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -598,6 +598,24 @@ async fn set_preferences(
     Json(preferences).into_response()
 }
 
+async fn learner_or_sources(
+    State(harness): State<Arc<FakeHarness>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
+    harness.record(
+        uri.path().to_owned(),
+        uri.query().map(str::to_owned),
+        &headers,
+        body.map(|Json(body)| body),
+    );
+
+    harness
+        .scripted()
+        .unwrap_or_else(|| Json(json!([])).into_response())
+}
+
 impl FakeHarness {
     pub async fn start(threads: Vec<(Uuid, Value)>, messages: Vec<Value>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -616,6 +634,12 @@ impl FakeHarness {
             .route("/threads/{thread_id}/messages", get(thread_messages))
             .route("/deep-research", get(deep_research))
             .route("/preferences", get(preferences).put(set_preferences))
+            .route("/learner/topics", get(learner_or_sources))
+            .route(
+                "/learner/quizzes/{quiz_id}/answers",
+                post(learner_or_sources),
+            )
+            .route("/sources", get(learner_or_sources))
             .with_state(Arc::clone(&harness));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -706,6 +730,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
         harness: HarnessServer {
             url: harness_url.parse().unwrap(),
             audience: "zumi-harness".into(),
+            answer_timeout: Duration::from_secs(5),
         },
         mcp: Mcp {
             audience: "zumi-mcp".into(),
