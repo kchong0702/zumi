@@ -60,7 +60,7 @@ struct RunToken {
     scope: String,
 }
 
-struct Harness;
+pub(crate) struct Harness;
 
 impl<S: Sync> FromRequestParts<S> for Harness
 where

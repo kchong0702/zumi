@@ -1,3 +1,6 @@
+mod bucket;
+mod gitea;
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     num::NonZeroU16,
@@ -25,10 +28,14 @@ use uuid::Uuid;
 use zumi_api::{
     background::Background,
     config::{
-        App, Config, Database, Environment, HarnessServer, Mcp, OfflineTokenEncryptionKey,
-        Provider, ProviderSettings, Rerank, RerankApi, Runs, Search, SignIn, Site,
+        App, Config, Database, Environment, GiteaServer, HarnessServer, Mcp,
+        OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi, Runs, Search,
+        SignIn, Site, Sources,
     },
 };
+
+pub use bucket::FakeBucket;
+pub use gitea::FakeGitea;
 
 const TEST_KEY: &[u8] =
     include_bytes!("../../../../lib/keycloak-auth/tests/fixtures/keys/signing-key.pem");
@@ -37,6 +44,8 @@ const TEST_JWK: &str =
 
 pub const CLIENT_SECRET: &str = "api-secret";
 pub const APP_SECRET: &str = "app-secret";
+pub const GITEA_ADMIN: &str = "zumi-admin";
+pub const GITEA_PASSWORD: &str = "gitea-password";
 pub const REDIRECT_URI: &str = "zumi://auth/callback";
 
 const ARXIV_FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -715,6 +724,22 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_id: "zumi-harness".into(),
             max_age: Duration::from_hours(1),
             scopes: vec!["search".into(), "browse".into()],
+        },
+        gitea: GiteaServer {
+            url: "http://127.0.0.1:9".parse().unwrap(),
+            username: GITEA_ADMIN.into(),
+            password: GITEA_PASSWORD.into(),
+            token_ttl: Duration::from_hours(24),
+        },
+        sources: Sources {
+            url: "http://127.0.0.1:9".parse().unwrap(),
+            bucket: "zumi-sources".into(),
+            region: "auto".into(),
+            access_key_id: "key".into(),
+            secret_access_key: "secret".into(),
+            max_bytes: 64,
+            link_ttl: Duration::from_mins(5),
+            upload_timeout: Duration::from_secs(5),
         },
     }
 }

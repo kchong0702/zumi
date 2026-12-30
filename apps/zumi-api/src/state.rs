@@ -7,9 +7,10 @@ use sqlx::PgPool;
 
 use crate::{
     auth::Auth,
-    clients::harness::Harness,
+    clients::{harness::Harness, storage::Storage},
     config::Config,
     search::{Reranker, Search},
+    wiki::Wiki,
 };
 
 #[derive(Clone, FromRef)]
@@ -19,6 +20,8 @@ pub(crate) struct AppState {
     pub(crate) auth: Arc<Auth>,
     pub(crate) harness: Arc<Harness>,
     pub(crate) search: Arc<Search>,
+    pub(crate) wiki: Wiki,
+    pub(crate) storage: Arc<Storage>,
 }
 
 impl AppState {
@@ -31,6 +34,8 @@ impl AppState {
             rerank,
             sign_in,
             runs,
+            gitea,
+            sources,
             ..
         } = config;
 
@@ -64,7 +69,7 @@ impl AppState {
 
         let reranker = Reranker::new(http.clone(), rerank);
 
-        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http, harness));
+        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
 
         let search = Arc::new(Search::new(
             client()
@@ -75,12 +80,18 @@ impl AppState {
             reranker,
         ));
 
+        let wiki = Wiki::new(Arc::clone(&auth), http.clone(), gitea);
+
+        let storage = Arc::new(Storage::new(http, sources).context("sources.url is invalid")?);
+
         Ok(Self {
             keycloak,
             pool,
             auth,
             harness,
             search,
+            wiki,
+            storage,
         })
     }
 }
