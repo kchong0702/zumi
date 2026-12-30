@@ -19,7 +19,7 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::{Message, Preferences, Thread, ThreadKind};
+use super::domain::{Message, NewThread, Preferences, Thread, ThreadKind};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
@@ -44,6 +44,18 @@ async fn threads(
     let Query(query) = query?;
 
     Ok(Json(harness.get(&user, "threads", &query).await?))
+}
+
+async fn open_thread(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    thread: Result<Json<NewThread>, JsonRejection>,
+) -> Result<Json<Thread>, Error> {
+    let Json(thread) = thread?;
+
+    let request = harness.request(Method::POST, "threads").json(&thread);
+
+    Ok(Json(harness.send(&user, request).await?))
 }
 
 async fn messages(
@@ -99,6 +111,6 @@ async fn set_preferences(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/preferences", get(preferences).put(set_preferences))
-        .route("/api/threads", get(threads))
+        .route("/api/threads", get(threads).post(open_thread))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }
