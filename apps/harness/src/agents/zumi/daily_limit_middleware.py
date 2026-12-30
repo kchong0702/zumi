@@ -4,13 +4,15 @@ from uuid import UUID, uuid4
 from ag_ui_langgraph import CustomEventNames
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.callbacks import adispatch_custom_event
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
+from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.spend_limit_middleware import daily_limit_answer
 from src.agents.zumi.research_mode_middleware import ModeState
 from src.core.config import SpendSettings
+from src.features.runs.repository import create_wake_tomorrow
 
 
 class DailyLimitMiddleware(AgentMiddleware[ModeState]):
@@ -34,13 +36,20 @@ class DailyLimitMiddleware(AgentMiddleware[ModeState]):
     async def abefore_agent(
         self, state: ModeState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Ends the turn at the limit, with no answer when it adds no message, such as a
-        wake, whose news the next turn under the limit tells"""
+        """Ends the turn at the limit; one that adds no message, a wake, with no answer,
+        waking the thread again the next day"""
         text = await daily_limit_answer(self._sessions, self._user_id, self._spend)
         if text is None:
             return None
         ended = {"over_daily_limit": True, "jump_to": "end"}
-        if not isinstance(state["messages"][-1], HumanMessage):
+        config = get_config()
+        run_id = config["metadata"]["run_id"]
+        if state["messages"][-1].id != run_id:
+            await create_wake_tomorrow(
+                self._sessions,
+                UUID(config["configurable"]["thread_id"]),
+                UUID(run_id),
+            )
             return ended
         answer = AIMessage(text, id=str(uuid4()))
         await adispatch_custom_event(
