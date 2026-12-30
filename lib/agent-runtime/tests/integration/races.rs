@@ -395,3 +395,58 @@ async fn a_cancel_committed_right_after_the_lease_reaches_the_worker(
     cancelling.stop().await;
     leasing.stop().await;
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_heartbeat_while_a_claim_commits_keeps_the_lease(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let runtime = Runtime::start(options.clone()).await;
+    runtime
+        .create(new_run(&id(), MultitaskStrategy::Enqueue))
+        .await
+        .unwrap();
+
+    let mut blocker = database(&options).await;
+    let mut watcher = database(&options).await;
+
+    sqlx::query(
+        "CREATE FUNCTION hold_claim() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END $$",
+    )
+    .execute(&mut watcher)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE CONSTRAINT TRIGGER hold_claim AFTER UPDATE ON runs \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+         WHEN (OLD.status = 'pending' AND NEW.status = 'running') \
+         EXECUTE FUNCTION hold_claim()",
+    )
+    .execute(&mut watcher)
+    .await
+    .unwrap();
+
+    let mut transaction = blocker.begin().await.unwrap();
+
+    sqlx::query("SELECT pg_advisory_xact_lock(1)")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+
+    let mut worker = Lessee::acquire(&runtime).await;
+
+    wait_for_lock_waits(&mut watcher, 1).await;
+    sleep(Duration::from_millis(400)).await;
+    transaction.rollback().await.unwrap();
+
+    worker.leased().await;
+
+    assert!(worker.quiet(Duration::from_millis(500)).await);
+    assert_eq!(
+        worker.finish(RunStatus::Success).await.status(),
+        RunStatus::Success
+    );
+
+    runtime.stop().await;
+}

@@ -35,7 +35,7 @@ From the root, `pnpm exec nx run-many -t lint format:check test -p agent-runtime
 - `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
 - `test`: `cargo test -p agent-runtime`, on the database in `AGENT_RUNTIME_DATABASE__URL` unless `DATABASE_URL` names another.
 
-`#[sqlx::test]` creates a database per test, named `_sqlx_test_*`. Each test migrates it, starts the server on a socket in a temporary directory and calls it with the generated clients. The race tests start two runtimes on one test database and hold row or table locks from a test connection, so a call waits at a known point. One test runs the built binary to check that it serves a database one migration ahead and exits when its stdin closes.
+`#[sqlx::test]` creates a database per test, named `_sqlx_test_*`. Each test migrates it, starts the server on a socket in a temporary directory and calls it with the generated clients. The race tests start two runtimes on one test database and hold row, table or advisory locks from a test connection, so a call waits at a known point. One test runs the built binary to check that it serves a database one migration ahead and exits when its stdin closes.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p agent-runtime
