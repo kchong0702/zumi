@@ -80,7 +80,7 @@ impl AppState {
             reranker,
         ));
 
-        let wiki = Wiki::new(Arc::clone(&auth), http.clone(), gitea);
+        let wiki = Wiki::new(Arc::clone(&auth), Arc::clone(&harness), http.clone(), gitea);
 
         let storage = Arc::new(Storage::new(http, sources).context("sources.url is invalid")?);
 
