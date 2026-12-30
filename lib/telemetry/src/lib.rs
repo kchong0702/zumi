@@ -14,3 +14,4 @@ pub use logging::filter;
 pub use metrics::http_metrics;
 pub use propagation::trace_headers;
 pub use telemetry::{Service, Telemetry};
+pub use tonic_tracing_opentelemetry::middleware::server::OtelGrpcLayer;
