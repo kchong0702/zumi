@@ -297,9 +297,8 @@ async def open_lean_proofs(
     bill: BillSandbox,
     stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[BaseTool]:
-    """Yields check_lean_proof for run_id, which builds proofs in one offline Lean
-    sandbox and checks them in another that runs no proof's code; stops is
-    open_sandbox's"""
+    """Yields check_lean_proof, which builds proofs in one offline sandbox and checks
+    them in another that runs no proof's code; stops is open_sandbox's"""
     offline = settings.model_copy(update={"internet": False})
     lean_sandbox = partial(
         open_sandbox,

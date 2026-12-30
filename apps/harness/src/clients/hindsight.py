@@ -10,6 +10,7 @@ import structlog
 from hindsight_client import Hindsight
 from hindsight_client_api import LLMTracesApi
 from hindsight_client_api.exceptions import ApiException, NotFoundException
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.core.config import MemorySettings
 from src.features.runs.schemas import MemoryCall
@@ -118,7 +119,7 @@ class HindsightMemory:
                     )
                     await asyncio.sleep(self._settings.count_every_s)
                     await self._save(user_id, await self._calls(traces, user_id))
-        except (ApiException, aiohttp.ClientError, TimeoutError):
+        except (ApiException, aiohttp.ClientError, TimeoutError, SQLAlchemyError):
             structlog.stdlib.get_logger().warning(
                 "counting what the user's memories cost failed",
                 user_id=str(user_id),

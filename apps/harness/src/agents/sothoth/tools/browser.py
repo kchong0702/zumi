@@ -123,9 +123,8 @@ async def open_browser(
     bill: BillSandbox,
     stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[list[BaseTool]]:
-    """Opens a Playwright MCP session, on a browser sandbox of its own for an E2B
-    browser, and yields its browser tools; the browser closes on exit, its sandbox
-    through stops as open_sandbox's"""
+    """Yields the browser tools of a Playwright MCP session that closes on exit, for an
+    E2B browser in a sandbox of its own, whose stops is open_sandbox's"""
     async with (
         _sandbox_browser(browser, run_id, bill, stops)
         if isinstance(browser, E2BBrowser)
