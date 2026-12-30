@@ -18,6 +18,7 @@ flowchart LR
   app -- "GET /api/schedules, PATCH, DELETE /api/schedules/{id}, app token" --> schedules
   app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, POST /api/marketplace/{id}/authorization, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
+  app -- "GET /api/approvals, GET and DELETE /api/approvals/always-allowed, app token" --> approvals
   subgraph api[Zumi API]
     auth[auth]
     history[history]
@@ -26,6 +27,7 @@ flowchart LR
     wiki[wiki] -- "caller and run check" --> auth
     wiki -- "a note's sources" --> history
     learner[learner] --> history
+    approvals[approvals] --> history
     mcp -- "schedule tools" --> schedules[schedules]
     mcp -- "the user's skills and connected items" --> marketplace[marketplace]
     mcp -- "a fresh access token" --> connections[connections]
@@ -78,6 +80,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
+| `approvals`     | The approval list and always-allowed routes, sent to the harness through `clients::harness`                                              |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
@@ -127,7 +130,7 @@ The harness is the only store of threads, messages and deep research. The Zumi A
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit` | `GET /threads/{thread_id}/messages` |
 | `GET /api/deep-research`                | none                                 | `GET /deep-research`                |
 
-| `PUT /api/preferences` | `{"followUp"}` | `PUT /preferences` |
+| `PUT /api/preferences` | `{"followUp"}`, `{"approvals"}` or both | `PUT /preferences` |
 | `GET /health` | none; answers `{"status":"ok","version"}` | none |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
@@ -201,6 +204,21 @@ Errors are those of [chat history](#chat-history), with these besides:
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
 | 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
+
+## Approvals
+
+The harness keeps each action Zumi asked the user about. The app answers one through the channel service. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
+
+| Route                                         | Query or body                 | Harness route                             |
+| --------------------------------------------- | ----------------------------- | ----------------------------------------- |
+| `GET /api/approvals`                          | `threadId`, `before`, `limit` | `GET /approvals`                          |
+| `GET /api/approvals/always-allowed`           | none                          | `GET /approvals/always-allowed`           |
+| `DELETE /api/approvals/always-allowed/{tool}` | none                          | `DELETE /approvals/always-allowed/{tool}` |
+
+- **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","tool","args","details","canAlwaysAllow","status"}]`. `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking since the user had already allowed it.
+- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before the harness is called.
+
+Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when either list can't be loaded and 502 `always_allowed_not_changed` when a tool can't be turned off.
 
 ## Experiments
 
