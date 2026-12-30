@@ -154,11 +154,12 @@ The harness's cleanup jobs are commands that do what is due once and exit, with 
 uv run python -m src.jobs check-sources
 ```
 
-| Command                | Schedule            | What it does                                                                   |
-| ---------------------- | ------------------- | ------------------------------------------------------------------------------ |
-| `check-sources`        | `0 * * * *`         | Checks the cited sources that are due for new text                             |
-| `retry-refreshes`      | `5 0 * * *`, in UTC | Sends the source refreshes no run finished again; they are due at midnight UTC |
-| `delete-uncited-reads` | `0 */6 * * *`       | Deletes old uncited reads, then the sources and snapshots nothing points to    |
+| Command                  | Schedule            | What it does                                                                   |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------------ |
+| `check-sources`          | `0 * * * *`         | Checks the cited sources that are due for new text                             |
+| `retry-refreshes`        | `5 0 * * *`, in UTC | Sends the source refreshes no run finished again; they are due at midnight UTC |
+| `release-expired-pauses` | `*/15 * * * *`      | Lets the runs queued behind a card nobody answered in time start               |
+| `delete-uncited-reads`   | `0 */6 * * *`       | Deletes old uncited reads, then the sources and snapshots nothing points to    |
 
 On Kubernetes, give each a `CronJob` with that `schedule`, `timeZone: Etc/UTC`, the harness's image and environment and `command: ["python", "-m", "src.jobs", "<name>"]`. Until then, any cron on the host does, such as this crontab for Docker Compose on a host whose clock is in UTC:
 
@@ -166,6 +167,7 @@ On Kubernetes, give each a `CronJob` with that `schedule`, `timeZone: Etc/UTC`, 
 0 * * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs check-sources
 5 0 * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs retry-refreshes
 0 */6 * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs delete-uncited-reads
+*/15 * * * * cd /path/to/zumi && docker compose --profile apps exec -T harness python -m src.jobs release-expired-pauses
 ```
 
 Two that run at once share the work, so an overlap is safe. `check-sources` and `retry-refreshes` write `citations.refresh` messages to the outbox, which a running harness sends (see [job commands](../architecture/overview.md#job-commands)).

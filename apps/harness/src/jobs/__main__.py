@@ -3,9 +3,18 @@ import asyncio
 import sys
 from datetime import timedelta
 
+from agent_runtime import AgentRuntime
+from dependency_injector import providers
+
 from src.app.container import Container
+from src.features.approvals.service import ApprovalService
 from src.infrastructure import configure_logging
-from src.jobs import check_sources, delete_unused_sources, retry_refreshes
+from src.jobs import (
+    check_sources,
+    delete_unused_sources,
+    release_expired_pauses,
+    retry_refreshes,
+)
 
 
 async def _run(command: str) -> bool:
@@ -16,6 +25,21 @@ async def _run(command: str) -> bool:
     try:
         if command == "check-sources":
             return await check_sources(sessions, container.research_source_checker())
+        if command == "release-expired-pauses":
+            async with AgentRuntime.start(container.runtime_settings()) as runtime:
+                container.runtime.override(providers.Object(runtime))
+                checkpointer = container.checkpointer()
+                await release_expired_pauses(
+                    runtime,
+                    ApprovalService(
+                        sessions,
+                        container.runner(),
+                        lambda: checkpointer,
+                        settings.approvals.expires_after,
+                    ),
+                    settings.approvals.expires_after,
+                )
+            return True
         if command == "retry-refreshes":
             return await retry_refreshes(
                 sessions, settings.source_refresh.max_refresh_retries
@@ -37,6 +61,10 @@ def main() -> None:
     )
     commands.add_parser(
         "retry-refreshes", help="Send the refreshes no run finished again"
+    )
+    commands.add_parser(
+        "release-expired-pauses",
+        help="Let the runs queued behind a card nobody answered in time start",
     )
     commands.add_parser(
         "delete-uncited-reads",
