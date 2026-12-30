@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO checkpoint_blobs (thread_id, checkpoint_ns, channel, version, type, blob)\n            SELECT $1, $2, b.channel, b.version, b.type, b.blob\n            FROM unnest($3::text[], $4::text[], $5::text[], $6::bytea[])\n                AS b (channel, version, type, blob)\n            ON CONFLICT (thread_id, checkpoint_ns, channel, version) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a47e4deb3c7f6746cda8a3fbe1e80abdcf56c555508ed1b480583f6d4c8f55d"
+}

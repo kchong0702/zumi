@@ -9,7 +9,7 @@ Zumi is a personal assistant that remembers you. This repository is an Nx monore
 | `apps/`                | The services, one Nx project each                                              |
 | `apps/channel-service` | The Rust service the apps talk to over one WebSocket each                      |
 | `apps/zumi-api`        | The Rust service the apps read chat history from over `/api`                   |
-| `lib/`                 | Shared code: `keycloak-auth`, `telemetry`, `x0-guardrail` and the NATS schemas |
+| `lib/`                 | Shared code: `agent-runtime`, `keycloak-auth`, `telemetry`, `x0-guardrail` and the NATS schemas |
 | `infra/keycloak`       | The Keycloak realm every service signs users in with                           |
 | `infra/otel-collector` | The OpenTelemetry Collector config the services send traces to                 |
 | `scripts/`             | Bootstrap and commit-policy scripts                                            |

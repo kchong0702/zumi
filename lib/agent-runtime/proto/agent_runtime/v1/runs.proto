@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service Runs {
+  rpc Create(CreateRunRequest) returns (CreateRunResponse);
+  rpc Get(GetRunRequest) returns (GetRunResponse);
+  rpc List(ListRunsRequest) returns (ListRunsResponse);
+  rpc Update(UpdateRunRequest) returns (Run);
+  rpc SendNow(SendNowRequest) returns (Run);
+  rpc Cancel(CancelRunRequest) returns (Run);
+  rpc Stream(StreamRunRequest) returns (stream StreamFrame);
+}
+
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_QUEUED = 1;
+  RUN_STATUS_PENDING = 2;
+  RUN_STATUS_RUNNING = 3;
+  RUN_STATUS_SUCCESS = 4;
+  RUN_STATUS_ERROR = 5;
+  RUN_STATUS_INTERRUPTED = 6;
+  RUN_STATUS_CANCELLED = 7;
+}
+
+enum MultitaskStrategy {
+  MULTITASK_STRATEGY_UNSPECIFIED = 0;
+  MULTITASK_STRATEGY_REJECT = 1;
+  MULTITASK_STRATEGY_ENQUEUE = 2;
+  MULTITASK_STRATEGY_STEER = 3;
+  MULTITASK_STRATEGY_NOW = 4;
+}
+
+enum CancelReason {
+  CANCEL_REASON_UNSPECIFIED = 0;
+  CANCEL_REASON_REQUESTED = 1;
+  CANCEL_REASON_SUPERSEDED = 2;
+  CANCEL_REASON_TAKEN = 3;
+}
+
+message Run {
+  string run_id = 1;
+  string thread_id = 2;
+  string graph_id = 3;
+  RunStatus status = 4;
+  MultitaskStrategy multitask_strategy = 5;
+  bool yields = 6;
+  int32 attempt = 7;
+  int32 drains = 8;
+  optional CancelReason cancel_reason = 9;
+  optional string error_code = 10;
+  optional string error = 11;
+  optional bytes result = 12;
+  optional string taken_by = 13;
+  optional string traceparent = 14;
+  google.protobuf.Timestamp created_at = 15;
+  optional google.protobuf.Timestamp started_at = 16;
+  optional google.protobuf.Timestamp ended_at = 17;
+}
+
+message TakenRun {
+  string run_id = 1;
+  bytes input = 2;
+}
+
+message Event {
+  string type = 1;
+  bytes payload = 2;
+}
+
+message StoredEvent {
+  int64 id = 1;
+  int32 attempt = 2;
+  string type = 3;
+  bytes payload = 4;
+}
+
+message CreateRunRequest {
+  string run_id = 1;
+  string thread_id = 2;
+  string graph_id = 3;
+  bytes input = 4;
+  MultitaskStrategy multitask_strategy = 5;
+  bool yields = 6;
+  optional string interrupted_by = 7;
+}
+
+message CreateRunResponse {
+  Run run = 1;
+  bool created = 2;
+}
+
+message GetRunRequest {
+  string run_id = 1;
+  bool include_input = 2;
+}
+
+message GetRunResponse {
+  Run run = 1;
+  optional bytes input = 2;
+}
+
+message ListRunsRequest {
+  repeated string thread_ids = 1;
+  repeated string run_ids = 2;
+  repeated RunStatus statuses = 3;
+  repeated string graph_ids = 4;
+  optional google.protobuf.Timestamp created_before = 5;
+  bool latest_per_thread = 6;
+  int32 page_size = 7;
+  string page_token = 8;
+}
+
+message ListRunsResponse {
+  repeated Run runs = 1;
+  string next_page_token = 2;
+}
+
+message UpdateRunRequest {
+  string run_id = 1;
+  bytes input = 2;
+}
+
+message SendNowRequest {
+  string run_id = 1;
+}
+
+message CancelRunRequest {
+  string run_id = 1;
+  bool queued_only = 2;
+}
+
+message StreamRunRequest {
+  string run_id = 1;
+  int64 after_event_id = 2;
+}
+
+message StreamFrame {
+  message Status {
+    RunStatus status = 1;
+    int32 attempt = 2;
+    int64 last_event_id = 3;
+  }
+
+  message End {
+    Run run = 1;
+    bool events_pruned = 2;
+  }
+
+  oneof frame {
+    Status status = 1;
+    StoredEvent event = 2;
+    End end = 3;
+  }
+}

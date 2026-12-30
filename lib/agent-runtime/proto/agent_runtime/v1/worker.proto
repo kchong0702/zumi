@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "agent_runtime/v1/checkpoints.proto";
+import "agent_runtime/v1/runs.proto";
+
+service Worker {
+  rpc Lease(stream LeaseRequest) returns (stream LeaseResponse);
+}
+
+message LeaseRequest {
+  message Acquire {
+    repeated string graph_ids = 1;
+  }
+
+  message Stop {}
+
+  message Events {
+    repeated Event events = 1;
+  }
+
+  message TakeSteers {}
+
+  message Finish {
+    RunStatus status = 1;
+    optional string error_code = 2;
+    optional string error = 3;
+    optional bytes result = 4;
+  }
+
+  message Requeue {}
+
+  oneof frame {
+    Acquire acquire = 1;
+    Stop stop = 2;
+    Events events = 3;
+    PutCheckpoint put_checkpoint = 4;
+    PutWrites put_writes = 5;
+    TakeSteers take_steers = 6;
+    Finish finish = 7;
+    Requeue requeue = 8;
+  }
+}
+
+message LeaseResponse {
+  message Leased {
+    Run run = 1;
+    bytes input = 2;
+    bool resuming = 3;
+    repeated TakenRun steered = 4;
+  }
+
+  message Stopped {}
+
+  message Saved {}
+
+  message Steers {
+    repeated TakenRun runs = 1;
+  }
+
+  message Cancel {
+    CancelReason reason = 1;
+  }
+
+  message Lost {}
+
+  message Done {
+    Run run = 1;
+  }
+
+  oneof frame {
+    Leased leased = 1;
+    Stopped stopped = 2;
+    Saved saved = 3;
+    Steers steers = 4;
+    Cancel cancel = 5;
+    Lost lost = 6;
+    Done done = 7;
+  }
+}
