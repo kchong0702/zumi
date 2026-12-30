@@ -79,6 +79,7 @@ from src.agents.sothoth.wiki_middleware import (
     WikiMiddleware,
 )
 from src.agents.sothoth.write_page_note import write_page_note
+from src.agents.steer import SteerMiddleware
 from src.app.agui import ServedAgent
 from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
@@ -185,8 +186,9 @@ async def open_sothoth(
     grading of deep research reports, and the user's memories that match the question,
     kept from the turn only when it retains, and how well they know the question's
     topics, whose claims it records only then, the quiz skill's tools and, with an E2B
-    key, Lean proofs, offered by skill, and quick and deep research's limits and the
-    user's daily spend limit"""
+    key, Lean proofs, offered by skill, quick and deep research's limits, the user's
+    daily spend limit and, only when it retains, the user's messages sent to steer the
+    run"""
     mcp_tools = await load_tools(
         mcp,
         run_tokens,
@@ -368,6 +370,11 @@ async def open_sothoth(
                 ),
             ],
             middleware=[
+                *(
+                    [SteerMiddleware(sessions, event_stream, agent.name)]
+                    if retains
+                    else []
+                ),
                 release_answer,
                 SourceListMiddleware(reader),
                 CitedReadsMiddleware(reader),

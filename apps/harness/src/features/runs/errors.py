@@ -25,6 +25,13 @@ class ThreadBusy(Exception):
         self.client_id = client_id
 
 
+class RunNotQueued(Exception):
+    def __init__(self, run_id: str) -> None:
+        """Names the run that no longer waits in its thread's queue"""
+        super().__init__(f"run {run_id} is no longer queued")
+        self.run_id = run_id
+
+
 class RunRefused(Conflict):
     def __init__(self, message: str, run_id: str | None) -> None:
         """Says why the run was refused and names the run already running on its

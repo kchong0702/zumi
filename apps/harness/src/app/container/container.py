@@ -60,8 +60,8 @@ class Container(containers.DeclarativeContainer):
     event loop, as AsyncPostgresSaver must be"""
 
     learner_store = providers.Singleton(AsyncPostgresStore, pool)
-    """Where the learner model keeps what each user knows, one item per topic; made
-    inside the running event loop"""
+    """Where the learner model keeps what each user knows, one item per topic, and each
+    user's preferences are kept; made inside the running event loop"""
 
     topic_model = providers.Factory(
         llm_provider,
@@ -112,13 +112,13 @@ class Container(containers.DeclarativeContainer):
     serves"""
 
     cancel_run = providers.Callable(
-        lambda container, *run: container.runner().cancel_and_wait(
+        lambda container, *run: container.runner().cancel_task(
             *run, container.settings().runs.cancel_wait_s
         ),
         __self__,
     )
-    """Cancels a task's run on the runner and waits up to [runs] cancel_wait_s for it
-    to end"""
+    """Cancels a task's queued runs and its run on the runner and waits up to [runs]
+    cancel_wait_s for it to end"""
 
     zumi = providers.Container(
         ZumiContainer,

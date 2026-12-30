@@ -1,16 +1,19 @@
+from collections.abc import Callable
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, UserMessage
+from langgraph.store.base import BaseStore
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
 from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
+from src.app.preferences import get_preferences
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
-from src.features.runs.errors import RunExists, RunRefused, ThreadBusy
-from src.features.runs.repository import get_answer_text, get_run
+from src.features.runs.errors import RunExists, RunNotQueued, RunRefused, ThreadBusy
+from src.features.runs.repository import get_answer_text, get_run, update_queued_message
 from src.features.runs.schemas import ForwardedProps, RunRead
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
@@ -25,13 +28,15 @@ class RunService:
         runner: Runner,
         agents: dict[ThreadKind, ServedAgent],
         threads: ThreadService,
+        learner_store: Callable[[], BaseStore],
     ) -> None:
         """Holds the sessions on the harness's tables, this process's runner, the agent
-        serving each thread kind and the thread service"""
+        serving each thread kind, the thread service and the users' preferences"""
         self._sessions = sessions
         self._runner = runner
         self._agents = agents
         self._threads = threads
+        self._learner_store = learner_store
 
     async def _answer_to_save(
         self,
@@ -132,6 +137,7 @@ class RunService:
                 turn,
                 None if message is None else user_text(message),
                 token,
+                (await get_preferences(self._learner_store(), user.id)).follow_up,
             )
         except RunExists as error:
             if error.thread_id == thread.id:
@@ -144,8 +150,35 @@ class RunService:
         return run.run_id
 
     async def cancel(self, user_id: UUID, run: RunRead) -> None:
-        """Ends the user's run that waits to start as cancelled, or asks the process
-        working on it to cancel it; 409 when it already ended"""
+        """Ends the user's run that is queued or waits to start as cancelled, or asks
+        the process working on it to cancel it; 409 when it already ended"""
         served = await self._agent(user_id, run)
         if not await self._runner.cancel(served.name, str(run.thread_id), run.id):
             raise Conflict(f"Run {run.id} already ended")
+
+    async def edit_queued(self, run: RunRead, message: UserMessage) -> None:
+        """Replaces the message of the user's queued run; 409 once it left the queue"""
+        try:
+            await update_queued_message(
+                self._sessions, run.id, message, user_text(message)
+            )
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error
+
+    async def delete_queued(self, user_id: UUID, run: RunRead) -> None:
+        """Deletes the message of the user's queued run, which ends as cancelled; 409
+        once it left the queue"""
+        served = await self._agent(user_id, run)
+        try:
+            await self._runner.delete_queued(served.name, run.id)
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error
+
+    async def send_now(self, user_id: UUID, run: RunRead) -> None:
+        """Cancels the run holding the queued run's thread, which then runs before the
+        thread's other queued runs; 409 once it left the queue"""
+        served = await self._agent(user_id, run)
+        try:
+            await self._runner.send_now(served.name, str(run.thread_id), run.id)
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error

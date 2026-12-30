@@ -16,6 +16,7 @@ from langgraph.types import interrupt
 from sqlalchemy import Engine, text
 
 from src.agents import Agent, build_agent
+from src.agents.steer import SteerMiddleware
 from src.app.agui import ServedAgent
 from src.app.app import create_app
 from src.app.container import Container
@@ -29,6 +30,15 @@ GREETER = AgentSettings(
     family="openai",
     model="gpt-6-luna",
 )
+
+
+RUN_1 = "00000000-0000-4000-8000-000000000001"
+
+
+RUN_2 = "00000000-0000-4000-8000-000000000002"
+
+
+RUN_3 = "00000000-0000-4000-8000-000000000003"
 
 
 Event = dict[str, object]
@@ -132,6 +142,11 @@ def _served(
                     write_quiz,
                     ask_before_greeting,
                 ),
+                middleware=[
+                    SteerMiddleware(
+                        container.sessions(), container.event_stream(), name
+                    )
+                ],
                 checkpointer=container.checkpointer(),
             )
         ),

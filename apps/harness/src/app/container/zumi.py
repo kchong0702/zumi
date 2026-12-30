@@ -22,6 +22,7 @@ from src.agents.memory import (
     MemoryStore,
 )
 from src.agents.prompt import read_prompt
+from src.agents.steer import SteerMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import research_agent_tool
@@ -78,8 +79,8 @@ async def open_zumi(
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's read-only tools but web_search, both with
-    the run's tokens, the user's memories, recalled and kept, and deep research as
-    background tasks"""
+    the run's tokens, the user's memories, recalled and kept, deep research as
+    background tasks and the user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -101,6 +102,7 @@ async def open_zumi(
         ],
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
+            SteerMiddleware(sessions, event_stream, agent.name),
             SummarizationMiddleware(
                 chat_model,
                 trigger=("tokens", summarization.trigger_tokens),

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.features.runs.enums import RunStatus
 from src.features.runs.models import Run, RunEvent
+from src.features.runs.repository import _COUNTS_AS_LATEST
 from src.features.threads import models
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.schemas import DeepResearchProgress, MessageRead, ThreadRead
@@ -102,12 +103,13 @@ async def get_thread_by_id(
 async def list_deep_research_progress(
     sessions: async_sessionmaker[AsyncSession], user_id: UUID
 ) -> list[DeepResearchProgress]:
-    """The user's research threads whose latest run waits for them, waits to start or is
-    running, newest first, each with its latest question, asked by the latest run with
-    the user's text, and the progress the runs since sent last"""
+    """The user's research threads whose latest run, but a queued run that never
+    started, waits for them, waits to start or is running, newest first, each with its
+    latest question, asked by the latest such run with the user's text, and the progress
+    the runs since sent last"""
     latest = (
         select(Run.id, Run.status)
-        .where(Run.thread_id == models.Thread.id)
+        .where(Run.thread_id == models.Thread.id, _COUNTS_AS_LATEST)
         .order_by(Run.created_at.desc())
         .limit(1)
         .lateral()
@@ -119,6 +121,7 @@ async def list_deep_research_progress(
         .where(
             models.Message.thread_id == models.Thread.id,
             models.Message.role == MessageRole.user,
+            _COUNTS_AS_LATEST,
         )
         .order_by(models.Message.created_at.desc())
         .limit(1)
