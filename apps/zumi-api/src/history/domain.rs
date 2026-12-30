@@ -47,6 +47,44 @@ pub(crate) struct Message {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StepStatus {
+    Open,
+    Answered,
+    NotFound,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ResearchStep {
+    question: String,
+    status: StepStatus,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ResearchStatus {
+    AwaitingApproval,
+    Registering,
+    Pending,
+    Running,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeepResearch {
+    thread_id: Uuid,
+    run_id: Uuid,
+    status: ResearchStatus,
+    question: String,
+    elapsed_s: f64,
+    steps: Option<Vec<ResearchStep>>,
+    round: Option<u32>,
+    max_rounds: Option<u32>,
+    note: Option<String>,
+    interrupt_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum FollowUp {
     Queue,
