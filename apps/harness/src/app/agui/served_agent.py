@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
@@ -35,6 +35,10 @@ class ServedAgent(BaseModel):
     asks_approval: bool = False
     """Whether the agent stops to ask the user before some of its tools run, which a new
     message from the user turns down"""
+
+    decision_refusal: Callable[[UUID], Awaitable[str | None]] | None = None
+    """The reply to a user's decision at their daily limit, given the user, none under
+    it; a decision that gets one, any but to discard, leaves what it is on waiting"""
 
     open_graph: Callable[
         [str, RunTokenAuth | None, UUID],

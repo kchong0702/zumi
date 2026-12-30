@@ -6,7 +6,7 @@ from uuid import UUID
 from babel.numbers import format_currency
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain.agents.middleware.types import PrivateStateAttr
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage
 from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -88,18 +88,6 @@ class SpendLimitMiddleware(AgentMiddleware[SpendLimitState]):
         self._run_id = run_id
         """The run that asks for the research"""
 
-    async def _ended(self) -> dict[str, Any] | None:
-        """The update that ends the turn at the daily limit, none under it"""
-        answer = await daily_limit_answer(self._sessions, self._user_id, self._settings)
-        if answer is None:
-            return None
-        return {
-            "messages": [AIMessage(answer)],
-            "answered_in_code": True,
-            "over_daily_limit": True,
-            "jump_to": "end",
-        }
-
     @override
     @hook_config(can_jump_to=["end"])
     async def abefore_agent(
@@ -127,24 +115,14 @@ class SpendLimitMiddleware(AgentMiddleware[SpendLimitState]):
                 "answered_in_code": True,
                 "jump_to": "end",
             }
-        ended = await self._ended()
-        if ended is not None and refresh is not None:
-            await create_refresh_tomorrow(self._sessions, self._user_id, UUID(refresh))
-        return ended
-
-    @override
-    @hook_config(can_jump_to=["end"])
-    async def abefore_model(
-        self, state: SpendLimitState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Ends a turn in which the user just started or changed a deep research plan
-        once their spend today reached its limit"""
-        last = state["messages"][-1]
-        if (
-            not isinstance(last, ToolMessage)
-            or last.name != "write_research_plan"
-            or last.status == "error"
-        ):
+        answer = await daily_limit_answer(self._sessions, self._user_id, self._settings)
+        if answer is None:
             return None
-        ended = await self._ended()
-        return None if ended is None else {**ended, "research_plan": None}
+        if refresh is not None:
+            await create_refresh_tomorrow(self._sessions, self._user_id, UUID(refresh))
+        return {
+            "messages": [AIMessage(answer)],
+            "answered_in_code": True,
+            "over_daily_limit": True,
+            "jump_to": "end",
+        }

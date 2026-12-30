@@ -46,6 +46,7 @@ from src.agents.sothoth.sources_middleware import (
 )
 from src.agents.sothoth.spend_limit_middleware import (
     SpendLimitMiddleware,
+    daily_limit_answer,
     spent_today,
 )
 from src.agents.sothoth.tell_earlier_answer import tell_earlier_answer
@@ -542,6 +543,20 @@ async def open_sothoth(
         ).with_config(metadata={"emit-messages": False})
 
 
+async def refuse_decision(
+    user_id: UUID,
+    sessions: async_sessionmaker[AsyncSession],
+    learner_store: Callable[[], BaseStore],
+    spend: SpendSettings,
+) -> str | None:
+    """The reply to user_id's decision on a plan at their daily limit, none under it or
+    while they have Research off"""
+    preferences = await get_preferences(learner_store(), user_id)
+    if RESEARCH in preferences.capabilities_off:
+        return None
+    return await daily_limit_answer(sessions, user_id, preferences.limited(spend))
+
+
 class SothothContainer(containers.DeclarativeContainer):
     settings = providers.Dependency(instance_of=Settings)
     """The app's settings"""
@@ -670,6 +685,13 @@ class SothothContainer(containers.DeclarativeContainer):
         ),
         shared_state={"notes": "saved_notes"},
         answer_name="sothoth",
+        decision_refusal=providers.Factory(
+            partial,
+            refuse_decision,
+            sessions=sessions,
+            learner_store=learner_store.provider,
+            spend=settings.provided.spend,
+        ),
         open_graph=providers.Factory(
             partial,
             open_sothoth,

@@ -41,8 +41,12 @@ from src.features.approvals.repository import (
     list_waiting_approvals,
 )
 from src.features.runs import models
-from src.features.runs.constants import ACTIVE_STATUSES, OPEN_STATUSES
-from src.features.runs.enums import Delivery, RunErrorCode, RunSignal, RunStatus
+from src.features.runs.constants import (
+    ACTIVE_STATUSES,
+    OPEN_STATUSES,
+    REFUSED_DECISION_CODES,
+)
+from src.features.runs.enums import Delivery, RunSignal, RunStatus
 from src.features.runs.errors import RunExists, RunLost, RunNotQueued, ThreadBusy
 from src.features.runs.schemas import (
     LeasedRun,
@@ -51,10 +55,11 @@ from src.features.runs.schemas import (
     RunResult,
     ToolUsage,
 )
-from src.features.runs.selects import COUNTS_AS_LATEST
+from src.features.runs.selects import COUNTS_AS_LATEST, DECISION_STANDS
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.models import Message, Thread
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
+from src.shared.outbox.constants import NEXT_MIDNIGHT
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, ThreadWakePayload
 
@@ -168,7 +173,7 @@ async def get_latest_run(
                 select(*_RUN_READ)
                 .where(
                     models.Run.thread_id == thread_id,
-                    models.Run.error_code.is_distinct_from(RunErrorCode.invalid_resume),
+                    DECISION_STANDS,
                     COUNTS_AS_LATEST,
                 )
                 .order_by(models.Run.created_at.desc())
@@ -688,7 +693,7 @@ async def update_run_end(
         )
         if (
             ended.parent_thread_id is not None
-            and result.error_code != RunErrorCode.invalid_resume
+            and result.error_code not in REFUSED_DECISION_CODES
             and ended.status != RunStatus.queued
         ):
             await create_outbox_messages(
@@ -711,6 +716,19 @@ async def update_run_end(
         if ended.status != RunStatus.queued and result.status != RunStatus.interrupted:
             await _start_next_queued(session, event_stream, ended.thread_id)
         return _leased_run(ended, leased=False)
+
+
+async def create_wake_tomorrow(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: str
+) -> None:
+    """Adds a threads.wake message for the thread, in run_id's trace, due the next
+    midnight UTC"""
+    async with sessions.begin() as session:
+        await create_outbox_messages(
+            session,
+            [ThreadWakePayload(thread_id=thread_id, run_id=run_id)],
+            NEXT_MIDNIGHT,
+        )
 
 
 async def get_answer_text(
