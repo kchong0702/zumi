@@ -200,9 +200,12 @@ def test_a_run_streams_the_reply_as_sse_with_ids_its_replay_repeats(
 
     sent = _events(response)
     events = [event for _, event in sent]
+    ids = [event_id for event_id, _ in sent[1:-1]]
     assert sent == _events(replayed)
-    assert events[0]["type"] == "RUN_STARTED"
-    assert events[-1]["type"] == "RUN_FINISHED"
+    assert (sent[0][0], events[0]["type"]) == (None, "RUN_STARTED")
+    assert (sent[-1][0], events[-1]["type"]) == (None, "RUN_FINISHED")
+    assert ids == sorted(set(ids))
+    assert None not in ids
     assert _text(events) == "Hello, Ada!"
     assert all(isinstance(e["timestamp"], int) for e in events)
     assert {e["metadata"]["agent"] for e in events} == {"greeter"}
@@ -1075,14 +1078,52 @@ def test_a_client_that_leaves_mid_run_leaves_it_running_and_can_replay_it(
     )
 
     events = [event for _, event in replayed]
+    ids = [event_id for event_id, _ in replayed if event_id is not None]
     assert [e["type"] for e in events].count("RUN_STARTED") == 1
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Hello, Ada!"
-    assert [event_id for event_id, _ in replayed] == sorted(
-        event_id for event_id, _ in replayed
-    )
+    assert ids == sorted(set(ids))
     assert len(model.requests) == 2
     assert closed == ["closed"]
+
+
+def test_a_reconnect_mid_run_gets_the_later_events_and_the_end_without_a_new_start(
+    server: tuple[str, ScriptedChatModel, list[str]], realm: Realm
+):
+    url = server[0]
+    with httpx.Client(base_url=url) as client:
+        thread = _thread(client, realm)
+
+    with httpx.stream(
+        "POST", f"{url}/runs", headers=realm.headers(), json=_body(thread, RUN_1)
+    ) as response:
+        left_at = next(
+            event_id
+            for event_id, event in _sse(response.iter_lines())
+            if event["type"] == "TOOL_CALL_START"
+        )
+    assert left_at is not None
+    reconnected = _events(
+        httpx.get(
+            f"{url}/runs/{RUN_1}/events",
+            headers={**realm.headers(), "Last-Event-ID": str(left_at)},
+            timeout=10,
+        )
+    )
+    after_the_last = _events(
+        httpx.get(
+            f"{url}/runs/{RUN_1}/events",
+            headers={**realm.headers(), "Last-Event-ID": str(reconnected[-2][0])},
+        )
+    )
+
+    types = [event["type"] for _, event in reconnected]
+    assert "RUN_STARTED" not in types
+    assert all(
+        event_id is not None and event_id > left_at for event_id, _ in reconnected[:-1]
+    )
+    assert (reconnected[-1][0], types[-1]) == (None, "RUN_FINISHED")
+    assert after_the_last == reconnected[-1:]
 
 
 def test_of_two_runs_started_at_once_on_a_thread_one_waits_queued_for_the_other(
@@ -1103,13 +1144,14 @@ def test_of_two_runs_started_at_once_on_a_thread_one_waits_queued_for_the_other(
     with ThreadPoolExecutor() as pool:
         responses = list(pool.map(start, [RUN_1, RUN_2]))
 
-    streams = [[event for _, event in _events(r)] for r in responses]
-    [queued] = [events for events in streams if events[1]["type"] == "CUSTOM"]
-    assert (queued[1]["name"], queued[1]["value"]) == (
+    streams = [_events(r) for r in responses]
+    [queued] = [sent for sent in streams if sent[1][1]["type"] == "CUSTOM"]
+    assert (queued[1][0], queued[1][1]["name"], queued[1][1]["value"]) == (
+        None,
         "run_queued",
         {"delivery": "queue"},
     )
-    assert [events[-1]["type"] for events in streams] == ["RUN_FINISHED"] * 2
+    assert [sent[-1][1]["type"] for sent in streams] == ["RUN_FINISHED"] * 2
     assert [
         httpx.get(f"{url}/runs/{run_id}", headers=realm.headers()).json()["status"]
         for run_id in (RUN_1, RUN_2)

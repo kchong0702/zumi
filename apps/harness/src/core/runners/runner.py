@@ -230,15 +230,13 @@ class Runner:
         self, run_id: UUID, last_event_id: int
     ) -> AsyncIterator[RunEventRead]:
         """The run's AG-UI events after last_event_id: RUN_STARTED and run_queued at
-        first, then each event as it is sent, then its terminal event"""
-        last_id = last_event_id
+        first, then each event as it is sent with its id, then its terminal event"""
         announced = last_event_id != 0
         async with aclosing(
             self.runtime.runs.join_stream(run_id, last_event_id=last_event_id)
         ) as frames:
             async for frame in frames:
                 if isinstance(frame, RunStatusRead):
-                    last_id = max(last_id, frame.last_event_id)
                     if announced:
                         continue
                     announced = True
@@ -248,7 +246,6 @@ class Runner:
                         "metadata": {"agent": run.graph_id},
                     }
                     yield RunEventRead(
-                        id=0,
                         data=RunStartedEvent(
                             thread_id=str(run.thread_id),
                             run_id=str(run_id),
@@ -257,7 +254,6 @@ class Runner:
                     )
                     if frame.status == RunStatus.queued:
                         yield RunEventRead(
-                            id=0,
                             data=CustomEvent(
                                 name=RUN_QUEUED,
                                 value={
@@ -269,9 +265,8 @@ class Runner:
                             ).model_dump_json(by_alias=True),
                         )
                 elif isinstance(frame, RunEndRead):
-                    yield RunEventRead(id=last_id, data=_end(frame.run))
+                    yield RunEventRead(data=_end(frame.run))
                 else:
-                    last_id = frame.id
                     yield RunEventRead(id=frame.id, data=frame.payload.decode())
 
     async def answer_text(

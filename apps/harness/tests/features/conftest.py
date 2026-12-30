@@ -178,20 +178,25 @@ def _app(model: ScriptedChatModel, open_graph: OpenGraph = nullcontext) -> FastA
     return create_app(container)
 
 
-def _sse(lines: Iterable[str]) -> Iterator[tuple[int, Event]]:
-    """The id and AG-UI event of each SSE event in lines, as its lines arrive"""
+def _sse(lines: Iterable[str]) -> Iterator[tuple[int | None, Event]]:
+    """The id, none when it has no id line, and AG-UI event of each SSE event in
+    lines, as its lines arrive"""
     fields: dict[str, str] = {}
     for line in lines:
         if line and not line.startswith(":"):
             key, value = line.split(": ", 1)
             fields[key] = value
         elif not line and fields:
-            yield int(fields["id"]), json.loads(fields["data"])
+            yield (
+                int(fields["id"]) if "id" in fields else None,
+                json.loads(fields["data"]),
+            )
             fields = {}
 
 
-def _events(response: httpx.Response) -> list[tuple[int, Event]]:
-    """The id and AG-UI event of each SSE event in the response"""
+def _events(response: httpx.Response) -> list[tuple[int | None, Event]]:
+    """The id, none when it has no id line, and AG-UI event of each SSE event in the
+    response"""
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     return list(_sse(response.text.splitlines()))

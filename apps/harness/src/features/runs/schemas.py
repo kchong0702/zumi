@@ -158,8 +158,9 @@ class RunEventRead(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: int
-    """The event's id, which orders a run's events"""
+    id: int | None = None
+    """The stored event's id, which orders a run's events; none for the frames the
+    harness adds, which are not resume points"""
 
     data: str
     """The AG-UI event as JSON"""

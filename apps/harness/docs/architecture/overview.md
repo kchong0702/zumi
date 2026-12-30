@@ -757,7 +757,7 @@ flowchart LR
   agent -- "MCP with the run token, Run-Id and Idempotency-Key" --> mcp[Zumi API MCP server]
   runner -- "end the run" --> api
   runner --> tables[(harness schema: threads, runs, messages, usage, outbox)]
-  router -- "SSE, id = the core's event id" --> channel
+  router -- "SSE, id = the core's event id; start, queued and end frames carry none" --> channel
 ```
 
 ### Tokens
@@ -818,6 +818,8 @@ The harness runs its agents' runs on the agent runtime (`lib/agent-runtime`), a 
 
 - **`start_run`** creates the run in the core first, then saves the harness row and message with `create_or_update_run`. A crash in between heals: the graph handler and `handle_end` upsert the row from the run's input.
 - **`run_events`** turns `runs.join_stream` into the SSE stream: `RUN_STARTED`, and `run_queued` for a run that waits, on the first status frame of a stream read from the start, then each event the handler emitted with the core's event id as its SSE `id:`, then the run's terminal event, the one its handler returned or one made from how the core ended it. `Last-Event-ID` resumes after that id. A client that leaves doesn't stop the run.
+  - **Frames without an id.** `RUN_STARTED`, `run_queued` and the terminal event aren't events the core stored, so they are no point to resume from, and the stream sends them with no `id:` line, the SSE way to mark such an event. A client skips repeats by id only for events that carry one.
+  - **Reconnecting.** A stream with a `Last-Event-ID` other than 0 skips `RUN_STARTED` and `run_queued`, so a client that reconnects gets only the stored events after its id, then the terminal event, even when it reconnects after the last stored event and before the run ends. A stream read from the start, `Last-Event-ID` 0 or none, sends them again with the run's status then.
 - **`handle_end`** is every graph handler's `on_end`. The core calls it at least once for every run that ends, like a webhook, until it returns. It heals the harness row, then in one transaction sets `finished_at` once, only where it is null, and only then adds the parent thread's wake (see [Deep research](#deep-research)), has the run's cited sources checked (`record_cited_sources`, see [Refreshing sources](#refreshing-sources)) and removes the message of a deleted queued run that never started. After the commit it ends a registered run at the Zumi API.
 - **`wake`** handles the outbox's `threads.wake` messages (see [Deep research](#deep-research)).
 

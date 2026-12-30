@@ -122,7 +122,9 @@ async def run_agent(
     """Streams the run's AG-UI events, after Last-Event-ID when sent, until it ends"""
     async with aclosing(runs.run_events(run_id, last_event_id)) as events:
         async for event in events:
-            yield ServerSentEvent(raw_data=event.data, id=str(event.id))
+            yield ServerSentEvent(
+                raw_data=event.data, id=None if event.id is None else str(event.id)
+            )
 
 
 @router.get("/runs/{run_id}")
@@ -141,7 +143,9 @@ async def run_events(
     until it ends"""
     async with aclosing(runs.run_events(run.id, last_event_id)) as events:
         async for event in events:
-            yield ServerSentEvent(raw_data=event.data, id=str(event.id))
+            yield ServerSentEvent(
+                raw_data=event.data, id=None if event.id is None else str(event.id)
+            )
 
 
 @router.post(
