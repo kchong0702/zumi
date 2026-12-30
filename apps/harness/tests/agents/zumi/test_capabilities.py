@@ -14,7 +14,8 @@ from src.agents.sothoth.spend_limit_middleware import SPEND_REACHED
 from src.app.container.zumi import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
 from tests.agents.sothoth.test_spend_limit import _spent
-from tests.agents.zumi import test_async_tasks, test_zumi
+from tests.agents.zumi import test_approvals, test_async_tasks, test_zumi
+from tests.agents.zumi.test_approvals import _answer, _cards, _streamed
 from tests.agents.zumi.test_async_tasks import (
     RESEARCH_MAY_ANSWER,
     WRITE_PLAN,
@@ -59,8 +60,8 @@ CALENDAR_TOOLS = {"google_calendar_list_events", "google_calendar_notes_find"}
 def marketplace(
     api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[McpServer]:
-    """An MCP server with a tool of each of two items, one item's id starting with the
-    other's, a built-in tool and two installed skills"""
+    """An MCP server with tools of two items, one item's id starting with the other's, a
+    built-in tool and two installed skills"""
     found = McpServer()
     skills = SkillServer()
     skills.skills["meeting-notes"] = SKILL.replace("daily-plan", "meeting-notes")
@@ -82,6 +83,15 @@ def marketplace(
     def google_calendar_notes_find(text: str) -> str:
         """Finds notes"""
         return "None"
+
+    @server.tool(
+        annotations=ToolAnnotations(readOnlyHint=False),
+        meta={MARKETPLACE_ITEM: "google-calendar-notes"},
+    )
+    def google_calendar_notes_add(text: str) -> str:
+        """Adds a note"""
+        found.ran.append("google_calendar_notes_add")
+        return "Added."
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     def list_schedules() -> str:
@@ -135,6 +145,37 @@ def test_an_items_tools_and_skill_are_gone_only_while_it_is_off(
     assert "daily-plan" in _system(zumi, 0)
     assert "daily-plan" not in _system(zumi, 1)
     assert "meeting-notes" in _system(zumi, 1)
+
+
+@pytest.mark.parametrize(
+    ("off", "ran"),
+    [([], ["google_calendar_notes_add"]), (["google-calendar-notes"], [])],
+    ids=["on", "off"],
+)
+def test_an_action_allowed_after_its_item_was_switched_off_does_not_run(
+    database: Engine,
+    realm: Realm,
+    marketplace: McpServer,
+    off: list[str],
+    ran: list[str],
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("google_calendar_notes_add", text="Bring the slides"),
+            AIMessage("Done."),
+        ]
+    )
+
+    with test_approvals._app(zumi)[0] as client:
+        _run(client, realm, "Hi")
+        [card] = _cards(client, realm)
+        _prefer(client, realm, capabilitiesOff=off)
+        events = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+
+    assert card["status"] == "waiting"
+    assert marketplace.ran == ran
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _text(events) == "Done."
 
 
 def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none(
