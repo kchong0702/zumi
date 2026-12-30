@@ -81,4 +81,10 @@ pub(crate) struct Preferences {
     follow_up: Option<FollowUp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     approvals: Option<ApprovalMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capabilities_off: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    daily_limit: Option<f64>,
 }
