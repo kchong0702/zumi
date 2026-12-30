@@ -119,7 +119,7 @@ async fn wait_for_claim(
             return None;
         }
 
-        match claim(&worker.pool, &worker.registry, graph_ids).await {
+        match claim(&worker.pool, &worker.registry, graph_ids, &worker.stopping).await {
             Ok(Some(claim)) => return Some(claim),
             Ok(None) => {}
             Err(error) => warn!(%error, "failed to claim a pending run"),
