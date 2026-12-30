@@ -344,7 +344,7 @@ async fn reconnects_with_backoff_and_carries_on_after_the_last_event(
 }
 
 #[sqlx::test(migrations = false)]
-async fn relays_the_start_and_end_the_harness_sends_without_an_id(
+async fn relays_the_start_queued_notice_and_end_the_harness_sends_without_an_id(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -352,6 +352,7 @@ async fn relays_the_start_and_end_the_harness_sends_without_an_id(
         post_sends: Some(0),
         post_then: vec![
             event_without_id(r#"{"type":"RUN_STARTED"}"#),
+            event_without_id(r#"{"type":"CUSTOM","name":"run_queued"}"#),
             event(1, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"one"}"#),
             event(2, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"two"}"#),
             event(3, r#"{"type":"TEXT_MESSAGE_CONTENT","delta":"three"}"#),
@@ -371,6 +372,7 @@ async fn relays_the_start_and_end_the_harness_sends_without_an_id(
         kind_without_id(&client.expect_message().await),
         "RUN_STARTED"
     );
+    assert_eq!(kind_without_id(&client.expect_message().await), "CUSTOM");
     client.expect_events(run_id, 1..=3).await;
     assert_eq!(
         kind_without_id(&client.expect_message().await),

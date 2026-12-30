@@ -209,6 +209,7 @@ pub struct Script {
     pub events_failures: usize,
     pub events_replay: bool,
     pub events_answer: Option<Vec<Chunk>>,
+    pub action_status: Option<StatusCode>,
 }
 
 #[derive(Debug, Clone)]
