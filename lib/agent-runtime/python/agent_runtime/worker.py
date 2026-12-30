@@ -17,7 +17,12 @@ from agent_runtime.errors import (
     RunFailed,
     RunInterrupted,
 )
-from agent_runtime.generated import runs_pb2, worker_pb2, worker_pb2_grpc
+from agent_runtime.generated import (
+    checkpoints_pb2,
+    runs_pb2,
+    worker_pb2,
+    worker_pb2_grpc,
+)
 from agent_runtime.schemas import RunRead, TakenRunRead
 
 logger = logging.getLogger(__name__)
@@ -93,9 +98,14 @@ class RunContext:
         )
         return [TakenRunRead.from_proto(run) for run in response.steers.runs]
 
-    async def save(self, request: worker_pb2.LeaseRequest) -> None:
-        """Save a PutCheckpoint or PutWrites frame with the events emitted before it"""
-        await self._lease.ask(request)
+    async def save(
+        self, frame: checkpoints_pb2.PutCheckpoint | checkpoints_pb2.PutWrites
+    ) -> None:
+        """Save a checkpoint or its writes with the events emitted before it"""
+        if isinstance(frame, checkpoints_pb2.PutCheckpoint):
+            await self._lease.ask(worker_pb2.LeaseRequest(put_checkpoint=frame))
+        else:
+            await self._lease.ask(worker_pb2.LeaseRequest(put_writes=frame))
 
 
 @dataclass(frozen=True)

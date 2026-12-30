@@ -20,7 +20,7 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
 from agent_runtime.errors import LeaseLost
-from agent_runtime.generated import checkpoints_pb2, checkpoints_pb2_grpc, worker_pb2
+from agent_runtime.generated import checkpoints_pb2, checkpoints_pb2_grpc
 from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.runtime import AgentRuntime
 from agent_runtime.worker import RunContext, find_lease
@@ -184,7 +184,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         )
         ctx = self._lease(config)
         if ctx:
-            await ctx.save(worker_pb2.LeaseRequest(put_checkpoint=put))
+            await ctx.save(put)
         else:
             with refusals():
                 await self._stub.Put(
@@ -229,7 +229,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         )
         ctx = self._lease(config)
         if ctx:
-            await ctx.save(worker_pb2.LeaseRequest(put_writes=put))
+            await ctx.save(put)
         else:
             with refusals():
                 await self._stub.PutWrites(
