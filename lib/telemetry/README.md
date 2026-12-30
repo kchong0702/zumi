@@ -37,6 +37,14 @@ Router::new()
 
 Add `OtelAxumLayer` after `http_metrics()`, as here. The other way round, the metrics layer hides the caller's trace and the request's span is dropped.
 
+A gRPC server adds `OtelGrpcLayer` instead. It names the span after the called method, such as `agent_runtime.v1.Runs/Create`, and joins the caller's trace in the same way.
+
+```rust
+Server::builder()
+    .layer(OtelGrpcLayer::default())
+    .add_service(RunsServer::new(runs))
+```
+
 `Config` deserializes from the service's settings: `service_name`, `log_level`, `log_format` (`json` or `text`), `tracing_enabled`, `trace_level`, `metrics_enabled` and `otlp_endpoint`.
 
 ## Checks
@@ -71,5 +79,6 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 | ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Traces                 | `tracing-opentelemetry`, `opentelemetry-otlp`                         | `init-tracing-opentelemetry`, which reads its settings from the environment instead of the config |
 | Request spans          | `axum-tracing-opentelemetry`                                          | `tower-http`'s `TraceLayer` with a span function of our own                                       |
+| gRPC request spans     | `tonic-tracing-opentelemetry`, from the same project                  | A tonic interceptor of our own that reads `traceparent`                                           |
 | Outgoing `traceparent` | `opentelemetry-http` with the SDK's `TraceContextPropagator`          | `reqwest-tracing`, which doesn't support OpenTelemetry 0.33 yet                                   |
 | HTTP metrics           | `opentelemetry-instrumentation-tower`, from the OpenTelemetry project | `axum-otel-metrics`; `axum-prometheus`, which is scraped instead of sending to the collector      |
