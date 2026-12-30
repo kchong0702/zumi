@@ -78,6 +78,16 @@ impl Storage {
             .sign(self.link_ttl)
     }
 
+    pub(crate) async fn get(&self, key: &str) -> Result<Option<Response>, Error> {
+        found(
+            self.http
+                .get(self.signed(key))
+                .timeout(self.upload_timeout)
+                .send()
+                .await?,
+        )
+    }
+
     pub(crate) async fn link(&self, key: &str) -> Result<Option<Url>, Error> {
         let head = self
             .bucket

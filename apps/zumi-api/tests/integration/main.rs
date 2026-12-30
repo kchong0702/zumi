@@ -13,4 +13,5 @@ mod mcp;
 mod notes;
 mod schedules;
 mod sources;
+mod uploads;
 mod wiki;
