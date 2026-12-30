@@ -639,6 +639,7 @@ def _add(client: TestClient, realm: Realm, run: str, note: str) -> httpx.Respons
     )
 
 
+@pytest.mark.parametrize("ending", ["\n", "\n\n\n", "\r\n"])
 async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_nothing(
     sessions: async_sessionmaker[AsyncSession],
     run_id: str,
@@ -646,10 +647,11 @@ async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_n
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
     tmp_path: Path,
+    ending: str,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
     clone = _clone(api, tmp_path, "mine")
-    written = "# Hits\n\nMy own line.\n"
+    written = f"# Hits\n\nMy own line.{ending}"
     _commit_as_ada(clone, "k8s/hits.md", written)
     client = TestClient(create_app(Container()))
     run = f"run_{first.id}"
@@ -727,6 +729,66 @@ async def test_undo_keeps_a_result_the_user_wrote_in(
     assert (landed / "k8s/pods.md").read_text() == mine
 
 
+async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    client = TestClient(create_app(Container()))
+    one = f"run_{first.id}"
+    _add(client, realm, one, "k8s/pods.md")
+    before = (_clone(api, tmp_path, "before") / "k8s/pods.md").read_text()
+    clone = _clone(api, tmp_path, "mine")
+    _git(clone, "mv", "k8s/pods.md", "k8s/été.md")
+    _commit_as_ada(clone, "k8s/other.md", "# Other\n")
+
+    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    two = _sse(rerun.text)[-1][1]["run"]
+    updated = (_clone(api, tmp_path, "updated") / "k8s/été.md").read_text()
+    _undo(client, realm, two, "k8s/été.md")
+    back = (_clone(api, tmp_path, "back") / "k8s/été.md").read_text()
+    _git(clone, "pull", "--quiet", "origin", "main")
+    _git(clone, "mv", "k8s/été.md", "k8s/again.md")
+    _commit_as_ada(clone, "k8s/other.md", "# Another\n")
+    _undo(client, realm, one, "k8s/again.md")
+    landed = _clone(api, tmp_path, "landed")
+
+    assert f"0.9 [{two}:accuracy]" in updated
+    assert back == before
+    assert (landed / "k8s/again.md").read_text() == PODS
+
+
+async def test_undo_of_a_newer_result_the_user_moved_puts_the_earlier_one_back(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    second = await _ran_again(sessions, first)
+    client = TestClient(create_app(Container()))
+    _add(client, realm, f"run_{first.id}", "k8s/pods.md")
+    before = (_clone(api, tmp_path, "before") / "k8s/pods.md").read_text()
+    _add(client, realm, f"run_{second.id}", "k8s/pods.md")
+    clone = _clone(api, tmp_path, "mine")
+    _git(clone, "mv", "k8s/pods.md", "renamed.md")
+    _commit_as_ada(clone, "k8s/other.md", "# Other\n")
+
+    _undo(client, realm, f"run_{second.id}", "k8s/pods.md")
+    missed = (_clone(api, tmp_path, "missed") / "renamed.md").read_text()
+    _undo(client, realm, f"run_{second.id}", "renamed.md")
+    landed = _clone(api, tmp_path, "landed")
+
+    assert f"[run_{second.id}:accuracy]" in missed
+    assert (landed / "renamed.md").read_text() == before
+
+
 async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
     sessions: async_sessionmaker[AsyncSession],
     run_id: str,
@@ -754,6 +816,80 @@ async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
         assert f"[{run}:accuracy]" in (updated / note).read_text()
     assert (landed / "k8s/pods.md").read_text() == (updated / "k8s/pods.md").read_text()
     assert (landed / "k8s/hits.md").read_text() == (before / "k8s/hits.md").read_text()
+
+
+async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    client = TestClient(create_app(Container()))
+    clone = _clone(api, tmp_path, "mine")
+    _commit_as_ada(clone, "k8s/hits.md", "# Hits\n")
+    _add(client, realm, f"run_{first.id}", "k8s/pods.md")
+    _add(client, realm, f"run_{first.id}", "k8s/hits.md")
+    _git(clone, "pull", "--quiet", "origin", "main")
+    mine = (
+        (clone / "k8s/hits.md")
+        .read_text()
+        .replace("> **Prediction:**", "> My remark.\n> **Prediction:**")
+    )
+    _commit_as_ada(clone, "k8s/hits.md", mine)
+
+    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    landed = _clone(api, tmp_path, "landed")
+
+    assert _sse(rerun.text)[-1][0] == "failed"
+    assert (landed / "k8s/hits.md").read_text() == mine
+    assert f"run_{first.id}" not in (landed / "k8s/pods.md").read_text()
+
+
+async def test_undo_takes_a_result_out_when_the_user_deleted_the_earlier_one(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    second = await _ran_again(sessions, first)
+    client = TestClient(create_app(Container()))
+    _add(client, realm, f"run_{first.id}", "k8s/pods.md")
+    clone = _clone(api, tmp_path, "mine")
+    mine = f"{PODS}\nMy new paragraph.\n"
+    _commit_as_ada(clone, "k8s/pods.md", mine)
+
+    _add(client, realm, f"run_{second.id}", "k8s/pods.md")
+    _undo(client, realm, f"run_{second.id}", "k8s/pods.md")
+    landed = _clone(api, tmp_path, "landed")
+
+    assert (landed / "k8s/pods.md").read_text() == mine
+
+
+async def test_adding_a_result_saves_its_code_when_the_run_never_did(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    clone = _clone(api, tmp_path, "mine")
+    _git(clone, "rm", "-rq", "experiments/modulo-hits")
+    _commit_as_ada(clone, "k8s/other.md", "# Other\n")
+    client = TestClient(create_app(Container()))
+
+    added = _add(client, realm, f"run_{first.id}", "k8s/pods.md")
+    landed = _clone(api, tmp_path, "landed")
+
+    assert added.status_code == 200
+    assert (landed / "experiments/modulo-hits/score.py").read_text() == SCORE
 
 
 async def test_a_threads_experiments_are_listed_with_their_results(
