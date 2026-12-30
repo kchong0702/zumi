@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::warn;
 
@@ -38,7 +39,18 @@ async fn expired(pool: &PgPool, dead_after: Duration) -> Result<Vec<Lease>, sqlx
         .collect())
 }
 
-async fn prune_events(pool: &PgPool, retention: Duration) -> Result<(), sqlx::Error> {
+async fn prune_events(
+    pool: &PgPool,
+    retention: Duration,
+    pruned_before: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    let cutoff = sqlx::query_scalar!(
+        r#"SELECT now() - make_interval(secs => $1) AS "cutoff!""#,
+        retention.as_secs_f64()
+    )
+    .fetch_one(pool)
+    .await?;
+
     loop {
         let pruned = sqlx::query!(
             r#"
@@ -47,11 +59,12 @@ async fn prune_events(pool: &PgPool, retention: Duration) -> Result<(), sqlx::Er
                     SELECT e.id
                     FROM runs r
                     JOIN run_events e ON e.run_id = r.id
-                    WHERE r.ended_at < now() - make_interval(secs => $1)
-                    LIMIT $2
+                    WHERE r.ended_at >= coalesce($1::timestamptz, '-infinity') AND r.ended_at < $2
+                    LIMIT $3
                 )
             "#,
-            retention.as_secs_f64(),
+            pruned_before,
+            cutoff,
             EVENTS_PRUNED_PER_STATEMENT
         )
         .execute(pool)
@@ -59,7 +72,7 @@ async fn prune_events(pool: &PgPool, retention: Duration) -> Result<(), sqlx::Er
         .rows_affected();
 
         if pruned < EVENTS_PRUNED_PER_STATEMENT.unsigned_abs() {
-            return Ok(());
+            return Ok(cutoff);
         }
     }
 }
@@ -87,13 +100,10 @@ async fn purge_deleted_threads(pool: &PgPool) -> Result<(), sqlx::Error> {
     transaction.commit().await
 }
 
-async fn sweep_once(worker: &WorkerService) -> Result<(), WorkerError> {
+async fn expire_leases(worker: &WorkerService) -> Result<(), WorkerError> {
     for lease in expired(&worker.pool, worker.leases.dead_after).await? {
         close_lease(&worker.pool, lease, Closing::Expire, &[], &worker.leases).await?;
     }
-
-    prune_events(&worker.pool, worker.streams.events_retention).await?;
-    purge_deleted_threads(&worker.pool).await?;
 
     Ok(())
 }
@@ -101,6 +111,7 @@ async fn sweep_once(worker: &WorkerService) -> Result<(), WorkerError> {
 pub(crate) async fn sweep(worker: WorkerService) {
     let mut ticks = interval(worker.leases.sweep_interval);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut pruned_before = None;
 
     loop {
         tokio::select! {
@@ -108,8 +119,17 @@ pub(crate) async fn sweep(worker: WorkerService) {
             _ = ticks.tick() => {}
         }
 
-        if let Err(error) = sweep_once(&worker).await {
-            warn!(%error, "the sweep failed");
+        if let Err(error) = expire_leases(&worker).await {
+            warn!(%error, "failed to take back the expired leases");
+        }
+
+        if let Err(error) = purge_deleted_threads(&worker.pool).await {
+            warn!(%error, "failed to remove the deleted threads");
+        }
+
+        match prune_events(&worker.pool, worker.streams.events_retention, pruned_before).await {
+            Ok(cutoff) => pruned_before = Some(cutoff),
+            Err(error) => warn!(%error, "failed to delete the events past their retention"),
         }
     }
 }

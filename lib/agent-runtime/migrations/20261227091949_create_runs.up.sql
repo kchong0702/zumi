@@ -6,6 +6,8 @@ CREATE TABLE threads (
     CHECK ((status = 'interrupted') = (interrupted_by IS NOT NULL))
 );
 
+CREATE INDEX threads_id_deleted_idx ON threads (id) WHERE status = 'deleted';
+
 CREATE TABLE runs (
     id uuid PRIMARY KEY,
     thread_id uuid NOT NULL REFERENCES threads ON DELETE CASCADE,
@@ -45,6 +47,7 @@ CREATE UNIQUE INDEX runs_thread_id_active_idx ON runs (thread_id) WHERE status I
 CREATE INDEX runs_created_at_pending_idx ON runs (created_at, id) WHERE status = 'pending';
 CREATE INDEX runs_heartbeat_at_running_idx ON runs (heartbeat_at) WHERE status = 'running';
 CREATE INDEX runs_thread_id_created_at_idx ON runs (thread_id, created_at, id);
+CREATE INDEX runs_ended_at_idx ON runs (ended_at) WHERE ended_at IS NOT NULL;
 CREATE INDEX runs_end_due_at_idx ON runs (end_due_at) WHERE end_due_at IS NOT NULL;
 CREATE INDEX runs_taken_by_idx ON runs (taken_by) WHERE taken_by IS NOT NULL;
 
