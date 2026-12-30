@@ -1233,6 +1233,10 @@ class AgentSettings(BaseModel):
     """Most tokens one call of the agent's model may write; None keeps the model's
     own"""
 
+    fallbacks: tuple[str, ...] = ()
+    """Models tried in turn, each with the same retries, once a model call's retries
+    run out; none ends the run there"""
+
     @field_validator("path")
     @classmethod
     def _from_app_folder(cls, path: Path) -> Path:
@@ -1467,14 +1471,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent, the wiki's merge or writer model, the completion gate's
-        support model, the page note model, the topic tagger, the quiz marker or the
-        approval checker on a model [models] does not offer"""
+        """Refuses an agent or its fallback, the wiki's merge or writer model, the
+        completion gate's support model, the page note model, the topic tagger, the
+        quiz marker or the approval checker on a model [models] does not offer"""
         for agent in self.agents:
-            if agent.model not in self.models:
-                raise ValueError(
-                    f"{agent.name} runs {agent.model}, which [models] does not offer"
-                )
+            for model in (agent.model, *agent.fallbacks):
+                if model not in self.models:
+                    raise ValueError(
+                        f"{agent.name} runs {model}, which [models] does not offer"
+                    )
         citations = self.citations
         if citations.support_model not in self.models:
             raise ValueError(

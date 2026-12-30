@@ -11,7 +11,7 @@ from src.agents import Agent, build_agent
 from src.agents.middlewares import model_call_middleware
 from src.core.config import AgentSettings, ModelRetrySettings, ModelSettings
 from src.core.wiki import WIKI_PERMISSIONS
-from tests.conftest import RateLimitedChatModel, ScriptedChatModel
+from tests.conftest import FailingChatModel, ScriptedChatModel
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GREETER = AgentSettings(
@@ -463,8 +463,8 @@ async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path)
 
 
 async def test_a_rate_limited_model_call_is_tried_again_by_the_agent_and_its_subagent():
-    model = RateLimitedChatModel(
-        limited={1, 3},
+    model = FailingChatModel(
+        failing={1, 3},
         replies=[
             _call(
                 "task", description="Greet Lovelace", subagent_type="general-purpose"
@@ -477,10 +477,44 @@ async def test_a_rate_limited_model_call_is_tried_again_by_the_agent_and_its_sub
     result = await _ask(
         model,
         subagents=[GENERAL_PURPOSE_SUBAGENT],
-        model_middleware=model_call_middleware(ModelRetrySettings(initial_delay_s=0)),
+        model_middleware=model_call_middleware(
+            Agent.load(GREETER, GPT),
+            lambda name, reasoning_effort: model,
+            ModelRetrySettings(initial_delay_s=0),
+        ),
     )
 
     [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert greeted.text == "Hello, Ada!"
     assert result["messages"][-1].text == "The subagent greeted her."
     assert model.calls == 5
+
+
+async def test_a_model_call_that_keeps_failing_falls_back_to_the_next_model_in_the_agent_and_its_subagent():
+    model = FailingChatModel(failing=set(range(1, 100)), replies=[])
+    fallback = ScriptedChatModel(
+        ls_model_name="claude-sonnet-5-5",
+        replies=[
+            _call(
+                "task", description="Greet Lovelace", subagent_type="general-purpose"
+            ),
+            AIMessage("Hello, Ada!"),
+            AIMessage("The subagent greeted her."),
+        ],
+    )
+    greeter = GREETER.model_copy(update={"fallbacks": ("claude-sonnet-5-5",)})
+
+    result = await _ask(
+        model,
+        subagents=[GENERAL_PURPOSE_SUBAGENT],
+        model_middleware=model_call_middleware(
+            Agent.load(greeter, GPT),
+            lambda name, reasoning_effort: fallback,
+            ModelRetrySettings(initial_delay_s=0),
+        ),
+    )
+
+    [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert greeted.text == "Hello, Ada!"
+    assert result["messages"][-1].text == "The subagent greeted her."
+    assert model.calls == 9

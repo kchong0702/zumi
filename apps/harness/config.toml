@@ -338,12 +338,14 @@ name = "sothoth"
 path = "src/agents/sothoth/profile.yaml"
 model = "gpt-6-luna"
 reasoning_effort = "low"
+fallbacks = []
 
 [[agents]]
 name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 model = "gpt-6-luna"
 reasoning_effort = "low"
+fallbacks = []
 
 [[judges]]
 name = "answered"
