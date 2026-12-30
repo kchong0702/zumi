@@ -126,3 +126,26 @@ One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`,
 On start the runtime refuses to serve if an embedded migration is missing from the database or differs from the one applied. A database ahead of the binary is fine. It removes a stale socket file only if it is a socket, binds the socket with mode `0600`, and serves.
 
 With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and stops when its stdin closes, which happens when the harness exits. Without it, it stops on SIGINT or SIGTERM. When it stops it reports `NOT_SERVING`, answers waiting `Take` calls with nothing, sends `Stopped` to workers waiting for a run, gives back the runs it leased and tells their workers `Lost`, ends `Stream` calls with `UNAVAILABLE`, waits up to `server.shutdown_timeout` for calls in flight, closes the pool and removes the socket.
+
+## The Python package
+
+`agent_runtime` is how a harness uses the runtime. Its modules match the services: `runs.py` and `threads.py` wrap `Runs` and `Threads`, `worker.py` holds leases, `ends.py` runs end hooks, and `langgraph/` holds the checkpointer and `run_graph`. A refused call raises the error named by its reason, such as `ThreadNotIdle` for `THREAD_NOT_IDLE`; any other failure raises grpcio's `AioRpcError`.
+
+`AgentRuntime.start(settings)` finds the `agent-runtime` binary next to the Python it runs in and starts it with `serve`. The settings and the socket, in a private temporary directory, go in `AGENT_RUNTIME_` variables, never in its arguments. It copies the runtime's log lines to its own stderr, checks `Health` every 100 ms until `SERVING`, and opens one channel. When the block ends it closes the runtime's stdin and waits `stop_timeout` before it kills it. When the runtime dies first, the block is cancelled and `RuntimeExited` is raised.
+
+`runtime.worker(handlers)` opens `concurrency` lease streams, one run each, and an end loop. Each lease runs its graph's handler in its own task, with a `RunContext` that gives the run and its input, `emit`, `take_steers` and `draining`. Frames go out one at a time in the order they were sent, and a task reading the stream answers `save` and `take_steers` in order. The handler's end becomes the lease's last frame:
+
+| The handler                                  | The frame                                                                    |
+| -------------------------------------------- | ---------------------------------------------------------------------------- |
+| Returns bytes or `None`                      | `Finish` as `success`, with the bytes as result                              |
+| Raises `RunInterrupted`                      | `Finish` as `interrupted`                                                    |
+| Raises `RunFailed(code, message)`            | `Finish` as `error` with that code and message                               |
+| Raises `RunDrained`                          | `Requeue`                                                                    |
+| Runs past `GraphHandler.timeout`             | `Finish` as `error` with code `timeout`                                      |
+| Raises anything else                         | `Finish` as `error` with code `unhandled`; the exception is logged, not sent |
+| Is cancelled after the runtime's `Cancel`    | `Finish` as `cancelled`                                                      |
+| Is cancelled after `Lost` or a broken stream | Nothing                                                                      |
+
+When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `Ends.Take` for the served graphs, settles at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ends.retry_after`, settling the run when it succeeds.
+
+`RuntimeCheckpointer` stores every channel value as a blob. It saves through the run's lease when the config's `run_id` names a run this process leases on the same thread, raises `LeaseLost` when the process holds no lease on that run, and calls `Checkpoints.Put` or `PutWrites` otherwise. Its sync methods run on the runtime's event loop from other threads. `run_graph` runs a graph on the run's thread with `thread_id` and `run_id` in its config. It resumes from the checkpoint when `resuming`, and gives only the final state when that checkpoint has nothing left to run. It raises `RunDrained` at the first top-level checkpoint after `draining` is set, and raises `RunInterrupted` when the graph stops at an interrupt.

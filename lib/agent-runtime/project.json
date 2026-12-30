@@ -37,31 +37,93 @@
         "command": "cargo build -p agent-runtime --release"
       }
     },
+    "wheel": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "cargo", "uv"],
+      "outputs": ["{workspaceRoot}/dist/agent-runtime"],
+      "options": {
+        "command": "uv build --wheel --out-dir ../../dist/agent-runtime",
+        "cwd": "lib/agent-runtime"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "cargo"],
+      "inputs": ["default", "cargo", "uv"],
       "options": {
-        "command": "cargo clippy -p agent-runtime --all-targets -- -D warnings"
+        "commands": [
+          "cargo clippy -p agent-runtime --all-targets -- -D warnings",
+          "uv run ruff check ."
+        ],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
       }
     },
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo fmt -p agent-runtime"
+        "commands": ["cargo fmt -p agent-runtime", "uv run ruff format ."],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
       }
     },
     "format:check": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "cargo"],
+      "inputs": ["default", "cargo", "uv"],
       "options": {
-        "command": "cargo fmt -p agent-runtime --check"
+        "commands": [
+          "cargo fmt -p agent-runtime --check",
+          "uv run ruff format --check ."
+        ],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "uv"],
+      "options": {
+        "command": "uv run pyright",
+        "cwd": "lib/agent-runtime"
       }
     },
     "test": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "inputs": [
+        "default",
+        "cargo",
+        "uv",
+        {
+          "env": "DATABASE_URL"
+        }
+      ],
       "options": {
-        "command": "DATABASE_URL=${DATABASE_URL:-$AGENT_RUNTIME_DATABASE__URL} cargo test -p agent-runtime",
+        "commands": [
+          "DATABASE_URL=${DATABASE_URL:-$AGENT_RUNTIME_DATABASE__URL} cargo test -p agent-runtime",
+          "DATABASE_URL=${DATABASE_URL:-$AGENT_RUNTIME_DATABASE__URL} uv run pytest"
+        ],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "proto": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "rm -rf python/agent_runtime/generated/agent_runtime",
+          "uv run python -m grpc_tools.protoc -I proto --python_out=python/agent_runtime/generated --pyi_out=python/agent_runtime/generated --grpc_python_out=python/agent_runtime/generated --mypy_grpc_out=python/agent_runtime/generated proto/agent_runtime/v1/*.proto",
+          "mv python/agent_runtime/generated/agent_runtime/v1/* python/agent_runtime/generated/",
+          "rm -r python/agent_runtime/generated/agent_runtime",
+          "perl -pi -e 's/^from agent_runtime\\.v1 import /from . import /' python/agent_runtime/generated/*.py python/agent_runtime/generated/*.pyi"
+        ],
+        "parallel": false,
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "check-generated": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["proto"],
+      "options": {
+        "command": "git diff --exit-code -- python/agent_runtime/generated && test -z \"$(git status --porcelain -- python/agent_runtime/generated)\"",
         "cwd": "lib/agent-runtime"
       }
     }

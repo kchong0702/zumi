@@ -4,6 +4,27 @@ The agent runtime is the Rust core that keeps the Zumi harness's runs. It holds 
 
 It serves `Runs`, `Threads`, `Worker`, `Ends`, `Checkpoints` and `grpc.health.v1.Health`.
 
+The `agent-runtime` wheel holds the binary and the `agent_runtime` Python package, which a harness uses to start the runtime, call it, run its graphs' runs and keep LangGraph checkpoints in it:
+
+```python
+from agent_runtime import AgentRuntime, GraphHandler, RunContext
+from agent_runtime.langgraph import RuntimeCheckpointer, run_graph
+
+
+async def chat(ctx: RunContext) -> bytes | None:
+    async for namespace, mode, chunk in run_graph(ctx, graph, decode(ctx.input)):
+        await ctx.emit(mode, encode(chunk))
+    return None
+
+
+async with AgentRuntime.start(settings) as runtime:
+    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    async with runtime.worker({"chat": GraphHandler(chat)}):
+        await runtime.runs.create(thread_id, "chat", run_id=run_id, input=body)
+        async for frame in runtime.runs.join_stream(run_id):
+            ...
+```
+
 - [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, leases, streams and the checkpoints.
 - [Getting started](docs/development/getting-started.md): running it locally, migrations and checks.
 
@@ -12,12 +33,12 @@ pnpm exec nx run agent-runtime:migrate
 ```
 
 ```bash
-pnpm exec nx run-many -t lint format:check test -p agent-runtime
+pnpm exec nx run-many -t lint format:check typecheck test check-generated -p agent-runtime
 ```
 
 ## Layout
 
-The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+The Rust code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md), and the Python code [the harness's coding guidelines](../../apps/harness/docs/development/coding-guidelines.md).
 
 | Path                      | What it holds                                                                              |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
@@ -33,6 +54,8 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 | `src/checkpoints/`        | `Checkpoints`, and the delta channel history in `delta.rs`                                 |
 | `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                   |
 | `tests/integration/`      | One test program that starts the server on a temporary socket against a test database      |
+| `python/agent_runtime/`   | The Python package; `generated/` holds the gRPC stubs, made by the `proto` target          |
+| `python/tests/`           | pytest tests that start the built binary against a test database, with fake graphs only    |
 
 ## Libraries
 
@@ -42,6 +65,9 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 | Proto compiling | `protox`, so the build needs no `protoc`                     |
 | Postgres        | `sqlx`, with `query!` checked against `.sqlx/`               |
 | Trace of a call | `telemetry`'s `OtelGrpcLayer`                                |
+| Python wheel    | `maturin`, with `bindings = "bin"`                           |
+| Python gRPC     | `grpcio`, with stubs from `grpcio-tools` and `mypy-protobuf` |
+| Python models   | `pydantic`                                                   |
 
 ## Attribution
 

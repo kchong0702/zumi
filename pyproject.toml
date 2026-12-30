@@ -10,13 +10,20 @@ dependencies = []
 package = false
 
 [tool.uv.workspace]
-members = ["apps/harness", "lib/x0-guardrail"]
+members = ["apps/harness", "lib/agent-runtime", "lib/x0-guardrail"]
+
+[tool.ruff]
+force-exclude = true
 
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "off"
-executionEnvironments = [{ root = "apps/harness" }, { root = "lib/x0-guardrail/src" }]
+executionEnvironments = [
+    { root = "apps/harness" },
+    { root = "lib/agent-runtime/python" },
+    { root = "lib/x0-guardrail/src" },
+]
 
 [dependency-groups]
 dev = ["ruff>=0.16.10"]
