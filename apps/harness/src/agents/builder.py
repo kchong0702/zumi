@@ -11,6 +11,7 @@ from deepagents.backends import (
 from deepagents.graph import DeepAgentState
 from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
+from deepagents.middleware.summarization import create_summarization_middleware
 from langchain.agents.middleware import (
     AgentMiddleware,
 )
@@ -40,6 +41,7 @@ def build_agent(
     *,
     model: BaseChatModel,
     recursion_limit: int | None,
+    summarization_model: BaseChatModel | None = None,
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
@@ -52,7 +54,9 @@ def build_agent(
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
-    routes, writes only where permissions allow, and is offered skill_tools by skill"""
+    routes, writes only where permissions allow, and is offered skill_tools by skill; it
+    and its subagents summarize their conversations on summarization_model, when given
+    one"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -63,6 +67,11 @@ def build_agent(
         *permissions,
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
+    summarization = (
+        []
+        if summarization_model is None
+        else [create_summarization_middleware(summarization_model, backend)]
+    )
 
     built = create_deep_agent(
         model=model,
@@ -71,6 +80,7 @@ def build_agent(
             filter(None, [read_prompt(agent.system_prompt), prompt])
         ),
         middleware=[
+            *summarization,
             *middleware,
             *model_middleware,
             *(

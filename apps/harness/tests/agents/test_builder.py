@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import pytest
 from deepagents.backends import FilesystemBackend
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -32,6 +33,12 @@ def look_up_name(person: str) -> str:
 def look_up_title(person: str) -> str:
     """Looks up a person's title"""
     return "Countess"
+
+
+@tool
+def read_page(url: str) -> str:
+    """Reads a web page"""
+    return "page " * 2000
 
 
 def _call(name: str, **args) -> AIMessage:
@@ -151,6 +158,47 @@ async def test_history_summarised_away_stays_in_the_thread_not_on_disk(tmp_path:
 
     assert not (tmp_path / "greeter/skills/conversation_history").exists()
     assert (await graph.aget_state(config)).values["files"]
+
+
+@pytest.mark.parametrize("subagent", ["general-purpose", "reader"])
+async def test_the_agent_and_its_subagents_summarize_on_the_summarization_model(
+    subagent: str,
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call("task", description="Read example.org", subagent_type=subagent),
+            _call("read_page", url="https://example.org"),
+            AIMessage("The page is long."),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+    summarizer = ScriptedChatModel(
+        replies=[AIMessage("A summary.")], profile={"max_input_tokens": 1000}
+    )
+
+    await build_agent(
+        Agent.load(GREETER, GPT),
+        model=model,
+        recursion_limit=25,
+        summarization_model=summarizer,
+        tools=(read_page,),
+        subagents=[
+            {
+                "name": "reader",
+                "description": "Reads web pages",
+                "system_prompt": "You read web pages.",
+                "tools": [read_page],
+            }
+        ],
+    ).ainvoke({"messages": [HumanMessage("Greet Lovelace " + "word " * 2000)]})
+
+    subagent_history, agent_history = [
+        request[-1].text for request in summarizer.requests
+    ]
+    assert "Read example.org" in subagent_history
+    assert "Greet Lovelace" not in subagent_history
+    assert "Greet Lovelace" in agent_history
+    assert len(model.requests) == 4
 
 
 async def test_agent_edits_only_its_wiki_and_never_its_git_folder(tmp_path: Path):

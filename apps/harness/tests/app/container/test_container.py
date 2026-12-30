@@ -68,6 +68,16 @@ def test_only_the_retry_middleware_retries_an_agents_model(
     assert container.sothoth.support_model().max_retries == 2
 
 
+def test_summarization_keeps_the_clients_retries(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    container = Container()
+
+    assert container.zumi.model().max_retries == 0
+    assert container.zumi.summarization_model().max_retries == 2
+    assert container.sothoth.model().max_retries == 0
+    assert container.sothoth.summarization_model().max_retries == 2
+
+
 def test_the_diagrammers_model_reasons_at_its_own_effort(
     monkeypatch: pytest.MonkeyPatch,
 ):

@@ -458,12 +458,14 @@ def _app(
         )
     )
     container.zumi.model.override(providers.Object(zumi))
+    container.zumi.summarization_model.override(providers.Object(zumi))
     container.zumi.named_model.override(
         providers.Object(lambda name, reasoning_effort: models[name])
     )
     if classifier is not None:
         container.zumi.classifier_model.override(providers.Object(classifier))
     container.sothoth.model.override(providers.Object(research))
+    container.sothoth.summarization_model.override(providers.Object(research))
     container.sothoth.support_model.override(
         providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))
     )
