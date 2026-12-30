@@ -29,7 +29,7 @@ The `Migrations` GitHub workflow applies the migrations to a fresh Postgres, rev
 
 ## The Python package
 
-`uv sync --all-packages --all-groups` at the root builds the package into the root `.venv` with maturin, so `.venv/bin/agent-runtime` is the binary and `agent_runtime` imports from `python/`. uv builds it again when the Rust code, the protos or `pyproject.toml` change.
+`uv sync --all-packages --all-groups` at the root builds the package into the root `.venv` with maturin, so `.venv/bin/agent-runtime` is the binary and `agent_runtime` imports from `python/`. uv builds it again when a file in its `cache-keys` changes: the crate's Rust code, protos, migrations, `.sqlx/`, `config.toml` and `pyproject.toml`, the `lib/telemetry` crate, and the root `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`.
 
 After you change a proto, run `pnpm exec nx run agent-runtime:proto` and commit `python/agent_runtime/generated/`. It regenerates the stubs with `grpcio-tools` and `mypy-protobuf` and makes their imports relative. `check-generated` fails when they are stale.
 
