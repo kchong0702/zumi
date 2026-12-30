@@ -28,11 +28,12 @@ use crate::{
     ends::EndsService,
     proto::{
         checkpoints_server::CheckpointsServer, ends_server::EndsServer, runs_server::RunsServer,
-        threads_server::ThreadsServer,
+        threads_server::ThreadsServer, worker_server::WorkerServer,
     },
     runs::RunsService,
     signals::Signals,
     threads::ThreadsService,
+    worker::WorkerService,
 };
 
 const SOCKET_MODE: u32 = 0o600;
@@ -109,11 +110,28 @@ pub async fn serve(
 
     let (health, health_service) = tonic_health::server::health_reporter();
 
+    let runs = RunsService::new(
+        pool.clone(),
+        signals.clone(),
+        config.streams,
+        tasks.clone(),
+        stopping.clone(),
+    );
+
     let ends = EndsService::new(
         pool.clone(),
-        signals,
+        signals.clone(),
         config.ends.retry_after,
         config.streams.poll_interval,
+        stopping.clone(),
+    );
+
+    let worker = WorkerService::start(
+        pool.clone(),
+        signals,
+        config.leases,
+        config.streams,
+        tasks.clone(),
         stopping.clone(),
     );
 
@@ -121,7 +139,7 @@ pub async fn serve(
         .layer(OtelGrpcLayer::default())
         .add_service(health_service)
         .add_service(
-            RunsServer::new(RunsService::new(pool.clone()))
+            RunsServer::new(runs)
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )
@@ -137,6 +155,11 @@ pub async fn serve(
         )
         .add_service(
             CheckpointsServer::new(CheckpointsService::new(pool.clone()))
+                .max_decoding_message_size(max_message_size)
+                .max_encoding_message_size(max_message_size),
+        )
+        .add_service(
+            WorkerServer::new(worker)
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )

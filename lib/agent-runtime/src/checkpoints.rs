@@ -20,7 +20,7 @@ use crate::{
 
 pub use error::CheckpointsError;
 
-pub(crate) use write::delete_thread_checkpoints as delete_thread;
+pub(crate) use write::{delete_thread_checkpoints as delete_thread, put_checkpoint, put_writes};
 
 use read::ListFilter;
 

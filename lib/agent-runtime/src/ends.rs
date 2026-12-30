@@ -3,17 +3,14 @@ mod error;
 use std::time::Duration;
 
 use sqlx::PgPool;
-use tokio::{
-    sync::broadcast::{Receiver, error::RecvError},
-    time::{Instant, sleep},
-};
+use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use crate::{
     domain::{CancelReason, MultitaskStrategy, Run, RunId, RunStatus, ThreadId},
     proto::{self, SettleEndsRequest, TakeEndsRequest, TakeEndsResponse, ends_server, parse_id},
-    signals::{Channel, Signal, Signals},
+    signals::{self, Channel, Signals},
     threads::purge,
 };
 
@@ -82,20 +79,6 @@ async fn settle(pool: &PgPool, run_ids: &[RunId]) -> Result<(), EndsError> {
     Ok(())
 }
 
-async fn wait_for_end(signals: &mut Receiver<Signal>, graph_ids: &[String]) {
-    loop {
-        match signals.recv().await {
-            Ok(Signal::Notified {
-                channel: Channel::Ends,
-                payload,
-            }) if graph_ids.contains(&payload) => return,
-            Ok(Signal::Missed) | Err(RecvError::Lagged(_)) => return,
-            Ok(Signal::Notified { .. }) => {}
-            Err(RecvError::Closed) => std::future::pending().await,
-        }
-    }
-}
-
 pub struct EndsService {
     pool: PgPool,
     signals: Signals,
@@ -129,7 +112,7 @@ impl EndsService {
         wait: Duration,
     ) -> Result<Vec<Run>, EndsError> {
         let deadline = Instant::now() + wait;
-        let mut signals = self.signals.subscribe();
+        let mut receiver = self.signals.subscribe();
 
         loop {
             let runs = take_due(&self.pool, graph_ids, limit, self.retry_after).await?;
@@ -140,7 +123,9 @@ impl EndsService {
             }
 
             tokio::select! {
-                () = wait_for_end(&mut signals, graph_ids) => {}
+                () = signals::next(&mut receiver, Channel::Ends, |graph_id| {
+                    graph_ids.iter().any(|id| id == graph_id)
+                }) => {}
                 () = sleep(remaining.min(self.poll_interval)) => {}
                 () = self.stopping.cancelled() => {}
             }

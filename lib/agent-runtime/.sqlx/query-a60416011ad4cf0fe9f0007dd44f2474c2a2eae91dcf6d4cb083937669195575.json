@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT run_id AS \"run_id: RunId\"\n            FROM checkpoints\n            WHERE thread_id = $1 AND checkpoint_ns = ''\n            ORDER BY seq DESC\n            LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "run_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a60416011ad4cf0fe9f0007dd44f2474c2a2eae91dcf6d4cb083937669195575"
+}

@@ -27,6 +27,8 @@ pub enum RunsError {
     RunNotQueued,
     #[error("a run that yields can't be sent now")]
     YieldsSentNow,
+    #[error("the runtime is stopping")]
+    Stopping,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -55,6 +57,7 @@ impl From<RunsError> for Status {
                 proto::failure(Code::FailedPrecondition, "RUN_NOT_QUEUED", message, [])
             }
             RunsError::YieldsSentNow => Status::invalid_argument(message),
+            RunsError::Stopping => Status::unavailable(message),
             RunsError::Database(error) => proto::database_failure(&error),
         }
     }

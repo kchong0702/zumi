@@ -205,23 +205,33 @@ pub(crate) async fn request_stop(
     signals::notify(connection, Channel::Cancels, &run_id.to_string()).await
 }
 
+pub(crate) async fn step_aside(
+    connection: &mut PgConnection,
+    run: &LockedRun,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+            UPDATE runs
+            SET status = 'queued', heartbeat_at = NULL, cancel_reason = NULL,
+                drains = drains + CASE WHEN status = 'running' THEN 1 ELSE 0 END
+            WHERE id = $1
+        "#,
+        run.id as RunId
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
+
+    promote(connection, run.thread_id, None).await
+}
+
 pub(crate) async fn supersede(
     connection: &mut PgConnection,
     active: &LockedRun,
 ) -> Result<(), sqlx::Error> {
     match active.status {
-        RunStatus::Pending if active.yields => {
-            sqlx::query!(
-                "UPDATE runs SET status = 'queued' WHERE id = $1",
-                active.id as RunId
-            )
-            .execute(&mut *connection)
-            .await?;
-
-            signals::notify(connection, Channel::Events, &active.id.to_string()).await?;
-
-            promote(connection, active.thread_id, None).await
-        }
+        RunStatus::Pending if active.yields => step_aside(connection, active).await,
         RunStatus::Pending => {
             end(
                 connection,

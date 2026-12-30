@@ -7,24 +7,37 @@ use agent_runtime::{
     config::{Config, Database, Ends, Environment, Leases, Server, Streams},
     db,
     proto::{
-        CreateRunRequest, GetRunRequest, GetThreadRequest, MultitaskStrategy, Run, Thread,
-        checkpoints_client::CheckpointsClient, ends_client::EndsClient, runs_client::RunsClient,
+        CreateRunRequest, Event, GetRunRequest, GetThreadRequest, LeaseRequest, LeaseResponse,
+        MultitaskStrategy, Run, RunStatus, StreamFrame, StreamRunRequest, Thread,
+        checkpoints_client::CheckpointsClient,
+        ends_client::EndsClient,
+        lease_request::{self, Acquire, Events, Finish},
+        lease_response::{self, Leased},
+        runs_client::RunsClient,
+        stream_frame,
         threads_client::ThreadsClient,
+        worker_client::WorkerClient,
     },
     server,
 };
 use secrecy::SecretString;
-use sqlx::{PgPool, postgres::PgConnectOptions};
+use sqlx::{ConnectOptions, PgConnection, PgPool, postgres::PgConnectOptions};
 use tempfile::TempDir;
-use tokio::{sync::oneshot, task::JoinHandle, time::sleep};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{
-    Code, Status,
+    Code, Status, Streaming,
     transport::{Channel, Endpoint},
 };
 use tonic_types::StatusExt;
 use uuid::Uuid;
 
 pub const WAIT: Duration = Duration::from_secs(5);
+pub const MAX_MESSAGE_SIZE: usize = 16 << 20;
 pub const RETRY_AFTER: Duration = Duration::from_millis(500);
 pub const SCHEMA: &str = "agent_runtime";
 pub const GRAPH: &str = "agent";
@@ -40,7 +53,7 @@ pub fn config(socket: PathBuf) -> Config {
             socket,
             exit_with_parent: false,
             shutdown_timeout: WAIT,
-            max_message_size: 4 << 20,
+            max_message_size: MAX_MESSAGE_SIZE,
         },
         observability: telemetry::Config {
             service_name: "agent-runtime".into(),
@@ -54,7 +67,7 @@ pub fn config(socket: PathBuf) -> Config {
         database: Database {
             url: SecretString::default(),
             schema_name: SCHEMA.into(),
-            max_connections: 3,
+            max_connections: 4,
             acquire_timeout: WAIT,
             statement_timeout: WAIT,
             keepalive_idle: Duration::from_secs(10),
@@ -108,6 +121,51 @@ pub fn new_run(thread_id: &str, strategy: MultitaskStrategy) -> CreateRunRequest
     }
 }
 
+pub fn event(payload: &str) -> Event {
+    Event {
+        r#type: "message".into(),
+        payload: payload.as_bytes().to_vec(),
+    }
+}
+
+pub fn finish(status: RunStatus) -> lease_request::Frame {
+    lease_request::Frame::Finish(Finish {
+        status: status.into(),
+        ..Finish::default()
+    })
+}
+
+pub async fn database(options: &PgConnectOptions) -> PgConnection {
+    options
+        .clone()
+        .options([("search_path", SCHEMA)])
+        .connect()
+        .await
+        .unwrap()
+}
+
+pub async fn waiting_for_locks(connection: &mut PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(connection)
+    .await
+    .unwrap()
+}
+
+pub async fn wait_for_lock_waits(connection: &mut PgConnection, count: i64) {
+    for _ in 0..250 {
+        if waiting_for_locks(connection).await >= count {
+            return;
+        }
+
+        sleep(Duration::from_millis(20)).await;
+    }
+
+    panic!("{count} calls never waited for a lock");
+}
+
 async fn connect(socket: &Path) -> Channel {
     let endpoint = Endpoint::try_from(format!("unix://{}", socket.display())).unwrap();
 
@@ -122,12 +180,101 @@ async fn connect(socket: &Path) -> Channel {
     panic!("the runtime never listened on {}", socket.display());
 }
 
+pub struct Lessee {
+    requests: mpsc::Sender<LeaseRequest>,
+    responses: Streaming<LeaseResponse>,
+}
+
+impl Lessee {
+    pub async fn open(runtime: &Runtime, first: lease_request::Frame) -> Self {
+        let (requests, outbound) = mpsc::channel(64);
+
+        requests
+            .send(LeaseRequest { frame: Some(first) })
+            .await
+            .unwrap();
+
+        let responses = runtime
+            .worker
+            .clone()
+            .lease(ReceiverStream::new(outbound))
+            .await
+            .unwrap()
+            .into_inner();
+
+        Self {
+            requests,
+            responses,
+        }
+    }
+
+    pub async fn acquire(runtime: &Runtime) -> Self {
+        Self::open(
+            runtime,
+            lease_request::Frame::Acquire(Acquire {
+                graph_ids: vec![GRAPH.into()],
+            }),
+        )
+        .await
+    }
+
+    pub async fn send(&self, frame: lease_request::Frame) {
+        self.requests
+            .send(LeaseRequest { frame: Some(frame) })
+            .await
+            .unwrap();
+    }
+
+    pub async fn send_events(&self, payloads: &[&str]) {
+        self.send(lease_request::Frame::Events(Events {
+            events: payloads.iter().map(|payload| event(payload)).collect(),
+        }))
+        .await;
+    }
+
+    pub async fn next(&mut self) -> Result<Option<lease_response::Frame>, Status> {
+        timeout(WAIT, self.responses.message())
+            .await
+            .expect("no lease frame arrived in time")
+            .map(|response| response.and_then(|response| response.frame))
+    }
+
+    pub async fn frame(&mut self) -> lease_response::Frame {
+        self.next().await.unwrap().expect("the lease stream ended")
+    }
+
+    pub async fn quiet(&mut self, period: Duration) -> bool {
+        timeout(period, self.responses.message()).await.is_err()
+    }
+
+    pub async fn leased(&mut self) -> Leased {
+        match self.frame().await {
+            lease_response::Frame::Leased(leased) => leased,
+            frame => panic!("expected Leased, got {frame:?}"),
+        }
+    }
+
+    pub async fn done(&mut self) -> Run {
+        match self.frame().await {
+            lease_response::Frame::Done(done) => done.run.unwrap(),
+            frame => panic!("expected Done, got {frame:?}"),
+        }
+    }
+
+    pub async fn finish(&mut self, status: RunStatus) -> Run {
+        self.send(finish(status)).await;
+
+        self.done().await
+    }
+}
+
 pub struct Runtime {
     pub pool: PgPool,
     pub runs: RunsClient<Channel>,
     pub threads: ThreadsClient<Channel>,
     pub ends: EndsClient<Channel>,
     pub checkpoints: CheckpointsClient<Channel>,
+    pub worker: WorkerClient<Channel>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<anyhow::Result<()>>,
     _socket_dir: TempDir,
@@ -135,8 +282,13 @@ pub struct Runtime {
 
 impl Runtime {
     pub async fn start(options: PgConnectOptions) -> Self {
+        Self::start_with(options, |_| {}).await
+    }
+
+    pub async fn start_with(options: PgConnectOptions, change: impl FnOnce(&mut Config)) -> Self {
         let socket_dir = tempfile::tempdir().unwrap();
-        let config = config(socket_dir.path().join("rt.sock"));
+        let mut config = config(socket_dir.path().join("rt.sock"));
+        change(&mut config);
         let pool = db::connect(options, &config.database);
 
         db::migrate(&pool, SCHEMA).await.unwrap();
@@ -155,7 +307,11 @@ impl Runtime {
             runs: RunsClient::new(channel.clone()),
             threads: ThreadsClient::new(channel.clone()),
             ends: EndsClient::new(channel.clone()),
-            checkpoints: CheckpointsClient::new(channel),
+            checkpoints: CheckpointsClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE_SIZE),
+            worker: WorkerClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_SIZE)
+                .max_encoding_message_size(MAX_MESSAGE_SIZE),
             stop,
             server,
             _socket_dir: socket_dir,
@@ -185,6 +341,47 @@ impl Runtime {
             .into_inner()
             .run
             .unwrap()
+    }
+
+    pub async fn wait_for_status(&self, run_id: &str, status: RunStatus) -> Run {
+        for _ in 0..250 {
+            let run = self.run(run_id).await;
+
+            if run.status() == status {
+                return run;
+            }
+
+            sleep(Duration::from_millis(20)).await;
+        }
+
+        panic!("run {run_id} never became {status:?}");
+    }
+
+    pub async fn stream(&self, run_id: &str, after_event_id: i64) -> Streaming<StreamFrame> {
+        self.runs
+            .clone()
+            .stream(StreamRunRequest {
+                run_id: run_id.to_owned(),
+                after_event_id,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    pub async fn stream_to_end(
+        &self,
+        run_id: &str,
+        after_event_id: i64,
+    ) -> Vec<stream_frame::Frame> {
+        let mut stream = self.stream(run_id, after_event_id).await;
+        let mut frames = Vec::new();
+
+        while let Some(frame) = timeout(WAIT, stream.message()).await.unwrap().unwrap() {
+            frames.push(frame.frame.unwrap());
+        }
+
+        frames
     }
 
     pub async fn thread(&self, thread_id: &str) -> Thread {
