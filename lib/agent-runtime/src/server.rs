@@ -22,18 +22,14 @@ use tonic_health::ServingStatus;
 use tracing::{info, warn};
 
 use crate::{
-    checkpoints::CheckpointsService,
     config::Config,
-    db,
-    ends::EndsService,
     proto::{
         checkpoint_service_server::CheckpointServiceServer, run_service_server::RunServiceServer,
         thread_service_server::ThreadServiceServer, worker_service_server::WorkerServiceServer,
     },
-    runs::RunsService,
+    services::{CheckpointService, RunService, ThreadService, WorkerService},
     signals::Signals,
-    threads::ThreadsService,
-    worker::WorkerService,
+    storage,
 };
 
 const SOCKET_MODE: u32 = 0o600;
@@ -90,7 +86,7 @@ pub async fn serve(
     let shutdown_timeout = config.server.shutdown_timeout;
     let max_message_size = config.server.max_message_size;
 
-    db::check_migrations(&pool).await?;
+    storage::check_migrations(&pool).await?;
 
     let tasks = TaskTracker::new();
     let stopping = CancellationToken::new();
@@ -110,19 +106,11 @@ pub async fn serve(
 
     let (health, health_service) = tonic_health::server::health_reporter();
 
-    let ends = EndsService::new(
-        pool.clone(),
-        signals.clone(),
-        config.ends.retry_after,
-        config.streams.poll_interval,
-        stopping.clone(),
-    );
-
-    let runs = RunsService::new(
+    let runs = RunService::new(
         pool.clone(),
         signals.clone(),
         config.streams,
-        ends,
+        config.ended_runs.retry_after,
         tasks.clone(),
         stopping.clone(),
     );
@@ -145,12 +133,12 @@ pub async fn serve(
                 .max_encoding_message_size(max_message_size),
         )
         .add_service(
-            ThreadServiceServer::new(ThreadsService::new(pool.clone()))
+            ThreadServiceServer::new(ThreadService::new(pool.clone()))
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )
         .add_service(
-            CheckpointServiceServer::new(CheckpointsService::new(pool.clone()))
+            CheckpointServiceServer::new(CheckpointService::new(pool.clone()))
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )

@@ -1,6 +1,4 @@
-use tonic::Status;
-
-use crate::{checkpoints::CheckpointsError, proto};
+use crate::storage::StorageError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -10,20 +8,11 @@ pub enum WorkerError {
     Database(#[from] sqlx::Error),
 }
 
-impl From<CheckpointsError> for WorkerError {
-    fn from(error: CheckpointsError) -> Self {
+impl From<StorageError> for WorkerError {
+    fn from(error: StorageError) -> Self {
         match error {
-            CheckpointsError::Database(error) => Self::Database(error),
+            StorageError::Database(error) => Self::Database(error),
             error => Self::InvalidFrame(error.to_string()),
-        }
-    }
-}
-
-impl From<WorkerError> for Status {
-    fn from(error: WorkerError) -> Self {
-        match error {
-            WorkerError::InvalidFrame(message) => Status::invalid_argument(message),
-            WorkerError::Database(error) => proto::database_failure(&error),
         }
     }
 }

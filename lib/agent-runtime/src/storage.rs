@@ -1,4 +1,10 @@
+pub(crate) mod checkpoints;
+mod error;
+pub(crate) mod events;
+pub(crate) mod runs;
+pub(crate) mod threads;
 mod types;
+pub(crate) mod writes;
 
 use std::collections::HashMap;
 
@@ -10,6 +16,8 @@ use sqlx::{
 };
 
 use crate::config::Database;
+
+pub(crate) use error::StorageError;
 
 const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 
