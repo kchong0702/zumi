@@ -20,22 +20,23 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: loads the config, then serves                                                                      |
-| `lib.rs`        | The module list, nothing else                                                                                  |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                   |
-| `router`        | The routes, `/health` and `/ws`                                                                                |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks           |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                               |
-| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events     |
-| `runs`          | `Runs`: the sqlx pool, the embedded migrations and the `agent_runs` queries; `RunId`, `Source` and `RunStatus` |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes  |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                |
-| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                         |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                  |
+| Module          | Holds                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: loads the config, then serves                                                                     |
+| `lib.rs`        | The module list, nothing else                                                                                 |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                  |
+| `router`        | The routes, `/health` and `/ws`                                                                               |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks          |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                              |
+| `harness`       | `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events    |
+| `domain`        | The types several modules share: `AgentRunId`, `AgentRunSource` and `AgentRunStatus`                          |
+| `agent_runs`    | `AgentRunRepository`: the sqlx pool, the embedded migrations and the `agent_runs` queries                     |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                               |
+| `socket`        | The `/ws` handler, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                        |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                 |
 
-`Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `Source`, such as a WhatsApp channel or a schedule, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
+`Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as a WhatsApp channel or a schedule, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
 ## Libraries
 
@@ -105,7 +106,7 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 ## Relaying a run
 
-`Relays` keeps one relay task per run in the process, in a map from `RunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
+`Relays` keeps one relay task per run in the process, in a map from `AgentRunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
 To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the user id, `messages` holds the one user message, and `state`, `tools`, `context` and `forwardedProps` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest.
 
@@ -139,16 +140,16 @@ sequenceDiagram
 
 The service's tables live in the `channel` schema (`[database] schema_name`), created by the migrations embedded from `migrations/`. Every connection sets `search_path` to the schema, so the queries name tables without it, and sqlx keeps its versions in `channel._sqlx_migrations`.
 
-| Column                                   | Holds                                                                                                                                                                                                         |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                                     | The run's id, the same at the harness                                                                                                                                                                         |
-| `user_id`                                | The user's Keycloak id                                                                                                                                                                                        |
-| `source`                                 | `app`, `channel` or `schedule`                                                                                                                                                                                |
-| `channel_id`                             | Set exactly when `source` is `channel`, which a `CHECK` enforces                                                                                                                                              |
-| `status`                                 | A `RunStatus` as text, with a `CHECK`: `running`, then `finished` (`RUN_FINISHED`), `cancelled` (`RUN_FINISHED` whose `outcome.type` is `cancelled`) or `error` (`RUN_ERROR`, giving up or a malformed event) |
-| `last_event_id`                          | The highest event id relayed, at most `[relay] persist_interval` behind while the run is relayed                                                                                                              |
-| `owner`, `heartbeat_at`                  | The process relaying the run, and when it last claimed or recorded the run                                                                                                                                    |
-| `created_at`, `active_at`, `finished_at` | When the run was recorded, last relayed an event, and ended                                                                                                                                                   |
+| Column                                   | Holds                                                                                                                                                                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`                                     | The run's id, the same at the harness                                                                                                                                                                              |
+| `user_id`                                | The user's Keycloak id                                                                                                                                                                                             |
+| `source`                                 | `app`, `channel` or `schedule`                                                                                                                                                                                     |
+| `channel_id`                             | Set exactly when `source` is `channel`, which a `CHECK` enforces                                                                                                                                                   |
+| `status`                                 | A `AgentRunStatus` as text, with a `CHECK`: `running`, then `finished` (`RUN_FINISHED`), `cancelled` (`RUN_FINISHED` whose `outcome.type` is `cancelled`) or `error` (`RUN_ERROR`, giving up or a malformed event) |
+| `last_event_id`                          | The highest event id relayed, at most `[relay] persist_interval` behind while the run is relayed                                                                                                                   |
+| `owner`, `heartbeat_at`                  | The process relaying the run, and when it last claimed or recorded the run                                                                                                                                         |
+| `created_at`, `active_at`, `finished_at` | When the run was recorded, last relayed an event, and ended                                                                                                                                                        |
 
 `agent_runs` is indexed on `(user_id, created_at)` and, for running runs, on `heartbeat_at`, for the lease sweeper that comes with WhatsApp (#25). Each process picks a random `owner` id when it starts. A relay records a new run with its owner, and a relay that follows an existing run claims it first by setting `owner` and `heartbeat_at`. Every later write is fenced with `AND owner = <its own id>` and reports whether it changed the row: when another process has taken the run over, even while the write waited on its row lock, the write changes nothing, the relay stops without sending the event, and the other process relays the run. A write to a row that doesn't exist, because recording the run failed, counts as held. When the claim itself fails, the relay sends `internal` and stops, and the app can `resume`. `heartbeat_at` moves only when the relay claims the run or writes progress, so a run waiting quietly on a long tool call looks idle; the sweeper (#25) has to allow for that.
 

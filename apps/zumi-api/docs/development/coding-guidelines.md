@@ -88,7 +88,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 ## Names
 
 - A name says exactly what the thing is or does, such as `with_audience` or `shutdown_signal`. Rename a misleading name.
-- Follow Rust's naming: `snake_case` for functions and modules, `UpperCamelCase` for types, acronyms as words (`RunId`, `JwksUrl`).
+- Follow Rust's naming: `snake_case` for functions and modules, `UpperCamelCase` for types, acronyms as words (`AgentRunId`, `JwksUrl`).
 
 ## Comments
 

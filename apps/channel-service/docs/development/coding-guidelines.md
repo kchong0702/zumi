@@ -26,7 +26,7 @@ These rules apply to all code in the channel service. For how the service is put
 
 ## Modules
 
-- Give each concept one module, such as `socket`, `relay` or `runs`, holding its types, its logic and its errors. Don't group files by kind, such as `models/` or `utils/`.
+- Give each concept one module, such as `socket`, `relay` or `agent_runs`, holding its types, its logic and its errors. Don't group files by kind, such as `models/` or `utils/`.
 
 ## Inside a file
 
@@ -86,7 +86,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 ## Names
 
 - A name says exactly what the thing is or does, such as `with_audience` or `shutdown_signal`. Rename a misleading name.
-- Follow Rust's naming: `snake_case` for functions and modules, `UpperCamelCase` for types, acronyms as words (`RunId`, `JwksUrl`).
+- Follow Rust's naming: `snake_case` for functions and modules, `UpperCamelCase` for types, acronyms as words (`AgentRunId`, `JwksUrl`).
 
 ## Comments
 
