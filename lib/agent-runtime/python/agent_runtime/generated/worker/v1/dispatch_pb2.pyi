@@ -74,13 +74,19 @@ class Requeue(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class Retry(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class ReleaseRun(_message.Message):
-    __slots__ = ("finish", "requeue")
+    __slots__ = ("finish", "requeue", "retry")
     FINISH_FIELD_NUMBER: _ClassVar[int]
     REQUEUE_FIELD_NUMBER: _ClassVar[int]
+    RETRY_FIELD_NUMBER: _ClassVar[int]
     finish: Finish
     requeue: Requeue
-    def __init__(self, finish: _Optional[_Union[Finish, _Mapping]] = ..., requeue: _Optional[_Union[Requeue, _Mapping]] = ...) -> None: ...
+    retry: Retry
+    def __init__(self, finish: _Optional[_Union[Finish, _Mapping]] = ..., requeue: _Optional[_Union[Requeue, _Mapping]] = ..., retry: _Optional[_Union[Retry, _Mapping]] = ...) -> None: ...
 
 class RunReleased(_message.Message):
     __slots__ = ("run",)

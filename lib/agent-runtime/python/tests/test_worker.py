@@ -79,6 +79,13 @@ async def test_a_run_streams_its_events_then_its_end(runtime: AgentRuntime) -> N
         (RunHandler(fail), RunStatus.error, "bad_input", "the input is bad", None),
         (RunHandler(crash), RunStatus.error, "unhandled", None, None),
         (
+            RunHandler(crash, retry_on=(ConnectionError,)),
+            RunStatus.error,
+            "unhandled",
+            None,
+            None,
+        ),
+        (
             RunHandler(sleep, timeout=timedelta(milliseconds=100)),
             RunStatus.error,
             "timeout",
@@ -253,6 +260,50 @@ async def test_a_drained_run_goes_back_to_the_queue(runtime: AgentRuntime) -> No
     assert (drained.status, drained.drains) == (RunStatus.pending, 1)
     assert ended.result == b"resumed"
     assert attempts == [1, 2]
+
+
+async def test_an_error_the_handler_retries_on_runs_the_run_again(
+    runtime: AgentRuntime,
+) -> None:
+    attempts: list[int] = []
+
+    async def flaky(ctx: RunContext) -> bytes:
+        attempts.append(ctx.run.attempt)
+        if len(attempts) == 1:
+            raise ConnectionError("the database went away")
+        return b"retried"
+
+    async with runtime.worker(
+        {"flaky": RunHandler(flaky, retry_on=(ConnectionError,))}
+    ):
+        created = await runtime.runs.create(uuid7(), "flaky", run_id=uuid7(), input=b"")
+        ended = await runtime.runs.join(created.run.run_id)
+
+    assert (ended.status, ended.result, ended.attempt, ended.drains) == (
+        RunStatus.success,
+        b"retried",
+        2,
+        0,
+    )
+    assert attempts == [1, 2]
+
+
+async def test_a_run_that_keeps_failing_with_a_retried_error_ends_after_its_attempts(
+    runtime: AgentRuntime,
+) -> None:
+    async def down(ctx: RunContext) -> bytes:
+        raise ConnectionError("the database is down")
+
+    async with runtime.worker({"down": RunHandler(down, retry_on=(ConnectionError,))}):
+        created = await runtime.runs.create(uuid7(), "down", run_id=uuid7(), input=b"")
+        ended = await runtime.runs.join(created.run.run_id)
+
+    assert (ended.status, ended.error_code, ended.error, ended.attempt) == (
+        RunStatus.error,
+        "attempts_exhausted",
+        "the run failed 3 times",
+        3,
+    )
 
 
 async def test_a_handler_that_never_ends_is_cancelled_after_the_grace(
