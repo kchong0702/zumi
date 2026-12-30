@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
+from src.agents.research_off import RESEARCH_OFF
 from src.agents.zumi.async_tasks import StartRun, start_research_task, started_text
 from src.agents.zumi.errors import ResearchAgentFailed
 from src.agents.zumi.tools import (
@@ -310,8 +311,10 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
     ) -> dict[str, Any] | None:
         """Raises the error this run's research call failed with, or ResearchAgentFailed,
         when a research mode turn ended without the research agent's answer or a deep
-        research mode turn without the task started"""
+        research mode turn without the task started, unless Research is off"""
         last = state["messages"][-1]
+        if isinstance(last, AIMessage) and last.text == RESEARCH_OFF:
+            return None
         ended = {
             Mode.research: isinstance(last, AIMessage)
             and last.name == "research-agent",

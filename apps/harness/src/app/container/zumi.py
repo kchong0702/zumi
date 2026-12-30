@@ -28,19 +28,23 @@ from src.agents.memory import (
 )
 from src.agents.pictures import PicturesMiddleware
 from src.agents.prompt import read_prompt
+from src.agents.research_off import research_modes_off
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
 from src.agents.zumi.account_question import ask_account_question
 from src.agents.zumi.approval_middleware import ApprovalMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.installed_skills import installed_skills
-from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.agents.zumi.research_mode_middleware import (
+    HAND_OFFS,
+    ResearchModeMiddleware,
+)
 from src.agents.zumi.run_limit_middleware import RunLimitMiddleware
 from src.agents.zumi.scheduled_job_middleware import ScheduledJobMiddleware
 from src.agents.zumi.tell_time import tell_time
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
-from src.app.preferences import get_preferences
+from src.app.preferences import RESEARCH, get_preferences
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp import (
     load_skills,
@@ -77,6 +81,9 @@ class OpenSothoth(Protocol):
         tokens, keeping what the user said only when it retains"""
         ...
 
+
+MARKETPLACE_ITEM = "com.zumi/marketplace-item"
+"""The _meta key under which the Zumi API names the marketplace item a tool is of"""
 
 SCHEDULE_TOOLS = {
     "list_schedules",
@@ -135,25 +142,38 @@ async def open_zumi(
     OK before one that changes something as they chose and what their account's provider
     asks them about a call, the pictures the user attached, the skills the user
     installed, the time where the user is, the user's memories, recalled and kept, deep
-    research as background tasks and the user's messages sent to steer the run, within
-    the cost they let one run have"""
+    research as background tasks and the user's messages sent to steer the run, without
+    what the user switched off and within the cost they let one run have"""
     preferences = await get_preferences(learner_store(), user_id)
+    off = preferences.capabilities_off
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
-    own_tools = [research_agent_tool(open_research)]
-    tasks = AsyncTasksMiddleware(sessions, start_run, cancel_run, deep_research)
+    own_tools = [] if RESEARCH in off else [research_agent_tool(open_research)]
+    tasks = AsyncTasksMiddleware(
+        sessions, start_run, cancel_run, deep_research, starts=RESEARCH not in off
+    )
     loaded_tools, skill_files = await asyncio.gather(
         load_tools(
             mcp,
             run_tokens,
-            {"read_file", *(tool.name for tool in [*own_tools, *tasks.tools])},
+            {
+                "read_file",
+                "update_async_task",
+                *HAND_OFFS.values(),
+                *(tool.name for tool in tasks.tools),
+            },
             [_untrusted_accounts, ask_account_question],
             writes=True,
         ),
         load_skills(mcp, run_tokens),
     )
-    mcp_tools = [tool for tool in loaded_tools if tool.name != "web_search"]
+    mcp_tools = [
+        tool
+        for tool in loaded_tools
+        if tool.name != "web_search"
+        and (tool.metadata or {}).get("_meta", {}).get(MARKETPLACE_ITEM) not in off
+    ]
     chat_model = model()
     yield create_agent(
         chat_model,
@@ -161,7 +181,15 @@ async def open_zumi(
             described(tool, agent.profile.tool_description_overrides)
             for tool in [*own_tools, *mcp_tools]
         ],
-        system_prompt=read_prompt(agent.system_prompt),
+        system_prompt="\n\n".join(
+            [
+                read_prompt(agent.system_prompt),
+                read_prompt(
+                    agent.folder
+                    / ("research_off.md" if RESEARCH in off else "research.md")
+                ),
+            ]
+        ),
         middleware=[
             SteerMiddleware(sessions, event_stream, agent.name),
             ScheduledJobMiddleware(),
@@ -188,9 +216,17 @@ async def open_zumi(
                 preferences.limited(spend),
                 partial(get_run_spend, sessions, run_id, spend.currency),
             ),
-            *await installed_skills(skill_files),
+            *await installed_skills(
+                {
+                    path: text
+                    for path, text in skill_files.items()
+                    if path.split("/")[1] not in off
+                }
+            ),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
+            ResearchModeMiddleware(open_research, sessions, start_run),
+            *([research_modes_off] if RESEARCH in off else []),
             LearnerMiddleware(
                 learner_store(),
                 user_id,
@@ -199,7 +235,6 @@ async def open_zumi(
                 claims=True,
                 explains=False,
             ),
-            ResearchModeMiddleware(open_research, sessions, start_run),
             tasks,
             *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
         ],
