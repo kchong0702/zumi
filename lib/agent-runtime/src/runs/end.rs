@@ -7,7 +7,7 @@ use crate::{
 
 use super::queue::{LockedRun, promote};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ending {
     pub status: RunStatus,
     pub cancel_reason: Option<CancelReason>,

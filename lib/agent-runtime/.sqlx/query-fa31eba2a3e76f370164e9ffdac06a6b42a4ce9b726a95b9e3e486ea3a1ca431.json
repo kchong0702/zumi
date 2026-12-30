@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT t.id AS \"id: ThreadId\"\n            FROM threads t\n            WHERE t.status = 'deleted'\n                AND NOT EXISTS (\n                    SELECT 1 FROM runs r WHERE r.thread_id = t.id AND r.end_due_at IS NOT NULL\n                )\n            ORDER BY t.id\n            FOR UPDATE SKIP LOCKED\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "threads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fa31eba2a3e76f370164e9ffdac06a6b42a4ce9b726a95b9e3e486ea3a1ca431"
+}

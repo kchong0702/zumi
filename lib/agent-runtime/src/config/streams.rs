@@ -5,7 +5,7 @@ use validator::Validate;
 
 use super::validation::validate_positive;
 
-#[derive(Deserialize, Validate)]
+#[derive(Clone, Copy, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct Streams {
     #[serde(with = "humantime_serde")]

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET heartbeat_at = now()\n            WHERE id IN (\n                SELECT r.id\n                FROM runs r\n                JOIN unnest($1::uuid[], $2::int4[]) AS l (id, attempt)\n                    ON l.id = r.id AND l.attempt = r.attempt\n                WHERE r.status = 'running'\n                ORDER BY r.id\n                FOR NO KEY UPDATE OF r\n            )\n            RETURNING id AS \"id: RunId\", cancel_reason AS \"cancel_reason: CancelReason\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "cancel_reason: CancelReason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "5af70f70807b562e988078ff0e427e66ed7f6c874d7d090abe1b4ba28b418862"
+}
