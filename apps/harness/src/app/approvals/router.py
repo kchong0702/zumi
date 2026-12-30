@@ -6,6 +6,7 @@ from a2ui.core.schema.v1_0.renderer_capabilities import V10Capabilities
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, Json, JsonValue
 from pydantic.alias_generators import to_camel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from x0_guardrail import Mode
 
 from src.agents.zumi.approval_choices import (
@@ -17,8 +18,9 @@ from src.agents.zumi.approval_policy import POLICY
 from src.app.approvals.card import CATALOG_ID, approval_card
 from src.auth.dependencies import current_user
 from src.auth.schemas import User
+from src.db.session import database
 from src.features.approvals.enums import ApprovalStatus
-from src.features.approvals.repository import list_approvals
+from src.features.approvals.service import ApprovalService
 from src.features.threads.repository import get_thread
 
 router = APIRouter(prefix="/approvals")
@@ -69,19 +71,31 @@ def draws_cards(
     )
 
 
+def get_approval_service(
+    sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
+    request: Request,
+) -> ApprovalService:
+    """The approval service on the threads' checkpoints and the harness's tables"""
+    return ApprovalService(
+        sessions,
+        lambda: request.app.state.checkpointer,
+        request.app.state.approvals.expires_after,
+    )
+
+
 @router.get("")
 async def thread_approvals(
     request: Request,
     thread_id: UUID,
     user: Annotated[User, Depends(current_user)],
     cards: Annotated[bool, Depends(draws_cards)],
+    service: Annotated[ApprovalService, Depends(get_approval_service)],
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ShownApproval]:
     """The actions Zumi asked the caller about or ran without asking, oldest first, of
     the page of the thread's messages before and limit name; 404 when it isn't theirs"""
-    sessions = request.app.state.sessions
-    if await get_thread(sessions, user.id, thread_id) is None:
+    if await get_thread(request.app.state.sessions, user.id, thread_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
     asks_all = (
         await get_approval_mode(request.app.state.learner_store, user.id) == Mode.ask
@@ -101,13 +115,7 @@ async def thread_approvals(
             if cards
             else None,
         )
-        for approval in await list_approvals(
-            sessions,
-            thread_id,
-            before,
-            limit,
-            request.app.state.approvals.expires_after,
-        )
+        for approval in await service.list(thread_id, before, limit)
     ]
 
 

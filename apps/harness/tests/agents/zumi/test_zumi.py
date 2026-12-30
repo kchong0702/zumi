@@ -2267,7 +2267,12 @@ def test_a_research_mode_answer_is_saved_as_a_note_by_the_research_agent(
         answer = next(
             e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
         )
-        saved = _run(client, realm, "Save to wiki", save=answer)
+        saved = _run(
+            client,
+            realm,
+            "Save to wiki",
+            save={"runId": asked[0]["runId"], "messageId": answer},
+        )
 
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert len(zumi.handed_over) == 1
@@ -2302,12 +2307,16 @@ def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
                 "threadId": _thread(client, realm),
                 "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "Save to wiki"}],
-                "forwardedProps": {"save": answer},
+                "forwardedProps": {
+                    "save": {"runId": greeted[0]["runId"], "messageId": answer}
+                },
             },
         )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == f"No answer {answer} in this thread to save"
+    assert response.json()["detail"] == (
+        f"No answer {answer} of run {greeted[0]['runId']} in this thread to save"
+    )
     assert len(_rows(database, "SELECT id FROM runs")) == 1
 
 
@@ -2347,7 +2356,13 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
         )
         thread = _thread(client, realm)
         before = asyncio.run(_checkpointed_links(thread))
-        saved = _run(client, realm, "Save to wiki", saving, save=answer)
+        saved = _run(
+            client,
+            realm,
+            "Save to wiki",
+            saving,
+            save={"runId": asking, "messageId": answer},
+        )
         after = asyncio.run(_checkpointed_links(thread))
 
     assert saved[-1]["type"] == "RUN_FINISHED"

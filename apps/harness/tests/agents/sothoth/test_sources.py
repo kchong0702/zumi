@@ -6,7 +6,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.language_models.base import LangSmithParams
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
@@ -32,7 +31,6 @@ from src.agents.sothoth.wiki_middleware import WikiMiddleware
 from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.untrusted import untrusted
 from src.core.config import QuizSettings, SourcesSettings, get_settings
-from src.features.sources.constants import SOURCES_CITED
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.reader import WriteNote
@@ -140,34 +138,6 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
-class _Cited(AsyncCallbackHandler):
-    """Marks cited the run's reads of the snapshots the agent says it cites, as the
-    run's end does"""
-
-    def __init__(
-        self, sessions: async_sessionmaker[AsyncSession], run_id: UUID
-    ) -> None:
-        self._sessions = sessions
-        self._run_id = run_id
-
-    @override
-    async def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
-        if name != SOURCES_CITED:
-            return
-        async with self._sessions.begin() as session:
-            await session.execute(
-                text(
-                    "UPDATE research_reads SET cited = true "
-                    "FROM research_source_versions AS version "
-                    "WHERE run_id = :run "
-                    "AND version.source_id = research_reads.source_id "
-                    "AND version.version = research_reads.version "
-                    "AND version.snapshot_id = ANY(:ids)"
-                ),
-                {"run": self._run_id, "ids": data},
-            )
-
-
 async def _run(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -229,10 +199,7 @@ async def _run(
         {"messages": [HumanMessage(prompt)]},
         {
             "configurable": {"thread_id": "t"},
-            "callbacks": [
-                _Cited(sessions, run_id),
-                *([] if usage is None else [usage]),
-            ],
+            "callbacks": [] if usage is None else [usage],
         },
     )
     return state, model

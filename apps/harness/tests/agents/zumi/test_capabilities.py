@@ -241,7 +241,12 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
             e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
         )
         _prefer(client, realm, capabilitiesOff=["research"])
-        saved = _run(client, realm, "Save to wiki", save=answer)
+        saved = _run(
+            client,
+            realm,
+            "Save to wiki",
+            save={"runId": asked[0]["runId"], "messageId": answer},
+        )
 
     assert _text(saved) == RESEARCH_OFF
     assert len(research.requests) == 1

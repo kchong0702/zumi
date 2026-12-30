@@ -1,5 +1,4 @@
 import asyncio
-import json
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID, uuid4
@@ -308,7 +307,7 @@ async def test_a_user_has_one_thread_of_each_kind_and_subject_but_research(
     assert (len(made) == 1) == unique
 
 
-async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_and_checks_their_unpinned_sources(
+async def test_marking_cited_marks_only_the_runs_reads_of_those_snapshots_and_its_end_checks_their_unpinned_sources(
     sessions: async_sessionmaker[AsyncSession], database: Engine
 ):
     run = await _pending(sessions)
@@ -372,20 +371,12 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_
             ),
             {"quiz": quiz},
         )
-        connection.execute(
-            text(
-                "INSERT INTO run_events (run_id, agent, event) VALUES (:run, 'sothoth', "
-                '\'{"type": "CUSTOM", "name": "sources_cited", '
-                '"value": ["src_aaaaaaaaaaaa", "src_dddddddddddd"]}\'), '
-                '(:run, \'sothoth\', \'{"type": "CUSTOM", '
-                '"name": "sources_cited", "value": ["src_cccccccccccc"]}\')'
-            ),
-            {"run": run},
-        )
+    await update_cited_reads(
+        sessions, run, ["src_aaaaaaaaaaaa", "src_dddddddddddd", "src_cccccccccccc"]
+    )
 
     async def record_cited(session: AsyncSession, run_id: UUID) -> None:
-        """Records what the run cited, with src_cccccccccccc pinned"""
-        await update_cited_reads(session, run_id)
+        """Has what the run cited checked, with src_cccccccccccc pinned"""
         await create_research_source_checks(
             session,
             run_id,
@@ -432,8 +423,3 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_
                 "JOIN research_sources ON source_id = id ORDER BY normalized_address"
             )
         ).all() == [("src_aaaaaaaaaaaa", timedelta(days=7), None, True)]
-    events = [event async for event in event_stream_on(sessions).read(run, 0)]
-    assert [json.loads(event.data)["type"] for event in events] == [
-        "RUN_STARTED",
-        "RUN_FINISHED",
-    ]

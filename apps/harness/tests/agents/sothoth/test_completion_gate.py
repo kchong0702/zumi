@@ -41,7 +41,6 @@ from src.infrastructure.wiki import PagesFailedChecks
 from tests.agents.sothoth.test_sources import (
     PAGES,
     _call,
-    _Cited,
     _ledger,
     _reader,
     _saved_nothing,
@@ -449,7 +448,7 @@ async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_droppe
         sessions, run_id, tmp_path, model, Support(unsupported=("2014",)), listed=True
     ).ainvoke(
         {"messages": [HumanMessage("What is a pod?")]},
-        {"configurable": {"thread_id": "t"}, "callbacks": [_Cited(sessions, run_id)]},
+        {"configurable": {"thread_id": "t"}},
     )
 
     assert [(row[1], row[4]) for row in _ledger(database)] == [

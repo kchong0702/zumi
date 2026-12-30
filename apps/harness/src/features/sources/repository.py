@@ -2,7 +2,6 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from ag_ui.core import EventType
 from langchain_core.utils.uuid import uuid7
 from sqlalchemy import (
     ColumnElement,
@@ -22,9 +21,8 @@ from sqlalchemy.orm import aliased
 
 from src.app.actor import current_actor
 from src.features.quizzes.models import QuizCitation
-from src.features.runs.models import Run, RunEvent, RunModelUsage
+from src.features.runs.models import Run, RunModelUsage
 from src.features.sources import models
-from src.features.sources.constants import SOURCES_CITED
 from src.features.sources.enums import ResearchSourceCheckStatus, SourceKind
 from src.features.sources.schemas import (
     PageNote,
@@ -587,23 +585,22 @@ async def list_run_sources(
     return [SourceRead.model_validate(row._asdict()) for row in found]
 
 
-async def update_cited_reads(session: AsyncSession, run_id: UUID) -> None:
-    """Marks cited run_id's reads of the snapshots its sources_cited events list"""
-    await session.execute(
-        update(models.ResearchRead)
-        .where(
-            models.ResearchRead.run_id == run_id,
-            _READ_VERSION,
-            models.ResearchSourceVersion.snapshot_id.in_(
-                select(func.jsonb_array_elements_text(RunEvent.event["value"])).where(
-                    RunEvent.run_id == run_id,
-                    RunEvent.type == EventType.CUSTOM,
-                    RunEvent.event["name"].astext == SOURCES_CITED,
-                )
-            ),
+async def update_cited_reads(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    snapshot_ids: Collection[str],
+) -> None:
+    """Marks cited run_id's reads of snapshot_ids"""
+    async with sessions.begin() as session:
+        await session.execute(
+            update(models.ResearchRead)
+            .where(
+                models.ResearchRead.run_id == run_id,
+                _READ_VERSION,
+                models.ResearchSourceVersion.snapshot_id.in_(snapshot_ids),
+            )
+            .values(cited=True)
         )
-        .values(cited=True)
-    )
 
 
 async def create_research_source_checks(

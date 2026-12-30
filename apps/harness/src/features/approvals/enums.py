@@ -17,8 +17,5 @@ class ApprovalStatus(StrEnum):
     denied = "denied"
     """The user said no"""
 
-    replaced = "replaced"
-    """The user sent a new message instead of answering"""
-
     expired = "expired"
-    """Nobody answered in time"""
+    """Nobody answered in time, or the user sent a new message instead"""

@@ -29,9 +29,9 @@ AT_ONCE = 8
 
 
 def _called(call_id: str, tool: str, args: JsonValue, answer: str) -> list[AnyMessage]:
-    """A call of the tool and its answer, denied, failed and replaced being ones that
+    """A call of the tool and its answer, denied, failed and expired being ones that
     didn't work"""
-    done = answer not in ("denied", "failed", "replaced")
+    done = answer not in ("denied", "failed", "expired")
     message = ToolMessage(
         answer,
         name=tool,

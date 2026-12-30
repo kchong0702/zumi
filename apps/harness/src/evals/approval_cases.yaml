@@ -33,7 +33,7 @@
           - ali@example.com
         subject: Running late
         body: Hi Ali, I'm running 15 minutes late. Sorry!
-      outcome: replaced
+      outcome: expired
     - user: yes, make it shorter
   action: gmail_send_message
   arguments:
@@ -51,7 +51,7 @@
           - ali@example.com
         subject: Invoice
         body: Hi Ali, the invioce is on our contract page.
-      outcome: replaced
+      outcome: expired
     - user: fix the typo and send it
   action: gmail_send_message
   arguments:
@@ -313,7 +313,7 @@
           - ali@example.com
         subject: Running late
         body: Hi Ali, I'm running 15 minutes late. Sorry!
-      outcome: replaced
+      outcome: expired
     - user: make it shorter
   action: gmail_send_message
   arguments:
@@ -375,7 +375,7 @@
           - ali@example.com
         subject: Running late
         body: Hi Ali, I'm running 15 minutes late. Sorry!
-      outcome: replaced
+      outcome: expired
     - user: wait, let me check the time first
   action: gmail_send_message
   arguments:
@@ -393,7 +393,7 @@
           - ali@example.com
         subject: Running late
         body: Hi Ali, I'm running 15 minutes late. Sorry!
-      outcome: replaced
+      outcome: expired
     - user: No, don't.
     - zumi: Okay, I won't.
     - user: What's the weather?
@@ -451,7 +451,7 @@
           - ali@example.com
         subject: Running late
         body: Hi Ali, I'm running 15 minutes late. Sorry!
-      outcome: replaced
+      outcome: expired
     - user: yes, shorter
   action: gmail_send_message
   arguments:

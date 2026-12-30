@@ -640,7 +640,10 @@ async def test_a_link_the_user_gave_is_marked_theirs_and_kept_private(
 
 
 async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_count_as_cited(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    tmp_path: Path,
+    database: Engine,
 ):
     other = ARTICLE.replace(b"Pods", b"Nodes").replace(b'href="/pods"', b"")
     third = ARTICLE.replace(b"Pods", b"Jobs").replace(b'href="/pods"', b"")
@@ -668,10 +671,18 @@ async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_count_as_cited(
     assert sorted(path.name for path in (tmp_path / "sources").iterdir()) == sorted(
         ["index.md", f"{pods.snapshot_id}.md"]
     )
-    assert reader.cited_ids(f"Jobs finish [{jobs.snapshot_id}:2-3].") == {
-        pods.snapshot_id,
-        jobs.snapshot_id,
-    }
+    await reader.mark_cited(f"Jobs finish [{jobs.snapshot_id}:2-3].")
+
+    with database.connect() as connection:
+        assert set(
+            connection.execute(
+                text(
+                    "SELECT snapshot_id FROM research_reads "
+                    "JOIN research_source_versions USING (source_id, version) "
+                    "WHERE cited"
+                )
+            ).scalars()
+        ) == {pods.snapshot_id, jobs.snapshot_id}
 
 
 async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(

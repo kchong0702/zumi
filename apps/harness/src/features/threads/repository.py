@@ -1,13 +1,12 @@
 from datetime import datetime
 from uuid import UUID
 
-from ag_ui.core import EventType
 from sqlalchemy import and_, func, select, true
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.features.runs.enums import RunStatus
-from src.features.runs.models import Run, RunEvent
+from src.features.runs.models import Run
 from src.features.runs.selects import COUNTS_AS_LATEST, DECISION_STANDS
 from src.features.threads import models
 from src.features.threads.enums import MessageRole, ThreadKind
@@ -106,7 +105,7 @@ async def list_deep_research_progress(
     """The user's research threads whose latest run, but a refused resume or a queued
     run that never started, waits for them, waits to start or is running, newest first,
     each with its latest question, asked by the latest such run with the user's text,
-    the progress the runs since sent last and the interrupt a waiting one ended with"""
+    without its plan's progress"""
     latest = (
         select(Run.id, Run.status)
         .where(
@@ -131,28 +130,6 @@ async def list_deep_research_progress(
         .limit(1)
         .lateral()
     )
-    progress = (
-        select(RunEvent.event["value"])
-        .select_from(RunEvent)
-        .join(Run, Run.id == RunEvent.run_id)
-        .where(
-            Run.thread_id == models.Thread.id,
-            Run.created_at >= asked.c.created_at,
-            RunEvent.type == EventType.CUSTOM,
-            RunEvent.event["name"].astext == "deep_research_progress",
-        )
-        .order_by(RunEvent.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    interrupt_id = (
-        select(RunEvent.event["outcome"]["interrupts"][0]["id"].astext)
-        .where(
-            RunEvent.run_id == latest.c.id,
-            RunEvent.type == EventType.RUN_FINISHED,
-        )
-        .scalar_subquery()
-    )
     async with sessions() as session:
         rows = (
             await session.execute(
@@ -164,8 +141,6 @@ async def list_deep_research_progress(
                     func.extract("epoch", func.now() - asked.c.created_at).label(
                         "elapsed_s"
                     ),
-                    progress.label("progress"),
-                    interrupt_id.label("interrupt_id"),
                 )
                 .select_from(models.Thread)
                 .join(latest, true())
@@ -194,11 +169,11 @@ async def list_deep_research_progress(
             else row.status,
             question=row.question,
             elapsed_s=float(row.elapsed_s),
-            steps=None if row.progress is None else row.progress["steps"],
-            round=None if row.progress is None else row.progress["round"],
-            max_rounds=None if row.progress is None else row.progress["maxRounds"],
-            note=None if row.progress is None else row.progress["note"],
-            interrupt_id=row.interrupt_id,
+            steps=None,
+            round=None,
+            max_rounds=None,
+            note=None,
+            interrupt_id=None,
         )
         for row in rows
     ]

@@ -15,7 +15,7 @@ from ag_ui.core import (
     RunStartedEvent,
     UserMessage,
 )
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 from sqlalchemy import (
     Row,
     and_,
@@ -25,6 +25,7 @@ from sqlalchemy import (
     false,
     func,
     insert,
+    literal_column,
     or_,
     select,
     true,
@@ -56,7 +57,7 @@ from src.features.runs.schemas import (
     RunResult,
     ToolUsage,
 )
-from src.features.runs.selects import COUNTS_AS_LATEST, DECISION_STANDS
+from src.features.runs.selects import COUNTS_AS_LATEST, DECISION_STANDS, page_start
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.models import Message, Thread
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
@@ -228,6 +229,87 @@ async def get_latest_run(
             )
         ).one()
     return RunRead.model_validate(row._asdict())
+
+
+async def get_paused_at(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID
+) -> datetime | None:
+    """When the thread's latest run that paused for the user, but a refused decision,
+    ended; none when none did"""
+    async with sessions() as session:
+        return await session.scalar(
+            select(func.max(models.Run.finished_at)).where(
+                models.Run.thread_id == thread_id,
+                models.Run.status == RunStatus.interrupted,
+                DECISION_STANDS,
+            )
+        )
+
+
+async def list_answers(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, since: UUID
+) -> dict[str, dict[str, JsonValue]]:
+    """The user's decisions in the resume of the thread's runs created since the run
+    since was, but refused ones, by the interrupt each answers"""
+    async with sessions() as session:
+        resumes = await session.scalars(
+            select(models.Run.input["resume"]).where(
+                models.Run.thread_id == thread_id,
+                DECISION_STANDS,
+                models.Run.created_at
+                >= select(models.Run.created_at)
+                .where(models.Run.id == since)
+                .scalar_subquery(),
+            )
+        )
+        return {
+            entry["interruptId"]: entry["payload"]
+            for resume in resumes
+            for entry in resume or []
+        }
+
+
+async def list_page_runs(
+    sessions: async_sessionmaker[AsyncSession],
+    thread_id: UUID,
+    before: datetime | None,
+    limit: int,
+) -> list[UUID]:
+    """The thread's runs, oldest first, from the first that started anew with one of
+    its latest limit messages, written before before when given, until the first that
+    started anew after them"""
+    starts = select(func.min(models.Run.created_at)).where(
+        models.Run.thread_id == thread_id,
+        COUNTS_AS_LATEST,
+        models.Run.input["resume"][0].is_(None),
+    )
+    async with sessions() as session:
+        return list(
+            (
+                await session.scalars(
+                    select(models.Run.id)
+                    .where(
+                        models.Run.thread_id == thread_id,
+                        COUNTS_AS_LATEST,
+                        models.Run.created_at
+                        >= starts.where(
+                            models.Run.created_at
+                            >= page_start(thread_id, before, limit)
+                        ).scalar_subquery(),
+                        true()
+                        if before is None
+                        else models.Run.created_at
+                        < func.coalesce(
+                            starts.where(
+                                models.Run.created_at >= before
+                            ).scalar_subquery(),
+                            literal_column("'infinity'::timestamptz"),
+                        ),
+                    )
+                    .order_by(models.Run.created_at, models.Run.id)
+                )
+            ).all()
+        )
 
 
 async def get_run_traceparent(
@@ -790,10 +872,11 @@ async def create_wake_tomorrow(
 async def get_answer_text(
     sessions: async_sessionmaker[AsyncSession],
     thread_id: UUID,
+    run_id: UUID,
     agent: str,
     message_id: str,
 ) -> str | None:
-    """The text of the message message_id that agent sent in a run of the thread, as
+    """The text of the message message_id that agent sent in the run of the thread, as
     it was last sent, or None when agent sent no such text"""
     async with sessions() as session:
         rows = (
@@ -801,6 +884,7 @@ async def get_answer_text(
                 select(models.RunEvent.type, models.RunEvent.event)
                 .join(models.Run, models.Run.id == models.RunEvent.run_id)
                 .where(
+                    models.Run.id == run_id,
                     models.Run.thread_id == thread_id,
                     models.RunEvent.agent == agent,
                     models.RunEvent.type.in_(

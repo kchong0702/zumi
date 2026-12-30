@@ -449,14 +449,14 @@ def test_a_yes_that_names_no_card_sends_nothing(
 
     assert mail_mcp.ran == []
     assert _text(answered) == "Yes to what?"
-    assert statuses == ["replaced"]
+    assert statuses == ["expired"]
 
 
 @pytest.mark.parametrize(
     ("asked", "ran", "statuses"),
     [
-        ("exactly", ["sent ali@example.com: 15 min late."], ["replaced", "auto"]),
-        ("no", [], ["replaced", "waiting"]),
+        ("exactly", ["sent ali@example.com: 15 min late."], ["expired", "auto"]),
+        ("no", [], ["expired", "waiting"]),
     ],
     ids=["said_yes", "only_asked_for_a_change"],
 )
@@ -991,7 +991,7 @@ def test_a_message_after_one_of_two_emails_was_sent_tells_zumi_which(
         for message in zumi.requests[-1]
         if message.type == "tool"
     }
-    assert statuses == ["allowed", "replaced"]
+    assert statuses == ["allowed", "expired"]
     assert "Sent." in results["c1"]
     assert "didn't finish" in results["c2"]
 
@@ -1262,7 +1262,7 @@ def test_a_message_replaces_the_providers_question(
 
     assert mail_mcp.ran == ["called ali@example.com: None"]
     assert _text(answered) == "Okay."
-    assert statuses == ["replaced"]
+    assert statuses == ["expired"]
 
 
 def test_an_always_allowed_action_still_shows_the_providers_question_on_one_card(

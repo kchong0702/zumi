@@ -5,19 +5,17 @@ from contextlib import suppress
 from uuid import UUID
 
 import structlog
-from ag_ui.core import BaseEvent, EventType
+from ag_ui.core import BaseEvent
 from psycopg import AsyncConnection, sql
-from sqlalchemy import Text, and_, cast, func, insert, select
+from sqlalchemy import Text, cast, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import DatabaseSettings, RunSettings
 from src.db.engine import psycopg_url
-from src.features.approvals.constants import ACTION_RAN
 from src.features.runs.constants import OPEN_STATUSES
 from src.features.runs.enums import RunSignal
 from src.features.runs.models import Run, RunEvent
 from src.features.runs.schemas import RunEventRead
-from src.features.sources.constants import SOURCES_CITED
 
 _CHANNEL = "run_events"
 """Notified with a run's id when the run records an event"""
@@ -82,8 +80,8 @@ class PostgresRunEventStream:
     async def _events(
         self, run_id: UUID, after: int
     ) -> tuple[bool, list[RunEventRead]]:
-        """Whether the run hasn't ended, and its events after the event id after but
-        sources_cited and action_ran ones, in order"""
+        """Whether the run hasn't ended, and its events after the event id after, in
+        order"""
         async with self._sessions() as session:
             running = (
                 await session.scalar(select(Run.status).where(Run.id == run_id))
@@ -95,12 +93,6 @@ class PostgresRunEventStream:
                     .where(
                         RunEvent.run_id == run_id,
                         RunEvent.id > after,
-                        ~and_(
-                            RunEvent.type == EventType.CUSTOM,
-                            RunEvent.event["name"].astext.in_(
-                                (SOURCES_CITED, ACTION_RAN)
-                            ),
-                        ),
                     )
                     .order_by(RunEvent.id)
                 )

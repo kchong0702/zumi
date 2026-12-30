@@ -5,13 +5,11 @@ from typing import Any, NotRequired, override
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
-from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.features.sources.constants import SOURCES_CITED
 from src.infrastructure.sources import (
     CITATION,
     SourceReader,
@@ -245,8 +243,8 @@ class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
-        """Says which snapshots the agent's answer and the wiki's notes cite when it
-        ends, so the run's end marks its reads of them cited"""
+        """Marks cited the run's reads of the snapshots the agent's answer and the
+        wiki's notes cite when it ends"""
         super().__init__()
         self._reader = reader
         """Reads and records the run's sources"""
@@ -255,12 +253,10 @@ class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
     async def aafter_agent(
         self, state: SourcesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Sends the ids of the snapshots the answer since the message the agent
-        started on cites, and of those and the images the wiki's pages cite or show,
-        as the sources_cited event"""
-        await adispatch_custom_event(
-            SOURCES_CITED, sorted(self._reader.cited_ids(_answer(state)))
-        )
+        """Marks cited the run's reads of the snapshots the answer since the message
+        the agent started on cites, but a refresh run's report, and of those and the
+        images the wiki's pages cite or show"""
+        await self._reader.mark_cited("" if state.get("refresh") else _answer(state))
         return None
 
 

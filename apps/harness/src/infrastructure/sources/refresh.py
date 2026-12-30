@@ -13,7 +13,6 @@ from src.features.sources.repository import (
     create_research_source_checks,
     create_source_version,
     get_source_to_check,
-    update_cited_reads,
 )
 from src.infrastructure.sources.citations import claims
 from src.infrastructure.sources.errors import SourceUnreadable
@@ -82,9 +81,8 @@ def outdated_claims(page: str, old_ids: list[str]) -> str:
 async def record_cited_sources(
     first_check_days: int, session: AsyncSession, run_id: UUID
 ) -> None:
-    """Marks the reads run_id cited and has each of their sources that may change
-    checked first_check_days from now, in session's transaction"""
-    await update_cited_reads(session, run_id)
+    """Has each source run_id cited that may change checked first_check_days from
+    now, in session's transaction"""
     await create_research_source_checks(
         session, run_id, timedelta(days=first_check_days), pinned
     )

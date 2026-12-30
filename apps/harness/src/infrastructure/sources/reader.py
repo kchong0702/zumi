@@ -22,6 +22,7 @@ from src.features.sources.repository import (
     get_snapshot_notes,
     get_user_source,
     list_run_sources,
+    update_cited_reads,
 )
 from src.features.sources.schemas import (
     PageNote,
@@ -617,7 +618,11 @@ class SourceReader:
             if path.stem not in shown:
                 path.unlink(missing_ok=True)
 
-    def cited_ids(self, answer: str) -> set[str]:
-        """The snapshot ids answer or any wiki page cites, and the ids of the images
-        any wiki page shows"""
-        return cited(self._wiki, answer) | cited(self._wiki, "", IMAGE_ID)
+    async def mark_cited(self, answer: str) -> None:
+        """Marks cited the run's reads of the snapshots answer or any wiki page cites,
+        and of the images any wiki page shows"""
+        await update_cited_reads(
+            self._sessions,
+            self._run_id,
+            cited(self._wiki, answer) | cited(self._wiki, "", IMAGE_ID),
+        )

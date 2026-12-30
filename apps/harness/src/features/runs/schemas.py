@@ -228,6 +228,22 @@ class RunConflict(BaseModel):
     another thread"""
 
 
+class AnswerToSave(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    run_id: UUID
+    """The run that sent the answer"""
+
+    message_id: str = Field(min_length=1)
+    """The messageId the answer was sent under"""
+
+
 class ForwardedProps(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -249,9 +265,9 @@ class ForwardedProps(BaseModel):
     )
     """The IANA name of the timezone the user is in, such as Europe/Paris"""
 
-    save: str | None = Field(default=None, min_length=1)
-    """The id of an earlier answer of the research agent's in the thread to save as a
-    note in the user's wiki"""
+    save: AnswerToSave | None = None
+    """An earlier answer of the research agent's in the thread to save as a note in
+    the user's wiki"""
 
     approval: str | None = Field(default=None, max_length=64)
     """The action waiting for the user that they were shown when they sent the

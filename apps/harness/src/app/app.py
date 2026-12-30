@@ -57,6 +57,7 @@ def create_app(container: Container | None = None) -> FastAPI:
             container.checkpointer(),
             container.learner_store(),
         )
+        app.state.checkpointer = container.checkpointer()
         app.state.learner_store = container.learner_store()
         app.state.memory = container.memory()
         async with container.runner().kept():
@@ -89,6 +90,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     }
     app.state.runner = container.runner()
     app.state.approvals = settings.approvals
+    app.state.deep_research = settings.deep_research
     app.state.learner = settings.learner
     app.state.quiz = settings.quiz
     app.state.spend = settings.spend

@@ -1,7 +1,8 @@
 import asyncio
 import logging
+import operator
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, NotRequired, TypedDict, override
+from typing import Annotated, Any, NotRequired, TypedDict, override
 from uuid import UUID
 
 from langchain.agents.middleware import (
@@ -10,13 +11,12 @@ from langchain.agents.middleware import (
     InterruptOnConfig,
     ToolCallRequest,
 )
-from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage, ToolCall, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
-from langgraph.types import Command
+from langgraph.types import Command, Overwrite
 from pydantic import JsonValue
 from x0_guardrail import Decision, Guardrail, Mode, Reason, Verdict
 
@@ -25,7 +25,6 @@ from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.approval_target import ReadTool, read_target
 from src.agents.zumi.errors import UnreadableTarget
 from src.agents.zumi.tell_time import user_time
-from src.features.approvals.constants import ACTION_RAN
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.shown import Shown, dump_shown
 from src.infrastructure import PRIVATE
@@ -41,10 +40,30 @@ class CheckedCall(TypedDict):
     it is denied for good"""
 
 
+class ActionRan(TypedDict):
+    tool_call_id: str
+    """The model's call"""
+
+    name: str
+    """The tool called"""
+
+    args: dict[str, JsonValue]
+    """What it was called with"""
+
+    description: str
+    """What the user is shown with the call, from dump_shown"""
+
+    status: ApprovalStatus
+    """always when the user always allows the tool, else auto"""
+
+
 class ApprovalState(AgentState):
     checked_calls: NotRequired[dict[str, CheckedCall]]
     """What was decided on each call of the latest model message that changes something,
     by tool call id"""
+
+    actions_ran: Annotated[NotRequired[list[ActionRan]], operator.add]
+    """The calls that ran without asking since the agent last started"""
 
 
 class ApprovalMiddleware(HumanInTheLoopMiddleware):
@@ -120,6 +139,13 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         )
 
     @override
+    async def abefore_agent(
+        self, state: ApprovalState, runtime: Runtime
+    ) -> dict[str, Any] | None:
+        """Starts with no calls that ran without asking"""
+        return {"actions_ran": Overwrite([])}
+
+    @override
     async def aafter_model(
         self, state: ApprovalState, runtime: Runtime
     ) -> dict[str, Any] | None:
@@ -153,7 +179,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         """Runs, refuses or asks the user about the call as was decided, asking without
-        the tool since LangGraph can't describe nested arguments, and tells of one that
+        the tool since LangGraph can't describe nested arguments, and records one that
         ran without asking"""
         call = request.tool_call
         if call["name"] not in self.interrupt_on:
@@ -171,19 +197,25 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             request.override(tool=None),
             lambda allowed: handler(allowed.override(tool=request.tool)),
         )
-        if verdict.decision == Decision.allow and not (
-            isinstance(result, ToolMessage) and result.status == "error"
+        if (
+            verdict.decision != Decision.allow
+            or not isinstance(result, ToolMessage)
+            or result.status == "error"
         ):
-            await adispatch_custom_event(
-                ACTION_RAN,
-                {
-                    "tool_call_id": call["id"],
-                    "name": call["name"],
-                    "args": call["args"],
-                    "description": checked["shown"],
-                    "status": ApprovalStatus.always
-                    if verdict.reason == Reason.always_allowed
-                    else ApprovalStatus.auto,
-                },
-            )
-        return result
+            return result
+        return Command(
+            update={
+                "messages": [result],
+                "actions_ran": [
+                    ActionRan(
+                        tool_call_id=call["id"],
+                        name=call["name"],
+                        args=call["args"],
+                        description=checked["shown"],
+                        status=ApprovalStatus.always
+                        if verdict.reason == Reason.always_allowed
+                        else ApprovalStatus.auto,
+                    )
+                ],
+            }
+        )

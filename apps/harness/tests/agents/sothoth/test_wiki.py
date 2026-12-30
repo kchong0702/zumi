@@ -1474,7 +1474,9 @@ def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
                     headers=realm.headers(),
                     json={
                         **_body(thread, str(uuid4()), "Save to wiki"),
-                        "forwardedProps": {"save": answer},
+                        "forwardedProps": {
+                            "save": {"runId": asked[0]["runId"], "messageId": answer}
+                        },
                     },
                 )
             )

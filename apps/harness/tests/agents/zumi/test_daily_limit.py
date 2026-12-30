@@ -231,7 +231,7 @@ def test_a_new_message_over_the_limit_replaces_the_action_that_waits(
 
     assert mail_mcp.ran == []
     assert _text(events) == OVER
-    assert statuses == ["replaced"]
+    assert statuses == ["expired"]
 
 
 def _planned(client: TestClient, realm: Realm, database: Engine) -> None:
