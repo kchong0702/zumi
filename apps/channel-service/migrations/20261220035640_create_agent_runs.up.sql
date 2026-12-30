@@ -13,6 +13,4 @@ CREATE TABLE agent_runs (
     CHECK ((source = 'app') = (channel_id IS NULL))
 );
 
-CREATE INDEX agent_runs_user_id_created_at_idx ON agent_runs (user_id, created_at);
-
 CREATE INDEX agent_runs_heartbeat_at_idx ON agent_runs (heartbeat_at) WHERE status = 'running';
