@@ -4,9 +4,20 @@ use uuid::Uuid;
 
 use super::RunId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type)]
-#[sqlx(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThreadId(Uuid);
+
+impl From<Uuid> for ThreadId {
+    fn from(id: Uuid) -> Self {
+        Self(id)
+    }
+}
+
+impl From<ThreadId> for Uuid {
+    fn from(id: ThreadId) -> Self {
+        id.0
+    }
+}
 
 impl FromStr for ThreadId {
     type Err = uuid::Error;
@@ -22,8 +33,7 @@ impl fmt::Display for ThreadId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadStatus {
     Idle,
     Busy,
