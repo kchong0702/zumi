@@ -2,16 +2,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from src.app.approvals import router as approvals_router
 from src.app.container import Container
 from src.app.experiments import router as experiments_router
-from src.app.handlers.exception import run_refused, service_exception
+from src.app.handlers.exception import invalid_answer, run_refused, service_exception
 from src.app.learner import router as learner_router
 from src.app.preferences import router as preferences_router
 from src.app.routers import api_router
 from src.app.sources import router as sources_router
 from src.core.config import get_settings
 from src.core.exceptions import ServiceException
-from src.features.runs.errors import RunRefused
+from src.features.runs.errors import InvalidAnswer, RunRefused
 from src.infrastructure import (
     configure_logging,
     configure_metrics,
@@ -71,6 +72,7 @@ def create_app(container: Container | None = None) -> FastAPI:
         exception_handlers={
             ServiceException: service_exception,
             RunRefused: run_refused,
+            InvalidAnswer: invalid_answer,
         },
     )
     app.state.sessions = container.sessions()
@@ -82,11 +84,13 @@ def create_app(container: Container | None = None) -> FastAPI:
         kind: served for served in container.agents() for kind in served.thread_kinds
     }
     app.state.runner = container.runner()
+    app.state.approvals = settings.approvals
     app.state.learner = settings.learner
     app.state.quiz = settings.quiz
     app.state.mark_model = container.sothoth.mark_model
     app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
+    app.include_router(approvals_router)
     app.include_router(learner_router)
     app.include_router(preferences_router)
     app.include_router(sources_router)

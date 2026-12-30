@@ -74,10 +74,11 @@ async def load_tools(
     run_tokens: RunTokenAuth | None,
     taken: Collection[str],
     interceptors: Sequence[ToolCallInterceptor] = (),
-    writes: Collection[str] = (),
+    *,
+    writes: bool = False,
 ) -> list[BaseTool]:
-    """The MCP server's read-only tools and those named in writes, but none named in
-    taken, called through interceptors with the run's tokens; none without an MCP
+    """The MCP server's read-only tools, and with writes its others too, but none named
+    in taken, called through interceptors with the run's tokens; none without an MCP
     server"""
     if mcp.url is None or run_tokens is None:
         return []
@@ -95,7 +96,7 @@ async def load_tools(
     withheld = [
         tool.name
         for tool in tools
-        if tool.name not in writes and not (tool.metadata or {}).get("readOnlyHint")
+        if not writes and not (tool.metadata or {}).get("readOnlyHint")
     ]
     if withheld:
         structlog.stdlib.get_logger().info(

@@ -40,6 +40,7 @@ def get_run_service(
         request.app.state.agents,
         threads,
         lambda: request.app.state.learner_store,
+        request.app.state.approvals.expires_after,
     )
 
 

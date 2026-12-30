@@ -10,7 +10,7 @@ def create_engine(settings: DatabaseSettings) -> AsyncEngine:
     return create_async_engine(
         settings.url.get_secret_value(),
         pool_size=settings.pool_size,
-        connect_args={"options": f"-c search_path={settings.schema_name}"},
+        connect_args={"options": f"-c search_path={settings.schema_name} -c jit=off"},
     )
 
 

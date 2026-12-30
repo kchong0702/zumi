@@ -951,7 +951,12 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
 
     run_id = str(events[0]["runId"])
     assert api.registered == [(run_id, USER)]
-    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
+    assert zumi.offered_tools[0] == {
+        "ask_research_agent",
+        *TASK_TOOLS,
+        "list_events",
+        "send_email",
+    }
     assert mcp.ran == ["list_events"]
     assert set(mcp.keys) == {"c-list_events"}
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
@@ -1011,7 +1016,12 @@ def test_an_mcp_tool_named_like_one_of_zumis_is_left_out(
     with _app(zumi, research, browser) as client, capture_logs() as logs:
         _run(client, realm, "Who wrote the first program?")
 
-    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
+    assert zumi.offered_tools[0] == {
+        "ask_research_agent",
+        *TASK_TOOLS,
+        "list_events",
+        "send_email",
+    }
     assert ran == []
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert {"ask_research_agent"} in [set(log.get("tools", ())) for log in logs]
@@ -1192,7 +1202,7 @@ def test_zumi_runs_without_mcp_tools_when_the_mcp_server_fails_the_listing(
     assert _text(events) == "Hi!"
 
 
-def test_an_mcp_write_tool_is_withheld_and_the_thread_keeps_answering(
+def test_an_mcp_write_tool_waits_for_the_user_and_the_thread_keeps_answering(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -1202,19 +1212,17 @@ def test_an_mcp_write_tool_is_withheld_and_the_thread_keeps_answering(
     zumi = ScriptedChatModel(
         replies=[
             _call("send_email", to="ada@example.org", body="Hello"),
-            AIMessage("I can't send email yet."),
             AIMessage("Hi again."),
         ]
     )
 
-    with _app(zumi, zumi, browser) as client, capture_logs() as logs:
+    with _app(zumi, zumi, browser) as client:
         first = _run(client, realm, "Email Ada hello")
         second = _run(client, realm, "hi")
 
-    assert "send_email" not in zumi.offered_tools[0]
     assert ran == []
-    assert {"send_email"} in [set(log.get("tools", ())) for log in logs]
-    assert (first[-1]["type"], second[-1]["type"]) == ("RUN_FINISHED", "RUN_FINISHED")
+    assert first[-1]["outcome"]["type"] == "interrupt"
+    assert second[-1]["type"] == "RUN_FINISHED"
     assert _text(second) == "Hi again."
 
 
@@ -1531,7 +1539,12 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_mcp_server(
 
     assert [e["type"] for e in events][-1] == "RUN_FINISHED"
     assert any(e.get("name") == "run_resumed" for e in events)
-    assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
+    assert zumi.offered_tools[0] == {
+        "ask_research_agent",
+        *TASK_TOOLS,
+        "list_events",
+        "send_email",
+    }
     assert mcp.ran == ["list_events"]
     assert set(mcp.run_ids) == {run_id}
     assert api.registered == [(run_id, USER)]

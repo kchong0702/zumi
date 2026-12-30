@@ -1,8 +1,10 @@
 from fastapi import Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.core.exceptions import ServiceException
-from src.features.runs.errors import RunRefused
+from src.features.runs.errors import InvalidAnswer, RunRefused
 from src.features.runs.schemas import RunConflict
 
 
@@ -22,4 +24,11 @@ async def run_refused(_: Request, error: RunRefused) -> JSONResponse:
                 message=error.message, run_id=error.run_id
             ).model_dump(by_alias=True)
         },
+    )
+
+
+async def invalid_answer(request: Request, error: InvalidAnswer) -> JSONResponse:
+    """Answers an answer that fits no action as FastAPI answers an invalid request"""
+    return await request_validation_exception_handler(
+        request, RequestValidationError(error.errors)
     )

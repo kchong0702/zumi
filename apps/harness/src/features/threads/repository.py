@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.features.runs.enums import RunErrorCode, RunStatus
 from src.features.runs.models import Run, RunEvent
-from src.features.runs.repository import _COUNTS_AS_LATEST
+from src.features.runs.selects import COUNTS_AS_LATEST
 from src.features.threads import models
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.schemas import DeepResearchProgress, MessageRead, ThreadRead
@@ -112,7 +112,7 @@ async def list_deep_research_progress(
         .where(
             Run.thread_id == models.Thread.id,
             Run.error_code.is_distinct_from(RunErrorCode.invalid_resume),
-            _COUNTS_AS_LATEST,
+            COUNTS_AS_LATEST,
         )
         .order_by(Run.created_at.desc())
         .limit(1)
@@ -125,7 +125,7 @@ async def list_deep_research_progress(
         .where(
             models.Message.thread_id == models.Thread.id,
             models.Message.role == MessageRole.user,
-            _COUNTS_AS_LATEST,
+            COUNTS_AS_LATEST,
         )
         .order_by(models.Message.created_at.desc())
         .limit(1)

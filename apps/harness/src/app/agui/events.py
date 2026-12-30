@@ -10,6 +10,7 @@ from collections.abc import (
 from contextlib import aclosing
 from datetime import UTC, datetime
 from functools import partial
+from typing import override
 from uuid import UUID, uuid4
 
 import anyio
@@ -19,6 +20,7 @@ from ag_ui.core import (
     BaseEvent,
     CustomEvent,
     EventType,
+    Interrupt,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedCancelledOutcome,
@@ -39,10 +41,11 @@ from ag_ui.core import (
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import START
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, StateUpdate
 from openai import OpenAIError
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -62,6 +65,12 @@ from src.features.runs.repository import create_run_event, update_run_end
 from src.features.runs.schemas import LeasedRun, RunResult
 from src.infrastructure import traced_run
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
+
+NOT_FINISHED = (
+    "This didn't finish: the user didn't say yes to it, or stopped it while it ran. "
+    "Follow their latest message."
+)
+"""What Zumi hears of an action it asked for once the chat goes on without it"""
 
 MESSAGE_UNREADABLE = "The saved message can't be read."
 """What a run whose saved turn can't be read ends with"""
@@ -118,12 +127,56 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+class _ResumingAgent(LangGraphAgent):
+    @override
+    def _build_command_from_agui_resume(
+        self, entries: list, *, open_interrupts: list[Interrupt] | None = None
+    ) -> Command:
+        """Each answer by the interrupt it is for, since several may wait at once"""
+        return Command(resume={entry.interrupt_id: entry.payload for entry in entries})
+
+
 class _SharedState:
     def __init__(self) -> None:
         """The agent's shared state as last saved and as the run's latest state event
         holds it"""
         self.saved: dict[str, object] = {}
         self.sent: dict[str, object] | None = None
+
+
+async def _turn_down(graph: CompiledStateGraph, thread_id: str) -> None:
+    """Closes every unfinished call of a thread that stopped at an action and keeps
+    what the finished ones did, without running again one allowed then stopped"""
+    config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+    state = await graph.aget_state(config)
+    if not state.interrupts:
+        return
+    messages = state.values["messages"]
+    asked = next(
+        message for message in reversed(messages) if isinstance(message, AIMessage)
+    )
+    done = {
+        message.tool_call_id for message in messages if isinstance(message, ToolMessage)
+    }
+    closed = [
+        ToolMessage(
+            NOT_FINISHED, name=call["name"], tool_call_id=call["id"], status="error"
+        )
+        for call in asked.tool_calls
+        if call["id"] not in done
+    ]
+    await graph.abulk_update_state(
+        config,
+        [
+            [
+                StateUpdate(values, as_node="tools")
+                for values in (
+                    *(task.result for task in state.tasks if task.result),
+                    {"messages": closed},
+                )
+            ]
+        ],
+    )
 
 
 async def _agent_events(
@@ -204,6 +257,8 @@ async def _agent_events(
                     else None,
                 )
                 return
+            if served.asks_approval and not turn.resume and goes_on is turn:
+                await _turn_down(graph, turn.thread_id)
             if turn.resume and not resumed:
                 state = await graph.aget_state(
                     {"configurable": {"thread_id": turn.thread_id}}
@@ -217,7 +272,7 @@ async def _agent_events(
                         code=RunErrorCode.invalid_resume,
                     )
                     return
-            agent = LangGraphAgent(
+            agent = _ResumingAgent(
                 name=served.name,
                 graph=graph,
                 config={
@@ -226,6 +281,7 @@ async def _agent_events(
                     "metadata": {
                         **graph.config.get("metadata", {}),
                         "run_id": turn.run_id,
+                        "approval": (turn.forwarded_props or {}).get("approval"),
                     },
                 },
                 enable_legacy_on_interrupt_event=False,
@@ -292,6 +348,13 @@ async def _agent_events(
                         )
                     ):
                         continue
+                    if (
+                        served.asks_approval
+                        and isinstance(event, RunFinishedEvent)
+                        and isinstance(event.outcome, RunFinishedInterruptOutcome)
+                    ):
+                        for interrupt in event.outcome.interrupts:
+                            interrupt.reason = "tool_call"
                     finished = finished or event.type in (
                         EventType.RUN_FINISHED,
                         EventType.RUN_ERROR,
@@ -319,11 +382,11 @@ async def _agent_events(
 
 class _RunTally:
     def __init__(
-        self, agent: str, started_at: datetime, usage: RunUsage | None
+        self, served: ServedAgent, started_at: datetime, usage: RunUsage | None
     ) -> None:
-        """Starts tallying what one run of agent, started at started_at, streams, with
-        the usage its calls count in, none when no process works on it"""
-        self.agent = agent
+        """Starts tallying what one run of the served agent, started at started_at,
+        streams, with the usage its calls count in, none when no process works on it"""
+        self.agent = served.name
         self._usage = usage
         self.shared = _SharedState()
         self._started_at = started_at
@@ -526,7 +589,7 @@ async def end_run(
             event_stream,
             owner,
             run_id,
-            _RunTally(served.name, started_at, None),
+            _RunTally(served, started_at, None),
             event,
             on_end,
         )
@@ -678,7 +741,7 @@ async def record_run(
         spend,
         partial(save_usage, sessions, user_id, turn.run_id),
     )
-    tally = _RunTally(served.name, started_at, usage)
+    tally = _RunTally(served, started_at, usage)
     props = turn.forwarded_props or {}
     source = "eval" if props.get("source") == "eval" else "real"
     with traced_run(

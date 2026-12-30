@@ -1,25 +1,56 @@
 from collections.abc import Callable
+from datetime import timedelta
+from typing import Annotated
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import ResumeEntry, RunAgentInput, UserMessage
+from langchain.agents.middleware.human_in_the_loop import (
+    Action,
+    ApproveDecision,
+    EditDecision,
+)
 from langgraph.store.base import BaseStore
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
+from src.agents.zumi.approval_actions import action
+from src.agents.zumi.approval_choices import always_allow
+from src.agents.zumi.approval_reply import says_yes
 from src.app.agui.events import user_text
 from src.app.agui.runner import Runner
 from src.app.agui.served_agent import ServedAgent
 from src.app.preferences import get_preferences
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
+from src.features.approvals.errors import ApprovalNotWaiting
+from src.features.approvals.repository import list_waiting_approvals
 from src.features.runs.enums import Delivery
-from src.features.runs.errors import RunExists, RunNotQueued, RunRefused, ThreadBusy
+from src.features.runs.errors import (
+    InvalidAnswer,
+    RunExists,
+    RunNotQueued,
+    RunRefused,
+    ThreadBusy,
+)
 from src.features.runs.repository import get_answer_text, get_run, update_queued_message
-from src.features.runs.schemas import ForwardedProps, RunRead
+from src.features.runs.schemas import (
+    Allow,
+    AllowEdited,
+    Answers,
+    Deny,
+    ForwardedProps,
+    RunRead,
+)
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
 from src.shared.background_work.enums import BackgroundWork
+
+_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
+    Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
+)
+"""How a user answers an action that waits for them"""
 
 
 class RunService:
@@ -30,14 +61,16 @@ class RunService:
         agents: dict[ThreadKind, ServedAgent],
         threads: ThreadService,
         learner_store: Callable[[], BaseStore],
+        approvals_expire_after: timedelta,
     ) -> None:
         """Holds the sessions on the harness's tables, this process's runner, the agent
-        serving each thread kind, the thread service and the users' preferences"""
+        serving each kind, the thread service, users' preferences and approvals' expiry"""
         self._sessions = sessions
         self._runner = runner
         self._agents = agents
         self._threads = threads
         self._learner_store = learner_store
+        self._approvals_expire_after = approvals_expire_after
 
     async def _answer_to_save(
         self,
@@ -70,6 +103,72 @@ class RunService:
             raise InvalidInput(f"No answer {props.save} in this thread to save")
         return answer
 
+    async def _answers(
+        self,
+        user_id: UUID,
+        run: RunAgentInput,
+        message: UserMessage | None,
+        props: ForwardedProps,
+        thread: ThreadRead,
+        served: ServedAgent,
+    ) -> Answers:
+        """The user's answers to what waits for them: the run's resume, or a yes to the
+        action they were shown when the whole message is one; none otherwise"""
+        if not served.asks_approval or await get_run(
+            self._sessions, user_id, run.run_id
+        ):
+            return Answers(resume=run.resume or [])
+        async with self._sessions() as session:
+            waiting = await list_waiting_approvals(
+                session, thread.id, self._approvals_expire_after
+            )
+        if message is not None:
+            shown = (
+                waiting.get(props.approval)
+                if props.approval is not None
+                and isinstance(message.content, str)
+                and says_yes(message.content)
+                else None
+            )
+            if shown is None:
+                return Answers(resume=[])
+            return Answers(
+                resume=[
+                    ResumeEntry(
+                        interrupt_id=shown.id,
+                        status="resolved",
+                        payload=ApproveDecision(type="approve"),
+                    )
+                ]
+            )
+        resume: list[ResumeEntry] = []
+        always: set[str] = set()
+        for entry in run.resume or []:
+            shown = waiting.get(entry.interrupt_id)
+            if shown is None:
+                raise RunRefused("The action no longer waits for an answer", None)
+            try:
+                answer = _APPROVAL_ANSWER.validate_python(entry.payload)
+            except ValidationError as error:
+                raise InvalidAnswer(error.errors()) from error
+            if isinstance(answer, Allow) and answer.always:
+                if not action(shown.tool).can_always_allow:
+                    raise InvalidInput(f"{shown.tool} asks every time")
+                always.add(shown.tool)
+            resume.append(
+                entry.model_copy(
+                    update={
+                        "payload": EditDecision(
+                            type="edit",
+                            edited_action=Action(name=shown.tool, args=answer.args),
+                        )
+                        if isinstance(answer, AllowEdited)
+                        else {"type": answer.type}
+                    }
+                )
+            )
+        return Answers(resume=resume, always_allowed=frozenset(always))
+
     async def _agent(self, user_id: UUID, run: RunRead) -> ServedAgent:
         """The agent that runs on the run's thread"""
         thread = await self._threads.get(user_id, str(run.thread_id))
@@ -95,6 +194,7 @@ class RunService:
         thread = await self._threads.get(user.id, run.thread_id)
         served = self._agents[thread.kind]
         saving = await self._answer_to_save(message, props, thread, served)
+        answered = await self._answers(user.id, run, message, props, thread, served)
         try:
             canonical = str(UUID(run.run_id)) == run.run_id
         except ValueError:
@@ -118,9 +218,9 @@ class RunService:
             thread_id=str(thread.id),
             run_id=run.run_id,
             messages=[]
-            if message is None
+            if message is None or answered.resume
             else [UserMessage(id=run.run_id, content=message.content)],
-            resume=run.resume or None,
+            resume=answered.resume or None,
             forwarded_props={
                 **props.model_dump(mode="json", exclude_none=True),
                 **({} if saving is None else {"mode": Mode.research}),
@@ -147,10 +247,16 @@ class RunService:
             if error.thread_id == thread.id:
                 return run.run_id
             raise RunRefused("The run id is taken", None) from error
+        except ApprovalNotWaiting as error:
+            raise RunRefused(
+                "The action no longer waits for an answer", None
+            ) from error
         except ThreadBusy as error:
             raise RunRefused(
                 "Another run is running on this thread", error.running_run_id
             ) from error
+        for tool in answered.always_allowed:
+            await always_allow(self._learner_store(), user.id, tool)
         return run.run_id
 
     async def cancel(self, user_id: UUID, run: RunRead) -> None:
