@@ -61,7 +61,7 @@ impl Catalog {
 
             let item = item.and_then(|item| {
                 if let Content::Server(server) = &item.content {
-                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                    for tool in server.tools().map(|(tool, _)| item.exposed(tool)) {
                         if own_tools.contains(&tool.as_str()) {
                             return Err(Problem::OwnTool(tool));
                         }

@@ -76,6 +76,7 @@ def _asked(
                     id=interrupt.id,
                     run_id=UUID(str(checkpoint.metadata["run_id"])),
                     **details,
+                    question=action.get("question"),
                     status=status,
                     expires_at=waits_until
                     if status == ApprovalStatus.waiting

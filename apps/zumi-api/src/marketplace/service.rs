@@ -13,7 +13,8 @@ use crate::connections::{self, Account, Connections, Consent, Linked, Unlinked};
 use super::{
     catalog::{Catalog, Content, Item, Server, SkillFiles},
     domain::{
-        Approval, Connected, Install, Listed, ProviderName, Status, is_loopback, reconnect_needed,
+        Approval, Connected, Install, Listed, Offered, ProviderName, Status, is_loopback,
+        reconnect_needed,
     },
     error::Error,
     repository::InstallRepository,
@@ -91,7 +92,7 @@ impl Marketplace {
                 let account = accounts.get(&server.provider);
                 listed.transport = Some("HTTP");
                 listed.url = Some(server.url.clone());
-                listed.tools.clone_from(&server.tools);
+                listed.tools = server.tools().map(|(tool, _)| tool.clone()).collect();
 
                 listed.provider =
                     self.connections
@@ -213,7 +214,14 @@ impl Marketplace {
                 install.digest = Some(digest.clone());
                 install.files = Some(files.clone());
             }
-            Content::Server(server) => install.tools = Some(server.tools.clone()),
+            Content::Server(server) => {
+                install.tools = Some(
+                    server
+                        .tools()
+                        .map(|(tool, _)| tool.clone())
+                        .collect::<Vec<_>>(),
+                );
+            }
         }
 
         let mut transaction = self.pool.begin().await?;
@@ -355,9 +363,8 @@ impl Marketplace {
             };
 
             server
-                .tools
-                .iter()
-                .any(|name| item.exposed(name) == tool)
+                .tools()
+                .any(|(name, _)| item.exposed(name) == tool)
                 .then_some(item.name.as_str())
         })
     }
@@ -382,15 +389,22 @@ impl Marketplace {
                     url: server.url.clone(),
                     provider: server.provider.clone(),
                     tools: server
-                        .tools
-                        .iter()
-                        .filter(|tool| {
+                        .tools()
+                        .filter(|(tool, _)| {
                             install
                                 .tools
                                 .as_ref()
                                 .is_some_and(|approved| approved.contains(tool))
                         })
-                        .map(|tool| (item.exposed(tool), tool.clone()))
+                        .map(|(tool, write)| {
+                            (
+                                item.exposed(tool),
+                                Offered {
+                                    name: tool.clone(),
+                                    write: write.cloned(),
+                                },
+                            )
+                        })
                         .collect(),
                     reconnect_needed: reconnect_needed(
                         item,

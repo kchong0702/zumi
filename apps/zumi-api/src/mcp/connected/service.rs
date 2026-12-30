@@ -6,40 +6,55 @@ use std::{
 
 use futures_util::future::join_all;
 use rmcp::{
-    Peer, RoleClient, ServiceExt,
+    ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
-        Implementation, JsonObject, ProtocolVersion, Tool, ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
+        ContentBlock, ElicitationCapability, FormElicitationCapability, Implementation, JsonObject,
+        ProtocolVersion, Tool, ToolAnnotations,
     },
-    service::ServiceError,
+    service::{ClientInitializeError, ServiceError},
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
 use secrecy::ExposeSecret;
 use serde_json::json;
+use sqlx::PgPool;
 use tokio::{join, time};
 use uuid::Uuid;
 
 use crate::{
     config,
     connections::{self, Connections},
-    marketplace::{self, Connected, Marketplace},
+    marketplace::{self, Connected, Marketplace, Offered},
+    mcp::{
+        domain::{CALLS_KEPT_FOR, Kept, Response, ToolCall},
+        repository::ToolCallRepository,
+    },
     tls,
 };
 
 use super::{
-    domain::{problem, readable, writes},
-    error::Failure,
+    domain::{Pending, asked, narrowed, problem, readable, reconnect, unknown, writes},
+    error::{Failure, NOT_RUN},
 };
 
 type Listed = Arc<Vec<Tool>>;
+
+enum Begun {
+    Run(Option<Pending>),
+    Asked(Pending),
+    Finished(CallToolResult),
+    Unknown,
+    OtherCall,
+}
 
 #[derive(Clone)]
 pub(crate) struct ConnectedTools {
     pub(crate) marketplace: Marketplace,
     connections: Connections,
     limits: Arc<config::Connections>,
+    calls: ToolCallRepository,
     listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
     failed: Arc<Mutex<HashMap<(Uuid, String), Instant>>>,
     banks: Arc<Mutex<HashSet<Uuid>>>,
@@ -51,15 +66,28 @@ async fn attempt<T, F: Future<Output = Result<T, ServiceError>>>(
     ask: impl Fn(Peer<RoleClient>) -> F,
 ) -> Result<T, Failure> {
     let session = ClientConfig::new(
-        ClientCapabilities::default(),
+        ClientCapabilities::builder()
+            .enable_elicitation_with(
+                ElicitationCapability::new().with_form(FormElicitationCapability::default()),
+            )
+            .build(),
         Implementation::new("zumi", env!("CARGO_PKG_VERSION")),
     )
     .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
-    .serve(StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(server.url.as_str()).auth_header(token),
-    ))
+    .serve_with_lifecycle(
+        StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(server.url.as_str()).auth_header(token),
+        ),
+        ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
+        },
+    )
     .await
-    .map_err(Box::new)?;
+    .map_err(|error| match error {
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => fallback,
+        error => Box::new(error),
+    })?;
 
     Ok(ask(session.peer().clone()).await?)
 }
@@ -69,6 +97,7 @@ impl ConnectedTools {
         marketplace: Marketplace,
         connections: Connections,
         limits: config::Connections,
+        pool: PgPool,
     ) -> Self {
         tls::install_provider();
 
@@ -76,6 +105,7 @@ impl ConnectedTools {
             marketplace,
             connections,
             limits: Arc::new(limits),
+            calls: ToolCallRepository::new(pool),
             listed: Arc::default(),
             failed: Arc::default(),
             banks: Arc::default(),
@@ -221,18 +251,23 @@ impl ConnectedTools {
             server
                 .tools
                 .iter()
-                .filter_map(|(exposed, name)| {
-                    let tool = listed
-                        .iter()
-                        .find(|tool| tool.name == *name && !writes(tool))?;
+                .filter_map(|(exposed, offered)| {
+                    let tool = listed.iter().find(|tool| {
+                        tool.name == offered.name && (offered.write.is_some() || !writes(tool))
+                    })?;
 
                     Some(
                         Tool::new(
                             exposed.clone(),
                             tool.description.clone().unwrap_or_default(),
-                            Arc::clone(&tool.input_schema),
+                            offered.write.as_ref().map_or_else(
+                                || Arc::clone(&tool.input_schema),
+                                |write| Arc::new(narrowed(&tool.input_schema, &write.arguments)),
+                            ),
                         )
-                        .with_annotations(ToolAnnotations::new().read_only(true)),
+                        .with_annotations(
+                            ToolAnnotations::new().read_only(offered.write.is_none()),
+                        ),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -243,11 +278,178 @@ impl ConnectedTools {
         [connected.concat(), memory].concat()
     }
 
+    async fn begin(
+        &self,
+        call: &ToolCall,
+        writes: bool,
+        choice: Option<&str>,
+    ) -> Result<Begun, sqlx::Error> {
+        if writes {
+            self.calls
+                .delete_older_than(call.user_id, CALLS_KEPT_FOR)
+                .await?;
+
+            if self.calls.insert(call, None).await? {
+                return Ok(Begun::Run(None));
+            }
+        }
+
+        let Some(Kept {
+            same_call,
+            response,
+        }) = self.calls.find(call).await?
+        else {
+            return Ok(Begun::Run(None));
+        };
+
+        if !same_call {
+            return Ok(Begun::OtherCall);
+        }
+
+        match response {
+            Some(Response::Finished(result)) => Ok(Begun::Finished(result)),
+            Some(Response::Asked(pending)) => {
+                let asked = Response::Asked(pending.clone());
+
+                if !choice.is_some_and(|choice| pending.offers(choice)) {
+                    Ok(Begun::Asked(pending))
+                } else if self.calls.update(call, None, Some(&asked)).await? {
+                    Ok(Begun::Run(Some(pending)))
+                } else {
+                    Ok(Begun::Unknown)
+                }
+            }
+            None if writes => Ok(Begun::Unknown),
+            None => Ok(Begun::Run(None)),
+        }
+    }
+
+    async fn run(
+        &self,
+        server: &Connected,
+        item: &str,
+        tool: &Offered,
+        call: &ToolCall,
+        answered: Option<(&Pending, &str)>,
+    ) -> Result<CallToolResult, sqlx::Error> {
+        let mut request = CallToolRequestParams::new(tool.name.clone());
+        request.arguments = Some(call.arguments.clone());
+
+        if let Some((pending, choice)) = answered {
+            request.input_responses = Some(pending.answered(choice));
+            request.request_state.clone_from(&pending.state);
+        }
+
+        let answer = self
+            .ask(call.user_id, server, |peer| {
+                let request = request.clone();
+                async move { peer.call_tool_once(request).await }
+            })
+            .await;
+
+        let (text, is_error) = match answer {
+            Ok(CallToolResponse::Complete(result)) => (readable(&result), result.is_error),
+            Ok(CallToolResponse::InputRequired(input)) => {
+                let result = if answered.is_some() {
+                    problem(format!(
+                        "{item} asked again after the user answered, so this wasn't done."
+                    ))
+                } else {
+                    let provider = self
+                        .connections
+                        .provider(&server.provider)
+                        .map_or_else(|| item.to_owned(), |provider| provider.name().to_owned());
+
+                    if let Some(pending) = Pending::read(provider, input) {
+                        let result = asked(&server.provider, &pending);
+                        let response = Response::Asked(pending);
+
+                        self.calls
+                            .delete_older_than(call.user_id, CALLS_KEPT_FOR)
+                            .await?;
+
+                        if !self.calls.insert(call, Some(&response)).await? {
+                            self.calls.update(call, Some(&response), None).await?;
+                        }
+
+                        return Ok(result);
+                    }
+
+                    problem(format!(
+                        "{item} asked the user something Zumi can't show, so this wasn't done."
+                    ))
+                };
+
+                self.calls
+                    .update(call, Some(&Response::Finished(result.clone())), None)
+                    .await?;
+
+                return Ok(result);
+            }
+            Ok(_) => return Ok(unknown(item)),
+            Err(Failure::Access(connections::Error::ReconnectNeeded)) => {
+                self.calls.delete(call).await?;
+                return Ok(reconnect(item));
+            }
+            Err(Failure::Ask(ServiceError::McpError(error)))
+                if tool.write.is_none() || NOT_RUN.contains(&error.code) =>
+            {
+                (error.message.into_owned(), Some(true))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = error.reason(),
+                    server = server.id,
+                    "an MCP server's tool failed"
+                );
+
+                if tool.write.is_some() && error.may_have_run() {
+                    return Ok(unknown(item));
+                }
+
+                self.calls.delete(call).await?;
+
+                return Ok(problem(if error.is_refused() {
+                    format!("{item} refused the request.")
+                } else {
+                    format!("{item} didn't answer. Try again later.")
+                }));
+            }
+        };
+
+        let mut cut: String = text.chars().take(self.limits.max_result_chars).collect();
+
+        if cut.len() < text.len() {
+            cut.push_str("\n[The rest was left out because it is too long.]");
+        }
+
+        let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
+        result.is_error = is_error;
+        result.structured_content = Some(json!({ "provider": server.provider }));
+
+        let kept = if tool.write.is_some() {
+            self.calls
+                .update(call, Some(&Response::Finished(result.clone())), None)
+                .await
+                .map(|_| ())
+        } else {
+            self.calls.delete(call).await
+        };
+
+        if let Err(error) = kept {
+            tracing::warn!(%error, "a connected tool's result could not be stored");
+        }
+
+        Ok(result)
+    }
+
     pub(crate) async fn call(
         &self,
         user: Uuid,
+        id: &str,
         name: &str,
-        arguments: Option<JsonObject>,
+        arguments: JsonObject,
+        choice: Option<&str>,
     ) -> Result<Option<CallToolResult>, marketplace::Error> {
         let Some(item) = self.marketplace.offers(name) else {
             return Ok(None);
@@ -264,70 +466,54 @@ impl ConnectedTools {
             ))));
         };
 
-        let reconnect = || {
-            problem(format!(
-                "Zumi can no longer use {item}. The user must reconnect it on the Skills & MCP page."
-            ))
-        };
-
         if server.reconnect_needed {
-            return Ok(Some(reconnect()));
+            return Ok(Some(reconnect(item)));
         }
 
-        if self
-            .server_tools(user, server)
-            .await
-            .iter()
-            .any(|listed| listed.name == *tool && writes(listed))
+        if tool.write.is_none()
+            && self
+                .server_tools(user, server)
+                .await
+                .iter()
+                .any(|listed| listed.name == tool.name && writes(listed))
         {
             return Ok(Some(problem(
                 "Zumi may not use this tool, since it can change things.".to_owned(),
             )));
         }
 
-        let mut request = CallToolRequestParams::new(tool.clone());
-        request.arguments = arguments;
-
-        let answer = self
-            .ask(user, server, |peer| {
-                let request = request.clone();
-                async move { peer.call_tool(request).await }
-            })
-            .await;
-
-        let (text, is_error) = match answer {
-            Ok(result) => (readable(&result), result.is_error),
-            Err(Failure::Access(connections::Error::ReconnectNeeded)) => {
-                return Ok(Some(reconnect()));
-            }
-            Err(Failure::Ask(ServiceError::McpError(error))) => {
-                (error.message.into_owned(), Some(true))
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = error.reason(),
-                    server = server.id,
-                    "an MCP server's tool failed"
-                );
-
-                return Ok(Some(problem(if error.is_refused() {
-                    format!("{item} refused the request.")
-                } else {
-                    format!("{item} didn't answer. Try again later.")
-                })));
-            }
-        };
-
-        let mut cut: String = text.chars().take(self.limits.max_result_chars).collect();
-
-        if cut.len() < text.len() {
-            cut.push_str("\n[The rest was left out because it is too long.]");
+        if let Some(write) = &tool.write
+            && let Some(argument) = arguments
+                .keys()
+                .find(|argument| !write.arguments.contains(argument))
+        {
+            return Ok(Some(problem(format!(
+                "Zumi can't use {argument} here. Leave it out."
+            ))));
         }
 
-        let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
-        result.is_error = is_error;
-        result.structured_content = Some(json!({ "provider": server.provider }));
+        let call = ToolCall {
+            user_id: user,
+            id: id.to_owned(),
+            tool: name.to_owned(),
+            arguments,
+        };
 
-        Ok(Some(result))
+        Ok(Some(
+            match self.begin(&call, tool.write.is_some(), choice).await? {
+                Begun::Run(answered) => {
+                    self.run(server, item, tool, &call, answered.as_ref().zip(choice))
+                        .await?
+                }
+                Begun::Asked(pending) => asked(&server.provider, &pending),
+                Begun::Finished(result) => result,
+                Begun::Unknown => unknown(item),
+                Begun::OtherCall => problem(
+                    "This wasn't done, because its tool call id was already used for another \
+                     call. Call the tool again."
+                        .to_owned(),
+                ),
+            },
+        ))
     }
 }
