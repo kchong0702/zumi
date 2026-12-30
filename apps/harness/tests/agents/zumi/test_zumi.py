@@ -363,6 +363,31 @@ def mcp(api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch) -> Iterator[McpSer
         yield found
 
 
+@pytest.fixture
+def schedule_mcp(
+    api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[McpServer]:
+    """An MCP server with a tool that lists jobs and one that schedules them"""
+    found = McpServer()
+    server = FastMCP("mcp")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def list_schedules() -> str:
+        """Lists the user's jobs"""
+        found.ran.append("list_schedules")
+        return "The user has no scheduled jobs."
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    def create_schedule(task: str) -> str:
+        """Schedules a job"""
+        found.ran.append("create_schedule")
+        return "Scheduled."
+
+    for url in _serve(_RunTokenCheck(server.streamable_http_app(), api, found)):
+        _use_mcp(url, monkeypatch)
+        yield found
+
+
 def _app(
     zumi: ScriptedChatModel,
     research: ScriptedChatModel,

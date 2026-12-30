@@ -56,9 +56,11 @@ async def load_tools(
     run_tokens: RunTokenAuth | None,
     taken: Collection[str],
     interceptors: Sequence[ToolCallInterceptor] = (),
+    writes: Collection[str] = (),
 ) -> list[BaseTool]:
-    """The MCP server's read-only tools not named in taken, called through interceptors
-    with the run's tokens; none without an MCP server"""
+    """The MCP server's read-only tools and those named in writes, but none named in
+    taken, called through interceptors with the run's tokens; none without an MCP
+    server"""
     if mcp.url is None or run_tokens is None:
         return []
     tools: list[BaseTool] = []
@@ -82,7 +84,9 @@ async def load_tools(
             "the agent runs without the MCP server's tools", exc_info=True
         )
     withheld = [
-        tool.name for tool in tools if not (tool.metadata or {}).get("readOnlyHint")
+        tool.name
+        for tool in tools
+        if tool.name not in writes and not (tool.metadata or {}).get("readOnlyHint")
     ]
     if withheld:
         structlog.stdlib.get_logger().info(
