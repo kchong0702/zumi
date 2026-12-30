@@ -6,9 +6,14 @@ use axum::http::{StatusCode, header::RETRY_AFTER};
 use keycloak_auth::{Keycloak, User};
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use telemetry::trace_headers;
+use uuid::Uuid;
 
-use crate::config;
+use crate::{
+    config,
+    domain::{NewThread, Thread},
+};
 
 pub(crate) use error::Error;
 
@@ -90,5 +95,31 @@ impl Harness {
         let request = self.request(Method::GET, path).query(query);
 
         self.send(user, request).await
+    }
+
+    pub(crate) async fn start_run(
+        &self,
+        user: &User,
+        thread: &NewThread,
+        run_id: Uuid,
+        message: &str,
+        forwarded_props: Value,
+    ) -> Result<(), Error> {
+        let request = self.request(Method::POST, "threads").json(thread);
+        let thread: Thread = self.send(user, request).await?;
+
+        let request = self.request(Method::POST, "runs").json(&json!({
+            "threadId": thread.id,
+            "runId": run_id,
+            "messages": [{ "id": run_id, "role": "user", "content": message }],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": forwarded_props,
+        }));
+
+        self.response(user, request).await?;
+
+        Ok(())
     }
 }

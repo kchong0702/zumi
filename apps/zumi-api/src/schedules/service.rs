@@ -3,7 +3,6 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use keycloak_auth::User;
 use reqwest::Method;
-use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::sleep;
@@ -11,7 +10,13 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
-use crate::{auth, auth::Auth, clients::harness::Harness, config};
+use crate::{
+    auth,
+    auth::Auth,
+    clients::harness::Harness,
+    config,
+    domain::{NewThread, ThreadKind},
+};
 
 use super::{
     domain::{
@@ -20,11 +25,6 @@ use super::{
     error::Error,
     repository::{ScheduleRepository, ScheduleRunRepository},
 };
-
-#[derive(Deserialize)]
-struct GeneralThread {
-    id: Uuid,
-}
 
 #[derive(Clone)]
 pub(crate) struct Schedules {
@@ -250,28 +250,18 @@ impl Schedules {
     async fn start_run(&self, due: &Due) -> Result<(), Error> {
         let user = self.auth.user(due.user_id).await?;
 
-        let thread: GeneralThread = self
-            .harness
-            .send(
-                &user,
-                self.harness
-                    .request(Method::POST, "threads")
-                    .json(&json!({ "kind": "general" })),
-            )
-            .await?;
+        let thread = NewThread {
+            kind: ThreadKind::General,
+            subject: None,
+        };
 
         self.harness
-            .response(
+            .start_run(
                 &user,
-                self.harness.request(Method::POST, "runs").json(&json!({
-                    "threadId": thread.id,
-                    "runId": due.run.id,
-                    "messages": [{ "id": due.run.id, "role": "user", "content": due.task }],
-                    "state": {},
-                    "tools": [],
-                    "context": [],
-                    "forwardedProps": { "source": "schedule", "timezone": due.timezone },
-                })),
+                &thread,
+                due.run.id,
+                &due.task,
+                json!({ "source": "schedule", "timezone": due.timezone }),
             )
             .await?;
 

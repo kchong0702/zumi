@@ -16,10 +16,11 @@ use uuid::Uuid;
 
 use crate::{
     clients::harness::{Error, Harness},
+    domain::{NewThread, Thread, ThreadKind},
     state::AppState,
 };
 
-use super::domain::{DeepResearch, Message, NewThread, Preferences, Thread, ThreadKind};
+use super::domain::{DeepResearch, Message, Preferences};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
