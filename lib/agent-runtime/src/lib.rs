@@ -1,12 +1,9 @@
-mod checkpoints;
 pub mod cli;
 pub mod config;
-pub mod db;
-mod domain;
-mod ends;
+mod models;
 pub mod proto;
-mod runs;
 pub mod server;
+mod services;
 mod signals;
-mod threads;
+pub mod storage;
 mod worker;

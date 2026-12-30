@@ -4,8 +4,7 @@ use std::{
 };
 
 use agent_runtime::{
-    config::{Config, Database, Ends, Environment, Leases, Server, Streams},
-    db,
+    config::{Config, Database, EndedRuns, Environment, Leases, Server, Streams},
     proto::{
         CreateRunRequest, Event, GetRunRequest, GetThreadRequest, LeaseRequest, LeaseResponse,
         MultitaskStrategy, Run, RunStatus, StreamRunRequest, StreamRunResponse, Thread,
@@ -17,7 +16,7 @@ use agent_runtime::{
         thread_service_client::ThreadServiceClient,
         worker_service_client::WorkerServiceClient,
     },
-    server,
+    server, storage,
 };
 use secrecy::SecretString;
 use sqlx::{ConnectOptions, PgConnection, PgPool, postgres::PgConnectOptions};
@@ -86,7 +85,7 @@ pub fn config(socket: PathBuf) -> Config {
             batch_linger: Duration::from_millis(10),
             events_retention: Duration::from_hours(168),
         },
-        ends: Ends {
+        ended_runs: EndedRuns {
             retry_after: RETRY_AFTER,
         },
     }
@@ -287,9 +286,9 @@ impl Runtime {
         let socket_dir = tempfile::tempdir().unwrap();
         let mut config = config(socket_dir.path().join("rt.sock"));
         change(&mut config);
-        let pool = db::connect(options, &config.database);
+        let pool = storage::connect(options, &config.database);
 
-        db::migrate(&pool, SCHEMA).await.unwrap();
+        storage::migrate(&pool, SCHEMA).await.unwrap();
 
         let socket = config.server.socket.clone();
         let (stop, stopped) = oneshot::channel::<()>();
