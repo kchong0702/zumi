@@ -84,7 +84,7 @@ Read [the architecture overview](../architecture/overview.md) for how an agent i
 ## Prompts
 
 - Never hardcode a system prompt or a middleware's prompt in Python. Both go in prompt files. A tool's description and error messages, and a failure reason the user sees, stay in the code they belong to.
-- Put an agent's system prompt in `src/agents/<agent>/system.md`. Add `system.<model_family>.md`, such as `system.claude.md`, only when one model family needs different wording.
+- Put an agent's system prompt in `src/agents/<agent>/system.md`. Add `system.<model_family>.md`, such as `system.claude.md`, only when one model family needs different wording. Zumi's is followed by `research.md` or `research_off.md`: put what holds only while the user has Research on in the first.
 - Put each middleware's prompt in its own file, named after the middleware's module, and read it with `read_prompt`. Mark where run data goes with a `$name` placeholder and fill it with `string.Template`, so braces in the prompt stay literal. Read a prompt that a model call fills once per path, such as through a `functools.cache` function, not on every call.
 - Start each prompt file with the front matter `read_prompt` validates: `version`, `description`, `author`, `date` and `status`. Quote `version`, such as `"1.10"`, because YAML reads an unquoted `1.10` as the number 1.1. Raise `version` and set `date` when you change the text.
 
