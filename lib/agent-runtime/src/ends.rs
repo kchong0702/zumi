@@ -9,7 +9,10 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     domain::{CancelReason, MultitaskStrategy, Run, RunId, RunStatus, ThreadId},
-    proto::{self, SettleEndsRequest, TakeEndsRequest, TakeEndsResponse, ends_server, parse_id},
+    proto::{
+        self, AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, PullEndedRunsRequest,
+        PullEndedRunsResponse, parse_id,
+    },
     signals::{self, Channel, Signals},
     threads::purge,
 };
@@ -79,6 +82,7 @@ async fn settle(pool: &PgPool, run_ids: &[RunId]) -> Result<(), EndsError> {
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct EndsService {
     pool: PgPool,
     signals: Signals,
@@ -133,12 +137,11 @@ impl EndsService {
     }
 }
 
-#[tonic::async_trait]
-impl ends_server::Ends for EndsService {
-    async fn take(
+impl EndsService {
+    pub(crate) async fn pull(
         &self,
-        request: Request<TakeEndsRequest>,
-    ) -> Result<Response<TakeEndsResponse>, Status> {
+        request: Request<PullEndedRunsRequest>,
+    ) -> Result<Response<PullEndedRunsResponse>, Status> {
         let request = request.into_inner();
 
         if request.graph_ids.is_empty() {
@@ -163,13 +166,16 @@ impl ends_server::Ends for EndsService {
         let retry_after = prost_types::Duration::try_from(self.retry_after)
             .map_err(|_| Status::internal("ends.retry_after is too long to send"))?;
 
-        Ok(Response::new(TakeEndsResponse {
+        Ok(Response::new(PullEndedRunsResponse {
             runs: runs.into_iter().map(proto::Run::from).collect(),
             retry_after: Some(retry_after),
         }))
     }
 
-    async fn settle(&self, request: Request<SettleEndsRequest>) -> Result<Response<()>, Status> {
+    pub(crate) async fn acknowledge(
+        &self,
+        request: Request<AcknowledgeEndedRunsRequest>,
+    ) -> Result<Response<AcknowledgeEndedRunsResponse>, Status> {
         let run_ids: Vec<RunId> = request
             .get_ref()
             .run_ids
@@ -179,6 +185,6 @@ impl ends_server::Ends for EndsService {
 
         settle(&self.pool, &run_ids).await?;
 
-        Ok(Response::new(()))
+        Ok(Response::new(AcknowledgeEndedRunsResponse {}))
     }
 }

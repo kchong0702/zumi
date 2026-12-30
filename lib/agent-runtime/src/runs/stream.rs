@@ -7,8 +7,8 @@ use tonic::Status;
 use crate::{
     domain::{RunId, RunStatus},
     proto::{
-        self, StoredEvent, StreamFrame,
-        stream_frame::{self, End},
+        self, StoredEvent, StreamRunResponse,
+        stream_run_response::{self, End},
     },
     signals::{self, Channel},
 };
@@ -17,7 +17,7 @@ use super::{RunsService, error::RunsError, list::find};
 
 const EVENTS_PER_READ: u16 = 1000;
 
-type Outbound = Sender<Result<StreamFrame, Status>>;
+type Outbound = Sender<Result<StreamRunResponse, Status>>;
 
 struct Row {
     status: RunStatus,
@@ -80,9 +80,9 @@ async fn read_events(
         .collect())
 }
 
-async fn send(outbound: &Outbound, frame: stream_frame::Frame) -> bool {
+async fn send(outbound: &Outbound, frame: stream_run_response::Frame) -> bool {
     outbound
-        .send(Ok(StreamFrame { frame: Some(frame) }))
+        .send(Ok(StreamRunResponse { frame: Some(frame) }))
         .await
         .is_ok()
 }
@@ -106,13 +106,13 @@ async fn follow_run(
         if shown != Some((row.status, row.attempt)) {
             shown = Some((row.status, row.attempt));
 
-            let status = stream_frame::Status {
+            let status = stream_run_response::Status {
                 status: proto::RunStatus::from(row.status).into(),
                 attempt: row.attempt,
                 last_event_id: row.last_event_id,
             };
 
-            if !send(outbound, stream_frame::Frame::Status(status)).await {
+            if !send(outbound, stream_run_response::Frame::Status(status)).await {
                 return Ok(());
             }
         }
@@ -124,7 +124,7 @@ async fn follow_run(
             for event in events {
                 after = event.id;
 
-                if !send(outbound, stream_frame::Frame::Event(event)).await {
+                if !send(outbound, stream_run_response::Frame::Event(event)).await {
                     return Ok(());
                 }
             }
@@ -145,7 +145,7 @@ async fn follow_run(
                 events_pruned: row.pruned,
             };
 
-            send(outbound, stream_frame::Frame::End(end)).await;
+            send(outbound, stream_run_response::Frame::End(end)).await;
 
             return Ok(());
         }

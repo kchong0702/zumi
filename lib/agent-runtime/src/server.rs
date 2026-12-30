@@ -27,8 +27,8 @@ use crate::{
     db,
     ends::EndsService,
     proto::{
-        checkpoints_server::CheckpointsServer, ends_server::EndsServer, runs_server::RunsServer,
-        threads_server::ThreadsServer, worker_server::WorkerServer,
+        checkpoint_service_server::CheckpointServiceServer, run_service_server::RunServiceServer,
+        thread_service_server::ThreadServiceServer, worker_service_server::WorkerServiceServer,
     },
     runs::RunsService,
     signals::Signals,
@@ -110,19 +110,20 @@ pub async fn serve(
 
     let (health, health_service) = tonic_health::server::health_reporter();
 
-    let runs = RunsService::new(
-        pool.clone(),
-        signals.clone(),
-        config.streams,
-        tasks.clone(),
-        stopping.clone(),
-    );
-
     let ends = EndsService::new(
         pool.clone(),
         signals.clone(),
         config.ends.retry_after,
         config.streams.poll_interval,
+        stopping.clone(),
+    );
+
+    let runs = RunsService::new(
+        pool.clone(),
+        signals.clone(),
+        config.streams,
+        ends,
+        tasks.clone(),
         stopping.clone(),
     );
 
@@ -139,27 +140,22 @@ pub async fn serve(
         .layer(OtelGrpcLayer::default())
         .add_service(health_service)
         .add_service(
-            RunsServer::new(runs)
+            RunServiceServer::new(runs)
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )
         .add_service(
-            ThreadsServer::new(ThreadsService::new(pool.clone()))
+            ThreadServiceServer::new(ThreadsService::new(pool.clone()))
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )
         .add_service(
-            EndsServer::new(ends)
+            CheckpointServiceServer::new(CheckpointsService::new(pool.clone()))
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )
         .add_service(
-            CheckpointsServer::new(CheckpointsService::new(pool.clone()))
-                .max_decoding_message_size(max_message_size)
-                .max_encoding_message_size(max_message_size),
-        )
-        .add_service(
-            WorkerServer::new(worker)
+            WorkerServiceServer::new(worker)
                 .max_decoding_message_size(max_message_size)
                 .max_encoding_message_size(max_message_size),
         )

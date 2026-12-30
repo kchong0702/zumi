@@ -5,14 +5,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from agent_runtime.enums import CancelReason, MultitaskStrategy, RunStatus, ThreadStatus
-from agent_runtime.generated import runs_pb2, threads_pb2
+from agent_runtime.generated import event_pb2, run_pb2, run_service_pb2, thread_pb2
 
 
-def _run_status(status: runs_pb2.RunStatus) -> RunStatus:
+def _run_status(status: run_pb2.RunStatus) -> RunStatus:
     """The run status a message's enum value names"""
-    return RunStatus(
-        runs_pb2.RunStatus.Name(status).removeprefix("RUN_STATUS_").lower()
-    )
+    return RunStatus(run_pb2.RunStatus.Name(status).removeprefix("RUN_STATUS_").lower())
 
 
 class RunRead(BaseModel):
@@ -72,7 +70,7 @@ class RunRead(BaseModel):
     """When it ended"""
 
     @classmethod
-    def from_proto(cls, run: runs_pb2.Run) -> Self:
+    def from_proto(cls, run: run_pb2.Run) -> Self:
         """Read the run from its message"""
         return cls(
             run_id=UUID(run.run_id),
@@ -80,7 +78,7 @@ class RunRead(BaseModel):
             graph_id=run.graph_id,
             status=_run_status(run.status),
             multitask_strategy=MultitaskStrategy(
-                runs_pb2.MultitaskStrategy.Name(run.multitask_strategy)
+                run_pb2.MultitaskStrategy.Name(run.multitask_strategy)
                 .removeprefix("MULTITASK_STRATEGY_")
                 .lower()
             ),
@@ -88,7 +86,7 @@ class RunRead(BaseModel):
             attempt=run.attempt,
             drains=run.drains,
             cancel_reason=CancelReason(
-                runs_pb2.CancelReason.Name(run.cancel_reason)
+                run_pb2.CancelReason.Name(run.cancel_reason)
                 .removeprefix("CANCEL_REASON_")
                 .lower()
             )
@@ -143,7 +141,7 @@ class TakenRunRead(BaseModel):
     """Its input"""
 
     @classmethod
-    def from_proto(cls, taken: runs_pb2.TakenRun) -> Self:
+    def from_proto(cls, taken: run_pb2.TakenRun) -> Self:
         """Read the taken run from its message"""
         return cls(run_id=UUID(taken.run_id), input=taken.input)
 
@@ -166,12 +164,12 @@ class ThreadRead(BaseModel):
     """The run whose answer the paused thread waits for"""
 
     @classmethod
-    def from_proto(cls, thread: threads_pb2.Thread) -> Self:
+    def from_proto(cls, thread: thread_pb2.Thread) -> Self:
         """Read the thread from its message"""
         return cls(
             thread_id=UUID(thread.thread_id),
             status=ThreadStatus(
-                threads_pb2.ThreadStatus.Name(thread.status)
+                thread_pb2.ThreadStatus.Name(thread.status)
                 .removeprefix("THREAD_STATUS_")
                 .lower()
             ),
@@ -199,7 +197,7 @@ class RunStatusRead(BaseModel):
     """The run's newest stored event id then, 0 when it has none"""
 
     @classmethod
-    def from_proto(cls, status: runs_pb2.StreamFrame.Status) -> Self:
+    def from_proto(cls, status: run_service_pb2.StreamRunResponse.Status) -> Self:
         """Read the status from its frame"""
         return cls(
             status=_run_status(status.status),
@@ -226,7 +224,7 @@ class RunEventRead(BaseModel):
     """What its handler sent"""
 
     @classmethod
-    def from_proto(cls, event: runs_pb2.StoredEvent) -> Self:
+    def from_proto(cls, event: event_pb2.StoredEvent) -> Self:
         """Read the event from its message"""
         return cls(
             id=event.id, attempt=event.attempt, type=event.type, payload=event.payload
@@ -245,6 +243,6 @@ class RunEndRead(BaseModel):
     """Whether the run ended long enough ago that its events are deleted"""
 
     @classmethod
-    def from_proto(cls, end: runs_pb2.StreamFrame.End) -> Self:
+    def from_proto(cls, end: run_service_pb2.StreamRunResponse.End) -> Self:
         """Read the end from its frame"""
         return cls(run=RunRead.from_proto(end.run), events_pruned=end.events_pruned)

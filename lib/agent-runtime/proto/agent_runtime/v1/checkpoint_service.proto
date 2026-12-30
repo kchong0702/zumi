@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "agent_runtime/v1/checkpoint.proto";
+import "agent_runtime/v1/write.proto";
+
+service CheckpointService {
+  rpc GetCheckpointTuple(GetCheckpointTupleRequest) returns (GetCheckpointTupleResponse);
+  rpc ListCheckpoints(ListCheckpointsRequest) returns (stream ListCheckpointsResponse);
+  rpc GetDeltaChannelHistory(GetDeltaChannelHistoryRequest) returns (GetDeltaChannelHistoryResponse);
+  rpc PutCheckpoint(PutCheckpointRequest) returns (PutCheckpointResponse);
+  rpc PutWrites(PutWritesRequest) returns (PutWritesResponse);
+  rpc DeleteThreadCheckpoints(DeleteThreadCheckpointsRequest) returns (DeleteThreadCheckpointsResponse);
+}
+
+message GetCheckpointTupleRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  optional string checkpoint_id = 3;
+}
+
+message GetCheckpointTupleResponse {
+  optional CheckpointTuple tuple = 1;
+}
+
+message ListCheckpointsRequest {
+  optional string thread_id = 1;
+  optional string checkpoint_ns = 2;
+  optional bytes metadata_filter = 3;
+  optional string before_checkpoint_id = 4;
+  optional int32 limit = 5;
+}
+
+message ListCheckpointsResponse {
+  CheckpointTuple tuple = 1;
+}
+
+message GetDeltaChannelHistoryRequest {
+  string thread_id = 1;
+  string checkpoint_ns = 2;
+  optional string checkpoint_id = 3;
+  repeated string channels = 4;
+}
+
+message GetDeltaChannelHistoryResponse {
+  map<string, ChannelHistory> channels = 1;
+}
+
+message PutCheckpointRequest {
+  string thread_id = 1;
+  PutCheckpoint checkpoint = 2;
+}
+
+message PutCheckpointResponse {}
+
+message PutWritesRequest {
+  string thread_id = 1;
+  PutWrites writes = 2;
+}
+
+message PutWritesResponse {}
+
+message DeleteThreadCheckpointsRequest {
+  string thread_id = 1;
+}
+
+message DeleteThreadCheckpointsResponse {}

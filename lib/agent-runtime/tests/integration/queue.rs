@@ -1,6 +1,6 @@
 use agent_runtime::proto::{
     CancelReason, CancelRunRequest, MultitaskStrategy, ReleaseThreadRequest, RunStatus,
-    SendNowRequest, ThreadStatus,
+    SendRunNowRequest, ThreadStatus,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::Code;
@@ -11,7 +11,7 @@ async fn cancel(runtime: &Runtime, run_id: &str) {
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: run_id.to_owned(),
             queued_only: false,
         })
@@ -242,7 +242,7 @@ async fn runs_that_yield_wait_until_the_pause_is_released(
     let changed = runtime
         .threads
         .clone()
-        .release(release(id()))
+        .release_thread(release(id()))
         .await
         .unwrap_err();
 
@@ -259,10 +259,12 @@ async fn runs_that_yield_wait_until_the_pause_is_released(
     let thread = runtime
         .threads
         .clone()
-        .release(release(paused.run_id))
+        .release_thread(release(paused.run_id))
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .thread
+        .unwrap();
 
     assert_eq!(thread.status(), ThreadStatus::Busy);
     assert_eq!(thread.active_run_id, Some(yielding.run_id));
@@ -323,12 +325,14 @@ async fn a_queued_run_sent_now_starts_over_the_pause(_: PgPoolOptions, options: 
     let sent = runtime
         .runs
         .clone()
-        .send_now(SendNowRequest {
+        .send_run_now(SendRunNowRequest {
             run_id: queued.run_id,
         })
         .await
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .run
+        .unwrap();
 
     assert_eq!(sent.status(), RunStatus::Pending);
     assert_eq!(

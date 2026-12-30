@@ -7,8 +7,9 @@ use tonic::{Request, Response, Status};
 use crate::{
     domain::{CancelReason, RunId, RunStatus, Thread, ThreadId, ThreadStatus},
     proto::{
-        self, CancelThreadRequest, DeleteThreadRequest, GetThreadRequest, ReleaseThreadRequest,
-        parse_id, threads_server,
+        CancelThreadRequest, CancelThreadResponse, DeleteThreadRequest, DeleteThreadResponse,
+        GetThreadRequest, GetThreadResponse, ReleaseThreadRequest, ReleaseThreadResponse, parse_id,
+        thread_service_server,
     },
     runs::{Ending, end, lock_thread, lock_unended_runs, promote, request_stop},
 };
@@ -124,47 +125,56 @@ impl ThreadsService {
 }
 
 #[tonic::async_trait]
-impl threads_server::Threads for ThreadsService {
-    async fn get(
+impl thread_service_server::ThreadService for ThreadsService {
+    async fn get_thread(
         &self,
         request: Request<GetThreadRequest>,
-    ) -> Result<Response<proto::Thread>, Status> {
+    ) -> Result<Response<GetThreadResponse>, Status> {
         let thread_id = parse_id("thread_id", &request.get_ref().thread_id)?;
 
         let thread = get(&self.pool, thread_id).await?;
 
-        Ok(Response::new(thread.into()))
+        Ok(Response::new(GetThreadResponse {
+            thread: Some(thread.into()),
+        }))
     }
 
-    async fn cancel(
+    async fn cancel_thread(
         &self,
         request: Request<CancelThreadRequest>,
-    ) -> Result<Response<proto::Thread>, Status> {
+    ) -> Result<Response<CancelThreadResponse>, Status> {
         let thread_id = parse_id("thread_id", &request.get_ref().thread_id)?;
 
         let thread = cancel(&self.pool, thread_id).await?;
 
-        Ok(Response::new(thread.into()))
+        Ok(Response::new(CancelThreadResponse {
+            thread: Some(thread.into()),
+        }))
     }
 
-    async fn release(
+    async fn release_thread(
         &self,
         request: Request<ReleaseThreadRequest>,
-    ) -> Result<Response<proto::Thread>, Status> {
+    ) -> Result<Response<ReleaseThreadResponse>, Status> {
         let request = request.into_inner();
         let thread_id = parse_id("thread_id", &request.thread_id)?;
         let interrupted_by = parse_id("interrupted_by", &request.interrupted_by)?;
 
         let thread = release(&self.pool, thread_id, interrupted_by).await?;
 
-        Ok(Response::new(thread.into()))
+        Ok(Response::new(ReleaseThreadResponse {
+            thread: Some(thread.into()),
+        }))
     }
 
-    async fn delete(&self, request: Request<DeleteThreadRequest>) -> Result<Response<()>, Status> {
+    async fn delete_thread(
+        &self,
+        request: Request<DeleteThreadRequest>,
+    ) -> Result<Response<DeleteThreadResponse>, Status> {
         let thread_id = parse_id("thread_id", &request.get_ref().thread_id)?;
 
         delete::delete(&self.pool, thread_id).await?;
 
-        Ok(Response::new(()))
+        Ok(Response::new(DeleteThreadResponse {}))
     }
 }

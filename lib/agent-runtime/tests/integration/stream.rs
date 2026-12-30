@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    CancelRunRequest, MultitaskStrategy, RunStatus, StoredEvent, StreamFrame, StreamRunRequest,
-    stream_frame,
+    CancelRunRequest, MultitaskStrategy, RunStatus, StoredEvent, StreamRunRequest,
+    StreamRunResponse, stream_run_response,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::timeout;
@@ -10,7 +10,7 @@ use tonic::{Code, Streaming};
 
 use crate::common::{Lessee, Runtime, WAIT, id, new_run, reason};
 
-async fn next(stream: &mut Streaming<StreamFrame>) -> stream_frame::Frame {
+async fn next(stream: &mut Streaming<StreamRunResponse>) -> stream_run_response::Frame {
     timeout(WAIT, stream.message())
         .await
         .expect("no stream frame arrived in time")
@@ -20,18 +20,18 @@ async fn next(stream: &mut Streaming<StreamFrame>) -> stream_frame::Frame {
         .unwrap()
 }
 
-fn status(frame: &stream_frame::Frame) -> Option<(RunStatus, i32)> {
+fn status(frame: &stream_run_response::Frame) -> Option<(RunStatus, i32)> {
     match frame {
-        stream_frame::Frame::Status(status) => Some((status.status(), status.attempt)),
+        stream_run_response::Frame::Status(status) => Some((status.status(), status.attempt)),
         _ => None,
     }
 }
 
-fn payloads(frames: &[stream_frame::Frame]) -> Vec<String> {
+fn payloads(frames: &[stream_run_response::Frame]) -> Vec<String> {
     frames
         .iter()
         .filter_map(|frame| match frame {
-            stream_frame::Frame::Event(event) => {
+            stream_run_response::Frame::Event(event) => {
                 Some(String::from_utf8(event.payload.clone()).unwrap())
             }
             _ => None,
@@ -55,7 +55,7 @@ async fn finished_run(runtime: &Runtime, events: &[&str]) -> (String, Vec<Stored
         .await
         .into_iter()
         .filter_map(|frame| match frame {
-            stream_frame::Frame::Event(event) => Some(event),
+            stream_run_response::Frame::Event(event) => Some(event),
             _ => None,
         })
         .collect();
@@ -89,7 +89,7 @@ async fn a_stream_follows_a_run_from_the_queue_to_its_end(
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: ahead.run_id,
             queued_only: false,
         })
@@ -111,7 +111,7 @@ async fn a_stream_follows_a_run_from_the_queue_to_its_end(
 
     worker.send_events(&["one"]).await;
 
-    let stream_frame::Frame::Event(first) = next(&mut stream).await else {
+    let stream_run_response::Frame::Event(first) = next(&mut stream).await else {
         panic!("expected the first event while the run is running");
     };
 
@@ -132,7 +132,7 @@ async fn a_stream_follows_a_run_from_the_queue_to_its_end(
         [(RunStatus::Success, 1)]
     );
 
-    let Some(stream_frame::Frame::End(end)) = rest.last() else {
+    let Some(stream_run_response::Frame::End(end)) = rest.last() else {
         panic!("expected End last, got {rest:?}");
     };
 
@@ -157,14 +157,17 @@ async fn a_stream_replays_only_the_events_after_its_cursor(
     ] {
         let frames = runtime.stream_to_end(&run_id, after).await;
 
-        let stream_frame::Frame::Status(first) = &frames[0] else {
+        let stream_run_response::Frame::Status(first) = &frames[0] else {
             panic!("expected Status first, got {frames:?}");
         };
 
         assert_eq!(first.status(), RunStatus::Success);
         assert_eq!(first.last_event_id, stored[2].id);
         assert_eq!(payloads(&frames), want, "after {after}");
-        assert!(matches!(frames.last(), Some(stream_frame::Frame::End(_))));
+        assert!(matches!(
+            frames.last(),
+            Some(stream_run_response::Frame::End(_))
+        ));
     }
 
     runtime.stop().await;
@@ -185,7 +188,7 @@ async fn an_unknown_run_cannot_be_streamed(_: PgPoolOptions, options: PgConnectO
     let refused = runtime
         .runs
         .clone()
-        .stream(StreamRunRequest {
+        .stream_run(StreamRunRequest {
             run_id: id(),
             after_event_id: -1,
         })
@@ -225,7 +228,7 @@ async fn a_stream_on_another_runtime_follows_the_run_live(
 
     worker.send_events(&["live"]).await;
 
-    let stream_frame::Frame::Event(event) = next(&mut stream).await else {
+    let stream_run_response::Frame::Event(event) = next(&mut stream).await else {
         panic!("expected the event");
     };
 

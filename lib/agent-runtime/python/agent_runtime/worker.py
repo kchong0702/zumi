@@ -18,17 +18,19 @@ from agent_runtime.errors import (
     RunInterrupted,
 )
 from agent_runtime.generated import (
-    checkpoints_pb2,
-    runs_pb2,
-    worker_pb2,
-    worker_pb2_grpc,
+    checkpoint_pb2,
+    event_pb2,
+    run_pb2,
+    worker_service_pb2,
+    worker_service_pb2_grpc,
+    write_pb2,
 )
 from agent_runtime.schemas import RunRead, TakenRunRead
 
 logger = logging.getLogger(__name__)
 
 type LeaseCall = grpc.aio.StreamStreamCall[
-    worker_pb2.LeaseRequest, worker_pb2.LeaseResponse
+    worker_service_pb2.LeaseRequest, worker_service_pb2.LeaseResponse
 ]
 
 
@@ -36,17 +38,19 @@ class _Lease:
     def __init__(self, max_message_size: int) -> None:
         """Queue a leased run's frames for its writer and match the core's answers to them"""
         self.max_message_size = max_message_size
-        self.frames: asyncio.Queue[worker_pb2.LeaseRequest] = asyncio.Queue(64)
-        self.answers: deque[asyncio.Future[worker_pb2.LeaseResponse]] = deque()
+        self.frames: asyncio.Queue[worker_service_pb2.LeaseRequest] = asyncio.Queue(64)
+        self.answers: deque[asyncio.Future[worker_service_pb2.LeaseResponse]] = deque()
         self.lost = False
         self.cancel_reason: CancelReason | None = None
 
-    async def send(self, request: worker_pb2.LeaseRequest) -> None:
+    async def send(self, request: worker_service_pb2.LeaseRequest) -> None:
         """Queue the frame after every frame sent before it"""
         self._check(request)
         await self.frames.put(request)
 
-    async def ask(self, request: worker_pb2.LeaseRequest) -> worker_pb2.LeaseResponse:
+    async def ask(
+        self, request: worker_service_pb2.LeaseRequest
+    ) -> worker_service_pb2.LeaseResponse:
         """Queue the frame and wait for the core's answer to it"""
         self._check(request)
         await self.frames.put(request)
@@ -56,7 +60,7 @@ class _Lease:
         self.answers.append(answer)
         return await answer
 
-    def _check(self, request: worker_pb2.LeaseRequest) -> None:
+    def _check(self, request: worker_service_pb2.LeaseRequest) -> None:
         """Refuse the frame when it is too large or the lease is gone"""
         if request.ByteSize() > self.max_message_size:
             raise PayloadTooLarge(
@@ -70,7 +74,7 @@ class _Lease:
 class RunContext:
     def __init__(
         self,
-        leased: worker_pb2.LeaseResponse.Leased,
+        leased: worker_service_pb2.LeaseResponse.Leased,
         lease: _Lease,
         draining: asyncio.Event,
     ) -> None:
@@ -84,28 +88,30 @@ class RunContext:
 
     async def emit(self, type: str, payload: bytes) -> None:
         """Add an event to the run's stream"""
-        event = runs_pb2.Event(type=type, payload=payload)
+        event = event_pb2.Event(type=type, payload=payload)
         await self._lease.send(
-            worker_pb2.LeaseRequest(
-                events=worker_pb2.LeaseRequest.Events(events=[event])
+            worker_service_pb2.LeaseRequest(
+                events=worker_service_pb2.LeaseRequest.Events(events=[event])
             )
         )
 
     async def take_steers(self) -> list[TakenRunRead]:
         """Take the input of the steer runs queued on the run's thread"""
         response = await self._lease.ask(
-            worker_pb2.LeaseRequest(take_steers=worker_pb2.LeaseRequest.TakeSteers())
+            worker_service_pb2.LeaseRequest(
+                take_steers=worker_service_pb2.LeaseRequest.TakeSteers()
+            )
         )
         return [TakenRunRead.from_proto(run) for run in response.steers.runs]
 
     async def save(
-        self, frame: checkpoints_pb2.PutCheckpoint | checkpoints_pb2.PutWrites
+        self, frame: checkpoint_pb2.PutCheckpoint | write_pb2.PutWrites
     ) -> None:
         """Save a checkpoint or its writes with the events emitted before it"""
-        if isinstance(frame, checkpoints_pb2.PutCheckpoint):
-            await self._lease.ask(worker_pb2.LeaseRequest(put_checkpoint=frame))
+        if isinstance(frame, checkpoint_pb2.PutCheckpoint):
+            await self._lease.ask(worker_service_pb2.LeaseRequest(put_checkpoint=frame))
         else:
-            await self._lease.ask(worker_pb2.LeaseRequest(put_writes=frame))
+            await self._lease.ask(worker_service_pb2.LeaseRequest(put_writes=frame))
 
 
 @dataclass(frozen=True)
@@ -134,50 +140,56 @@ def find_lease(run_id: UUID) -> RunContext | None:
 
 
 def _finish(
-    status: runs_pb2.RunStatus,
+    status: run_pb2.RunStatus,
     *,
     error_code: str | None = None,
     error: str | None = None,
     result: bytes | None = None,
-) -> worker_pb2.LeaseRequest:
+) -> worker_service_pb2.LeaseRequest:
     """The frame that ends the lease with the status"""
-    return worker_pb2.LeaseRequest(
-        finish=worker_pb2.LeaseRequest.Finish(
+    return worker_service_pb2.LeaseRequest(
+        finish=worker_service_pb2.LeaseRequest.Finish(
             status=status, error_code=error_code, error=error, result=result
         )
     )
 
 
-async def _run(handler: GraphHandler, ctx: RunContext) -> worker_pb2.LeaseRequest:
+async def _run(
+    handler: GraphHandler, ctx: RunContext
+) -> worker_service_pb2.LeaseRequest:
     """Run the handler and return the frame that ends the lease"""
     timeout = asyncio.timeout(handler.timeout.total_seconds())
     try:
         async with timeout:
             result = await handler.run(ctx)
     except RunInterrupted as interrupted:
-        return _finish(runs_pb2.RUN_STATUS_INTERRUPTED, result=interrupted.result)
+        return _finish(run_pb2.RUN_STATUS_INTERRUPTED, result=interrupted.result)
     except RunFailed as failed:
         return _finish(
-            runs_pb2.RUN_STATUS_ERROR,
+            run_pb2.RUN_STATUS_ERROR,
             error_code=failed.code,
             error=failed.message,
             result=failed.result,
         )
     except RunDrained:
-        return worker_pb2.LeaseRequest(requeue=worker_pb2.LeaseRequest.Requeue())
+        return worker_service_pb2.LeaseRequest(
+            requeue=worker_service_pb2.LeaseRequest.Requeue()
+        )
     except Exception as error:
         if timeout.expired():
-            return _finish(runs_pb2.RUN_STATUS_ERROR, error_code="timeout")
+            return _finish(run_pb2.RUN_STATUS_ERROR, error_code="timeout")
         if isinstance(error, handler.retry_on):
             logger.warning(
                 "run %s failed and goes back to the queue",
                 ctx.run.run_id,
                 exc_info=True,
             )
-            return worker_pb2.LeaseRequest(retry=worker_pb2.LeaseRequest.Retry())
+            return worker_service_pb2.LeaseRequest(
+                retry=worker_service_pb2.LeaseRequest.Retry()
+            )
         logger.exception("run %s failed", ctx.run.run_id)
-        return _finish(runs_pb2.RUN_STATUS_ERROR, error_code="unhandled")
-    return _finish(runs_pb2.RUN_STATUS_SUCCESS, result=result)
+        return _finish(run_pb2.RUN_STATUS_ERROR, error_code="unhandled")
+    return _finish(run_pb2.RUN_STATUS_SUCCESS, result=result)
 
 
 async def _write(call: LeaseCall, lease: _Lease) -> None:
@@ -190,9 +202,9 @@ async def _write(call: LeaseCall, lease: _Lease) -> None:
 
 
 async def _read(
-    responses: AsyncIterator[worker_pb2.LeaseResponse],
+    responses: AsyncIterator[worker_service_pb2.LeaseResponse],
     lease: _Lease,
-    task: asyncio.Task[worker_pb2.LeaseRequest],
+    task: asyncio.Task[worker_service_pb2.LeaseRequest],
 ) -> None:
     """Answer the lease's saves and steers, cancel its handler, and return at Done"""
     try:
@@ -204,7 +216,7 @@ async def _read(
                         answer.set_result(response)
                 case "cancel":
                     lease.cancel_reason = CancelReason(
-                        runs_pb2.CancelReason.Name(response.cancel.reason)
+                        run_pb2.CancelReason.Name(response.cancel.reason)
                         .removeprefix("CANCEL_REASON_")
                         .lower()
                     )
@@ -224,8 +236,8 @@ async def _read(
 
 
 async def _end(
-    task: asyncio.Task[worker_pb2.LeaseRequest], lease: _Lease
-) -> worker_pb2.LeaseRequest | None:
+    task: asyncio.Task[worker_service_pb2.LeaseRequest], lease: _Lease
+) -> worker_service_pb2.LeaseRequest | None:
     """The frame that ends the lease once the handler is done, or None when it is lost"""
     await asyncio.wait([task])
     if lease.lost:
@@ -233,9 +245,9 @@ async def _end(
     if not task.cancelled():
         return task.result()
     if lease.cancel_reason is not None:
-        return _finish(runs_pb2.RUN_STATUS_CANCELLED)
+        return _finish(run_pb2.RUN_STATUS_CANCELLED)
     logger.error("a run's handler was cancelled without a Cancel from the runtime")
-    return _finish(runs_pb2.RUN_STATUS_ERROR, error_code="unhandled")
+    return _finish(run_pb2.RUN_STATUS_ERROR, error_code="unhandled")
 
 
 class Worker:
@@ -249,7 +261,7 @@ class Worker:
         max_message_size: int,
     ) -> None:
         """Run the handlers' graphs, at most concurrency runs at a time"""
-        self._stub = worker_pb2_grpc.WorkerStub(channel)
+        self._stub = worker_service_pb2_grpc.WorkerServiceStub(channel)
         self._handlers = handlers
         self._concurrency = concurrency
         self._shutdown_grace = shutdown_grace
@@ -286,8 +298,8 @@ class Worker:
         responses = aiter(call)
         try:
             await call.write(
-                worker_pb2.LeaseRequest(
-                    acquire=worker_pb2.LeaseRequest.Acquire(
+                worker_service_pb2.LeaseRequest(
+                    acquire=worker_service_pb2.LeaseRequest.Acquire(
                         graph_ids=list(self._handlers)
                     )
                 )
@@ -297,7 +309,9 @@ class Worker:
                 return
             if self._draining.is_set():
                 await call.write(
-                    worker_pb2.LeaseRequest(requeue=worker_pb2.LeaseRequest.Requeue())
+                    worker_service_pb2.LeaseRequest(
+                        requeue=worker_service_pb2.LeaseRequest.Requeue()
+                    )
                 )
                 async for _ in responses:
                     pass
@@ -307,8 +321,10 @@ class Worker:
             call.cancel()
 
     async def _wait_for_lease(
-        self, call: LeaseCall, responses: AsyncIterator[worker_pb2.LeaseResponse]
-    ) -> worker_pb2.LeaseResponse | None:
+        self,
+        call: LeaseCall,
+        responses: AsyncIterator[worker_service_pb2.LeaseResponse],
+    ) -> worker_service_pb2.LeaseResponse | None:
         """The core's first answer, Leased or Stopped, asking it to stop once draining"""
         read = asyncio.ensure_future(anext(responses, None))
         draining = asyncio.ensure_future(self._draining.wait())
@@ -316,7 +332,9 @@ class Worker:
             await asyncio.wait([read, draining], return_when=asyncio.FIRST_COMPLETED)
             if not read.done():
                 await call.write(
-                    worker_pb2.LeaseRequest(stop=worker_pb2.LeaseRequest.Stop())
+                    worker_service_pb2.LeaseRequest(
+                        stop=worker_service_pb2.LeaseRequest.Stop()
+                    )
                 )
             return await read
         finally:
@@ -326,8 +344,8 @@ class Worker:
     async def _hold(
         self,
         call: LeaseCall,
-        responses: AsyncIterator[worker_pb2.LeaseResponse],
-        leased: worker_pb2.LeaseResponse.Leased,
+        responses: AsyncIterator[worker_service_pb2.LeaseResponse],
+        leased: worker_service_pb2.LeaseResponse.Leased,
     ) -> None:
         """Run the leased run's handler and end its lease"""
         lease = _Lease(self._max_message_size)

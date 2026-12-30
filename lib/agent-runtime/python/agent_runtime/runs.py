@@ -7,7 +7,7 @@ from uuid import UUID
 import grpc
 
 from agent_runtime.enums import MultitaskStrategy, RunStatus
-from agent_runtime.generated import runs_pb2, runs_pb2_grpc
+from agent_runtime.generated import run_service_pb2, run_service_pb2_grpc
 from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.schemas import (
     CreatedRunRead,
@@ -21,8 +21,8 @@ from agent_runtime.schemas import (
 
 class RunsClient:
     def __init__(self, channel: grpc.aio.Channel) -> None:
-        """Call the runtime's Runs service over the channel"""
-        self._stub = runs_pb2_grpc.RunsStub(channel)
+        """Call the runtime's RunService over the channel"""
+        self._stub = run_service_pb2_grpc.RunServiceStub(channel)
 
     async def create(
         self,
@@ -37,8 +37,8 @@ class RunsClient:
     ) -> CreatedRunRead:
         """Create the run on the thread, or return the run that already has its id"""
         with refusals():
-            response = await self._stub.Create(
-                runs_pb2.CreateRunRequest(
+            response = await self._stub.CreateRun(
+                run_service_pb2.CreateRunRequest(
                     run_id=str(run_id),
                     thread_id=str(thread_id),
                     graph_id=graph_id,
@@ -56,16 +56,17 @@ class RunsClient:
     async def get(self, run_id: UUID) -> RunRead:
         """The run with the id"""
         with refusals():
-            response = await self._stub.Get(
-                runs_pb2.GetRunRequest(run_id=str(run_id)), metadata=traceparent()
+            response = await self._stub.GetRun(
+                run_service_pb2.GetRunRequest(run_id=str(run_id)),
+                metadata=traceparent(),
             )
         return RunRead.from_proto(response.run)
 
     async def get_input(self, run_id: UUID) -> bytes:
         """The input the run was created or updated with"""
         with refusals():
-            response = await self._stub.Get(
-                runs_pb2.GetRunRequest(run_id=str(run_id), include_input=True),
+            response = await self._stub.GetRun(
+                run_service_pb2.GetRunRequest(run_id=str(run_id), include_input=True),
                 metadata=traceparent(),
             )
         return response.input
@@ -83,7 +84,7 @@ class RunsClient:
         page_token: str | None = None,
     ) -> RunPageRead:
         """One page of the runs that match every filter given, newest first"""
-        request = runs_pb2.ListRunsRequest(
+        request = run_service_pb2.ListRunsRequest(
             thread_ids=[str(thread_id) for thread_id in thread_ids],
             run_ids=[str(run_id) for run_id in run_ids],
             statuses=[f"RUN_STATUS_{status.upper()}" for status in statuses],
@@ -95,7 +96,7 @@ class RunsClient:
         if created_before:
             request.created_before.FromDatetime(created_before)
         with refusals():
-            response = await self._stub.List(request, metadata=traceparent())
+            response = await self._stub.ListRuns(request, metadata=traceparent())
         return RunPageRead(
             runs=[RunRead.from_proto(run) for run in response.runs],
             next_page_token=response.next_page_token or None,
@@ -104,28 +105,31 @@ class RunsClient:
     async def update(self, run_id: UUID, *, input: bytes) -> RunRead:
         """Replace the input of the queued run"""
         with refusals():
-            run = await self._stub.Update(
-                runs_pb2.UpdateRunRequest(run_id=str(run_id), input=input),
+            response = await self._stub.UpdateRun(
+                run_service_pb2.UpdateRunRequest(run_id=str(run_id), input=input),
                 metadata=traceparent(),
             )
-        return RunRead.from_proto(run)
+        return RunRead.from_proto(response.run)
 
     async def send_now(self, run_id: UUID) -> RunRead:
         """Move the queued run to the front and stop the thread's active run"""
         with refusals():
-            run = await self._stub.SendNow(
-                runs_pb2.SendNowRequest(run_id=str(run_id)), metadata=traceparent()
+            response = await self._stub.SendRunNow(
+                run_service_pb2.SendRunNowRequest(run_id=str(run_id)),
+                metadata=traceparent(),
             )
-        return RunRead.from_proto(run)
+        return RunRead.from_proto(response.run)
 
     async def cancel(self, run_id: UUID, *, queued_only: bool = False) -> RunRead:
         """Cancel the run, or with queued_only only while it is queued"""
         with refusals():
-            run = await self._stub.Cancel(
-                runs_pb2.CancelRunRequest(run_id=str(run_id), queued_only=queued_only),
+            response = await self._stub.CancelRun(
+                run_service_pb2.CancelRunRequest(
+                    run_id=str(run_id), queued_only=queued_only
+                ),
                 metadata=traceparent(),
             )
-        return RunRead.from_proto(run)
+        return RunRead.from_proto(response.run)
 
     async def join_stream(
         self,
@@ -135,8 +139,10 @@ class RunsClient:
         cancel_on_disconnect: bool = False,
     ) -> AsyncGenerator[RunStatusRead | RunEventRead | RunEndRead]:
         """The run's status, its events after last_event_id, then its end"""
-        call = self._stub.Stream(
-            runs_pb2.StreamRunRequest(run_id=str(run_id), after_event_id=last_event_id),
+        call = self._stub.StreamRun(
+            run_service_pb2.StreamRunRequest(
+                run_id=str(run_id), after_event_id=last_event_id
+            ),
             metadata=traceparent(),
         )
         ended = False

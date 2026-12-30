@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+message Event {
+  string type = 1;
+  bytes payload = 2;
+}
+
+message StoredEvent {
+  int64 id = 1;
+  int32 attempt = 2;
+  string type = 3;
+  bytes payload = 4;
+}

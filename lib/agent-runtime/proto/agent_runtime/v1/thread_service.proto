@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package agent_runtime.v1;
+
+import "agent_runtime/v1/thread.proto";
+
+service ThreadService {
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
+  rpc CancelThread(CancelThreadRequest) returns (CancelThreadResponse);
+  rpc ReleaseThread(ReleaseThreadRequest) returns (ReleaseThreadResponse);
+  rpc DeleteThread(DeleteThreadRequest) returns (DeleteThreadResponse);
+}
+
+message GetThreadRequest {
+  string thread_id = 1;
+}
+
+message GetThreadResponse {
+  Thread thread = 1;
+}
+
+message CancelThreadRequest {
+  string thread_id = 1;
+}
+
+message CancelThreadResponse {
+  Thread thread = 1;
+}
+
+message ReleaseThreadRequest {
+  string thread_id = 1;
+  string interrupted_by = 2;
+}
+
+message ReleaseThreadResponse {
+  Thread thread = 1;
+}
+
+message DeleteThreadRequest {
+  string thread_id = 1;
+}
+
+message DeleteThreadResponse {}

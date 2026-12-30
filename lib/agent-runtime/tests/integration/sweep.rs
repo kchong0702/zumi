@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use agent_runtime::proto::{
     CancelReason, CancelRunRequest, DeleteThreadRequest, MultitaskStrategy, RunStatus,
-    ThreadStatus, stream_frame,
+    ThreadStatus, stream_run_response,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::sleep;
@@ -137,8 +137,8 @@ async fn events_past_their_retention_are_deleted(_: PgPoolOptions, options: PgCo
     assert!(matches!(
         frames.as_slice(),
         [
-            stream_frame::Frame::Status(_),
-            stream_frame::Frame::End(stream_frame::End {
+            stream_run_response::Frame::Status(_),
+            stream_run_response::Frame::End(stream_run_response::End {
                 events_pruned: true,
                 ..
             })
@@ -160,7 +160,7 @@ async fn a_deleted_thread_left_behind_is_purged(_: PgPoolOptions, options: PgCon
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: created.run_id,
             queued_only: false,
         })
@@ -169,7 +169,7 @@ async fn a_deleted_thread_left_behind_is_purged(_: PgPoolOptions, options: PgCon
     runtime
         .threads
         .clone()
-        .delete(DeleteThreadRequest {
+        .delete_thread(DeleteThreadRequest {
             thread_id: thread_id.clone(),
         })
         .await

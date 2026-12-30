@@ -20,7 +20,12 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
 from agent_runtime.errors import LeaseLost
-from agent_runtime.generated import checkpoints_pb2, checkpoints_pb2_grpc
+from agent_runtime.generated import (
+    checkpoint_pb2,
+    checkpoint_service_pb2,
+    checkpoint_service_pb2_grpc,
+    write_pb2,
+)
 from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.runtime import AgentRuntime
 from agent_runtime.worker import RunContext, find_lease
@@ -37,14 +42,14 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
     ) -> None:
         """Keep LangGraph checkpoints in the runtime, through a run's lease when it has one"""
         super().__init__(serde=serde)
-        self._stub = checkpoints_pb2_grpc.CheckpointsStub(runtime.channel)
+        self._stub = checkpoint_service_pb2_grpc.CheckpointServiceStub(runtime.channel)
         self._loop = asyncio.get_running_loop()
 
-    def _load(self, value: checkpoints_pb2.TypedValue) -> Any:
+    def _load(self, value: checkpoint_pb2.TypedValue) -> Any:
         """The value a typed value holds"""
         return self.serde.loads_typed((value.type, value.value))
 
-    def _tuple(self, stored: checkpoints_pb2.CheckpointTuple) -> CheckpointTuple:
+    def _tuple(self, stored: checkpoint_pb2.CheckpointTuple) -> CheckpointTuple:
         """The checkpoint tuple with its channel values read from its blobs"""
         checkpoint: Checkpoint = self._load(stored.checkpoint)
         checkpoint["channel_values"] = {
@@ -83,14 +88,14 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
 
     def _blob(
         self, channel: str, version: str | float, values: dict[str, Any]
-    ) -> checkpoints_pb2.Blob:
+    ) -> checkpoint_pb2.Blob:
         """The blob of the channel's value at the version, empty when it has none"""
         if channel not in values:
-            return checkpoints_pb2.Blob(
+            return checkpoint_pb2.Blob(
                 channel=channel, version=str(version), type="empty"
             )
         kind, value = self.serde.dumps_typed(values[channel])
-        return checkpoints_pb2.Blob(
+        return checkpoint_pb2.Blob(
             channel=channel, version=str(version), type=kind, value=value
         )
 
@@ -123,8 +128,8 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         """The config's checkpoint, or the latest one, with its pending writes"""
         configurable = config.get("configurable", {})
         with refusals():
-            response = await self._stub.GetTuple(
-                checkpoints_pb2.GetTupleRequest(
+            response = await self._stub.GetCheckpointTuple(
+                checkpoint_service_pb2.GetCheckpointTupleRequest(
                     thread_id=configurable["thread_id"],
                     checkpoint_ns=configurable.get("checkpoint_ns", ""),
                     checkpoint_id=get_checkpoint_id(config),
@@ -145,8 +150,8 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         """The checkpoints that match the config and filter, newest first"""
         configurable = config.get("configurable", {}) if config else {}
         checkpoint_id = configurable.get("checkpoint_id")
-        call = self._stub.List(
-            checkpoints_pb2.ListCheckpointsRequest(
+        call = self._stub.ListCheckpoints(
+            checkpoint_service_pb2.ListCheckpointsRequest(
                 thread_id=configurable.get("thread_id"),
                 checkpoint_ns=configurable.get("checkpoint_ns"),
                 metadata_filter=json.dumps(filter).encode() if filter else None,
@@ -156,7 +161,8 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
             metadata=traceparent(),
         )
         with refusals():
-            async for stored in call:
+            async for response in call:
+                stored = response.tuple
                 if checkpoint_id is None or stored.checkpoint_id == checkpoint_id:
                     yield self._tuple(stored)
 
@@ -171,11 +177,11 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         """Save the checkpoint with its new blobs, through the run's lease when it has one"""
         configurable = config.get("configurable", {})
         kind, value = self.serde.dumps_typed({**checkpoint, "channel_values": {}})
-        put = checkpoints_pb2.PutCheckpoint(
+        put = checkpoint_pb2.PutCheckpoint(
             checkpoint_ns=configurable.get("checkpoint_ns", ""),
             checkpoint_id=checkpoint["id"],
             parent_checkpoint_id=configurable.get("checkpoint_id"),
-            checkpoint=checkpoints_pb2.TypedValue(type=kind, value=value),
+            checkpoint=checkpoint_pb2.TypedValue(type=kind, value=value),
             channel_versions=json.dumps(checkpoint["channel_versions"]).encode(),
             metadata=json.dumps(
                 get_serializable_checkpoint_metadata(config, metadata)
@@ -190,8 +196,8 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
             await ctx.save(put)
         else:
             with refusals():
-                await self._stub.Put(
-                    checkpoints_pb2.PutCheckpointRequest(
+                await self._stub.PutCheckpoint(
+                    checkpoint_service_pb2.PutCheckpointRequest(
                         thread_id=configurable["thread_id"], checkpoint=put
                     ),
                     metadata=traceparent(),
@@ -214,13 +220,13 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
     ) -> None:
         """Save a task's writes, through the run's lease when it has one"""
         configurable = config.get("configurable", {})
-        put = checkpoints_pb2.PutWrites(
+        put = write_pb2.PutWrites(
             checkpoint_ns=configurable.get("checkpoint_ns", ""),
             checkpoint_id=configurable["checkpoint_id"],
             task_id=task_id,
             task_path=task_path,
             writes=[
-                checkpoints_pb2.Write(
+                write_pb2.Write(
                     idx=WRITES_IDX_MAP.get(channel, idx),
                     channel=channel,
                     type=kind,
@@ -237,7 +243,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         else:
             with refusals():
                 await self._stub.PutWrites(
-                    checkpoints_pb2.PutWritesRequest(
+                    checkpoint_service_pb2.PutWritesRequest(
                         thread_id=configurable["thread_id"], writes=put
                     ),
                     metadata=traceparent(),
@@ -247,8 +253,10 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
     async def adelete_thread(self, thread_id: str) -> None:
         """Delete the thread's checkpoints and their writes"""
         with refusals():
-            await self._stub.DeleteThread(
-                checkpoints_pb2.DeleteThreadCheckpointsRequest(thread_id=thread_id),
+            await self._stub.DeleteThreadCheckpoints(
+                checkpoint_service_pb2.DeleteThreadCheckpointsRequest(
+                    thread_id=thread_id
+                ),
                 metadata=traceparent(),
             )
 
@@ -262,7 +270,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         configurable = config.get("configurable", {})
         with refusals():
             response = await self._stub.GetDeltaChannelHistory(
-                checkpoints_pb2.GetDeltaChannelHistoryRequest(
+                checkpoint_service_pb2.GetDeltaChannelHistoryRequest(
                     thread_id=configurable["thread_id"],
                     checkpoint_ns=configurable.get("checkpoint_ns", ""),
                     checkpoint_id=get_checkpoint_id(config),

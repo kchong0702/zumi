@@ -7,34 +7,30 @@ flowchart LR
   harness[Harness process] -- "gRPC on unix socket" --> runtime
   harness -- "stdin pipe: closes when the harness exits" --> runtime
   subgraph runtime[agent-runtime]
-    runs[Runs] --> queue[queue and end procedure]
-    threads[Threads] --> queue
-    worker[Worker: leases, heartbeat, sweep] --> queue
-    ends[Ends]
-    checkpoints[Checkpoints]
+    runs[RunService] --> queue[queue and end procedure]
+    threads[ThreadService] --> queue
+    worker[WorkerService: leases, heartbeat, sweep] --> queue
+    checkpoints[CheckpointService]
     signals[signals: one LISTEN connection]
   end
   queue --> db[(agent_runtime schema)]
-  ends --> db
   checkpoints --> db
   db -- "NOTIFY run_pending, run_cancels, run_events, run_ends" --> signals
-  signals --> ends
   signals --> worker
   signals --> runs
 ```
 
 ## Services
 
-The contract is in `proto/agent_runtime/v1/`. Ids are UUIDs that the caller chooses.
+The contract is in `proto/agent_runtime/v1/`, one package laid out as [AIP-191](https://google.aip.dev/191) says: a file per resource, such as `run.proto`, and a file per service, such as `run_service.proto`, whose calls each take a `<Call>Request` and return a `<Call>Response`. Ids are UUIDs that the caller chooses.
 
-| Service       | Calls                                                                            | What they do                                                                                         |
-| ------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `Runs`        | `Create`, `Get`, `List`, `Update`, `SendNow`, `Cancel`, `Stream`                 | Add a run to a thread's queue, read and page through runs, change or stop one, and follow its events |
-| `Threads`     | `Get`, `Cancel`, `Release`, `Delete`                                             | Read a thread, cancel all its runs, lift its pause, or delete it                                     |
-| `Worker`      | `Lease`                                                                          | Hand a pending run to a worker, and carry its events, checkpoints, steers and end                    |
-| `Ends`        | `Take`, `Settle`                                                                 | Hand out the runs whose end the harness has not handled yet, and mark them handled                   |
-| `Checkpoints` | `GetTuple`, `List`, `GetDeltaChannelHistory`, `Put`, `PutWrites`, `DeleteThread` | LangGraph's checkpointer, for reads and for writes made outside a run                                |
-| `Health`      | `Check`, `Watch`                                                                 | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                                 |
+| Service             | Calls                                                                                                                           | What they do                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RunService`        | `CreateRun`, `GetRun`, `ListRuns`, `UpdateRun`, `SendRunNow`, `CancelRun`, `StreamRun`, `PullEndedRuns`, `AcknowledgeEndedRuns` | Add a run to a thread's queue, read and page through runs, change or stop one, follow its events, and hand out the ended runs whose end the harness has not handled yet |
+| `ThreadService`     | `GetThread`, `CancelThread`, `ReleaseThread`, `DeleteThread`                                                                    | Read a thread, cancel all its runs, lift its pause, or delete it                                                                                                        |
+| `WorkerService`     | `Lease`                                                                                                                         | Hand a pending run to a worker, and carry its events, checkpoints, steers and end                                                                                       |
+| `CheckpointService` | `GetCheckpointTuple`, `ListCheckpoints`, `GetDeltaChannelHistory`, `PutCheckpoint`, `PutWrites`, `DeleteThreadCheckpoints`      | LangGraph's checkpointer, for reads and for writes made outside a run                                                                                                   |
+| `Health`            | `Check`, `Watch`                                                                                                                | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                                                                                                    |
 
 A refused call carries a gRPC code and an `ErrorInfo` with the domain `agent-runtime` and one of these reasons:
 
@@ -44,8 +40,8 @@ A refused call carries a gRPC code and an `ErrorInfo` with the domain `agent-run
 | `THREAD_NOT_FOUND`    | `NOT_FOUND`           | No thread has that id, or it was deleted                                                                                                    |
 | `RUN_ON_OTHER_THREAD` | `ALREADY_EXISTS`      | The run id is already used on another thread                                                                                                |
 | `THREAD_NOT_IDLE`     | `FAILED_PRECONDITION` | A `reject` run on a busy thread, or a checkpoint write while a run holds the thread; the metadata gives `thread_status` and `active_run_id` |
-| `THREAD_CHANGED`      | `FAILED_PRECONDITION` | An answer or `Release` names a pause the thread no longer has; the metadata gives `thread_status` and `interrupted_by`                      |
-| `RUN_NOT_QUEUED`      | `FAILED_PRECONDITION` | `Update`, `SendNow` or a queued-only `Cancel` on a run that already started                                                                 |
+| `THREAD_CHANGED`      | `FAILED_PRECONDITION` | An answer or `ReleaseThread` names a pause the thread no longer has; the metadata gives `thread_status` and `interrupted_by`                |
+| `RUN_NOT_QUEUED`      | `FAILED_PRECONDITION` | `UpdateRun`, `SendRunNow` or a queued-only `CancelRun` on a run that already started                                                        |
 
 ## Tables
 
@@ -64,20 +60,20 @@ Check constraints keep a row's columns consistent with its status, such as `ende
 
 A run is `queued`, then `pending` once it is the thread's active run, then `running` once a worker leases it. It ends as `success`, `error`, `interrupted` or `cancelled`. A timeout is an `error` with `error_code` `timeout`.
 
-`Create` places a new run by its thread's status and the run's `multitask_strategy`:
+`CreateRun` places a new run by its thread's status and the run's `multitask_strategy`:
 
 - On an idle thread the run starts at once.
 - On a busy thread, `reject` is refused with `THREAD_NOT_IDLE`, and `enqueue` and `steer` wait in the queue. `now` waits too and replaces the active run: a `pending` one is cancelled as `superseded` and a `running` one is asked to stop.
 - A run with `yields` is one no person asked for. A person's run replaces an active run that yields, the same way as `now`, except that a run that yields goes back to the queue instead of ending: a pending one at once, a running one when its worker stops, unless it was cancelled before that. Runs that yield only use `reject` or `enqueue`.
-- A thread is `interrupted` when its last run ended waiting for an answer. A run whose `interrupted_by` names that run is the answer and starts at once. A person's new run starts at once too and replaces the pause. Runs that yield wait until the pause ends, and so do runs that were queued before it. `Threads.Release` ends the pause without an answer.
+- A thread is `interrupted` when its last run ended waiting for an answer. A run whose `interrupted_by` names that run is the answer and starts at once. A person's new run starts at once too and replaces the pause. Runs that yield wait until the pause ends, and so do runs that were queued before it. `ReleaseThread` ends the pause without an answer.
 
-The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendNow` turns a queued run into a `now` run. `Cancel` ends a queued or pending run at once and asks a running run to stop.
+The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into a `now` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
 Every path that ends a run calls `runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 
 ## Leases
 
-A worker opens `Worker.Lease`, a stream both ways, and sends `Acquire` with the graphs it runs. The runtime waits for the oldest pending run of those graphs, marks it `running`, adds one to its `attempt` and sends `Leased` with the run and its input. `resuming` says the thread's latest checkpoint was written by this run, so the worker resumes from it. On a later attempt, `steered` repeats the inputs the run took from steer runs. A worker that sends `Stop` before it gets a run gets `Stopped`.
+A worker opens `WorkerService.Lease`, a stream both ways, and sends `Acquire` with the graphs it runs. The runtime waits for the oldest pending run of those graphs, marks it `running`, adds one to its `attempt` and sends `Leased` with the run and its input. `resuming` says the thread's latest checkpoint was written by this run, so the worker resumes from it. On a later attempt, `steered` repeats the inputs the run took from steer runs. A worker that sends `Stop` before it gets a run gets `Stopped`.
 
 While it holds the lease the worker sends:
 
@@ -98,23 +94,23 @@ A worker whose stream ends, or that sends a frame the runtime refuses, gives the
 
 Each process renews all the leases it holds in one statement every `leases.heartbeat`, starting once a lease's claim has committed. A lease whose run is no longer `running` at its attempt is `Lost`, and one whose run has a cancel reason gets `Cancel`. When no renewal succeeds for `leases.dead_after` minus `leases.heartbeat`, the process drops every lease it holds, tells their workers `Lost`, and hands the runs back as soon as the database answers again. That way a run is never on two workers at once.
 
-The sweep runs every `leases.sweep_interval` in every process. It hands back runs whose heartbeat is older than `leases.dead_after`, removes deleted threads whose runs have no unsettled end, and deletes the events of runs that ended more than `streams.events_retention` ago. Each of the three runs even when another fails. A process remembers up to when it deleted events, so after its first sweep it reads only the runs that passed the retention since its last one. Partial indexes on `runs.ended_at` and on deleted threads keep each step from reading whole tables.
+The sweep runs every `leases.sweep_interval` in every process. It hands back runs whose heartbeat is older than `leases.dead_after`, removes deleted threads whose runs have no unacknowledged end, and deletes the events of runs that ended more than `streams.events_retention` ago. Each of the three runs even when another fails. A process remembers up to when it deleted events, so after its first sweep it reads only the runs that passed the retention since its last one. Partial indexes on `runs.ended_at` and on deleted threads keep each step from reading whole tables.
 
 ## Run streams
 
-`Runs.Stream` sends a `Status` frame first, with the run's status, attempt and last event id, then every event after `after_event_id` in order. It follows the run live and sends `Status` again whenever the status or attempt changes. When the run has ended and its events are sent, it sends `End` with the run and closes. `events_pruned` in `End` says the run ended more than `streams.events_retention` ago, so the sweep deletes or already deleted its events. The stream wakes on events written in the same process, on `run_events` notices, and every `streams.poll_interval`.
+`StreamRun` sends a `Status` frame first, with the run's status, attempt and last event id, then every event after `after_event_id` in order. It follows the run live and sends `Status` again whenever the status or attempt changes. When the run has ended and its events are sent, it sends `End` with the run and closes. `events_pruned` in `End` says the run ended more than `streams.events_retention` ago, so the sweep deletes or already deleted its events. The stream wakes on events written in the same process, on `run_events` notices, and every `streams.poll_interval`.
 
 ## End notices
 
-A run that ends gets `end_due_at = now()`. `Ends.Take` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ends.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. `Ends.Settle` clears `end_due_at` once the harness handled them.
+A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ends.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
 
-`Threads.Delete` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unsettled end, at once when that is already true, otherwise by the `Settle` of its last run.
+`DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeEndedRuns` of its last run.
 
 ## Checkpoints
 
-`Checkpoints` stores what LangGraph's Postgres checkpointer stores, in the same three tables, with two changes. Every channel value is a row of `checkpoint_blobs`; no value is kept inside the checkpoint. And `seq` orders checkpoints, instead of their ids.
+`CheckpointService` stores what LangGraph's Postgres checkpointer stores, in the same three tables, with two changes. Every channel value is a row of `checkpoint_blobs`; no value is kept inside the checkpoint. And `seq` orders checkpoints, instead of their ids.
 
-A write through `Checkpoints.Put` or `PutWrites` is refused with `THREAD_NOT_IDLE` while a run holds the thread. A run writes its checkpoints through its lease.
+A write through `PutCheckpoint` or `PutWrites` is refused with `THREAD_NOT_IDLE` while a run holds the thread. A run writes its checkpoints through its lease.
 
 `GetDeltaChannelHistory` rebuilds a delta channel: it walks back from the checkpoint's parent to the nearest checkpoint with a stored value of the channel, and returns that value as the seed with every write to the channel since, oldest checkpoint first. It reads the walk a page of 1024 checkpoints at a time. It is ported from `langgraph-checkpoint-postgres`; see the README's attribution.
 
@@ -126,11 +122,11 @@ One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`,
 
 On start the runtime refuses to serve if an embedded migration is missing from the database or differs from the one applied. A database ahead of the binary is fine. It removes a stale socket file only if it is a socket, binds the socket with mode `0600`, and serves.
 
-With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and stops when its stdin closes, which happens when the harness exits. Without it, it stops on SIGINT or SIGTERM. When it stops it reports `NOT_SERVING`, answers waiting `Take` calls with nothing, sends `Stopped` to workers waiting for a run, gives back the runs it leased and tells their workers `Lost`, ends `Stream` calls with `UNAVAILABLE`, waits up to `server.shutdown_timeout` for calls in flight, closes the pool and removes the socket.
+With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and stops when its stdin closes, which happens when the harness exits. Without it, it stops on SIGINT or SIGTERM. When it stops it reports `NOT_SERVING`, answers waiting `PullEndedRuns` calls with nothing, sends `Stopped` to workers waiting for a run, gives back the runs it leased and tells their workers `Lost`, ends `StreamRun` calls with `UNAVAILABLE`, waits up to `server.shutdown_timeout` for calls in flight, closes the pool and removes the socket.
 
 ## The Python package
 
-`agent_runtime` is how a harness uses the runtime. Its modules match the services: `runs.py` and `threads.py` wrap `Runs` and `Threads`, `worker.py` holds leases, `ends.py` runs end hooks, and `langgraph/` holds the checkpointer and `run_graph`. A refused call raises the error named by its reason, such as `ThreadNotIdle` for `THREAD_NOT_IDLE`; any other failure raises grpcio's `AioRpcError`.
+`agent_runtime` is how a harness uses the runtime. Its modules match the services: `runs.py` and `threads.py` wrap `RunService` and `ThreadService`, `worker.py` holds leases, `ends.py` runs end hooks, and `langgraph/` holds the checkpointer and `run_graph`. A refused call raises the error named by its reason, such as `ThreadNotIdle` for `THREAD_NOT_IDLE`; any other failure raises grpcio's `AioRpcError`.
 
 `AgentRuntime.start(settings)` finds the `agent-runtime` binary next to the Python it runs in and starts it with `serve`. The settings and the socket, in a private temporary directory, go in `AGENT_RUNTIME_` variables, never in its arguments. It copies the runtime's log lines to its own stderr, checks `Health` every 100 ms until `SERVING`, and opens one channel. When the block ends it closes the runtime's stdin and waits `stop_timeout` before it kills it. When the runtime dies first, the block is cancelled and `RuntimeExited` is raised.
 
@@ -148,6 +144,6 @@ With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and s
 | Is cancelled after the runtime's `Cancel`         | `Finish` as `cancelled`                                                      |
 | Is cancelled after `Lost` or a broken stream      | Nothing                                                                      |
 
-When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `Ends.Take` for the served graphs, settles at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ends.retry_after`, settling the run when it succeeds.
+When the block ends the worker sets `draining`, asks waiting streams to stop, requeues a run that arrives anyway, and waits `shutdown_grace` for the running handlers before it cancels them. The end loop calls `PullEndedRuns` for the served graphs, acknowledges at once the runs of graphs without `on_end`, and runs `on_end` under a timeout of 0.8 times `ends.retry_after`, acknowledging the run when it succeeds.
 
-`RuntimeCheckpointer` stores every channel value as a blob. It saves through the run's lease when the config's `run_id` names a run this process leases on the same thread, raises `LeaseLost` when the process holds no lease on that run, and calls `Checkpoints.Put` or `PutWrites` otherwise. Its sync methods run on the runtime's event loop from other threads. `run_graph` runs a graph on the run's thread with `thread_id` and `run_id` in its config. It resumes from the checkpoint when `resuming`, and gives only the final state when that checkpoint has nothing left to run. It raises `RunDrained` at the first top-level checkpoint after `draining` is set, and raises `RunInterrupted` when the graph stops at an interrupt.
+`RuntimeCheckpointer` stores every channel value as a blob. It saves through the run's lease when the config's `run_id` names a run this process leases on the same thread, raises `LeaseLost` when the process holds no lease on that run, and calls `PutCheckpoint` or `PutWrites` otherwise. Its sync methods run on the runtime's event loop from other threads. `run_graph` runs a graph on the run's thread with `thread_id` and `run_id` in its config. It resumes from the checkpoint when `resuming`, and gives only the final state when that checkpoint has nothing left to run. It raises `RunDrained` at the first top-level checkpoint after `draining` is set, and raises `RunInterrupted` when the graph stops at an interrupt.

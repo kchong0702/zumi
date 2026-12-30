@@ -306,7 +306,7 @@ async fn a_bad_finish_is_refused_and_costs_the_run_an_attempt(
         runtime
             .runs
             .clone()
-            .cancel(CancelRunRequest {
+            .cancel_run(CancelRunRequest {
                 run_id: created.run_id,
                 queued_only: false,
             })

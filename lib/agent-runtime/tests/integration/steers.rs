@@ -140,7 +140,7 @@ async fn a_run_asked_to_stop_takes_no_steer_runs(_: PgPoolOptions, options: PgCo
     runtime
         .runs
         .clone()
-        .cancel(CancelRunRequest {
+        .cancel_run(CancelRunRequest {
             run_id: running.run_id,
             queued_only: false,
         })
