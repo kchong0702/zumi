@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id, provider, account AS name, scopes, tokens, nonce, expires_at, reconnect_needed FROM connected_accounts WHERE user_id = $1 AND provider = $2 FOR UPDATE",
+  "query": "SELECT user_id, provider, account AS name, scopes, tokens, nonce, expires_at, reconnect_needed FROM connected_accounts WHERE user_id = $1 AND provider = $2",
   "describe": {
     "columns": [
       {
@@ -105,9 +105,9 @@
       false,
       false,
       false,
-      false,
+      true,
       false
     ]
   },
-  "hash": "a0134591cac62552982fb4efbdc72e233b9653f048e79c286c2200a486077fea"
+  "hash": "0f1b49adca1aafef3ce812ccf33c218a6001bc7c83074ce73e955b7075da70b3"
 }

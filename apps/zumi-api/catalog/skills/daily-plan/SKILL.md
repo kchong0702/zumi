@@ -7,7 +7,7 @@ description: Plan the user's day around their calendar. Read this when the user 
 
 1. Work out which day the user means from their current time and timezone. Without a day in their message, plan today.
 2. List that day's calendar events with your calendar tool. Read every calendar the user keeps, not only the main one.
-   - When you have no calendar tool, say first that no calendar is connected and that they can connect one on the Skills & MCP page. Then plan only from what the user told you, and don't guess any event.
+   - When you have no calendar tool, say first that you can't use their calendar right now and that the Skills & MCP page shows whether it needs connecting or reconnecting. Then plan only from what the user told you, and don't guess any event.
    - When the calendar tool fails, say so and plan from what the user told you.
 3. Collect the tasks the user named in this chat for that day. Add none of your own.
 4. Put the events and tasks in one order for the day:

@@ -40,7 +40,11 @@ fn read(folder: &Path) -> io::Result<SkillFiles> {
 pub(crate) struct Catalog(Vec<Item>);
 
 impl Catalog {
-    pub(crate) fn load(path: &Path, providers: &[&str]) -> Result<Self, CatalogError> {
+    pub(crate) fn load(
+        path: &Path,
+        providers: &[&str],
+        own_tools: &[&str],
+    ) -> Result<Self, CatalogError> {
         let entries: Vec<Entry> = yaml_serde::from_str(&fs::read_to_string(path)?)?;
         let skills = path.with_file_name("catalog").join("skills");
         let mut ids = HashSet::new();
@@ -56,14 +60,16 @@ impl Catalog {
             };
 
             let item = item.and_then(|item| {
-                if let Content::Server(server) = &item.content
-                    && let Some(tool) = server
-                        .tools
-                        .iter()
-                        .map(|tool| item.exposed(tool))
-                        .find(|tool| !exposed.insert(tool.clone()))
-                {
-                    return Err(Problem::Tool(tool));
+                if let Content::Server(server) = &item.content {
+                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                        if own_tools.contains(&tool.as_str()) {
+                            return Err(Problem::OwnTool(tool));
+                        }
+
+                        if !exposed.insert(tool.clone()) {
+                            return Err(Problem::Tool(tool));
+                        }
+                    }
                 }
 
                 Ok(item)
