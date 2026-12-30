@@ -7,5 +7,7 @@ mod service;
 
 pub(crate) use catalog::Catalog;
 pub use catalog::{CatalogError, Problem, SkillError};
+pub(crate) use domain::Connected;
+pub(crate) use error::Error;
 pub(crate) use handlers::router;
 pub(crate) use service::Marketplace;

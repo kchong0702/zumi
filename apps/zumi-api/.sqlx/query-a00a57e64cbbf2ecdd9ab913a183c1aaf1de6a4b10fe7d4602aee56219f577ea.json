@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO connected_accounts (user_id, provider, account, scopes, tokens, nonce, expires_at, reconnect_needed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "Bytea",
+        "Bytea",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a00a57e64cbbf2ecdd9ab913a183c1aaf1de6a4b10fe7d4602aee56219f577ea"
+}

@@ -1,3 +1,4 @@
+mod accounts;
 mod bucket;
 mod gitea;
 
@@ -33,12 +34,13 @@ use uuid::Uuid;
 use zumi_api::{
     background::Background,
     config::{
-        App, Config, Database, Environment, GiteaServer, HarnessServer, Marketplace, Mcp,
-        OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi, Runs, Schedules,
-        Search, SignIn, Site, Sources,
+        App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
+        Mcp, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi,
+        Runs, Schedules, Search, SignIn, Site, Sources,
     },
 };
 
+pub use accounts::{Acme, FakeAccounts};
 pub use bucket::FakeBucket;
 pub use gitea::FakeGitea;
 
@@ -836,6 +838,18 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
         marketplace: Marketplace {
             catalog: "catalog.yaml".into(),
         },
+        connections: Connections {
+            timeout: Duration::from_secs(1),
+            tools_max_age: Duration::from_hours(1),
+            max_result_chars: 40,
+            google: OAuthClient {
+                client_id: String::new(),
+                client_secret: SecretString::default(),
+                authorize_url: "http://127.0.0.1:9/auth".parse().unwrap(),
+                token_url: "http://127.0.0.1:9/token".parse().unwrap(),
+                revoke_url: "http://127.0.0.1:9/revoke".parse().unwrap(),
+            },
+        },
         gitea: GiteaServer {
             url: "http://127.0.0.1:9".parse().unwrap(),
             username: GITEA_ADMIN.into(),
@@ -1095,7 +1109,9 @@ pub fn router_with(
     pool: PgPool,
     background: &Background,
 ) -> anyhow::Result<Router> {
-    zumi_api::server::build(config, pool, background)
+    let providers = zumi_api::providers(&config.connections)?;
+
+    zumi_api::server::build(config, pool, providers, background)
 }
 
 pub fn router(config: Config, pool: PgPool) -> anyhow::Result<Router> {
