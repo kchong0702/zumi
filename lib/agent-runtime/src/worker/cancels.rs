@@ -1,12 +1,15 @@
+use sqlx::PgPool;
 use tokio::sync::broadcast::error::RecvError;
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::{
-    domain::{CancelReason, Lease, RunId, RunStatus},
-    signals::{Channel, Signal},
+    models::{CancelReason, Lease, RunStatus},
+    signals::{Channel, Signal, Signals},
+    storage::runs::cancel_state,
 };
 
-use super::{WorkerService, registry::Control};
+use super::{Control, Leases};
 
 fn control(
     lease: Lease,
@@ -25,31 +28,24 @@ fn control(
     Some(Control::Lost)
 }
 
-async fn check(worker: &WorkerService, lease: Lease) -> Result<Option<Control>, sqlx::Error> {
-    let run = sqlx::query!(
-        r#"
-            SELECT attempt, status AS "status: RunStatus",
-                cancel_reason AS "cancel_reason: CancelReason"
-            FROM runs
-            WHERE id = $1
-        "#,
-        lease.run_id as RunId
-    )
-    .fetch_optional(&worker.pool)
-    .await?;
-
-    Ok(match run {
-        Some(run) => control(lease, run.attempt, run.status, run.cancel_reason),
+async fn check(pool: &PgPool, lease: Lease) -> Result<Option<Control>, sqlx::Error> {
+    Ok(match cancel_state(pool, lease.run_id).await? {
+        Some((attempt, status, cancel_reason)) => control(lease, attempt, status, cancel_reason),
         None => Some(Control::Lost),
     })
 }
 
-pub(crate) async fn listen_for_cancels(worker: WorkerService) {
-    let mut receiver = worker.signals.subscribe();
+pub(crate) async fn listen_for_cancels(
+    pool: PgPool,
+    signals: Signals,
+    leases: Leases,
+    stopping: CancellationToken,
+) {
+    let mut receiver = signals.subscribe();
 
     loop {
         let signal = tokio::select! {
-            () = worker.stopping.cancelled() => return,
+            () = stopping.cancelled() => return,
             signal = receiver.recv() => signal,
         };
 
@@ -62,16 +58,12 @@ pub(crate) async fn listen_for_cancels(worker: WorkerService) {
             Err(RecvError::Closed) => return,
         };
 
-        let Some(lease) = run_id
-            .parse()
-            .ok()
-            .and_then(|run_id| worker.registry.lease(run_id))
-        else {
+        let Some(lease) = run_id.parse().ok().and_then(|run_id| leases.lease(run_id)) else {
             continue;
         };
 
-        match check(&worker, lease).await {
-            Ok(Some(control)) => worker.registry.send(lease, control),
+        match check(&pool, lease).await {
+            Ok(Some(control)) => leases.send(lease, control),
             Ok(None) => {}
             Err(error) => warn!(%error, run_id = %lease.run_id, "failed to read a cancelled run"),
         }

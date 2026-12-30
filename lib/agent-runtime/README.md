@@ -17,22 +17,19 @@ pnpm exec nx run-many -t lint format:check test -p agent-runtime
 
 ## Layout
 
-The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+The Rust code is laid out in the layers of [River](https://github.com/riverqueue/river): the models at the root, then the services, the storage and the worker. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
 
-| Path                      | What it holds                                                                                       |
-| ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `proto/agent_runtime/v1/` | The gRPC contract, a file per resource and a file per service                                       |
-| `migrations/`             | The tables, in the `agent_runtime` schema                                                           |
-| `src/server.rs`           | Binds the socket, serves the services and stops when the parent closes stdin                        |
-| `src/domain/`             | Ids, statuses and the run and thread types, with no database or gRPC code                           |
-| `src/db.rs`, `src/db/`    | The pool, the migrations, and how ids and statuses are stored as columns                            |
-| `src/runs/`               | `RunService`, the queue order, promotion, yields, the pause, the one end procedure, and `StreamRun` |
-| `src/worker/`             | `WorkerService.Lease`, the lease registry, the heartbeat, fail-stop and the sweep                   |
-| `src/threads/`            | `ThreadService`, and deleting a thread                                                              |
-| `src/ends.rs`             | `PullEndedRuns` and `AcknowledgeEndedRuns`, which hand out and clear the notices that a run ended   |
-| `src/checkpoints/`        | `CheckpointService`, and the delta channel history in `delta.rs`                                    |
-| `src/signals.rs`          | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                            |
-| `tests/integration/`      | One test program that starts the server on a temporary socket against a test database               |
+| Path                             | What it holds                                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proto/agent_runtime/v1/`        | The gRPC contract, a file per resource and a file per service                                                                                      |
+| `migrations/`                    | The tables, in the `agent_runtime` schema                                                                                                          |
+| `src/server.rs`                  | Binds the socket, serves the services and stops when the parent closes stdin                                                                       |
+| `src/models/`                    | Ids, statuses, and the run, thread and lease types, with no database or gRPC code                                                                  |
+| `src/services/`                  | One file per gRPC service: `RunService` with `StreamRun` and the ended runs, `ThreadService`, `CheckpointService` and `WorkerService.Lease`        |
+| `src/storage.rs`, `src/storage/` | The pool, the migrations, and all SQL, a file per table: the queue order, promotion, yields, the pause and the one end procedure live in `runs.rs` |
+| `src/worker/`                    | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                            |
+| `src/signals.rs`                 | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                           |
+| `tests/integration/`             | One test program that starts the server on a temporary socket against a test database                                                              |
 
 ## Libraries
 
@@ -45,7 +42,7 @@ The code follows [the Rust coding guidelines](../../apps/channel-service/docs/de
 
 ## Attribution
 
-`src/checkpoints/delta.rs` ports the delta channel history query of [`langgraph-checkpoint-postgres`](https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres) 3.2.1 to this crate's tables. That code is under the MIT License:
+`src/storage/checkpoints.rs` ports the delta channel history query of [`langgraph-checkpoint-postgres`](https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres) 3.2.1 to this crate's tables. That code is under the MIT License:
 
 ```text
 MIT License

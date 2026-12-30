@@ -5,8 +5,8 @@ use sqlx::postgres::PgConnectOptions;
 
 use crate::{
     config::Config,
-    db,
     server::{self, shutdown_signal},
+    storage,
 };
 
 #[derive(Clone, Copy, Subcommand)]
@@ -33,7 +33,7 @@ impl Cli {
             .parse()
             .context("database.url is invalid")?;
 
-        let pool = db::connect(options, &config.database);
+        let pool = storage::connect(options, &config.database);
 
         match self.command {
             None | Some(Command::Serve) => {
@@ -42,7 +42,7 @@ impl Cli {
 
                 server::serve(config, pool, shutdown).await
             }
-            Some(Command::Migrate) => db::migrate(&pool, &config.database.schema_name)
+            Some(Command::Migrate) => storage::migrate(&pool, &config.database.schema_name)
                 .await
                 .context("failed to migrate"),
         }

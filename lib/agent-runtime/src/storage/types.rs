@@ -6,7 +6,7 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-use crate::domain::{CancelReason, MultitaskStrategy, RunId, RunStatus, ThreadId, ThreadStatus};
+use crate::models::{CancelReason, MultitaskStrategy, RunId, RunStatus, ThreadId, ThreadStatus};
 
 macro_rules! uuid_column {
     ($id:ty) => {
