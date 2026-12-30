@@ -68,6 +68,7 @@ pub(crate) enum ClientMessage {
         #[serde(default)]
         mode: Mode,
         open_note: Option<String>,
+        timezone: Option<String>,
         content: Content,
     },
     DecidePlan {

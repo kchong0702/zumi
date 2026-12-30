@@ -300,11 +300,13 @@ impl Peer {
                     thread_id,
                     mode,
                     open_note,
+                    timezone,
                     content,
                 }) => {
                     let input = Input::Message {
                         mode,
                         open_note,
+                        timezone,
                         content,
                     };
 
