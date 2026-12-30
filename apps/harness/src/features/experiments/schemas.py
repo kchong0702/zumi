@@ -156,6 +156,11 @@ class ExperimentCard(BaseModel):
     """The SHA-256 of the code that ran"""
 
 
+class ExperimentRunView(ExperimentCard):
+    changed_files: list[str]
+    """The files whose code differs from the run before's, none for the first run"""
+
+
 class ExperimentView(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -165,12 +170,21 @@ class ExperimentView(BaseModel):
         populate_by_name=True,
     )
 
-    runs: list[ExperimentCard]
+    runs: list[ExperimentRunView]
     """Every run of the experiment, newest first"""
+
+    script_path: str
+    """The file the latest run ran"""
+
+    output: str
+    """The last of what the latest run printed"""
 
     edited: bool
     """Whether the user edited its code since its last run, so its notes show Edited
     by you, run again to update"""
+
+    edited_files: list[str]
+    """The code's files in the wiki that the user changed last"""
 
 
 class ShownPrediction(BaseModel):

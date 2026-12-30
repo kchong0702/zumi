@@ -23,7 +23,12 @@ from src.core.config import (
 )
 from src.core.exceptions import Conflict, NotFound, ServiceUnavailable
 from src.core.runners.runner import Runner
-from src.features.experiments.domain import is_note, shown_experiments
+from src.features.experiments.domain import (
+    failure_code,
+    is_note,
+    run_views,
+    shown_experiments,
+)
 from src.features.experiments.repository import (
     create_experiment,
     get_latest_experiment,
@@ -144,6 +149,34 @@ class ExperimentService:
             return True
         return code_sha256(experiment.script_path, files) != experiment.code_sha256
 
+    async def _view(
+        self, checkout: Checkout, runs: list[ExperimentRunRead]
+    ) -> ExperimentView:
+        """The experiment as its runs, newest first, and the checkout show it"""
+        latest = runs[0]
+        folder = checkout.path / EXPERIMENTS / latest.experiment.name
+        files = [
+            path.relative_to(folder).as_posix()
+            for path in sorted(folder.rglob("*"))
+            if path.is_file()
+        ]
+        return ExperimentView(
+            runs=run_views(runs),
+            script_path=latest.experiment.script_path,
+            output=latest.output,
+            edited=await self._edited(checkout, latest),
+            edited_files=[
+                path
+                for path in files
+                if await last_author(
+                    self._wiki,
+                    checkout,
+                    f"{EXPERIMENTS}/{latest.experiment.name}/{path}",
+                )
+                not in (None, self._wiki.author_email)
+            ],
+        )
+
     async def _save_notes(
         self,
         checkout: Checkout,
@@ -255,17 +288,14 @@ class ExperimentService:
         return shown_experiments(found, running)
 
     async def view(self, user_id: UUID, token: str, name: str) -> ExperimentView:
-        """The user's experiment: its runs and whether they edited its code since the
-        last one; ServiceUnavailable when their wiki can't be reached"""
+        """The user's experiment: its runs and which of its code they edited;
+        ServiceUnavailable when their wiki can't be reached"""
         runs = await self.runs(user_id, name)
         try:
             async with self._users_wiki(user_id, token, uuid7()) as (checkout, _):
-                edited = await self._edited(checkout, runs[0])
+                return await self._view(checkout, runs)
         except WikiFailed as error:
             raise ServiceUnavailable(str(error)) from error
-        return ExperimentView(
-            runs=[experiment_card(run) for run in runs], edited=edited
-        )
 
     async def run(
         self,
@@ -362,7 +392,7 @@ class ExperimentService:
             ExperimentUnrunnable,
             ExperimentBlockEdited,
         ) as error:
-            yield "failed", {"message": str(error)}
+            yield "failed", {"code": failure_code(error), "message": str(error)}
 
     async def add_to_note(
         self, user_id: UUID, token: str, name: str, note: str, run_name: str
@@ -390,14 +420,11 @@ class ExperimentService:
                     {note: note_block(run)},
                     f"Add experiment {name} to {note}",
                 )
-                edited = await self._edited(checkout, runs[0])
+                return await self._view(checkout, runs)
         except ExperimentBlockEdited as error:
             raise Conflict(str(error)) from error
         except (WikiFailed, PagesFailedChecks) as error:
             raise ServiceUnavailable(str(error)) from error
-        return ExperimentView(
-            runs=[experiment_card(run) for run in runs], edited=edited
-        )
 
     async def undo_add_to_note(
         self, user_id: UUID, token: str, name: str, run_name: str, note: str
@@ -429,12 +456,8 @@ class ExperimentService:
                         {note: earlier["block"] if earlier else None},
                         f"Undo adding experiment {name} to {note}",
                     )
-                edited = await self._edited(checkout, runs[0])
+                return await self._view(checkout, runs)
         except ExperimentBlockEdited as error:
             raise Conflict(str(error)) from error
         except (WikiFailed, PagesFailedChecks) as error:
             raise ServiceUnavailable(str(error)) from error
-        return ExperimentView(
-            runs=[experiment_card(logged) for logged in runs],
-            edited=edited,
-        )
