@@ -215,3 +215,9 @@ class ForwardedProps(BaseModel):
     save: AnswerToSave | None = None
     """An earlier answer of the research agent's in the thread to save as a note in
     the user's wiki"""
+
+    open_note: str | None = Field(
+        default=None, max_length=1024, pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+\.md$"
+    )
+    """The wiki page the user has open beside a subject chat, as its path from the
+    wiki's root"""
