@@ -62,6 +62,10 @@ class AgentRuntime:
         end_concurrency: int = 4,
     ) -> AsyncIterator[None]:
         """Run the handlers' runs and end hooks while the block runs, then drain"""
+        if not handlers or concurrency < 1 or end_concurrency < 1:
+            raise ValueError(
+                "a worker needs a handler, a concurrency and an end_concurrency of 1 or more"
+            )
         async with (
             serve_ends(self.channel, handlers, concurrency=end_concurrency),
             Worker(
