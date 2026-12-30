@@ -1,6 +1,6 @@
 from deepagents import FilesystemPermission
 from deepagents.backends.utils import validate_path
-from deepagents.middleware.filesystem import _check_fs_permission
+from wcmatch.glob import BRACE, DOTGLOB, GLOBSTAR, globmatch
 
 WIKI_PERMISSIONS = [
     FilesystemPermission(
@@ -39,4 +39,15 @@ def wiki_writable(page: str) -> bool:
         normal = validate_path(path) == path
     except ValueError:
         return False
-    return normal and _check_fs_permission(WIKI_PERMISSIONS, "write", path) == "allow"
+    if not normal:
+        return False
+    rule = next(
+        (
+            rule
+            for rule in WIKI_PERMISSIONS
+            if "write" in rule.operations
+            and globmatch(path, rule.paths, flags=BRACE | GLOBSTAR | DOTGLOB)
+        ),
+        None,
+    )
+    return rule is None or rule.mode == "allow"
