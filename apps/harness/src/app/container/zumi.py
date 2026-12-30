@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
@@ -24,13 +25,14 @@ from src.agents.memory import (
 from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
+from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.scheduled_job_middleware import ScheduledJobMiddleware
 from src.agents.zumi.tell_time import tell_time
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
 from src.clients.llm_providers import llm_provider
-from src.clients.mcp import load_tools, mcp_tool_error
+from src.clients.mcp import load_skills, load_tools, mcp_tool_error
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     DeepResearchSettings,
@@ -81,24 +83,24 @@ async def open_zumi(
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's read-only tools but web_search and its tools
-    that schedule jobs, both with the run's tokens, the time where the user is, the
-    user's memories, recalled and kept, deep research as background tasks and the user's
-    messages sent to steer the run"""
+    that schedule jobs, both with the run's tokens, the skills the user installed, the
+    time where the user is, the user's memories, recalled and kept, deep research as
+    background tasks and the user's messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
     own_tools = [research_agent_tool(open_research)]
     tasks = AsyncTasksMiddleware(sessions, start_run, cancel_run, deep_research)
-    mcp_tools = [
-        tool
-        for tool in await load_tools(
+    loaded_tools, skill_files = await asyncio.gather(
+        load_tools(
             mcp,
             run_tokens,
-            {tool.name for tool in [*own_tools, *tasks.tools]},
+            {"read_file", *(tool.name for tool in [*own_tools, *tasks.tools])},
             writes={"create_schedule", "update_schedule", "delete_schedule"},
-        )
-        if tool.name != "web_search"
-    ]
+        ),
+        load_skills(mcp, run_tokens),
+    )
+    mcp_tools = [tool for tool in loaded_tools if tool.name != "web_search"]
     chat_model = model()
     yield create_agent(
         chat_model,
@@ -116,6 +118,7 @@ async def open_zumi(
                 trigger=("tokens", summarization.trigger_tokens),
                 keep=("messages", summarization.keep_messages),
             ),
+            *await installed_skills(skill_files),
             PatchToolCallsMiddleware(),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),

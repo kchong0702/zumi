@@ -328,6 +328,9 @@ class RunTokenAuth(httpx.Auth):
         self._registered = registered
         """Whether the run may ask for tokens, false once registering it failed"""
 
+        self._renewing = asyncio.Lock()
+        """Held while the run's token is fetched, so calls at once share one token"""
+
         self._token: RunToken | None = None
         """The run's latest token, once fetched"""
 
@@ -347,13 +350,14 @@ class RunTokenAuth(httpx.Auth):
             raise RunTokenRefused(
                 "This run could not be registered to act for the user"
             )
-        if renew or self._token is None or time.monotonic() >= self._renew_at:
-            fetched_at = time.monotonic()
-            self._token = await self._api.run_token(self._run_id, self._user_id)
-            self._renew_at = (
-                fetched_at + self._token.expires_in - self._api.renew_before_s
-            )
-        return self._token
+        async with self._renewing:
+            if renew or self._token is None or time.monotonic() >= self._renew_at:
+                fetched_at = time.monotonic()
+                self._token = await self._api.run_token(self._run_id, self._user_id)
+                self._renew_at = (
+                    fetched_at + self._token.expires_in - self._api.renew_before_s
+                )
+            return self._token
 
     async def wiki_access(self) -> WikiAccess:
         """The run's token for its user's wiki, fetched again near expiry; raises
