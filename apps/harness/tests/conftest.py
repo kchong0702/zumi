@@ -57,9 +57,9 @@ from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.db.engine import psycopg_url
 from src.features.runs.schemas import ModelUsage, ToolUsage
+from src.features.sources.service import record_cited_sources
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
-from src.infrastructure.sources.refresh import record_cited_sources
 from src.shared.outbox.schemas import OutboxMessageRead
 from src.shared.outbox.worker import OutboxWorker
 from tests.fixtures.local_e2b import LocalE2B

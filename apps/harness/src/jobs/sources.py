@@ -19,11 +19,11 @@ from src.features.sources.repository import (
     update_outdated_citation,
     update_source_check,
 )
-from src.infrastructure.sources import ResearchSourceChecker
+from src.features.sources.service import SourceService
 
 
 async def check_sources(
-    sessions: async_sessionmaker[AsyncSession], checker: ResearchSourceChecker
+    sessions: async_sessionmaker[AsyncSession], checker: SourceService
 ) -> bool:
     """Checks each due source no other process holds, one transaction each, and says
     whether none failed; one that failed is due again after its gap"""

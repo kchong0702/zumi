@@ -15,7 +15,7 @@ async def _run(command: str) -> bool:
     sessions = container.sessions()
     try:
         if command == "check-sources":
-            return await check_sources(sessions, container.research_source_checker())
+            return await check_sources(sessions, container.source_service())
         if command == "retry-refreshes":
             return await retry_refreshes(
                 sessions, settings.source_refresh.max_refresh_retries

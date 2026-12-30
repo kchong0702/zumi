@@ -15,13 +15,6 @@ from src.infrastructure.sources.reader import (
     SourceReader,
     StoreRaw,
 )
-from src.infrastructure.sources.refresh import (
-    OUTDATED,
-    ResearchSourceChecker,
-    moved_citations,
-    outdated_claims,
-    record_cited_sources,
-)
 from src.infrastructure.sources.sandboxed import Sandbox
 from src.infrastructure.sources.schemas import Citation, Claim, ResultCitation
 from src.infrastructure.sources.snapshots import (
@@ -37,14 +30,12 @@ from src.infrastructure.sources.visuals import video_part_citations, visuals_tra
 __all__ = [
     "CITATION",
     "MEDIA",
-    "OUTDATED",
     "SOURCES",
     "Captions",
     "Citation",
     "Claim",
     "PublicTransport",
     "ReadUpload",
-    "ResearchSourceChecker",
     "ResultCitation",
     "Sandbox",
     "SourceReader",
@@ -59,12 +50,9 @@ __all__ = [
     "holds_snapshot",
     "line_ranges",
     "links",
-    "moved_citations",
     "open_fence",
-    "outdated_claims",
     "page_end",
     "pinned",
-    "record_cited_sources",
     "source_line",
     "upload_sha256",
     "video_part_citations",
