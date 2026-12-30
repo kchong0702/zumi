@@ -7,13 +7,16 @@ It serves `Runs`, `Threads`, `Worker`, `Ends`, `Checkpoints` and `grpc.health.v1
 The `agent-runtime` wheel holds the binary and the `agent_runtime` Python package, which a harness uses to start the runtime, call it, run its graphs' runs and keep LangGraph checkpoints in it:
 
 ```python
+from contextlib import aclosing
+
 from agent_runtime import AgentRuntime, GraphHandler, RunContext
 from agent_runtime.langgraph import RuntimeCheckpointer, run_graph
 
 
 async def chat(ctx: RunContext) -> bytes | None:
-    async for namespace, mode, chunk in run_graph(ctx, graph, decode(ctx.input)):
-        await ctx.emit(mode, encode(chunk))
+    async with aclosing(run_graph(ctx, graph, decode(ctx.input))) as parts:
+        async for namespace, mode, chunk in parts:
+            await ctx.emit(mode, encode(chunk))
     return None
 
 
