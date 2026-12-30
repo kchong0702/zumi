@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::mcp::Question;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Status {
@@ -24,6 +26,7 @@ pub(crate) struct Approval {
     args: Map<String, Value>,
     details: Option<String>,
     reason: Option<String>,
+    question: Option<Question>,
     can_always_allow: bool,
     status: Status,
 }

@@ -54,6 +54,7 @@ def _asked(
                     if answer is not None and answer["type"] == "edit"
                     else action["args"],
                     **load_shown(action["description"])._asdict(),
+                    question=action.get("question"),
                     status=status,
                     expires_at=waits_until
                     if status == ApprovalStatus.waiting

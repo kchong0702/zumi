@@ -33,6 +33,14 @@ pub(crate) enum Kind {
     Mcp,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Write {
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) arguments: Vec<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Server {
@@ -40,7 +48,18 @@ pub(crate) struct Server {
     pub(crate) provider: String,
     #[serde(default)]
     pub(crate) scopes: Vec<String>,
-    pub(crate) tools: Vec<String>,
+    tools: Vec<String>,
+    #[serde(default)]
+    writes: Vec<Write>,
+}
+
+impl Server {
+    pub(crate) fn tools(&self) -> impl Iterator<Item = (&String, Option<&Write>)> {
+        self.tools
+            .iter()
+            .map(|tool| (tool, None))
+            .chain(self.writes.iter().map(|write| (&write.name, Some(write))))
+    }
 }
 
 fn uri(id: &str, path: &str) -> String {

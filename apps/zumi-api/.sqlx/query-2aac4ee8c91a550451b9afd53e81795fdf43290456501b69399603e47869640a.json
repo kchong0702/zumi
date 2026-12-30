@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tool_idempotency_keys SET response = $3 WHERE user_id = $1 AND tool_call_id = $2 AND response IS NOT DISTINCT FROM $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2aac4ee8c91a550451b9afd53e81795fdf43290456501b69399603e47869640a"
+}
