@@ -13,9 +13,15 @@ pub(crate) enum Control {
     Lost,
 }
 
+struct Entry {
+    attempt: i32,
+    committed: bool,
+    sender: UnboundedSender<Control>,
+}
+
 #[derive(Default)]
 struct Leases {
-    held: HashMap<RunId, (i32, UnboundedSender<Control>)>,
+    held: HashMap<RunId, Entry>,
     dropped: Vec<Lease>,
 }
 
@@ -32,11 +38,27 @@ impl Registry {
     pub(crate) fn hold(&self, lease: Lease) -> UnboundedReceiver<Control> {
         let (sender, receiver) = unbounded_channel();
 
-        self.lock()
-            .held
-            .insert(lease.run_id, (lease.attempt, sender));
+        self.lock().held.insert(
+            lease.run_id,
+            Entry {
+                attempt: lease.attempt,
+                committed: false,
+                sender,
+            },
+        );
 
         receiver
+    }
+
+    pub(crate) fn confirm(&self, lease: Lease) {
+        if let Some(entry) = self
+            .lock()
+            .held
+            .get_mut(&lease.run_id)
+            .filter(|entry| entry.attempt == lease.attempt)
+        {
+            entry.committed = true;
+        }
     }
 
     pub(crate) fn release(&self, lease: Lease) {
@@ -45,16 +67,16 @@ impl Registry {
         if leases
             .held
             .get(&lease.run_id)
-            .is_some_and(|(attempt, _)| *attempt == lease.attempt)
+            .is_some_and(|entry| entry.attempt == lease.attempt)
         {
             leases.held.remove(&lease.run_id);
         }
     }
 
     pub(crate) fn lease(&self, run_id: RunId) -> Option<Lease> {
-        self.lock().held.get(&run_id).map(|(attempt, _)| Lease {
+        self.lock().held.get(&run_id).map(|entry| Lease {
             run_id,
-            attempt: *attempt,
+            attempt: entry.attempt,
         })
     }
 
@@ -62,9 +84,10 @@ impl Registry {
         self.lock()
             .held
             .iter()
-            .map(|(run_id, (attempt, _))| Lease {
+            .filter(|(_, entry)| entry.committed)
+            .map(|(run_id, entry)| Lease {
                 run_id: *run_id,
-                attempt: *attempt,
+                attempt: entry.attempt,
             })
             .collect()
     }
@@ -72,15 +95,15 @@ impl Registry {
     pub(crate) fn send(&self, lease: Lease, control: Control) {
         let mut leases = self.lock();
 
-        let Some((attempt, sender)) = leases.held.get(&lease.run_id) else {
+        let Some(entry) = leases.held.get(&lease.run_id) else {
             return;
         };
 
-        if *attempt != lease.attempt {
+        if entry.attempt != lease.attempt {
             return;
         }
 
-        sender.send(control).ok();
+        entry.sender.send(control).ok();
 
         if control == Control::Lost {
             leases.held.remove(&lease.run_id);
@@ -92,9 +115,12 @@ impl Registry {
         let held: Vec<_> = leases.held.drain().collect();
         let count = held.len();
 
-        for (run_id, (attempt, sender)) in held {
-            sender.send(Control::Lost).ok();
-            leases.dropped.push(Lease { run_id, attempt });
+        for (run_id, entry) in held {
+            entry.sender.send(Control::Lost).ok();
+            leases.dropped.push(Lease {
+                run_id,
+                attempt: entry.attempt,
+            });
         }
 
         count
@@ -126,6 +152,7 @@ mod tests {
     fn a_control_reaches_only_the_attempt_that_holds_the_run() {
         let registry = Registry::default();
         let mut control = registry.hold(lease(1, 2));
+        registry.confirm(lease(1, 2));
 
         registry.send(lease(1, 1), Control::Lost);
         registry.send(lease(1, 2), Control::Cancel(CancelReason::Requested));
@@ -135,6 +162,21 @@ mod tests {
             Some(Control::Cancel(CancelReason::Requested))
         );
         assert!(control.try_recv().is_err());
+        assert_eq!(registry.held(), vec![lease(1, 2)]);
+    }
+
+    #[test]
+    fn a_lease_is_renewed_only_once_its_claim_committed() {
+        let registry = Registry::default();
+        let _control = registry.hold(lease(1, 2));
+
+        registry.confirm(lease(1, 1));
+
+        assert_eq!(registry.held(), Vec::new());
+        assert_eq!(registry.lease(lease(1, 2).run_id), Some(lease(1, 2)));
+
+        registry.confirm(lease(1, 2));
+
         assert_eq!(registry.held(), vec![lease(1, 2)]);
     }
 
