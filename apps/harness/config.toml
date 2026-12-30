@@ -191,6 +191,7 @@ max_s = 120
 
 [spend]
 currency = "USD"
+run_limit = 1.0
 daily_limit = 5.0
 
 [spend.tool_prices]
