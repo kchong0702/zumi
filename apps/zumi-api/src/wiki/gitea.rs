@@ -79,16 +79,6 @@ impl Gitea {
         }
 
         send(
-            self.request(Method::POST, "user/repos").json(&json!({
-                "name": user,
-                "private": true,
-                "default_branch": "main",
-            })),
-            StatusCode::CONFLICT,
-        )
-        .await?;
-
-        send(
             self.request(Method::POST, "admin/users").json(&json!({
                 "username": user,
                 "email": format!("{user}@zumi.invalid"),
@@ -96,6 +86,16 @@ impl Gitea {
                 "must_change_password": false,
                 "restricted": true,
                 "visibility": "private",
+            })),
+            &[StatusCode::CONFLICT],
+        )
+        .await?;
+
+        send(
+            self.request(Method::POST, "user/repos").json(&json!({
+                "name": user,
+                "private": true,
+                "default_branch": "main",
             })),
             &[StatusCode::CONFLICT],
         )
