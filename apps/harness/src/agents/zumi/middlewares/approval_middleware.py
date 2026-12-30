@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import operator
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
@@ -34,6 +35,8 @@ from src.agents.zumi.checks.approval_choices import (
 )
 from src.agents.zumi.checks.approval_input import ApprovalCheckerModel, approval_chat
 from src.agents.zumi.checks.approval_policy import POLICY
+from src.agents.zumi.checks.approval_target import ReadTool, read_target
+from src.agents.zumi.errors import UnreadableTarget
 from src.clients.mcp import read_only
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.shown import Shown, dump_shown
@@ -43,10 +46,12 @@ from src.shared.time_stamp import time_stamp
 
 class CheckedCall(TypedDict):
     verdict: dict[str, JsonValue]
-    """The approval check's verdict without its message"""
+    """The approval check's verdict without its message, or Zumi's own deny of a call
+    on something it can't read"""
 
     shown: str
-    """What the user is shown with the call, from dump_shown"""
+    """What the user is shown with the call, from dump_shown, or what Zumi is told when
+    it is denied for good"""
 
 
 class ActionRan(TypedDict):
@@ -88,9 +93,11 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         user_id: UUID,
         check_model: Callable[[], BaseChatModel],
         guardrail: ApprovalCheckSettings,
+        read_tool: ReadTool,
     ) -> None:
         """Has the approval check decide on user_id's calls of the tools not marked
-        read-only, and asks the user about those that need approval"""
+        read-only, and asks the user about those that need approval; read_tool reads
+        what a call acts on"""
         config = InterruptOnConfig(
             allowed_decisions=["approve", "edit", "reject"],
             description=lambda call, state, runtime: state["checked_calls"][call["id"]][
@@ -115,6 +122,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         )
         self._store = store
         self._user_id = user_id
+        self._read_tool = read_tool
 
     async def _check(
         self,
@@ -126,17 +134,33 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
     ) -> CheckedCall:
         """What the approval check decides on the call of the last message, and what
         the user is shown with it"""
-        verdict = await self._approval_check.evaluate(
-            Action(call["name"], call["args"]),
-            approval_chat(messages, call["id"]),
-            now,
-            None,
-            mode,
-            always_allowed,
-        )
+        try:
+            target = await read_target(call["name"], call["args"], self._read_tool)
+        except UnreadableTarget as error:
+            why = str(error)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "what an action acts on could not be read", exc_info=True
+            )
+            why = "It couldn't be looked up just now"
+        else:
+            verdict = await self._approval_check.evaluate(
+                Action(call["name"], call["args"]),
+                approval_chat(messages, call["id"]),
+                now,
+                target,
+                mode,
+                always_allowed,
+            )
+            return CheckedCall(
+                verdict=verdict.model_dump(mode="json", exclude={"message"}),
+                shown=dump_shown(Shown(target or None, verdict.message)),
+            )
         return CheckedCall(
-            verdict=verdict.model_dump(mode="json", exclude={"message"}),
-            shown=dump_shown(Shown(verdict.message)),
+            verdict=Verdict(decision=Decision.DENY, reason="unreadable").model_dump(
+                mode="json"
+            ),
+            shown=f"This wasn't done, since what it acts on couldn't be read: {why}",
         )
 
     @override

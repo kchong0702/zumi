@@ -35,7 +35,7 @@ use crate::{
 };
 
 use super::{
-    domain::{Pending, asked, narrowed, problem, readable, reconnect, unknown, writes},
+    domain::{Pending, asked, formatted, narrowed, problem, readable, reconnect, unknown, writes},
     error::{Failure, NOT_RUN},
 };
 
@@ -264,10 +264,15 @@ impl ConnectedTools {
                     Some(
                         Tool::new(
                             exposed.clone(),
-                            tool.description.clone().unwrap_or_default(),
+                            offered
+                                .write
+                                .as_ref()
+                                .and_then(|write| write.description.clone().map(Into::into))
+                                .or_else(|| tool.description.clone())
+                                .unwrap_or_default(),
                             offered.write.as_ref().map_or_else(
                                 || Arc::clone(&tool.input_schema),
-                                |write| Arc::new(narrowed(&tool.input_schema, &write.arguments)),
+                                |write| Arc::new(narrowed(&tool.input_schema, write)),
                             ),
                         )
                         .with_annotations(
@@ -329,6 +334,20 @@ impl ConnectedTools {
         }
     }
 
+    async fn keep_asked(&self, call: &ToolCall, pending: Pending) -> Result<(), sqlx::Error> {
+        let response = Response::Asked(pending);
+
+        self.calls
+            .delete_older_than(call.user_id, CALLS_KEPT_FOR)
+            .await?;
+
+        if !self.calls.insert(call, Some(&response)).await? {
+            self.calls.update(call, Some(&response), None).await?;
+        }
+
+        Ok(())
+    }
+
     async fn run(
         &self,
         server: &Connected,
@@ -338,7 +357,7 @@ impl ConnectedTools {
         answered: Option<(&Pending, &str)>,
     ) -> Result<CallToolResult, sqlx::Error> {
         let mut request = CallToolRequestParams::new(tool.name.clone());
-        request.arguments = Some(call.arguments.clone());
+        request.arguments = Some(formatted(call.arguments.clone(), tool.write.as_ref()));
 
         if let Some((pending, choice)) = answered {
             request.input_responses = Some(pending.answered(choice));
@@ -352,8 +371,16 @@ impl ConnectedTools {
             })
             .await;
 
-        let (text, is_error) = match answer {
-            Ok(CallToolResponse::Complete(result)) => (readable(&result), result.is_error),
+        let (text, data, is_error) = match answer {
+            Ok(CallToolResponse::Complete(result)) => {
+                let text = readable(&result);
+
+                let data = result
+                    .structured_content
+                    .or_else(|| serde_json::from_str(&text).ok());
+
+                (text, data, result.is_error)
+            }
             Ok(CallToolResponse::InputRequired(input)) => {
                 let result = if answered.is_some() {
                     problem(format!(
@@ -367,16 +394,7 @@ impl ConnectedTools {
 
                     if let Some(pending) = Pending::read(provider, input) {
                         let result = asked(&server.provider, &pending);
-                        let response = Response::Asked(pending);
-
-                        self.calls
-                            .delete_older_than(call.user_id, CALLS_KEPT_FOR)
-                            .await?;
-
-                        if !self.calls.insert(call, Some(&response)).await? {
-                            self.calls.update(call, Some(&response), None).await?;
-                        }
-
+                        self.keep_asked(call, pending).await?;
                         return Ok(result);
                     }
 
@@ -399,7 +417,7 @@ impl ConnectedTools {
             Err(Failure::Ask(ServiceError::McpError(error)))
                 if tool.write.is_none() || NOT_RUN.contains(&error.code) =>
             {
-                (error.message.into_owned(), Some(true))
+                (error.message.into_owned(), None, Some(true))
             }
             Err(error) => {
                 tracing::warn!(
@@ -430,7 +448,12 @@ impl ConnectedTools {
 
         let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
         result.is_error = is_error;
-        result.structured_content = Some(json!({ "provider": server.provider }));
+
+        result.structured_content = Some(if tool.write.is_some() {
+            json!({ "provider": server.provider })
+        } else {
+            json!({ "provider": server.provider, "data": data })
+        });
 
         let kept = if tool.write.is_some() {
             self.calls
