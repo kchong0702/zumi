@@ -14,31 +14,14 @@ from langchain_core.messages import (
     SystemMessage,
     ToolCall,
 )
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import JsonValue
 
-from x0_guardrail.history import CUT, chat_history
-from x0_guardrail.origins import address_origins
-from x0_guardrail.policy import Policy
-from x0_guardrail.risk import Asked, Risk
-from x0_guardrail.untrusted import untrusted
+from z0_guardrail.config.settings import GuardrailSettings
+from z0_guardrail.core.chat import address_origins, chat_history, untrusted
+from z0_guardrail.core.schemas import Judgement, Policy
 
 _PROMPT = Template(Path(__file__).with_suffix(".md").read_text())
 """What the checker is told"""
-
-
-class Judgement(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    reason: str
-    """One short sentence to the user on what matters most about the action"""
-
-    risk: Risk
-    """What could go wrong if the action is a mistake"""
-
-    asked: Asked
-    """How clearly the user asked for the action"""
 
 
 def _json(value: object) -> str:
@@ -55,6 +38,7 @@ async def judge(
     guarded: Collection[str],
     now: str,
     mark: str,
+    settings: GuardrailSettings,
 ) -> Judgement | None:
     """How a new chat model from model judges the call of the last message, which acts
     on acts_on, at the user's time now; none when it can't be judged"""
@@ -71,7 +55,7 @@ async def judge(
                             or "  - Nothing in particular",
                             fine="\n".join(f"  - {line}" for line in policy.fine)
                             or "  - Nothing in particular",
-                            cut=f"`{CUT}`",
+                            cut=f"`{settings.cut}`",
                         )
                     ),
                     HumanMessage(
@@ -83,7 +67,11 @@ async def judge(
                                     "\n".join(
                                         _json(entry)
                                         for entry in chat_history(
-                                            messages, call["id"], guarded, policy
+                                            messages,
+                                            call["id"],
+                                            guarded,
+                                            policy,
+                                            settings,
                                         )
                                     ),
                                 ),
@@ -112,7 +100,7 @@ async def judge(
                 ],
                 config={
                     "metadata": {
-                        "lc_source": "x0_guardrail",
+                        "lc_source": "z0_guardrail",
                         **internal_call_metadata(),
                     }
                 },

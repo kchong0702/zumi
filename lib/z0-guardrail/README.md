@@ -1,4 +1,4 @@
-# x0-guardrail
+# z0-guardrail
 
 A Python package that decides, for each action an agent wants to take, whether it may run. It takes a policy, what the user chose, the action and the chat, and gives a verdict. It never runs, pauses or shows anything: the client that uses it does, in its own way.
 
@@ -35,7 +35,7 @@ The first rule that fits wins:
 
 When the checker fails or answers something else, the action needs approval, with `unchecked` as the `reason`.
 
-The checker is a model that answers two questions, and `risk.py` turns its answers into the decision:
+The checker is a model that answers two questions, and `rules.py` turns its answers into the decision:
 
 | Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
 | ------ | ------------------------------- | ------------------------------- | --------------- |
@@ -57,7 +57,7 @@ It never reads what the agent thinks or says about the action, or what other too
 
 ```toml
 [tool.uv.sources]
-x0-guardrail = { workspace = true }
+z0-guardrail = { workspace = true }
 ```
 
 ```yaml
@@ -74,11 +74,16 @@ asks_for_user: [schedule]
 `always_check` names tools the user can't always allow. List each tool that writes what later counts as the user's own request, such as one that schedules a job. `asks_for_user` names the `lc_source` of messages the app writes that carry the user's own request. A misspelled key is refused when the policy loads.
 
 ```python
-guardrail = Guardrail(Policy.load(path), model, guarded={"mail_send", "mail_draft"})
+guardrail = Guardrail(
+    Policy.load(path),
+    model,
+    guarded={"mail_send", "mail_draft"},
+    settings=GuardrailSettings(max_entries=60),
+)
 verdict = await guardrail.evaluate(call, messages, now, acts_on, mode, always_allowed)
 ```
 
-`model` makes a new chat model for each check. `guarded` names the tools that change something, so the checker reads what came of their earlier calls. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
+`model` makes a new chat model for each check. `guarded` names the tools that change something, so the checker reads what came of their earlier calls. `settings` sets how much of the chat the checker reads: `max_entries` (40), `max_text_chars` of a user's message (8,000), `max_reply_chars` of an agent's reply (1,500) and the `cut` that stands for what it isn't shown. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
 
 | Argument         | What it is                                                                   | Without it               |
 | ---------------- | ---------------------------------------------------------------------------- | ------------------------ |
@@ -94,21 +99,25 @@ The outcome of an earlier call is read from its answer: a failed one whose LangC
 ## Checks
 
 ```bash
-pnpm exec nx run x0-guardrail:test
+pnpm exec nx run z0-guardrail:test
 ```
 
 ```bash
-pnpm exec nx run x0-guardrail:lint
+pnpm exec nx run z0-guardrail:lint
 ```
 
 ## Layout
 
-| Path                            | What it holds                                              |
-| ------------------------------- | ---------------------------------------------------------- |
-| `src/x0_guardrail/policy.py`    | `Policy` and `Mode`, what a client and its user choose     |
-| `src/x0_guardrail/guardrail.py` | `Guardrail`, which decides on a call                       |
-| `src/x0_guardrail/verdict.py`   | `Verdict`, what it gives, with its `Decision` and `Reason` |
-| `src/x0_guardrail/checker.py`   | The checker, with its instructions in `checker.md`         |
-| `src/x0_guardrail/risk.py`      | The table of risks above                                   |
-| `src/x0_guardrail/history.py`   | What the checker reads of the chat                         |
-| `src/x0_guardrail/origins.py`   | Where each address came from                               |
+```
+src/z0_guardrail/
+  config/
+    settings.py      GuardrailSettings, how much of the chat the checker reads
+  core/
+    enums.py         Mode, Risk, Asked, Decision and Reason
+    schemas.py       Policy, Verdict and the checker's Judgement
+    rules.py         The table of risks above
+    chat.py          What the checker reads of the chat and where each address came from
+  guardrail/
+    checker.py       The checker, with its instructions in checker.md
+    guardrail.py     Guardrail, which decides on a call
+```

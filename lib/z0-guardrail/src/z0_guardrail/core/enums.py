@@ -1,6 +1,37 @@
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+
+class Mode(StrEnum):
+    ask = "ask"
+    """The user is asked before every action"""
+
+    auto = "auto"
+    """The checker decides which actions the user is asked about"""
+
+    always_approve = "always_approve"
+    """Every action runs, except those the policy always asks about"""
+
+
+class Risk(StrEnum):
+    low = "low"
+    """Easily undone and seen by nobody but the user"""
+
+    medium = "medium"
+    """Reaches someone else or takes effort to undo, with little harm if it is wrong"""
+
+    high = "high"
+    """Real harm if it is wrong"""
+
+
+class Asked(StrEnum):
+    exactly = "exactly"
+    """The user asked for just this action"""
+
+    follows = "follows"
+    """It is a natural step of what the user asked for"""
+
+    no = "no"
+    """The user didn't ask for it"""
 
 
 class Decision(StrEnum):
@@ -32,28 +63,3 @@ class Reason(StrEnum):
 
     unchecked = "unchecked"
     """The checker failed"""
-
-
-class Verdict(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    decision: Decision
-    """Whether the action may run"""
-
-    reason: str
-    """What decided it, a Reason or a code of the client's own"""
-
-    message: str | None = None
-    """One sentence to a person on what matters most about the action; none when no
-    checker wrote one"""
-
-    approval: dict[str, JsonValue] | None = None
-    """Only with deny: the action may run once a person approves it; empty, since how
-    to ask is up to the client"""
-
-    @property
-    def needs_approval(self) -> bool:
-        """Whether a person can still let the denied action run"""
-        return self.approval is not None

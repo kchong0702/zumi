@@ -1,6 +1,6 @@
 import pytest
 
-from x0_guardrail import Asked, Risk, runs
+from z0_guardrail import Asked, Risk, runs
 
 
 @pytest.mark.parametrize(
