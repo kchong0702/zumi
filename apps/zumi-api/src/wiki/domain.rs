@@ -36,6 +36,13 @@ pub(crate) struct Page {
     pub(crate) updated_at: OffsetDateTime,
 }
 
+#[derive(Serialize)]
+pub(crate) struct CodeFile {
+    pub(crate) path: String,
+    pub(crate) sha: String,
+    pub(crate) content: Option<String>,
+}
+
 #[derive(PartialEq, Serialize)]
 struct AddedExperiment {
     name: String,

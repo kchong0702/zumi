@@ -30,6 +30,7 @@ client_id = "zumi-api"
 url = "http://127.0.0.1:8300"
 audience = "zumi-harness"
 answer_timeout = "60s"
+run_timeout = "10m"
 
 [mcp]
 audience = "zumi-mcp"

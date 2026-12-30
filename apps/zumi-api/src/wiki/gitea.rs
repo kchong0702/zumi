@@ -16,7 +16,10 @@ use uuid::Uuid;
 
 use crate::config;
 
-use super::{domain::Page, error::Error};
+use super::{
+    domain::{CodeFile, Page},
+    error::Error,
+};
 
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
 
@@ -52,9 +55,20 @@ struct Tree {
 #[derive(Deserialize)]
 struct Contents {
     path: String,
+    sha: String,
     content: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     last_committer_date: OffsetDateTime,
+}
+
+#[derive(Deserialize)]
+struct CommittedFile {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct Committed {
+    content: CommittedFile,
 }
 
 pub(super) struct Gitea {
@@ -62,6 +76,13 @@ pub(super) struct Gitea {
     url: String,
     username: String,
     password: SecretString,
+}
+
+fn encoded(path: &str) -> String {
+    path.split('/')
+        .map(|part| utf8_percent_encode(part, PATH_SEGMENT).to_string())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 async fn send(request: RequestBuilder, allowed: &[StatusCode]) -> Result<Response, Error> {
@@ -233,8 +254,8 @@ impl Gitea {
         Ok(files)
     }
 
-    pub(super) async fn pages(&self, user: Uuid, paths: &[String]) -> Result<Vec<Page>, Error> {
-        let mut pages = Vec::new();
+    async fn contents(&self, user: Uuid, paths: &[String]) -> Result<Vec<Contents>, Error> {
+        let mut contents = Vec::new();
         let mut left = paths;
         while !left.is_empty() {
             let request = self
@@ -249,30 +270,86 @@ impl Gitea {
             }
 
             left = left.get(found.len()..).unwrap_or_default();
+            contents.extend(found.into_iter().flatten());
+        }
 
-            for file in found.into_iter().flatten() {
+        Ok(contents)
+    }
+
+    pub(super) async fn pages(&self, user: Uuid, paths: &[String]) -> Result<Vec<Page>, Error> {
+        self.contents(user, paths)
+            .await?
+            .into_iter()
+            .map(|file| {
                 let content = BASE64_STANDARD.decode(file.content.unwrap_or_default())?;
 
-                pages.push(Page {
+                Ok(Page {
                     path: file.path,
                     content: String::from_utf8_lossy(&content).into_owned(),
                     updated_at: file.last_committer_date,
-                });
-            }
-        }
+                })
+            })
+            .collect()
+    }
 
-        Ok(pages)
+    pub(super) async fn code(&self, user: Uuid, paths: &[String]) -> Result<Vec<CodeFile>, Error> {
+        self.contents(user, paths)
+            .await?
+            .into_iter()
+            .map(|file| {
+                let content = file
+                    .content
+                    .map(|content| BASE64_STANDARD.decode(content))
+                    .transpose()?;
+
+                Ok(CodeFile {
+                    path: file.path,
+                    sha: file.sha,
+                    content: content.and_then(|content| String::from_utf8(content).ok()),
+                })
+            })
+            .collect()
+    }
+
+    pub(super) async fn save(
+        &self,
+        user: Uuid,
+        path: &str,
+        content: &str,
+        sha: &str,
+    ) -> Result<String, Error> {
+        let request = self
+            .request(
+                Method::PUT,
+                &self.repo(user, &format!("contents/{}", encoded(path))),
+            )
+            .header("Sudo", user.to_string())
+            .json(&json!({
+                "branch": "main",
+                "message": format!("Edit {path}"),
+                "content": BASE64_STANDARD.encode(content),
+                "sha": sha,
+            }));
+
+        let response = send(
+            request,
+            &[StatusCode::NOT_FOUND, StatusCode::UNPROCESSABLE_ENTITY],
+        )
+        .await?;
+
+        match response.status() {
+            StatusCode::NOT_FOUND => Err(Error::NotFound),
+            StatusCode::UNPROCESSABLE_ENTITY => Err(Error::FileChanged),
+            _ => Ok(response.json::<Committed>().await?.content.sha),
+        }
     }
 
     pub(super) async fn file(&self, user: Uuid, path: &str) -> Result<(HeaderValue, Bytes), Error> {
-        let path = path
-            .split('/')
-            .map(|part| utf8_percent_encode(part, PATH_SEGMENT).to_string())
-            .collect::<Vec<_>>()
-            .join("/");
-
         let request = self
-            .request(Method::GET, &self.repo(user, &format!("media/{path}")))
+            .request(
+                Method::GET,
+                &self.repo(user, &format!("media/{}", encoded(path))),
+            )
             .query(&[("ref", "main")]);
 
         let response = send(request, &[]).await?;

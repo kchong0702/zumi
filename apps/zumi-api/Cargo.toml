@@ -15,12 +15,13 @@ base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 figment = { version = "0.10", features = ["toml", "env"] }
+futures-util = "0.3"
 humantime-serde = "1"
 keycloak-auth = { path = "../../lib/keycloak-auth" }
 percent-encoding = "2"
 rand = "0.9"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 rmcp = { version = "3.13", features = ["server", "macros", "transport-streamable-http-server"] }
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
 schemars = "1"
