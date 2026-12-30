@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 from hindsight_client import Hindsight
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
@@ -343,6 +344,23 @@ async def test_two_processes_counting_the_same_calls_save_each_once(
     await asyncio.gather(*(save() for _ in range(8)))
 
     assert len(_saved(database)) == 1
+
+
+async def test_a_count_that_cannot_reach_the_database_is_logged():
+    async def unreachable(user_id: UUID) -> None:
+        raise OperationalError("SELECT", {}, ConnectionError())
+
+    with (
+        _slow_hindsight(0, working=["pending"]) as url,
+        capture_logs() as logs,
+    ):
+        memory = _memory(url, last_saved=unreachable)
+        await _retained(memory, uuid4(), "m-1", "I know Kubernetes.")
+        await _all_counted(memory)
+
+    assert [log["event"] for log in logs] == [
+        "counting what the user's memories cost failed"
+    ]
 
 
 @needs_postgres

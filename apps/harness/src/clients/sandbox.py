@@ -85,9 +85,8 @@ class RunSandbox:
         return info.cpu_count, info.memory_mb
 
     async def _create(self) -> _Started:
-        """Starts the sandbox, which reaches only public addresses with [sandbox]
-        internet and nothing without it, and whose URLs need its token, and asks for its
-        size without waiting for the answer"""
+        """Starts the sandbox, which reaches public addresses with [sandbox] internet,
+        else none, and asks for its size without waiting for the answer"""
         rules: SandboxNetworkOpts = {
             "deny_out": PRIVATE_RANGES if self._settings.internet else [ALL_TRAFFIC]
         }
