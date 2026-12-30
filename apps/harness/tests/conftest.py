@@ -47,7 +47,7 @@ from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
-from tests.clients.local_e2b import LocalE2B
+from tests.fixtures.local_e2b import LocalE2B
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
