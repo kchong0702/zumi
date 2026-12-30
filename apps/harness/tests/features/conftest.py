@@ -20,6 +20,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
+from src.agents.steer import SteerMiddleware
 from src.app.agui import Executable
 from src.app.app import create_app
 from src.app.container import Container
@@ -33,6 +34,15 @@ GREETER = AgentSettings(
     model="gpt-6-luna",
 )
 GPT = ModelSettings(family="openai", provider="openai")
+
+
+RUN_1 = "00000000-0000-4000-8000-000000000001"
+
+
+RUN_2 = "00000000-0000-4000-8000-000000000002"
+
+
+RUN_3 = "00000000-0000-4000-8000-000000000003"
 
 
 Event = dict[str, object]
@@ -151,6 +161,7 @@ def _served(
                     write_quiz,
                     ask_before_greeting,
                 ),
+                middleware=[SteerMiddleware()],
             ).copy(update={"checkpointer": container.checkpointer()})
         ),
     )

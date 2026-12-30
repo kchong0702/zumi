@@ -159,6 +159,9 @@ class RunInputWrite(BaseModel):
     registered: bool
     """Whether the Zumi API registered the run, which only a user's run needs"""
 
+    deleted: bool = False
+    """Whether the user deleted the queued run's message"""
+
 
 class RunConflict(BaseModel):
     model_config = ConfigDict(

@@ -81,8 +81,8 @@ class Container(containers.DeclarativeContainer):
     inside the running event loop, as RuntimeCheckpointer must be"""
 
     store = providers.Singleton(AsyncPostgresStore, pool)
-    """LangGraph's Postgres store: what each user knows, one item per topic; made
-    inside the running event loop"""
+    """LangGraph's Postgres store: what each user knows, one item per topic, each
+    user's preferences; made inside the running event loop"""
 
     label_model = providers.Factory(
         llm_provider,

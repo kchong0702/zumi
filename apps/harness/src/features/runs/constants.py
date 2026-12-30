@@ -3,6 +3,10 @@ from src.features.runs.enums import RunErrorCode
 REFUSED_DECISION_CODES = (RunErrorCode.invalid_resume,)
 """The error codes of a run whose decision was refused, so what it was on still waits"""
 
+RUN_QUEUED = "run_queued"
+"""The name of the custom event a run queued behind its thread's active run sends
+after RUN_STARTED"""
+
 HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
 

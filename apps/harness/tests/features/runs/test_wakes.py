@@ -77,6 +77,7 @@ async def _end(
                 ended_at=now,
             ),
             wakes=wakes,
+            deleted=False,
         )
 
 

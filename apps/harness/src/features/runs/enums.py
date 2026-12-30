@@ -1,6 +1,15 @@
 from enum import StrEnum
 
 
+class Delivery(StrEnum):
+    queue = "queue"
+    """The queued run runs once the thread's run ends"""
+
+    steer = "steer"
+    """The queued run's message joins the thread's running run before its next model
+    call, or runs once that run ends when it never makes one"""
+
+
 class RunErrorCode(StrEnum):
     recursion_limit = "recursion_limit"
     """The run took more graph steps than its recursion limit"""

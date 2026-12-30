@@ -13,6 +13,7 @@ from src.app.container import Container
 from src.app.experiments import router as experiments_router
 from src.app.handlers.exception import run_refused, service_exception
 from src.app.learner import router as learner_router
+from src.app.preferences import router as preferences_router
 from src.app.routers import api_router
 from src.core.config import get_settings
 from src.core.exceptions import ServiceException
@@ -125,6 +126,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
     app.include_router(learner_router)
+    app.include_router(preferences_router)
     app.include_router(experiments_router)
     app.include_router(api_router)
     return app

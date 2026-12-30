@@ -35,12 +35,16 @@ from tests.conftest import (
     USER,
     Realm,
     ScriptedChatModel,
+    WaitingChatModel,
     crash,
 )
 from tests.features.conftest import (
     CONNECTION_DROPPED,
     REGISTRY_ANSWERS,
     REGISTRY_CALLED,
+    RUN_1,
+    RUN_2,
+    RUN_3,
     Event,
     OpenGraph,
     _app,
@@ -72,15 +76,6 @@ USAGE = UsageMetadata(
     input_token_details={"cache_read": 4},
     output_token_details={"reasoning": 2},
 )
-
-
-RUN_1 = "00000000-0000-4000-8000-000000000001"
-
-
-RUN_2 = "00000000-0000-4000-8000-000000000002"
-
-
-RUN_3 = "00000000-0000-4000-8000-000000000003"
 
 
 RUN_4 = "00000000-0000-4000-8000-000000000004"
@@ -1111,7 +1106,7 @@ def test_a_reconnect_mid_run_gets_the_later_events_and_the_end_without_a_new_sta
     assert after_the_last == reconnected[-1:]
 
 
-def test_of_two_runs_started_at_once_on_a_thread_one_streams_and_one_is_refused(
+def test_of_two_runs_started_at_once_on_a_thread_one_waits_queued_for_the_other(
     server: tuple[str, ScriptedChatModel, list[str]], realm: Realm, database: Engine
 ):
     url = server[0]
@@ -1129,21 +1124,18 @@ def test_of_two_runs_started_at_once_on_a_thread_one_streams_and_one_is_refused(
     with ThreadPoolExecutor() as pool:
         responses = list(pool.map(start, [RUN_1, RUN_2]))
 
-    [streamed] = [r for r in responses if r.status_code == 200]
-    [refused] = [r for r in responses if r.status_code != 200]
-    events = [event for _, event in _events(streamed)]
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert refused.status_code == 409
-    assert refused.json()["detail"] == {
-        "message": "Another run is running on this thread",
-        "runId": events[0]["runId"],
-    }
-    assert (
-        httpx.get(f"{url}/runs/{events[0]['runId']}", headers=realm.headers()).json()[
-            "status"
-        ]
-        == "success"
+    streams = [_events(r) for r in responses]
+    [queued] = [sent for sent in streams if sent[1][1]["type"] == "CUSTOM"]
+    assert (queued[1][0], queued[1][1]["name"], queued[1][1]["value"]) == (
+        None,
+        "run_queued",
+        {"delivery": "queue"},
     )
+    assert [sent[-1][1]["type"] for sent in streams] == ["RUN_FINISHED"] * 2
+    assert [
+        httpx.get(f"{url}/runs/{run_id}", headers=realm.headers()).json()["status"]
+        for run_id in (RUN_1, RUN_2)
+    ] == ["success", "success"]
 
 
 def _start_in_background(
@@ -1181,6 +1173,25 @@ def _queue(
         headers=realm.headers(sub=sub),
         json=_body(_thread(client, realm, sub=sub), run_id),
     )
+
+
+def _send_in_background(
+    client: TestClient,
+    realm: Realm,
+    pool: ThreadPoolExecutor,
+    run_id: str,
+    text: str,
+) -> Future[httpx.Response]:
+    """Posts text as run_id on the caller's general thread from another thread,
+    returning once the run is recorded"""
+    sent = pool.submit(
+        client.post,
+        "/runs",
+        headers=realm.headers(),
+        json=_body(_thread(client, realm), run_id, text),
+    )
+    _status(client, realm, run_id)
+    return sent
 
 
 def _streamed(sent: Future[httpx.Response]) -> list[Event]:
@@ -1227,6 +1238,235 @@ def test_a_pending_run_can_be_streamed_and_cancelled_before_it_starts(
     assert ended == "cancelled"
 
 
+def test_a_message_sent_while_a_run_holds_the_thread_waits_queued_then_runs_after_it(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi!"), AIMessage("Bye!")]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        running = _start_in_background(client, realm, pool)
+        queued = _send_in_background(client, realm, pool, RUN_2, "And say bye")
+        waiting = _status(client, realm, RUN_2)
+        REGISTRY_ANSWERS.set()
+        first = _streamed(running)
+        later = _streamed(queued)
+
+    assert waiting == "queued"
+    assert [e["type"] for e in later[:2]] == ["RUN_STARTED", "CUSTOM"]
+    assert _named(later, "run_queued") == [{"delivery": "queue"}]
+    assert (_text(first), _text(later)) == ("Hi!", "Bye!")
+    assert _human(model, 2) == ["Greet Lovelace", "And say bye"]
+
+
+def test_a_queued_message_sent_now_cancels_the_threads_run_and_runs_first(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call("wait_for_registry"),
+            AIMessage("first"),
+            AIMessage("second"),
+            AIMessage("third"),
+        ]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        running = _start_in_background(client, realm, pool)
+        queued = {
+            run_id: _send_in_background(client, realm, pool, run_id, text)
+            for run_id, text in [(RUN_2, "Two"), (RUN_3, "Three"), (RUN_4, "Four")]
+        }
+        sent = client.post(f"/runs/{RUN_4}/send-now", headers=realm.headers())
+        cancelled = _streamed(running)
+        answers = {run_id: _text(_streamed(later)) for run_id, later in queued.items()}
+        again = client.post(f"/runs/{RUN_4}/send-now", headers=realm.headers())
+
+    assert sent.status_code == 202
+    assert cancelled[-1]["outcome"] == {"type": "cancelled"}
+    assert answers == {RUN_4: "first", RUN_2: "second", RUN_3: "third"}
+    assert again.status_code == 409
+
+
+def test_a_queued_due_job_cannot_be_sent_now_and_runs_in_its_turn(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi!"), AIMessage("Done.")]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        running = _start_in_background(client, realm, pool)
+        due = pool.submit(
+            client.post,
+            "/runs",
+            headers=realm.headers(),
+            json={
+                **_body(_thread(client, realm), RUN_2, "Check the news"),
+                "forwardedProps": {"source": "schedule"},
+            },
+        )
+        waiting = _status(client, realm, RUN_2)
+        sent = client.post(f"/runs/{RUN_2}/send-now", headers=realm.headers())
+        REGISTRY_ANSWERS.set()
+        first = _streamed(running)
+        later = _streamed(due)
+
+    assert waiting == "queued"
+    assert sent.status_code == 409
+    assert (_text(first), _text(later)) == ("Hi!", "Done.")
+
+
+def test_a_queued_message_can_be_edited_or_deleted_only_while_it_waits(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi!"), AIMessage("Bye!")]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        running = _start_in_background(client, realm, pool)
+        kept = _send_in_background(client, realm, pool, RUN_2, "Say hi")
+        dropped = _send_in_background(client, realm, pool, RUN_3, "Say nothing")
+        edited = client.put(
+            f"/runs/{RUN_2}/message",
+            headers=realm.headers(),
+            json={"id": "m", "role": "user", "content": "Say bye"},
+        )
+        deleted = client.delete(f"/runs/{RUN_3}", headers=realm.headers())
+        gone = client.get(f"/runs/{RUN_3}", headers=realm.headers()).json()
+        dropped_events = _streamed(dropped)
+        REGISTRY_ANSWERS.set()
+        _streamed(running)
+        later = _streamed(kept)
+        edited_again = client.put(
+            f"/runs/{RUN_2}/message",
+            headers=realm.headers(),
+            json={"id": "m", "role": "user", "content": "Say hello"},
+        )
+        deleted_again = client.delete(f"/runs/{RUN_2}", headers=realm.headers())
+        transcript = client.get(
+            f"/threads/{_thread(client, realm)}/messages",
+            headers=realm.headers(),
+        ).json()
+
+    assert (edited.status_code, deleted.status_code) == (204, 204)
+    assert gone["status"] == "cancelled"
+    assert [e["type"] for e in dropped_events] == [
+        "RUN_STARTED",
+        "CUSTOM",
+        "RUN_FINISHED",
+    ]
+    assert dropped_events[-1]["outcome"] == {"type": "cancelled"}
+    assert _text(later) == "Bye!"
+    assert _human(model, 2) == ["Greet Lovelace", "Say bye"]
+    assert (edited_again.status_code, deleted_again.status_code) == (409, 409)
+    assert [m["content"] for m in transcript if m["role"] == "user"] == [
+        "Greet Lovelace",
+        "Say bye",
+    ]
+
+
+def test_a_message_sent_to_steer_joins_the_running_run_before_its_next_model_call(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[_call("wait_for_registry"), AIMessage("Hi, and bye!")]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        client.put(
+            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
+        ).raise_for_status()
+        running = _start_in_background(client, realm, pool)
+        steering = _send_in_background(client, realm, pool, RUN_2, "Also say bye")
+        waiting = _status(client, realm, RUN_2)
+        REGISTRY_ANSWERS.set()
+        steered = _streamed(running)
+        joined = _streamed(steering)
+        run = client.get(f"/runs/{RUN_2}", headers=realm.headers()).json()
+
+    assert waiting == "queued"
+    assert _named(joined, "run_queued") == [{"delivery": "steer"}]
+    assert (joined[-1]["type"], joined[-1]["result"]) == (
+        "RUN_FINISHED",
+        {"steeredInto": RUN_1},
+    )
+    assert run["status"] == "cancelled"
+    assert _named(steered, "messages_steered") == [{"runIds": [RUN_2]}]
+    assert _text(steered) == "Hi, and bye!"
+    assert _human(model, 1) == ["Greet Lovelace", "Also say bye"]
+    assert len(model.requests) == 2
+
+
+def test_a_message_sent_to_steer_after_the_runs_last_model_call_runs_next_on_its_own(
+    database: Engine, realm: Realm
+):
+    model = WaitingChatModel(replies=[AIMessage("Hi!"), AIMessage("Bye!")])
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        client.put(
+            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
+        ).raise_for_status()
+        running = pool.submit(
+            client.post,
+            "/runs",
+            headers=realm.headers(),
+            json=_body(_thread(client, realm), RUN_1),
+        )
+        assert model.called.wait(5)
+        steering = _send_in_background(client, realm, pool, RUN_2, "Also say bye")
+        model.answers.set()
+        first = _streamed(running)
+        later = _streamed(steering)
+
+    assert _named(first, "messages_steered") == []
+    assert (_text(first), _text(later)) == ("Hi!", "Bye!")
+    assert _human(model, 1) == ["Greet Lovelace", "Also say bye"]
+
+
+def test_a_queue_waits_through_a_pause_that_a_new_message_skips_until_its_resume(
+    database: Engine, realm: Realm
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call("wait_for_registry"),
+            _call("ask_before_greeting"),
+            AIMessage("Hello, Ada!"),
+            AIMessage("Two"),
+        ]
+    )
+
+    with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
+        thread = _thread(client, realm)
+        running = _start_in_background(client, realm, pool)
+        second = _send_in_background(client, realm, pool, RUN_2, "Two")
+        REGISTRY_ANSWERS.set()
+        asked = _streamed(running)
+        waiting = _status(client, realm, RUN_2)
+        third = _run(client, realm, "Three", run_id=RUN_3, thread=thread)
+        resumed = [
+            event
+            for _, event in _events(
+                client.post(
+                    "/runs",
+                    headers=realm.headers(),
+                    json=_resume(
+                        thread, RUN_4, asked[-1]["outcome"]["interrupts"][0]["id"]
+                    ),
+                )
+            )
+        ]
+        later = _streamed(second)
+
+    assert asked[-1]["outcome"]["type"] == "interrupt"
+    assert waiting == "queued"
+    assert third[-1]["outcome"]["type"] == "interrupt"
+    assert _text(resumed) == "Hello, Ada!"
+    assert _text(later) == "Two"
+
+
 def test_a_running_run_cancelled_ends_with_a_cancelled_outcome_and_keeps_its_message(
     database: Engine, realm: Realm
 ):
@@ -1257,8 +1497,12 @@ def test_a_run_whose_runtime_died_is_resumed_by_another_process_and_answers_once
     dying.__enter__()
     pool = ThreadPoolExecutor()
     thread = _thread(dying, realm)
+    dying.put(
+        "/preferences", headers=realm.headers(), json={"followUp": "steer"}
+    ).raise_for_status()
     pool.submit(dying.post, "/runs", headers=realm.headers(), json=_body(thread, RUN_1))
     assert REGISTRY_CALLED.wait(5)
+    _send_in_background(dying, realm, pool, RUN_2, "Also say bye")
     crash(dying, monkeypatch)
     REGISTRY_ANSWERS.set()
 
@@ -1278,5 +1522,6 @@ def test_a_run_whose_runtime_died_is_resumed_by_another_process_and_answers_once
     assert run["status"] == "success"
     assert [(m["role"], m["content"]) for m in transcript.json()] == [
         ("user", "Greet Lovelace"),
+        ("user", "Also say bye"),
         ("assistant", "Hi, and bye!"),
     ]

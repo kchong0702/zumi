@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 
 import structlog
 from ag_ui.core import (
+    CustomEvent,
     EventType,
     RunAgentInput,
     RunErrorEvent,
@@ -40,9 +41,10 @@ from src.core.config import DatabaseSettings, RunSettings
 from src.db.engine import psycopg_url
 from src.features.runs.constants import (
     REFUSED_DECISION_CODES,
+    RUN_QUEUED,
     WAKE_CLIENT,
 )
-from src.features.runs.enums import RunSignal
+from src.features.runs.enums import Delivery, RunSignal
 from src.features.runs.repository import (
     create_or_update_run,
     list_runs,
@@ -227,7 +229,8 @@ class Runner:
     async def run_events(
         self, run_id: UUID, last_event_id: int
     ) -> AsyncIterator[RunEventRead]:
-        """The run's AG-UI events after last_event_id: RUN_STARTED at first, then each event as it is sent with its id, then its terminal event"""
+        """The run's AG-UI events after last_event_id: RUN_STARTED and run_queued at
+        first, then each event as it is sent with its id, then its terminal event"""
         announced = last_event_id != 0
         async with aclosing(
             self.runtime.runs.join_stream(run_id, last_event_id=last_event_id)
@@ -249,6 +252,18 @@ class Runner:
                             **stamp,
                         ).model_dump_json(by_alias=True),
                     )
+                    if frame.status == RunStatus.queued:
+                        yield RunEventRead(
+                            data=CustomEvent(
+                                name=RUN_QUEUED,
+                                value={
+                                    "delivery": Delivery.steer
+                                    if run.multitask_strategy == MultitaskStrategy.steer
+                                    else Delivery.queue
+                                },
+                                **stamp,
+                            ).model_dump_json(by_alias=True),
+                        )
                 elif isinstance(frame, RunEndRead):
                     yield RunEventRead(data=_end(frame.run))
                 else:
@@ -299,6 +314,7 @@ class Runner:
                 wakes=run.started_at is not None
                 and run.cancel_reason != CancelReason.taken
                 and not _refused(run),
+                deleted=written.deleted and run.started_at is None,
             )
             if ended:
                 await self._on_end(session, run.run_id)
