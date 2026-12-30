@@ -1802,7 +1802,6 @@ def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_inval
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("ZUMI_HARNESS_MEMORY__URL", HINDSIGHT_URL)
-    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__RETAIN_ASYNC", "false")
     get_settings.cache_clear()
     asyncio.run(_delete_bank(USER))
     zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
@@ -1812,7 +1811,9 @@ def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_inval
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, "I know Kubernetes from work.")
+        client.portal.call(client.app.state.memory.finish)
         _run_subject(client, realm, "history", "Who wrote the first program?")
+        client.portal.call(client.app.state.memory.finish)
         kubernetes = [
             id
             for id, kind, text in asyncio.run(_bank_memories(USER))

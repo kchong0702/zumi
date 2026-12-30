@@ -1144,18 +1144,23 @@ class MemorySettings(BaseModel):
     """Hindsight's API, such as http://127.0.0.1:8890; the agents remember nothing
     across chats when it is not set"""
 
+    model: str = "glm-5.3"
+    """The model Hindsight runs on, its HINDSIGHT_API_LLM_MODEL, whose [spend.prices]
+    price its retains"""
+
     timeout_s: float = Field(default=10, gt=0)
-    """Longest one recall or one retain may take, with all its calls to Hindsight"""
+    """Longest one recall may take, with all its calls to Hindsight, and longest the
+    app waits as it stops for the retains still going on"""
+
+    retain_timeout_s: float = Field(default=120, gt=0)
+    """Longest one retain, which no turn waits for, may take with all its calls to
+    Hindsight"""
 
     recall_budget: Literal["low", "mid", "high"] = "low"
     """How much searching Hindsight does to recall the memories that match a message"""
 
     recall_max_tokens: int = Field(default=1024, gt=0)
     """Most tokens of memories recalled for one message"""
-
-    retain_async: bool = True
-    """Whether Hindsight extracts a turn's memories after it answers the retain, so a
-    turn never waits on extraction"""
 
 
 class EvalsSettings(BaseModel):
@@ -1665,14 +1670,18 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none or 0, and an E2B key without a
-        price for its sandboxes"""
+        paid provider [spend.tool_prices] gives none or 0, and a Hindsight model or an
+        E2B key without a price"""
         for name in self.models:
             if name not in self.spend.prices:
                 raise ValueError(f"{name} has no price in [spend.prices]")
         for provider in PAID_PROVIDERS:
             if not self.spend.tool_prices.get(provider):
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
+        if self.memory.url is not None and self.memory.model not in self.spend.prices:
+            raise ValueError(
+                f"the memory model {self.memory.model} has no price in [spend.prices]"
+            )
         if self.e2b_api_key is not None and self.spend.sandbox is None:
             raise ValueError("E2B_API_KEY is set but [spend.sandbox] has no price")
         return self

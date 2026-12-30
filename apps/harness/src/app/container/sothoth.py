@@ -510,7 +510,7 @@ async def open_sothoth(
                         else [MemoryRecallMiddleware(memory, user_id)]
                     ),
                     *(
-                        [MemoryRetainMiddleware(memory, user_id)]
+                        [MemoryRetainMiddleware(memory, user_id, run_id)]
                         if memory is not None and retains
                         else []
                     ),

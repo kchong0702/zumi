@@ -27,6 +27,7 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
         super().__init__()
         self._store = store
         self._user_id = user_id
+        self._run_id = run_id
 
     @override
     async def abefore_agent(
@@ -52,5 +53,5 @@ class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
         message = state.get("turn_message")
         if message is None or state.get("over_daily_limit"):
             return None
-        await self._store.retain(self._user_id, message.id, message.text)
+        await self._store.retain(self._user_id, self._run_id, message.id, message.text)
         return {"turn_message": None}

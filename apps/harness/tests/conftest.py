@@ -449,6 +449,9 @@ class RememberingStore:
         self.retained.append((message_id, text))
         self.memories.setdefault(user_id, []).append(text)
 
+    async def finish(self) -> None:
+        """Has nothing going on"""
+
 
 @dataclass
 class Realm:
