@@ -248,7 +248,11 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     assert viewed.json()["edited"] is False
     assert viewed.json()["runs"][0]["result"] == {"accuracy": "0.9"}
     assert added.status_code == 200
+    assert viewed.json()["output"] == "scored 180\n"
+    assert viewed.json()["scriptPath"] == "score.py"
+    assert viewed.json()["editedFiles"] == []
     assert edited.json()["edited"] is True
+    assert edited.json()["editedFiles"] == ["score.py"]
     events = _sse(rerun.text)
     assert [event for event, _ in events] == ["started", "output", "finished"]
     assert events[1][1] == {"output": "scored 150\n"}
@@ -260,6 +264,9 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     )
     assert card["codeSha256"] == code_sha256("score.py", {"score.py": EDITED})
     assert after.json()["edited"] is False
+    assert after.json()["editedFiles"] == ["score.py"]
+    assert after.json()["output"] == "scored 150\n"
+    assert [run["changedFiles"] for run in after.json()["runs"]] == [["score.py"], []]
     assert [run["run"] for run in after.json()["runs"]] == [
         card["run"],
         f"run_{first.id}",
@@ -381,7 +388,10 @@ async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
 
     assert events == [
         ("started", {"name": "modulo-hits"}),
-        ("failed", {"message": "The sandbox failed: RateLimitException"}),
+        (
+            "failed",
+            {"code": "not_run", "message": "The sandbox failed: RateLimitException"},
+        ),
     ]
     latest, earlier = runs.json()["runs"]
     assert (latest["startedBy"], latest["verdict"], latest["error"]) == (
@@ -466,7 +476,13 @@ async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
 
     assert events == [
         ("started", {"name": "modulo-hits"}),
-        ("failed", {"message": "The script 'score.py' isn't a .py file in files"}),
+        (
+            "failed",
+            {
+                "code": "not_run",
+                "message": "The script 'score.py' isn't a .py file in files",
+            },
+        ),
     ]
 
 
@@ -729,6 +745,38 @@ async def test_undo_keeps_a_result_the_user_wrote_in(
     assert (landed / "k8s/pods.md").read_text() == mine
 
 
+async def test_a_rerun_says_it_left_a_result_the_user_wrote_in(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: str,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    local_e2b: LocalE2B,
+    tmp_path: Path,
+):
+    first = await _ran_by_the_agent(sessions, run_id, api)
+    client = TestClient(create_app(Container()))
+    _add(client, realm, f"run_{first.id}", "k8s/pods.md")
+    clone = _clone(api, tmp_path, "mine")
+    mine = (
+        (clone / "k8s/pods.md")
+        .read_text()
+        .replace("> **Prediction:**", "> My remark.\n> **Prediction:**")
+    )
+    _commit_as_ada(clone, "k8s/pods.md", mine)
+
+    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    viewed = client.get("/experiments/modulo-hits", headers=realm.headers())
+    landed = _clone(api, tmp_path, "landed")
+
+    event, data = _sse(rerun.text)[-1]
+    assert (event, data["code"]) == ("failed", "result_edited")
+    assert [run["startedBy"] for run in viewed.json()["runs"]] == [
+        "user",
+        "agent",
+    ]
+    assert (landed / "k8s/pods.md").read_text() == mine
+
+
 async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
     sessions: async_sessionmaker[AsyncSession],
     run_id: str,
@@ -843,7 +891,7 @@ async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
     rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
     landed = _clone(api, tmp_path, "landed")
 
-    assert _sse(rerun.text)[-1][0] == "failed"
+    assert _sse(rerun.text)[-1][1]["code"] == "result_edited"
     assert (landed / "k8s/hits.md").read_text() == mine
     assert f"run_{first.id}" not in (landed / "k8s/pods.md").read_text()
 
