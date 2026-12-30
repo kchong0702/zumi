@@ -186,6 +186,7 @@ async def list_thread_messages(
             ),
             models.Message.created_at,
         )
+        .join(Run, Run.id == models.Message.run_id)
         .where(models.Message.thread_id == thread_id)
         .order_by(models.Message.created_at.desc())
         .limit(limit)
