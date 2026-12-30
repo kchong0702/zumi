@@ -71,8 +71,6 @@ COPY --from=harness-build /app/.venv /app/.venv
 
 COPY --from=harness-build /app/apps/harness /app/apps/harness
 
-COPY --from=harness-build /app/lib/z0-guardrail /app/lib/z0-guardrail
-
 COPY --from=harness-mathjax /usr/local/bin/node /usr/local/bin/node
 
 COPY --from=harness-mathjax /mathjax /app/lib/mathjax-check

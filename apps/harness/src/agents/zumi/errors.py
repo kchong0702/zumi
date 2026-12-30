@@ -1,2 +1,4 @@
 class UnreadableTarget(Exception):
-    """What a call acts on couldn't be read; its message is for Zumi"""
+    def __init__(self, reason: str) -> None:
+        """Says why what an action changes, deletes or sends can't be shown"""
+        super().__init__(reason)

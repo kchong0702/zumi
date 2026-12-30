@@ -22,8 +22,8 @@ from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
+from src.agents.zumi.approval_actions import action
 from src.agents.zumi.checks.approval_choices import always_allow
-from src.agents.zumi.checks.approval_policy import POLICY
 from src.agents.zumi.checks.approval_reply import says_yes
 from src.agents.zumi.scheduled_job import scheduled_job
 from src.app.agui.executable import Executable
@@ -229,7 +229,7 @@ class RunService:
             except ValidationError as error:
                 raise InvalidAnswer(error.errors()) from error
             if isinstance(answer, Allow) and answer.always:
-                if not POLICY.can_always_allow(shown.tool):
+                if not action(shown.tool).can_always_allow:
                     raise InvalidInput(f"{shown.tool} asks every time")
                 always.add(shown.tool)
             resume.append(
