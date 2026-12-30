@@ -52,8 +52,7 @@ def build_agent(
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
-    routes, writes only where permissions allow, and is offered skill_tools by skill;
-    its and its subagents' model calls go through model_middleware"""
+    routes, writes only where permissions allow, and is offered skill_tools by skill"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,

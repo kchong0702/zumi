@@ -1026,8 +1026,8 @@ class ModelRetrySettings(BaseModel):
     )
 
     max_retries: int = Field(default=2, ge=0)
-    """Times an agent's failed model call is tried again, unless LangChain marks its
-    error as one that fails again, such as a refused key"""
+    """Times an agent's failed model call is tried again, its only retries, unless
+    LangChain marks its error as one that fails again, such as a refused key"""
 
     initial_delay_s: float = Field(default=1.0, ge=0)
     """Seconds before the first try again, give or take a quarter"""
