@@ -14,9 +14,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from src.app.agui import ServedAgent
-from src.app.agui.events import _agent_events, _SharedState
+from src.app.agui.events import SharedState, agent_events
 from src.core.config import SpendSettings
-from src.features.runs.errors import RunLost
 from src.features.threads.enums import ThreadKind
 from tests.conftest import KeptUsage
 
@@ -82,7 +81,7 @@ async def _run(
     run_id: str | None = None,
     resumed: bool = False,
     answer: str | None = None,
-    shared: _SharedState | None = None,
+    shared: SharedState | None = None,
     props: dict[str, object] | None = None,
 ) -> list[Event]:
     """The events after RUN_STARTED of a run of text, with props as its forwarded
@@ -101,15 +100,16 @@ async def _run(
     )
     return [
         event.model_dump(mode="json", by_alias=True, exclude_none=True)
-        async for event in _agent_events(
+        async for event in agent_events(
             served,
             turn,
             uuid4(),
             KeptUsage(SpendSettings()),
-            shared or _SharedState(),
+            shared or SharedState(),
             resumed,
             False,
             None,
+            {"configurable": {"thread_id": thread}},
         )
     ]
 
@@ -120,10 +120,8 @@ def _states(events: list[Event]) -> list[Event]:
     ]
 
 
-@pytest.mark.parametrize("error", [asyncio.CancelledError(), RunLost(uuid4())])
-async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_closes(
-    error: BaseException,
-):
+async def test_a_cancel_while_an_event_is_sent_stays_itself_when_the_agent_closes():
+    error = asyncio.CancelledError()
     served = _served()
 
     @asynccontextmanager
@@ -138,7 +136,7 @@ async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_clos
 
     with pytest.raises(type(error)):
         async with aclosing(
-            _agent_events(
+            agent_events(
                 served.model_copy(update={"open_graph": open_graph}),
                 RunAgentInput(
                     thread_id=str(uuid4()),
@@ -151,10 +149,11 @@ async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_clos
                 ),
                 uuid4(),
                 KeptUsage(SpendSettings()),
-                _SharedState(),
+                SharedState(),
                 False,
                 False,
                 None,
+                {},
             )
         ) as events:
             async for _ in events:
@@ -211,7 +210,7 @@ async def test_a_run_answering_an_interrupt_sends_no_saved_notes_first():
 async def test_a_run_that_stops_after_its_save_keeps_its_notes_as_the_saved_ones():
     served = _served()
     thread = str(uuid4())
-    shared = _SharedState()
+    shared = SharedState()
 
     await _run(served, thread, "Kamal.")
     stopped = await _run(served, thread, "Stop.", shared=shared)

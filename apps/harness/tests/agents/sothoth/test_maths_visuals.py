@@ -50,7 +50,6 @@ from tests.conftest import (
     DATABASE_URL,
     USER,
     ScriptedChatModel,
-    event_stream_on,
     support_verdict,
     topic_tags,
 )
@@ -441,9 +440,6 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
         wiki=WikiSettings(dir=tmp_path / "runs"),
         merge_model=lambda: ScriptedChatModel(replies=[]),
         sessions=async_sessionmaker(create_engine(settings.database)),
-        event_stream=event_stream_on(
-            async_sessionmaker(create_engine(settings.database))
-        ),
         sources=settings.sources,
         sandbox=settings.sandbox,
         e2b_api_key=SecretStr("e2b-key"),

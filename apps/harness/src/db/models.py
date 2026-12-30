@@ -6,7 +6,7 @@ from src.features.quizzes.models import (
     QuizQuestion,
     QuizResponse,
 )
-from src.features.runs.models import Run, RunEvent, RunModelUsage, RunToolUsage
+from src.features.runs.models import Run, RunModelUsage, RunToolUsage
 from src.features.sources.models import (
     OutdatedCitation,
     ResearchRead,
@@ -35,7 +35,6 @@ __all__ = [
     "ResearchSourceCheck",
     "ResearchSourceVersion",
     "Run",
-    "RunEvent",
     "RunModelUsage",
     "RunToolUsage",
     "Thread",

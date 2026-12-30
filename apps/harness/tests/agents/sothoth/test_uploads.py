@@ -3,12 +3,11 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from ag_ui.core import RunAgentInput
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -24,18 +23,17 @@ from src.agents.sothoth.sources_middleware import (
     SourcesMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
-from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import research_agent_tool
-from src.app.agui import events
 from src.core.config import (
     CompletionGateSettings,
     DeepResearchSettings,
     SourcesSettings,
     get_settings,
 )
-from src.features.runs.enums import RunStatus
-from src.features.runs.repository import create_run
+from src.core.runners.runner import Runner
+from src.features.runs.schemas import RunInputWrite
 from src.features.threads.enums import ThreadKind
 from src.features.threads.repository import get_or_create_thread
 from src.infrastructure.sources import SourceReader
@@ -45,7 +43,7 @@ from tests.agents.sothoth.test_sources import _call, _ledger
 from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
 from tests.agents.zumi.test_research_mode_middleware import _zumi
 from tests.agents.zumi.test_zumi import HandingOverChatModel
-from tests.conftest import DATABASE_URL, ScriptedChatModel, event_stream_on
+from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.conftest import FakeSandbox, started
 from tests.infrastructure.sources.test_reader import BLOCKS, Uploads
 
@@ -211,6 +209,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
 
 async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
     sessions: async_sessionmaker[AsyncSession],
+    runner: Runner,
     run_id: UUID,
     database: Engine,
     tmp_path: Path,
@@ -225,38 +224,18 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
         ]
     )
     uploads = Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)})
-    started: list[RunAgentInput] = []
-
-    async def start_run(
-        agent: str, thread: UUID, user_id: UUID, turn: RunAgentInput, text: str | None
-    ) -> None:
-        """Queues the task's run as the runner does, keeping its turn"""
-        await create_run(
-            sessions,
-            event_stream_on(sessions),
-            thread,
-            "harness",
-            turn,
-            text,
-            RunStatus.pending,
-            agent,
-            events.run_started(agent, turn),
-        )
-        started.append(turn)
 
     @asynccontextmanager
     async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
         yield _sothoth(sessions, run_id, tmp_path, model, uploads, Support())
 
     parent = await get_or_create_thread(sessions, uuid4(), ThreadKind.general, None)
-    tasks = AsyncTasksMiddleware(
-        sessions, start_run, cast(CancelRun, None), DeepResearchSettings()
-    )
+    tasks = AsyncTasksMiddleware(sessions, runner, DeepResearchSettings(), 1)
     zumi = create_agent(
         HandingOverChatModel(replies=[]),
         [research_agent_tool(open_research_agent)],
         middleware=[
-            ResearchModeMiddleware(open_research_agent, sessions, start_run),
+            ResearchModeMiddleware(open_research_agent, sessions, runner),
             tasks,
         ],
         checkpointer=InMemorySaver(),
@@ -272,7 +251,10 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
                 "metadata": {"run_id": str(uuid4())},
             },
         )
-    [task] = started
+    [run] = (await runner.runtime.runs.list(graph_ids=["sothoth"])).runs
+    task = RunInputWrite.model_validate_json(
+        await runner.runtime.runs.get_input(run.run_id)
+    ).turn
     state = await _sothoth(
         sessions, run_id, tmp_path, model, uploads, Support()
     ).ainvoke(

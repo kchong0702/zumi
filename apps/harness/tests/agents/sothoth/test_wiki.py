@@ -64,7 +64,6 @@ from tests.conftest import (
     USER,
     Realm,
     ScriptedChatModel,
-    event_stream_on,
     support_verdict,
     topic_tags,
 )
@@ -320,9 +319,6 @@ def _open(
         wiki=wiki,
         merge_model=lambda: merge_model or ScriptedChatModel(replies=[]),
         sessions=async_sessionmaker(create_engine(settings.database)),
-        event_stream=event_stream_on(
-            async_sessionmaker(create_engine(settings.database))
-        ),
         sources=settings.sources,
         sandbox=settings.sandbox,
         e2b_api_key=None,

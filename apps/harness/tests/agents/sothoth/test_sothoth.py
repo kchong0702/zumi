@@ -47,7 +47,6 @@ from tests.conftest import (
     DATABASE_URL,
     Realm,
     ScriptedChatModel,
-    event_stream_on,
     support_verdict,
     topic_tags,
 )
@@ -198,10 +197,11 @@ async def test_sothoth_gets_web_search_only_once_it_reads_find_sources():
     assert "web_search" in model.offered_tools[1]
 
 
-def test_the_app_serves_sothoth_over_ag_ui(realm: Realm):
-    response = TestClient(create_app()).post(
-        "/runs", headers=realm.headers(), json={"messages": "hi"}
-    )
+def test_the_app_serves_sothoth_over_ag_ui(database: Engine, realm: Realm):
+    with TestClient(create_app()) as client:
+        response = client.post(
+            "/runs", headers=realm.headers(), json={"messages": "hi"}
+        )
 
     assert response.status_code == 422
     assert {error["loc"][-1] for error in response.json()["detail"]} >= {
@@ -326,9 +326,6 @@ async def _prove_in_sothoth(
         wiki=settings.wiki,
         merge_model=lambda: ScriptedChatModel(replies=[]),
         sessions=async_sessionmaker(create_engine(settings.database)),
-        event_stream=event_stream_on(
-            async_sessionmaker(create_engine(settings.database))
-        ),
         sources=settings.sources,
         gate=settings.completion_gate,
         note_model=lambda: pytest.fail("no page is noted"),

@@ -12,7 +12,6 @@ from src.features.experiments.schemas import (
     ExperimentRunRead,
     ThreadExperiment,
 )
-from src.features.runs.enums import RunStatus
 from src.features.runs.models import Run
 from src.features.runs.selects import page_start
 from src.shared.author.enums import Author
@@ -184,7 +183,6 @@ async def list_thread_experiments(
             select(
                 models.Experiment,
                 models.ExperimentRun,
-                Run.status,
             )
             .select_from(models.Experiment)
             .join(Run, Run.id == models.Experiment.run_id)
@@ -214,7 +212,6 @@ async def list_thread_experiments(
                 else ExperimentRunRead.model_validate(
                     row.ExperimentRun, from_attributes=True
                 ),
-                active=row.status == RunStatus.running,
             )
             for row in rows
         ]

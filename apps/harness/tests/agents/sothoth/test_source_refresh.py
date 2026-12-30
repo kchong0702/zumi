@@ -157,19 +157,12 @@ def _retried(database: Engine, source: UUID) -> bool:
 
 
 def _ended_before(database: Engine, run_id: UUID) -> None:
-    """Starts run_id a day ago, as the runner does, after every other run ended 8 days
-    ago"""
+    """Ends every run but run_id 8 days ago"""
     with database.begin() as connection:
         connection.execute(
             text(
                 "UPDATE runs SET finished_at = now() - interval '8 days'"
                 " WHERE id <> :run"
-            ),
-            {"run": run_id},
-        )
-        connection.execute(
-            text(
-                "UPDATE runs SET started_at = now() - interval '1 day' WHERE id = :run"
             ),
             {"run": run_id},
         )

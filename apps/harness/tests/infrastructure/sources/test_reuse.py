@@ -36,8 +36,8 @@ def _run_of(database: Engine, user: str) -> UUID:
         ).scalar_one()
         connection.execute(
             text(
-                "INSERT INTO runs (id, thread_id, client_id, status, input) "
-                "VALUES (:run, :thread, 'zumi-channel', 'running', '{}')"
+                "INSERT INTO runs (id, thread_id, client_id) "
+                "VALUES (:run, :thread, 'zumi-channel')"
             ),
             {"run": run, "thread": thread},
         )

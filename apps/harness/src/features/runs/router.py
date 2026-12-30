@@ -11,10 +11,10 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app.agui.runner import Runner
 from src.app.approvals.router import get_approval_service
 from src.auth.dependencies import bearer, current_user
 from src.auth.schemas import User
+from src.core.runners.runner import Runner
 from src.db.session import database
 from src.features.approvals.service import ApprovalService
 from src.features.runs.schemas import ForwardedProps, RunRead
@@ -26,7 +26,7 @@ router = APIRouter()
 
 
 def runner(request: Request) -> Runner:
-    """What works on agents' runs in this process"""
+    """What keeps the agents' runs"""
     return request.app.state.runner
 
 
@@ -37,10 +37,11 @@ def get_run_service(
     approvals: Annotated[ApprovalService, Depends(get_approval_service)],
     request: Request,
 ) -> RunService:
-    """The run service on the harness's tables, this process's runner and the agents"""
+    """The run service on the harness's tables, the runner and the agents"""
     return RunService(
         sessions,
         runs,
+        request.app.state.registry,
         request.app.state.agents,
         threads,
         approvals,
@@ -119,9 +120,9 @@ async def run_agent(
     last_event_id: Annotated[int, Header()] = 0,
 ) -> AsyncIterator[ServerSentEvent]:
     """Streams the run's AG-UI events, after Last-Event-ID when sent, until it ends"""
-    async with aclosing(runs.events(run_id, last_event_id)) as events:
+    async with aclosing(runs.run_events(run_id, last_event_id)) as events:
         async for event in events:
-            yield event
+            yield ServerSentEvent(raw_data=event.data, id=str(event.id))
 
 
 @router.get("/runs/{run_id}")
@@ -138,9 +139,9 @@ async def run_events(
 ) -> AsyncIterator[ServerSentEvent]:
     """Streams one of the caller's runs' AG-UI events, after Last-Event-ID when sent,
     until it ends"""
-    async with aclosing(runs.events(run.id, last_event_id)) as events:
+    async with aclosing(runs.run_events(run.id, last_event_id)) as events:
         async for event in events:
-            yield event
+            yield ServerSentEvent(raw_data=event.data, id=str(event.id))
 
 
 @router.post(
@@ -150,12 +151,10 @@ async def run_events(
 )
 async def cancel_run(
     run: Annotated[RunRead, Depends(callers_run)],
-    user: Annotated[User, Depends(current_user)],
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> None:
-    """Ends one of the caller's runs that is queued or waits to start as cancelled, or
-    asks the process working on it to cancel it; 409 when it already ended"""
-    await service.cancel(user.id, run)
+    """Cancels one of the caller's runs; 409 when it already ended"""
+    await service.cancel(run)
 
 
 @router.put(
@@ -180,12 +179,11 @@ async def edit_queued_message(
 )
 async def delete_queued_message(
     run: Annotated[RunRead, Depends(callers_run)],
-    user: Annotated[User, Depends(current_user)],
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> None:
     """Deletes the message of one of the caller's queued runs, which ends as
     cancelled; 409 once it left the queue"""
-    await service.delete_queued(user.id, run)
+    await service.delete_queued(run)
 
 
 @router.post(
@@ -195,9 +193,8 @@ async def delete_queued_message(
 )
 async def send_queued_message_now(
     run: Annotated[RunRead, Depends(callers_run)],
-    user: Annotated[User, Depends(current_user)],
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> None:
     """Cancels the run holding the thread of one of the caller's queued runs, which
     then runs before the thread's other queued runs; 409 once it left the queue"""
-    await service.send_now(user.id, run)
+    await service.send_now(run)

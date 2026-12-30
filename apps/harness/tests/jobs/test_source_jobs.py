@@ -120,8 +120,8 @@ def _citing(database: Engine, cited: bool) -> UUID:
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'general') RETURNING id),"
-                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT :run, id, 'app', 'finished', '{}' FROM thread)"
+                " run AS (INSERT INTO runs (id, thread_id, client_id)"
+                " SELECT :run, id, 'app' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by,"
                 " cited) VALUES (:run, :source, 1, 'agent', :cited)"
             ),

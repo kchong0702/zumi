@@ -392,7 +392,7 @@ class RunUsage(AsyncCallbackHandler):
             isinstance(cause, TimeoutError | httpx.TimeoutException)
             for cause in (error, error.__cause__)
         ):
-            return RunErrorCode.timeout
+            return RunErrorCode.call_timeout
         if any(error is tool_error for tool_error in self._tool_errors):
             return RunErrorCode.tool_error
         return RunErrorCode.model_error

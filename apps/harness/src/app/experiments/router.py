@@ -10,6 +10,7 @@ from typing import Annotated
 from uuid import UUID
 
 import anyio
+from agent_runtime import RunStatus
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -31,6 +32,7 @@ from src.core.config import (
     SpendSettings,
     WikiSettings,
 )
+from src.core.runners.runner import Runner
 from src.features.experiments.enums import Comparison, Verdict
 from src.features.experiments.repository import (
     create_experiment,
@@ -39,6 +41,7 @@ from src.features.experiments.repository import (
     list_thread_experiments,
 )
 from src.features.experiments.schemas import ExperimentRead, ExperimentRunRead
+from src.features.runs.router import runner
 from src.features.runs.usage import save_sandbox
 from src.infrastructure.experiments import (
     EXPERIMENTS,
@@ -390,6 +393,7 @@ async def thread_experiments(
     thread_id: UUID,
     user: Annotated[User, Depends(current_user)],
     setup: Annotated[Experiments, Depends(experiments)],
+    runs: Annotated[Runner, Depends(runner)],
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ShownExperiment]:
@@ -397,6 +401,19 @@ async def thread_experiments(
     messages before and limit name, with those of a run that is still going"""
     found = await list_thread_experiments(
         setup.sessions, user.id, thread_id, before, limit
+    )
+    run_ids = [shown.experiment.run_id for shown in found if shown.experiment.run_id]
+    running = (
+        {
+            run.run_id
+            for run in (
+                await runs.runtime.runs.list(
+                    run_ids=run_ids, statuses=[RunStatus.running]
+                )
+            ).runs
+        }
+        if run_ids
+        else set()
     )
     newest = {shown.experiment.name: shown.experiment.id for shown in found}
     return [
@@ -414,14 +431,17 @@ async def thread_experiments(
             result={} if card is None else card.result,
             duration_ms=None if card is None else card.duration_ms,
             code_path=None
-            if shown.active
+            if shown.experiment.run_id in running
             else f"{EXPERIMENTS}/{shown.experiment.name}",
         )
         for shown in found
         if shown.experiment.run_id is not None
         and (
             shown.run is not None
-            or (shown.active and newest[shown.experiment.name] == shown.experiment.id)
+            or (
+                shown.experiment.run_id in running
+                and newest[shown.experiment.name] == shown.experiment.id
+            )
         )
         for card in [None if shown.run is None else experiment_card(shown.run)]
     ]

@@ -1,15 +1,18 @@
 import asyncio
 import json
 import subprocess
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from agent_runtime import AgentRuntime, GraphHandler, RunContext, RunStatus
 from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -32,7 +35,7 @@ from src.infrastructure.experiments import code_sha256, execute_experiment, writ
 from src.infrastructure.wiki import open_checkout, save_checkout
 from src.shared.author.enums import Author
 from tests.agents.zumi.test_capabilities import _spent
-from tests.agents.zumi.test_zumi import _claims, _harness, _serve
+from tests.agents.zumi.test_zumi import _claims, _harness, _serve, _until
 from tests.clients.local_e2b import LocalE2B
 from tests.conftest import DATABASE_URL, USER, Realm, unbilled
 
@@ -981,6 +984,30 @@ async def test_adding_a_result_saves_its_code_when_the_run_never_did(
     assert (landed / "experiments/modulo-hits/score.py").read_text() == SCORE
 
 
+async def _hold(
+    runtime: AgentRuntime, thread_id: UUID, run_id: UUID, release: threading.Event
+) -> None:
+    """Runs run_id on thread_id in the agent runtime until release is set"""
+
+    async def run(_: RunContext) -> None:
+        while not release.is_set():
+            await asyncio.sleep(0.05)
+
+    async with runtime.worker({"held": GraphHandler(run)}, concurrency=1):
+        await runtime.runs.create(thread_id, "held", run_id=run_id, input=b"")
+        while not release.is_set():
+            await asyncio.sleep(0.05)
+
+
+def _running(client: TestClient, run_id: UUID) -> bool:
+    """Whether the app's agent runtime runs run_id"""
+    runtime = cast(FastAPI, client.app).state.runner.runtime
+    page = client.portal.call(
+        partial(runtime.runs.list, run_ids=[run_id], statuses=[RunStatus.running])
+    )
+    return bool(page.runs)
+
+
 async def test_a_threads_experiments_are_listed_with_their_results(
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
@@ -990,7 +1017,6 @@ async def test_a_threads_experiments_are_listed_with_their_results(
     local_e2b: LocalE2B,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
-    client = TestClient(_app())
     with database.begin() as connection:
         thread_id = connection.execute(
             text("SELECT thread_id FROM runs WHERE id = :id"), {"id": run_id}
@@ -1010,12 +1036,16 @@ async def test_a_threads_experiments_are_listed_with_their_results(
         assert response.status_code == 200
         return response.json()
 
-    going = listed()
-    with database.begin() as connection:
-        connection.execute(
-            text("UPDATE runs SET status = 'finished' WHERE id = :id"), {"id": run_id}
-        )
-    ended = listed()
+    release = threading.Event()
+    with TestClient(_app()) as client:
+        runtime = cast(FastAPI, client.app).state.runner.runtime
+        held = client.portal.start_task_soon(_hold, runtime, thread_id, run_id, release)
+        _until(lambda: _running(client, run_id))
+        going = listed()
+        release.set()
+        held.result(10)
+        ended = listed()
+        other = listed(sub="0b7e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4")
 
     assert [(shown["name"], shown["verdict"]) for shown in going] == [
         ("modulo-hits", "supported"),
@@ -1039,7 +1069,7 @@ async def test_a_threads_experiments_are_listed_with_their_results(
             "codePath": "experiments/modulo-hits",
         }
     ]
-    assert listed(sub="0b7e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4") == []
+    assert other == []
 
 
 async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
@@ -1055,14 +1085,14 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
     with database.begin() as connection:
         thread_id = connection.execute(
             text(
-                "UPDATE runs SET status = 'finished',"
-                " created_at = now() - interval '1 hour' RETURNING thread_id"
+                "UPDATE runs SET created_at = now() - interval '1 hour'"
+                " RETURNING thread_id"
             )
         ).scalar_one()
         connection.execute(
             text(
-                "INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " VALUES (:run, :thread, 'zumi-channel', 'running', '{}')"
+                "INSERT INTO runs (id, thread_id, client_id)"
+                " VALUES (:run, :thread, 'zumi-channel')"
             ),
             {"thread": thread_id, "run": later},
         )
@@ -1080,14 +1110,20 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
         name="later-one",
         run_id=later,
     )
-    client = TestClient(_app())
 
     def listed(path: str, **page: object) -> list[dict]:
         return client.get(path, headers=realm.headers(), params=page).json()
 
-    [message] = listed(f"/threads/{thread_id}/messages", limit=1)
-    latest = listed("/experiments", thread_id=thread_id, limit=1)
-    older = listed("/experiments", thread_id=thread_id, before=message["createdAt"])
+    release = threading.Event()
+    with TestClient(_app()) as client:
+        runtime = cast(FastAPI, client.app).state.runner.runtime
+        held = client.portal.start_task_soon(_hold, runtime, thread_id, later, release)
+        _until(lambda: _running(client, later))
+        [message] = listed(f"/threads/{thread_id}/messages", limit=1)
+        latest = listed("/experiments", thread_id=thread_id, limit=1)
+        older = listed("/experiments", thread_id=thread_id, before=message["createdAt"])
+        release.set()
+        held.result(10)
 
     assert [shown["name"] for shown in latest] == ["later-one"]
     assert [shown["name"] for shown in older] == ["modulo-hits"]

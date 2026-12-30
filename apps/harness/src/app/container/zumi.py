@@ -33,7 +33,7 @@ from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
 from src.agents.zumi.account_question import ask_account_question
 from src.agents.zumi.approval_middleware import ApprovalMiddleware
-from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.daily_limit_middleware import DailyLimitMiddleware
 from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import (
@@ -63,10 +63,10 @@ from src.core.config import (
     SpendSettings,
     SummarizationSettings,
 )
+from src.core.runners.runner import Runner
 from src.features.runs.repository import get_run_spend
 from src.features.threads.enums import ThreadKind
 from src.infrastructure import PRIVATE
-from src.infrastructure.event_streams.run_event_stream import RunEventStream
 
 
 class OpenSothoth(Protocol):
@@ -130,10 +130,9 @@ async def open_zumi(
     topic_model: Callable[[], BaseChatModel],
     learner: LearnerSettings,
     sessions: async_sessionmaker[AsyncSession],
-    event_stream: RunEventStream,
-    start_run: StartRun,
-    cancel_run: CancelRun,
+    runner: Callable[[], Runner],
     deep_research: DeepResearchSettings,
+    cancel_wait_s: float,
     check_model: Callable[[], BaseChatModel],
     spend: SpendSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
@@ -154,7 +153,7 @@ async def open_zumi(
     )
     own_tools = [] if RESEARCH in off else [research_agent_tool(open_research)]
     tasks = AsyncTasksMiddleware(
-        sessions, start_run, cancel_run, deep_research, starts=RESEARCH not in off
+        sessions, runner(), deep_research, cancel_wait_s, starts=RESEARCH not in off
     )
     loaded_tools, skill_files = await asyncio.gather(
         load_tools(
@@ -194,7 +193,7 @@ async def open_zumi(
             ]
         ),
         middleware=[
-            SteerMiddleware(sessions, event_stream, agent.name),
+            SteerMiddleware(),
             ScheduledJobMiddleware(),
             tell_time,
             *(
@@ -231,7 +230,7 @@ async def open_zumi(
                 if memory is None
                 else [MemoryRetainMiddleware(memory, user_id, run_id)]
             ),
-            ResearchModeMiddleware(open_research, sessions, start_run),
+            ResearchModeMiddleware(open_research, sessions, runner()),
             *([research_modes_off] if RESEARCH in off else []),
             DailyLimitMiddleware(sessions, user_id, limits),
             LearnerMiddleware(
@@ -275,14 +274,8 @@ class ZumiContainer(containers.DeclarativeContainer):
     sessions = providers.Dependency(instance_of=async_sessionmaker)
     """Sessions on the harness's own tables, which hold deep research tasks' runs"""
 
-    event_stream = providers.Dependency()
-    """Where runs' events are recorded"""
-
-    start_run = providers.Dependency()
-    """Starts a run as the harness, for a deep research task"""
-
-    cancel_run = providers.Dependency()
-    """Cancels a deep research task's run and waits a while for it to end"""
+    runner = providers.Dependency()
+    """Makes the runner, which starts, cancels and reads deep research tasks' runs"""
 
     model = providers.Factory(
         llm_provider,
@@ -330,10 +323,9 @@ class ZumiContainer(containers.DeclarativeContainer):
             topic_model=topic_model,
             learner=settings.provided.learner,
             sessions=sessions,
-            event_stream=event_stream,
-            start_run=start_run,
-            cancel_run=cancel_run,
+            runner=runner,
             deep_research=settings.provided.deep_research,
+            cancel_wait_s=settings.provided.runs.cancel_wait_s,
             check_model=check_model.provider,
             spend=settings.provided.spend,
         ),

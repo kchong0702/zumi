@@ -238,7 +238,7 @@ def _planned(client: TestClient, realm: Realm, database: Engine) -> None:
     """Starts deep research and lets its plan reach the user"""
     _run(client, realm, "Who wrote the first program?", mode="deep_research")
     RESEARCH_MAY_ANSWER.set()
-    _settled(database, 3)
+    _settled(client, 3)
 
 
 @pytest.mark.parametrize(
@@ -280,7 +280,7 @@ def test_a_waiting_plan_refused_over_the_limit_keeps_waiting_as_it_was(
         before = waiting()
         _spent(database, "5")
         refused = [_decide(client, realm, database, decision) for _ in range(2)]
-        _settled(database, 5)
+        _settled(client, 5)
         after = waiting()
         transcript = client.get(
             f"/threads/{before['threadId']}/messages", headers=realm.headers()
@@ -288,7 +288,7 @@ def test_a_waiting_plan_refused_over_the_limit_keeps_waiting_as_it_was(
         asked_while_over = (len(research.requests), len(zumi.requests))
         _prefer(client, realm, dailyLimit=6)
         researched = _decide(client, realm, database, {"type": "approve"})
-        _settled(database, 7)
+        _settled(client, 7)
         _handled(database)
 
     assert [_text(events) for events in refused] == [OVER, OVER]
@@ -326,12 +326,12 @@ def test_a_message_over_the_limit_leaves_a_waiting_plan_to_be_started_later(
                 "messages": [{"id": "m", "role": "user", "content": "Start it"}],
             },
         )
-        _settled(database, 6)
+        _settled(client, 6)
         [after] = client.get("/deep-research", headers=realm.headers()).json()
         paid = (len(research.requests), len(zumi.requests))
         _prefer(client, realm, dailyLimit=6)
         researched = _decide(client, realm, database, {"type": "approve"})
-        _settled(database, 8)
+        _settled(client, 8)
 
     assert _text(told) == OVER
     assert (after["status"], after["interruptId"]) == (
@@ -354,7 +354,7 @@ def test_with_research_off_a_waiting_plan_says_so_over_the_limit(
         _spent(database, "5")
         _prefer(client, realm, capabilitiesOff=["research"])
         started = _decide(client, realm, database, {"type": "approve"})
-        _settled(database, 5)
+        _settled(client, 5)
 
     assert _text(started) == RESEARCH_OFF
 
@@ -384,13 +384,13 @@ def test_zumi_tells_the_news_of_a_wake_over_the_limit_the_next_day_once(
         _run(client, realm, "Who wrote the first program?", mode="deep_research")
         _spent(database, "5")
         RESEARCH_MAY_ANSWER.set()
-        _settled(database, 3)
+        _settled(client, 3)
         silent = len(zumi.requests)
         _prefer(client, realm, dailyLimit=6)
         if heard:
             _run(client, realm, "How is it going?")
         _next_day(database)
-        _settled(database, 5 if heard else 4)
+        _settled(client, 5 if heard else 4)
         _handled(database)
         transcript = client.get(
             f"/threads/{_thread(client, realm)}/messages", headers=realm.headers()
@@ -435,7 +435,7 @@ def test_a_waiting_plan_can_be_discarded_over_the_limit(
         _planned(client, realm, database)
         _spent(database, "5")
         discarded = _decide(client, realm, database, {"type": "reject"})
-        _settled(database, 5)
+        _settled(client, 5)
 
     assert discarded[-1]["outcome"]["type"] == "cancelled"
     assert len(research.requests) == 1

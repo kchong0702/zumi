@@ -104,6 +104,3 @@ class ThreadExperiment(BaseModel):
 
     run: ExperimentRunRead | None
     """One of its runs, none until one ended"""
-
-    active: bool
-    """Whether the research agent's run that declared it is still going"""

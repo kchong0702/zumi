@@ -1,10 +1,4 @@
-from src.features.runs.enums import RunErrorCode, RunStatus
-
-ACTIVE_STATUSES = (RunStatus.registering, RunStatus.pending, RunStatus.running)
-"""The statuses of a run that holds its thread, of which a thread has at most one"""
-
-OPEN_STATUSES = (*ACTIVE_STATUSES, RunStatus.queued)
-"""The statuses of a run that hasn't ended: an active one's, and queued"""
+from src.features.runs.enums import RunErrorCode
 
 REFUSED_DECISION_CODES = (RunErrorCode.invalid_resume, RunErrorCode.daily_limit)
 """The error codes of a run whose decision was refused, so what it was on still waits"""
@@ -16,3 +10,10 @@ after RUN_STARTED"""
 MEMORY_AGENT = "memory"
 """The agent the calls Hindsight's model makes are saved as, each with its id in
 Hindsight as run_id"""
+
+HARNESS_CLIENT = "harness"
+"""The client of a run the harness starts for a task"""
+
+WAKE_CLIENT = "harness-wake"
+"""The client of a run the harness starts on a thread to tell it a task's news, which
+a user's new run on the thread goes ahead of"""

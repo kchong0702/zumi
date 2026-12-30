@@ -1,20 +1,15 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from ag_ui.core import RunFinishedEvent
 from sqlalchemy import Engine, Row, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
-from src.features.runs.enums import RunStatus
-from src.features.runs.repository import update_run_end
-from src.features.runs.schemas import RunResult
 from src.features.sources.enums import ResearchSourceCheckStatus
 from src.features.sources.models import ResearchSourceCheck
 from src.features.sources.repository import (
@@ -32,7 +27,7 @@ from src.infrastructure.sources import (
     pinned,
     record_cited_sources,
 )
-from tests.conftest import DATABASE_URL, USER, event_stream_on
+from tests.conftest import DATABASE_URL, USER
 from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
@@ -279,8 +274,8 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'general') RETURNING id),"
-                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT :run, id, 'app', 'finished', '{}' FROM thread)"
+                " run AS (INSERT INTO runs (id, thread_id, client_id)"
+                " SELECT :run, id, 'app' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by,"
                 " cited) VALUES (:run, :source, 1, 'agent', true)"
             ),
@@ -363,8 +358,8 @@ async def test_a_user_who_cites_only_a_search_result_of_a_changed_source_gets_no
                 " RETURNING version),"
                 " thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'general') RETURNING id),"
-                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT :run, id, 'app', 'finished', '{}' FROM thread)"
+                " run AS (INSERT INTO runs (id, thread_id, client_id)"
+                " SELECT :run, id, 'app' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by,"
                 " cited) SELECT :run, :source, version, 'agent', true"
                 " FROM version"
@@ -394,8 +389,8 @@ async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'research') RETURNING id),"
-                " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT :run, id, 'app', 'pending', '{}' FROM thread)"
+                " run AS (INSERT INTO runs (id, thread_id, client_id)"
+                " SELECT :run, id, 'app' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by)"
                 " VALUES (:run, :source, 1, 'agent')"
             ),
@@ -415,24 +410,8 @@ async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
             ),
             {"user": quizzer, "source": source_id, "run": quiz_run},
         )
-    async with sessions() as session:
-        await update_run_end(
-            session,
-            event_stream_on(sessions),
-            quiz_run,
-            None,
-            "sothoth",
-            RunResult(
-                status=RunStatus.finished,
-                error_code=None,
-                error=None,
-                event=RunFinishedEvent(thread_id="t", run_id=str(quiz_run)),
-                first_token_at=None,
-                finished_at=datetime.now(UTC),
-                answer="",
-            ),
-            partial(record_cited_sources, 7),
-        )
+    async with sessions.begin() as session:
+        await record_cited_sources(7, session, quiz_run)
     site.page = NEW
 
     await _check(

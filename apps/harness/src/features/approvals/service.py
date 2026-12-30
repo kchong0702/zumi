@@ -3,19 +3,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_runtime import ThreadNotFound, ThreadStatus
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from langgraph.checkpoint.serde.types import ERROR, INTERRUPT, RESUME
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.runners.runner import Runner
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.schemas import Approval
 from src.features.approvals.shown import load_shown
-from src.features.runs.repository import (
-    get_paused_at,
-    list_answers,
-    list_page_runs,
-)
+from src.features.runs.repository import list_page_runs
 
 
 def _asked(
@@ -94,12 +92,14 @@ class ApprovalService:
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
+        runner: Runner,
         checkpointer: Callable[[], BaseCheckpointSaver],
         expires_after: timedelta,
     ) -> None:
         """Reads approvals from the threads' checkpoints, the runs on the harness's
-        tables and how long an approval waits for the user"""
+        tables and the runtime, and how long an approval waits for the user"""
         self._sessions = sessions
+        self._runner = runner
         self._checkpointer = checkpointer
         self._expires_after = expires_after
 
@@ -107,15 +107,25 @@ class ApprovalService:
         self, thread_id: UUID
     ) -> tuple[CheckpointTuple | None, datetime | None]:
         """The thread's latest checkpoint, and until when the approvals it asked about
-        wait for the user, expires_after from the thread's latest pause: none once that
-        passed"""
+        wait for the user: expires_after from the end of the run that paused the
+        thread, none once that passed or when the thread isn't paused"""
         latest = await self._checkpointer().aget_tuple(
             {"configurable": {"thread_id": str(thread_id), "checkpoint_ns": ""}}
         )
-        paused_at = await get_paused_at(self._sessions, thread_id)
-        if latest is None or paused_at is None:
+        try:
+            thread = await self._runner.runtime.threads.get(thread_id)
+        except ThreadNotFound:
             return latest, None
-        until = paused_at + self._expires_after
+        if (
+            latest is None
+            or thread.status != ThreadStatus.interrupted
+            or thread.interrupted_by is None
+        ):
+            return latest, None
+        paused = await self._runner.runtime.runs.get(thread.interrupted_by)
+        if paused.ended_at is None:
+            return latest, None
+        until = paused.ended_at + self._expires_after
         return latest, until if until > datetime.now(UTC) else None
 
     async def list(
@@ -128,7 +138,7 @@ class ApprovalService:
         run_ids = await list_page_runs(self._sessions, thread_id, before, limit)
         if not run_ids:
             return []
-        answers = await list_answers(self._sessions, thread_id, run_ids[0])
+        answers = await self._runner.list_answers(thread_id, run_ids[0])
         found: list[tuple[list[Approval], list[Approval]]] = []
         for run_id in run_ids:
             async for checkpoint in self._checkpointer().alist(
@@ -164,10 +174,10 @@ class ApprovalService:
     async def waiting(self, thread_id: UUID) -> dict[str, Approval]:
         """The thread's approvals that wait for the user, by id"""
         latest, waits_until = await self._latest(thread_id)
-        if latest is None:
+        if latest is None or waits_until is None:
             return {}
-        answers = await list_answers(
-            self._sessions, thread_id, UUID(str(latest.metadata["run_id"]))
+        answers = await self._runner.list_answers(
+            thread_id, UUID(str(latest.metadata["run_id"]))
         )
         return {
             approval.id: approval

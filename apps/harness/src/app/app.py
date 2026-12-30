@@ -1,5 +1,12 @@
+import asyncio
+import signal
+import socket
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
+import structlog
+from agent_runtime import AgentRuntime, RuntimeExited
+from dependency_injector import providers
 from fastapi import FastAPI
 
 from src.app.approvals import router as approvals_router
@@ -48,27 +55,59 @@ def create_app(container: Container | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        """Opens Postgres and keeps runs going; on shutdown hands its runs to
-        another process, waits for retains, closes Postgres and flushes metrics and traces"""
+        """Opens Postgres, starts the agent runtime and works on the agents' runs; on
+        shutdown lets its runs go, waits for retains, stops the runtime, closes Postgres
+        and flushes metrics and traces. When the runtime stops on its own the process
+        ends, so its supervisor starts it again"""
         await setup_postgres(
             container.engine(),
             container.pool(),
             settings.database.schema_name,
-            container.checkpointer(),
             container.learner_store(),
         )
-        app.state.checkpointer = container.checkpointer()
-        app.state.learner_store = container.learner_store()
-        app.state.memory = container.memory()
-        async with container.runner().kept():
-            yield
-        if app.state.memory is not None:
-            await app.state.memory.finish()
-        await container.pool().close()
-        await container.engine().dispose()
-        shutdown_metrics()
-        shutdown_tracing()
-        shutdown_run_traces(settings.evals.shutdown_grace_s)
+        message_queue = container.message_queue()
+        try:
+            async with AgentRuntime.start(container.runtime_settings()) as runtime:
+                container.runtime.override(providers.Object(runtime))
+                await message_queue.connect(f"{socket.gethostname()}:{uuid4().hex[:8]}")
+                runner = container.runner()
+                wakes = container.wakes()
+                app.state.runner = runner
+                app.state.registry = container.zumi_api()
+                app.state.checkpointer = container.checkpointer()
+                app.state.learner_store = container.learner_store()
+                app.state.memory = container.memory()
+                async with runtime.worker(
+                    container.graph_handlers(), concurrency=settings.runs.max_workers
+                ):
+                    upkeep = [
+                        asyncio.create_task(wakes.run()),
+                        asyncio.create_task(runner.follow_wakes(wakes.notify)),
+                        *(
+                            [asyncio.create_task(container.relay().run())]
+                            if message_queue.connected
+                            else []
+                        ),
+                    ]
+                    try:
+                        yield
+                    finally:
+                        for task in upkeep:
+                            task.cancel()
+                        await asyncio.gather(*upkeep, return_exceptions=True)
+                if app.state.memory is not None:
+                    await app.state.memory.finish()
+        except RuntimeExited:
+            structlog.stdlib.get_logger().exception("the agent runtime stopped")
+            signal.raise_signal(signal.SIGTERM)
+            raise
+        finally:
+            await message_queue.close()
+            await container.pool().close()
+            await container.engine().dispose()
+            shutdown_metrics()
+            shutdown_tracing()
+            shutdown_run_traces(settings.evals.shutdown_grace_s)
 
     app = FastAPI(
         title=_settings.app.name.upper(),
@@ -88,7 +127,6 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.agents = {
         kind: served for served in container.agents() for kind in served.thread_kinds
     }
-    app.state.runner = container.runner()
     app.state.approvals = settings.approvals
     app.state.deep_research = settings.deep_research
     app.state.learner = settings.learner

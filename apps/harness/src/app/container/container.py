@@ -1,16 +1,16 @@
 from functools import partial
 
-from agent_runtime import RuntimeObservabilitySettings, RuntimeSettings
+from agent_runtime import AgentRuntime, RuntimeObservabilitySettings, RuntimeSettings
+from agent_runtime.langgraph import RuntimeCheckpointer
 from dependency_injector import containers, providers
 from jwt import PyJWKClient
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
 from src.agents.memory import retain_mission
-from src.app.agui import Runner
+from src.app.agui.handler import graph_handler
 from src.app.container.sothoth import SothothContainer
 from src.app.container.zumi import ZumiContainer
 from src.app.experiments import Experiments
@@ -18,11 +18,11 @@ from src.clients.hindsight import hindsight_memory
 from src.clients.llm_providers import llm_provider
 from src.clients.zumi_api import zumi_api_client
 from src.core.config import Settings, get_settings
+from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
 from src.features.runs.repository import get_last_memory_call
 from src.features.runs.usage import save_memory
-from src.infrastructure.event_streams.run_event_stream import PostgresRunEventStream
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
 from src.infrastructure.sources import (
@@ -32,6 +32,9 @@ from src.infrastructure.sources import (
     youtube_transcript,
 )
 from src.infrastructure.stores import create_pool
+from src.shared.outbox.constants import QUEUE_SUBJECTS
+from src.shared.outbox.enums import Subject
+from src.shared.outbox.worker import OutboxWorker
 
 
 def agent_runtime_settings(settings: Settings) -> RuntimeSettings:
@@ -53,8 +56,6 @@ def agent_runtime_settings(settings: Settings) -> RuntimeSettings:
 
 
 class Container(containers.DeclarativeContainer):
-    __self__ = providers.Self()
-
     settings = providers.Singleton(get_settings)
     """The app's settings"""
 
@@ -70,20 +71,17 @@ class Container(containers.DeclarativeContainer):
     runtime_settings = providers.Singleton(agent_runtime_settings, settings)
     """The agent runtime's settings"""
 
-    event_stream = providers.Singleton(
-        PostgresRunEventStream,
-        sessions=sessions,
-        database=settings.provided.database,
-        settings=settings.provided.runs,
-    )
-    """Where runs' events are recorded and read"""
+    runtime = providers.Dependency(instance_of=AgentRuntime)
+    """The agent runtime, which queues, leases and streams the agents' runs and keeps
+    their checkpoints; the app's lifespan starts it in its own task, which the runtime
+    cancels when it dies, and provides it"""
 
     pool = providers.Singleton(create_pool, settings.provided.database)
-    """The connection pool LangGraph's checkpointer uses"""
+    """The connection pool LangGraph's store uses"""
 
-    checkpointer = providers.Singleton(AsyncPostgresSaver, pool)
-    """Where agents keep each user's lifelong conversation; made inside the running
-    event loop, as AsyncPostgresSaver must be"""
+    checkpointer = providers.Singleton(RuntimeCheckpointer, runtime)
+    """Where agents keep each user's lifelong conversation, in the agent runtime; made
+    inside the running event loop, as RuntimeCheckpointer must be"""
 
     learner_store = providers.Singleton(AsyncPostgresStore, pool)
     """Where the learner model keeps what each user knows, one item per topic, and each
@@ -121,34 +119,71 @@ class Container(containers.DeclarativeContainer):
     )
     """The experiments this process runs, by who runs them"""
 
+    zumi_api = providers.Singleton(
+        zumi_api_client,
+        settings.provided.mcp,
+        settings.provided.zumi_api,
+        settings.provided.auth,
+        settings.provided.client_secret,
+    )
+    """The Zumi API, which registers runs and issues their run tokens; none without an
+    MCP server"""
+
+    message_queue = providers.Singleton(NatsMessageQueue, settings.provided.nats)
+    """Where the outbox's messages to other services go"""
+
+    relay = providers.Singleton(
+        OutboxWorker,
+        sessions,
+        QUEUE_SUBJECTS,
+        message_queue.provided.send,
+        heartbeat_s=settings.provided.runs.heartbeat_s,
+        dead_after_s=settings.provided.runs.dead_after_s,
+        look_s=settings.provided.nats.relay_s,
+        retry_s=settings.provided.nats.relay_s,
+    )
+    """Sends the outbox's messages to other services through the message queue"""
+
+    runner = providers.Singleton(
+        Runner,
+        sessions=sessions,
+        runtime=runtime,
+        registry=zumi_api,
+        relay=relay,
+        database=settings.provided.database,
+        settings=settings.provided.runs,
+        on_end=providers.Factory(
+            partial,
+            record_cited_sources,
+            settings.provided.source_refresh.first_check_days,
+        ),
+    )
+    """What keeps the agents' runs, handles their ends and wakes threads"""
+
+    wakes = providers.Singleton(
+        OutboxWorker,
+        sessions,
+        (Subject.threads_wake,),
+        runner.provided.wake,
+        heartbeat_s=settings.provided.runs.heartbeat_s,
+        dead_after_s=settings.provided.runs.dead_after_s,
+        look_s=settings.provided.runs.poll_s,
+        retry_s=settings.provided.runs.wake_retry_s,
+    )
+    """Wakes the threads whose task runs ended"""
+
     sothoth = providers.Container(
         SothothContainer,
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
         sessions=sessions,
-        event_stream=event_stream,
         memory=memory,
         learner_store=learner_store,
         topic_model=topic_model.provider,
         experiment_slots=experiment_slots,
     )
     """sothoth, the research agent"""
-
-    start_run = providers.Callable(
-        lambda container, *run: container.runner().start_task(*run), __self__
-    )
-    """Starts a run as the harness on the runner, which is made after the agents it
-    serves"""
-
-    cancel_run = providers.Callable(
-        lambda container, *run: container.runner().cancel_task(
-            *run, container.settings().runs.cancel_wait_s
-        ),
-        __self__,
-    )
-    """Cancels a task's queued runs and its run on the runner and waits up to [runs]
-    cancel_wait_s for it to end"""
 
     zumi = providers.Container(
         ZumiContainer,
@@ -160,24 +195,24 @@ class Container(containers.DeclarativeContainer):
         topic_model=topic_model.provider,
         open_research_agent=sothoth.served.provided.open_graph,
         sessions=sessions,
-        event_stream=event_stream,
-        start_run=start_run.provider,
-        cancel_run=cancel_run.provider,
+        runner=runner.provider,
     )
     """zumi, the orchestrator"""
 
     agents = providers.List(zumi.served, sothoth.served)
     """Agents served over AG-UI"""
 
-    zumi_api = providers.Singleton(
-        zumi_api_client,
-        settings.provided.mcp,
-        settings.provided.zumi_api,
-        settings.provided.auth,
-        settings.provided.client_secret,
+    graph_handlers = providers.Callable(
+        lambda agents, *handled: {
+            served.name: graph_handler(served, *handled) for served in agents
+        },
+        agents,
+        runner,
+        sessions,
+        zumi_api,
+        settings.provided.spend,
     )
-    """The Zumi API, which registers runs and issues their run tokens; none without an
-    MCP server"""
+    """The handler of each agent's graph, by its name"""
 
     research_source_checker = providers.Singleton(
         ResearchSourceChecker,
@@ -188,27 +223,6 @@ class Container(containers.DeclarativeContainer):
         captions=providers.Object(youtube_transcript),
     )
     """What checks whether cited sources still have their newest version's text"""
-
-    runner = providers.Singleton(
-        Runner,
-        sessions=sessions,
-        event_stream=event_stream,
-        message_queue=providers.Singleton(NatsMessageQueue, settings.provided.nats),
-        settings=settings.provided.runs,
-        spend=settings.provided.spend,
-        deep_research=settings.provided.deep_research,
-        registering_timeout_s=settings.provided.zumi_api.registering_timeout_s,
-        relay_s=settings.provided.nats.relay_s,
-        approval_expires_after=settings.provided.approvals.expires_after,
-        agents=agents,
-        registry=zumi_api,
-        on_end=providers.Factory(
-            partial,
-            record_cited_sources,
-            settings.provided.source_refresh.first_check_days,
-        ),
-    )
-    """What works on the agents' runs in this process and takes over stopped runs"""
 
     experiments = providers.Singleton(
         Experiments,

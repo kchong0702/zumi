@@ -1,4 +1,5 @@
-from collections.abc import Awaitable, Callable, Mapping
+import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any, Literal, override
 from uuid import UUID, uuid5
 
 from ag_ui.core import RunAgentInput, UserMessage
+from agent_runtime import RunStatus
 from deepagents.middleware.async_subagents import (
     AsyncSubAgentState,
     AsyncTask,
@@ -33,34 +35,35 @@ from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
 from src.agents.untrusted import untrusted
 from src.core.config import DeepResearchSettings
-from src.features.runs.enums import RunErrorCode, RunStatus
-from src.features.runs.errors import RunExists
-from src.features.runs.repository import get_latest_run, get_run
-from src.features.runs.schemas import RunRead
+from src.core.runners.runner import Runner
+from src.features.runs.constants import HARNESS_CLIENT
+from src.features.runs.enums import RunErrorCode
+from src.features.runs.repository import list_runs
+from src.features.runs.schemas import RunInputWrite, RunRead
 from src.features.threads.enums import ThreadKind
 from src.features.threads.repository import get_or_create_thread, get_thread_user
 
 RESEARCH_AGENT = "research-agent"
 """The research agent's name as Zumi knows it, the only subagent_type a task takes"""
 
-StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[None]]
-"""Queues a run of the named agent on one of the user's threads as the harness, with
-the user's text for the transcript"""
-
-CancelRun = Callable[[str, str, UUID], Awaitable[bool]]
-"""Cancels the named agent's queued runs on a thread and a run on it, and waits up to
-[runs] cancel_wait_s for it to end; whether it ended"""
+RESEARCH_GRAPH = "sothoth"
+"""The graph a task's runs run on"""
 
 
 def task_status(run: RunRead) -> str:
     """The status of a task whose thread's latest run is run, as deepagents names it"""
     if run.status == RunStatus.error:
-        return "timeout" if run.error_code == RunErrorCode.timeout else "error"
+        return (
+            "timeout"
+            if run.error_code in ("timeout", RunErrorCode.call_timeout)
+            else "error"
+        )
     return {
+        RunStatus.queued: "pending",
         RunStatus.pending: "pending",
         RunStatus.running: "running",
         RunStatus.interrupted: "waiting",
-        RunStatus.finished: "success",
+        RunStatus.success: "success",
         RunStatus.cancelled: "cancelled",
     }[run.status]
 
@@ -135,15 +138,30 @@ def _turn(thread_id: UUID, text: str, run_id: str, **props: object) -> RunAgentI
     )
 
 
-async def _started(sessions: async_sessionmaker[AsyncSession], thread_id: UUID) -> str:
+async def _started(runner: Runner, thread_id: UUID) -> str:
     """pending while the thread's latest run waits for a worker, else running"""
-    run = await get_latest_run(sessions, thread_id)
+    run = (await runner.latest_runs([thread_id]))[thread_id]
     return "pending" if run.status == RunStatus.pending else "running"
+
+
+async def _start(runner: Runner, user_id: UUID, turn: RunAgentInput, text: str) -> None:
+    """Starts the turn on the research agent as the harness, with text for the
+    transcript"""
+    await runner.start_run(
+        RESEARCH_GRAPH,
+        RunInputWrite(
+            turn=turn,
+            user_id=user_id,
+            client_id=HARNESS_CLIENT,
+            user_text=text,
+            registered=False,
+        ),
+    )
 
 
 async def start_research_task(
     sessions: async_sessionmaker[AsyncSession],
-    start_run: StartRun,
+    runner: Runner,
     parent_thread_id: UUID,
     description: str,
     pasted_links: list[str],
@@ -161,19 +179,14 @@ async def start_research_task(
         uuid5(parent_thread_id, key),
     )
     turn = _turn(thread.id, description, str(thread.id), pasted_links=pasted_links)
-    if await get_run(sessions, user_id, thread.id) is None:
-        try:
-            await start_run("sothoth", thread.id, user_id, turn, description)
-        except RunExists as error:
-            if error.thread_id != thread.id:
-                raise
+    await _start(runner, user_id, turn, description)
     now = _now()
     return AsyncTask(
         task_id=str(thread.id),
         agent_name=RESEARCH_AGENT,
         thread_id=str(thread.id),
         run_id=turn.run_id,
-        status=await _started(sessions, thread.id),
+        status=await _started(runner, thread.id),
         created_at=now,
         last_checked_at=now,
         last_updated_at=now,
@@ -205,18 +218,36 @@ def _seen(task: AsyncTask, run: RunRead) -> AsyncTask:
 
 
 async def moved_on(
-    sessions: async_sessionmaker[AsyncSession], tasks: Mapping[str, AsyncTask]
+    runner: Runner, tasks: Mapping[str, AsyncTask]
 ) -> dict[str, RunRead]:
     """The latest run of each of tasks that was pending, running or waiting when last
     seen and whose thread's latest run moved on since, by task id"""
-    moved: dict[str, RunRead] = {}
-    for task_id, task in tasks.items():
-        if task["status"] not in ("pending", "running", "waiting"):
-            continue
-        run = await get_latest_run(sessions, UUID(task["thread_id"]))
-        if task_status(run) != task["status"] or str(run.id) != task["run_id"]:
-            moved[task_id] = run
-    return moved
+    open_tasks = {
+        task_id: task
+        for task_id, task in tasks.items()
+        if task["status"] in ("pending", "running", "waiting")
+    }
+    latest = await runner.latest_runs(
+        [UUID(task["thread_id"]) for task in open_tasks.values()]
+    )
+    return {
+        task_id: latest[UUID(task["thread_id"])]
+        for task_id, task in open_tasks.items()
+        if task_status(latest[UUID(task["thread_id"])]) != task["status"]
+        or str(latest[UUID(task["thread_id"])].id) != task["run_id"]
+    }
+
+
+async def cancel_research_task(
+    runner: Runner, thread_id: UUID, run_id: UUID, wait_s: float
+) -> None:
+    """Cancels the task thread's runs and waits up to wait_s for its run to end"""
+    await runner.runtime.threads.cancel(thread_id)
+    try:
+        async with asyncio.timeout(wait_s):
+            await runner.runtime.runs.join(run_id)
+    except TimeoutError:
+        pass
 
 
 def _with_report(text: str, status: str, run: RunRead, max_chars: int) -> str:
@@ -243,9 +274,9 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        start_run: StartRun,
-        cancel_run: CancelRun,
+        runner: Runner,
         settings: DeepResearchSettings,
+        cancel_wait_s: float,
         *,
         starts: bool = True,
     ) -> None:
@@ -253,16 +284,16 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         that start research only when it starts, and tells it when a task's run ends"""
         super().__init__()
         self._sessions = sessions
-        """Sessions on the harness's tables, which hold each task's runs"""
+        """Sessions on the harness's tables, which hold each task's thread"""
 
-        self._start_run = start_run
-        """Starts a task's runs"""
-
-        self._cancel_run = cancel_run
-        """Cancels a task's run"""
+        self._runner = runner
+        """Starts, cancels and reads a task's runs"""
 
         self._settings = settings
         """How much of a report Zumi is shown"""
+
+        self._cancel_wait_s = cancel_wait_s
+        """Longest cancel_async_task waits for the task's run to end"""
 
         self.tools = [
             StructuredTool.from_function(
@@ -327,7 +358,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             return f"There is no {subagent_type}: the only subagent_type is {RESEARCH_AGENT}"
         task = await start_research_task(
             self._sessions,
-            self._start_run,
+            self._runner,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
             [],
@@ -342,7 +373,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         task = (runtime.state.get("async_tasks") or {}).get(task_id)
         if task is None:
             return f"No task {task_id}: pass the task_id start_async_task returned"
-        return task, await get_latest_run(self._sessions, UUID(task["thread_id"]))
+        thread_id = UUID(task["thread_id"])
+        return task, (await self._runner.latest_runs([thread_id]))[thread_id]
 
     async def _check(self, task_id: str, runtime: ToolRuntime) -> str | Command:
         """check_async_task"""
@@ -379,9 +411,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             )
         thread_id = UUID(task["thread_id"])
         turn = _turn(thread_id, message, str(uuid7()))
-        await self._start_run(
-            "sothoth",
-            thread_id,
+        await _start(
+            self._runner,
             await get_thread_user(self._sessions, thread_id),
             turn,
             message,
@@ -394,7 +425,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
                 task_id: {
                     **seen,
                     "run_id": turn.run_id,
-                    "status": await _started(self._sessions, thread_id),
+                    "status": await _started(self._runner, thread_id),
                     "last_updated_at": now,
                 }
             },
@@ -409,8 +440,13 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         task, run = found
         asked = task_status(run) in ("pending", "running")
         if asked:
-            await self._cancel_run("sothoth", task["thread_id"], run.id)
-            run = await get_latest_run(self._sessions, UUID(task["thread_id"]))
+            thread_id = UUID(task["thread_id"])
+            await cancel_research_task(
+                self._runner, thread_id, run.id, self._cancel_wait_s
+            )
+            [run] = await list_runs(
+                self._sessions, [await self._runner.runtime.runs.get(run.id)]
+            )
         status = task_status(run)
         if asked and status == "cancelled":
             answer = "Cancelled the task."
@@ -434,11 +470,13 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         | None = None,
     ) -> str | Command:
         """list_async_tasks"""
+        tasks = runtime.state.get("async_tasks") or {}
+        latest = await self._runner.latest_runs(
+            [UUID(task["thread_id"]) for task in tasks.values()]
+        )
         seen = {
-            task_id: _seen(
-                task, await get_latest_run(self._sessions, UUID(task["thread_id"]))
-            )
-            for task_id, task in (runtime.state.get("async_tasks") or {}).items()
+            task_id: _seen(task, latest[UUID(task["thread_id"])])
+            for task_id, task in tasks.items()
         }
         shown = [
             task
@@ -461,7 +499,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         """Records the tasks whose runs moved on, with a notification for each run
         that ended"""
         tasks = state.get("async_tasks") or {}
-        moved = await moved_on(self._sessions, tasks)
+        moved = await moved_on(self._runner, tasks)
         if not moved:
             return None
         return {

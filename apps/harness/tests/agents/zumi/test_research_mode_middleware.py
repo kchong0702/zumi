@@ -23,12 +23,13 @@ from openai import RateLimitError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
-from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
+from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
 from src.agents.zumi.tools import OpenResearchAgent, research_agent_tool
 from src.app.agui import ServedAgent
-from src.app.agui.events import _SharedState
+from src.app.agui.events import SharedState
 from src.core.config import DeepResearchSettings
+from src.core.runners.runner import Runner
 from src.features.threads.enums import ThreadKind
 from tests.agents.sothoth.test_notes import _shown
 from tests.agents.zumi.test_research_agent import QUIZ, _silent, quizzing
@@ -41,7 +42,7 @@ def _research_mode(open_research_agent: OpenResearchAgent) -> ResearchModeMiddle
     return ResearchModeMiddleware(
         open_research_agent,
         cast(async_sessionmaker[AsyncSession], None),
-        cast(StartRun, None),
+        cast(Runner, None),
     )
 
 
@@ -132,9 +133,9 @@ async def test_zumi_picks_quick_or_deep_research_only_in_normal_mode(
 
     tasks = AsyncTasksMiddleware(
         cast(async_sessionmaker[AsyncSession], None),
-        cast(StartRun, None),
-        cast(CancelRun, None),
+        cast(Runner, None),
         DeepResearchSettings(),
+        1,
     )
     await _research_mode(_silent).awrap_model_call(
         ModelRequest(
@@ -269,7 +270,7 @@ SAVED = {"notes": {"kamal.md": ["Saved."]}}
 async def test_a_research_call_that_fails_after_its_save_keeps_the_saved_notes():
     served = _served(InMemorySaver())
     thread = str(uuid4())
-    shared = _SharedState()
+    shared = SharedState()
 
     failed = await _run(
         served, thread, "Kamal?", shared=shared, props={"mode": Mode.research}

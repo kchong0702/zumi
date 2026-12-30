@@ -31,13 +31,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
 from src.agents.research_off import RESEARCH_OFF
-from src.agents.zumi.async_tasks import StartRun, start_research_task, started_text
+from src.agents.zumi.async_tasks import start_research_task, started_text
 from src.agents.zumi.errors import ResearchAgentFailed
 from src.agents.zumi.tools import (
     OpenResearchAgent,
     run_research_agent,
     written_quizzes,
 )
+from src.core.runners.runner import Runner
 from src.infrastructure.sources import links
 
 HAND_OFFS = {
@@ -97,14 +98,14 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         self,
         open_research_agent: OpenResearchAgent,
         sessions: async_sessionmaker[AsyncSession],
-        start_run: StartRun,
+        runner: Runner,
     ) -> None:
         """Has Zumi hand the turn's message to the research agent in research mode and
         to a deep research task in deep research mode, and ends the turn there"""
         super().__init__()
         self._open_research_agent = open_research_agent
         self._sessions = sessions
-        self._start_run = start_run
+        self._runner = runner
 
     @override
     async def abefore_agent(
@@ -262,7 +263,7 @@ class ResearchModeMiddleware(AgentMiddleware[ModeState]):
         result and Zumi's answer that the task started to the thread"""
         task = await start_research_task(
             self._sessions,
-            self._start_run,
+            self._runner,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
             state.get("pasted_links", []),

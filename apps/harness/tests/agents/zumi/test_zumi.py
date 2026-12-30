@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
-from typing import Any, override
+from typing import Any, cast, override
 from uuid import UUID, uuid4
 
 import httpx
@@ -25,35 +25,25 @@ from hindsight_client_api.exceptions import NotFoundException
 from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.runnables import Runnable, RunnableConfig
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.store.memory import InMemoryStore
-from langgraph.types import Command
+from langchain_core.runnables import Runnable
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from mlflow.entities import Feedback
 from pydantic import Field
-from sqlalchemy import Engine, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import Engine
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
-from src.agents import load_agents
 from src.agents.memory import MemoryStore
-from src.app.agui.runner import TOOLS_UNAVAILABLE
+from src.app.agui.handler import TOOLS_UNAVAILABLE
 from src.app.app import create_app
 from src.app.container import Container
 from src.app.container import sothoth as sothoth_container
-from src.app.container.sothoth import open_sothoth
-from src.clients.zumi_api import RunTokenAuth, zumi_api_client
 from src.core.config import BrowserServer, get_settings
-from src.db import create_engine
-from src.infrastructure.experiments import ExperimentSlots
+from src.features.runs.repository import update_run_answer
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.stores import create_pool
 from tests.conftest import (
     DATABASE_URL,
     HARNESS_ACCOUNT,
@@ -63,7 +53,7 @@ from tests.conftest import (
     RememberingStore,
     ScriptedChatModel,
     WaitingChatModel,
-    event_stream_on,
+    crash,
     support_verdict,
     topic_tags,
 )
@@ -72,6 +62,7 @@ from tests.features.conftest import (
     RUN_2,
     RUN_3,
     Event,
+    _ended,
     _events,
     _rows,
     _text,
@@ -865,28 +856,74 @@ def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
     ]
 
 
+def _until(condition: Callable[[], bool]) -> None:
+    """Waits up to 5 seconds for condition to hold"""
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def _crashed(
+    dying: TestClient,
+    realm: Realm,
+    monkeypatch: pytest.MonkeyPatch,
+    held: threading.Event,
+    text: str,
+    run_id: str,
+    **props: object,
+) -> None:
+    """Starts text as run_id on the dying app and crashes it once held is set"""
+    dying.__enter__()
+    pool = ThreadPoolExecutor()
+    pool.submit(_run, dying, realm, text, run_id, **props)
+    assert held.wait(10)
+    crash(dying, monkeypatch)
+    pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _resumed(events: list[Event]) -> list[Event]:
+    """The events the run sent once it resumed"""
+    names = [event.get("name") for event in events]
+    return events[names.index("run_resumed") + 1 :]
+
+
 def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
-    database: Engine, realm: Realm, browser: BrowserServer
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
+    run_id = str(uuid4())
+    held = threading.Event()
 
-    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
-        first = _run(client, realm, "Who wrote the first program?", mode="research")
-    with database.begin() as connection:
-        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
-        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
-        connection.execute(
-            text("UPDATE runs SET status = 'running', finished_at = NULL")
-        )
+    async def hold(*_: object) -> None:
+        """Holds the run after its graph ended, as a crash there leaves it"""
+        held.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("src.app.agui.handler.update_run_answer", hold)
+    _crashed(
+        _app(HandingOverChatModel(replies=[]), research, browser),
+        realm,
+        monkeypatch,
+        held,
+        "Who wrote the first program?",
+        run_id,
+        mode="research",
+    )
+    monkeypatch.setattr("src.app.agui.handler.update_run_answer", update_run_answer)
     with _app(UncallableChatModel(replies=[]), research, browser) as other:
         events = [
             event
             for _, event in _events(
-                other.get(f"/runs/{first[0]['runId']}/events", headers=realm.headers())
+                other.get(f"/runs/{run_id}/events", headers=realm.headers())
             )
         ]
+    resumed = _resumed(events)
 
-    assert [(e["type"], e["metadata"]["agent"]) for e in events[2:]] == [
+    assert [(e["type"], e["metadata"]["agent"]) for e in resumed] == [
         ("STATE_SNAPSHOT", "zumi"),
         ("SUBAGENT_STARTED", "research-agent"),
         ("TEXT_MESSAGE_START", "research-agent"),
@@ -895,10 +932,10 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
         ("SUBAGENT_FINISHED", "research-agent"),
         ("RUN_FINISHED", "zumi"),
     ]
-    assert _text(events) == "Ada Lovelace, in 1843."
+    assert _text(resumed) == "Ada Lovelace, in 1843."
     assert [e["messageId"] for e in events if e["type"] == "TEXT_MESSAGE_START"] == [
-        e["messageId"] for e in first if e["type"] == "TEXT_MESSAGE_START"
-    ]
+        e["messageId"] for e in resumed if e["type"] == "TEXT_MESSAGE_START"
+    ] * 2
     assert len(research.requests) == 1
 
 
@@ -1027,6 +1064,7 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
 
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "What's on today?")
+        _until(lambda: bool(api.ended))
 
     run_id = str(events[0]["runId"])
     assert api.registered == [(run_id, USER)]
@@ -1337,17 +1375,13 @@ def test_zumi_answers_without_mcp_tools_when_the_mcp_server_is_down(
     assert _text(events).endswith("Hi!" if mode == "normal" else "Ada Lovelace.")
 
 
-def _ends_as_tools_unavailable(events: list[Event], database: Engine) -> None:
-    """Checks the run ended as tools_unavailable before its agent ran, with the fixed
-    message kept in its history"""
+def _ends_as_tools_unavailable(events: list[Event]) -> None:
+    """Checks the run ended as tools_unavailable before its agent ran"""
     assert [e["type"] for e in events] == ["RUN_STARTED", "RUN_ERROR"]
     assert (events[-1]["code"], events[-1]["message"]) == (
         "tools_unavailable",
         TOOLS_UNAVAILABLE,
     )
-    assert _rows(database, "SELECT status, error_code FROM runs") == [
-        {"status": "error", "error_code": "tools_unavailable"}
-    ]
 
 
 def test_a_run_whose_exchange_is_refused_ends_as_tools_unavailable(
@@ -1365,7 +1399,7 @@ def test_a_run_whose_exchange_is_refused_ends_as_tools_unavailable(
     with _app(zumi, zumi, browser) as client:
         events = _run(client, realm, "hi")
 
-    _ends_as_tools_unavailable(events, database)
+    _ends_as_tools_unavailable(events)
     assert (api.registered, mcp.seen, zumi.requests) == ([], [], [])
 
 
@@ -1382,7 +1416,7 @@ def test_a_run_the_zumi_api_refuses_ends_as_tools_unavailable_without_another_tr
     with _app(zumi, zumi, browser) as client, capture_logs() as logs:
         events = _run(client, realm, "hi")
 
-    _ends_as_tools_unavailable(events, database)
+    _ends_as_tools_unavailable(events)
     assert (api.issued, mcp.seen, zumi.requests) == ([], [], [])
     assert [
         log["attempt"] for log in logs if log["event"] == ("registering the run failed")
@@ -1419,21 +1453,16 @@ def test_a_run_taken_over_stays_in_the_trace_of_the_request_that_sent_it(
     browser: BrowserServer,
     api: ZumiApiStandIn,
     mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     trace = uuid4().hex
-    zumi = ScriptedChatModel(replies=[AIMessage("Hi!"), AIMessage("Hi!")])
+    dying = WaitingChatModel(replies=[AIMessage("Hi!")])
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+    client = _app(dying, dying, browser)
+    client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
 
-    with _app(zumi, zumi, browser) as client:
-        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
-        _run(client, realm, "hi", RUN_ID)
-    with database.begin() as connection:
-        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
-            connection.execute(text(f"DELETE FROM {table}"))
-        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
-        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
-        connection.execute(
-            text("UPDATE runs SET status = 'running', finished_at = NULL")
-        )
+    _crashed(client, realm, monkeypatch, dying.called, "hi", RUN_ID)
+    dying.answers.set()
     api.traceparents.clear()
     with _app(zumi, zumi, browser) as other:
         events = _events(other.get(f"/runs/{RUN_ID}/events", headers=realm.headers()))
@@ -1640,22 +1669,19 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_mcp_server(
     browser: BrowserServer,
     api: ZumiApiStandIn,
     mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
 ):
-    with _app(
-        ScriptedChatModel(replies=[AIMessage("Hi!")]),
-        UncallableChatModel(replies=[]),
-        browser,
-    ) as client:
-        run_id = str(_run(client, realm, "What's on today?")[0]["runId"])
-    with database.begin() as connection:
-        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
-            connection.execute(text(f"DELETE FROM {table}"))
-        connection.execute(text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'"))
-        connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
-        connection.execute(
-            text("UPDATE runs SET status = 'running', finished_at = NULL")
-        )
-    api.ended.clear()
+    dying = WaitingChatModel(replies=[AIMessage("Hi!")])
+    run_id = str(uuid4())
+    _crashed(
+        _app(dying, UncallableChatModel(replies=[]), browser),
+        realm,
+        monkeypatch,
+        dying.called,
+        "What's on today?",
+        run_id,
+    )
+    dying.answers.set()
     zumi = ScriptedChatModel(
         replies=[_call("list_events", day="today"), AIMessage("Dentist at 9.")]
     )
@@ -1667,6 +1693,8 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_mcp_server(
                 other.get(f"/runs/{run_id}/events", headers=realm.headers())
             )
         ]
+        ended = _ended(other, realm, run_id)
+        _until(lambda: bool(api.ended))
 
     assert [e["type"] for e in events][-1] == "RUN_FINISHED"
     assert any(e.get("name") == "run_resumed" for e in events)
@@ -1680,230 +1708,8 @@ def test_a_run_taken_over_without_the_callers_token_still_calls_the_mcp_server(
     assert set(mcp.run_ids) == {run_id}
     assert api.registered == [(run_id, USER)]
     assert _text(events) == "Dentist at 9."
+    assert ended["status"] == "success"
     assert api.ended == {run_id}
-
-
-@pytest.mark.parametrize(
-    ("scope", "refusal", "error"),
-    [
-        ("openid search browse", None, None),
-        (
-            "openid search",
-            None,
-            "This run may not use browser_navigate: its token doesn't grant browse",
-        ),
-        (
-            "openid search browse",
-            "agent_access_ended",
-            (
-                "This run may not use browser_navigate: Agents may no longer act for"
-                " this user"
-            ),
-        ),
-        *(
-            (
-                "openid search browse",
-                failure,
-                f"This run may not use browser_navigate: {UNAVAILABLE}",
-            )
-            for failure in ("not_found", "keycloak_unavailable", "unreachable")
-        ),
-    ],
-)
-async def test_the_research_agent_browses_only_while_the_run_token_grants_browse(
-    database: Engine,
-    api: ZumiApiStandIn,
-    mcp: McpServer,
-    scope: str,
-    refusal: str | None,
-    error: str | None,
-):
-    settings = get_settings()
-    opened: list[str] = []
-    api.scope = scope
-    api.refusal = None if refusal == "unreachable" else refusal
-    api.runs[RUN_ID] = USER
-    mcp_settings = settings.mcp
-    if refusal == "unreachable":
-        mcp_settings = mcp_settings.model_copy(update={"api_url": "http://127.0.0.1:9"})
-    zumi_api = zumi_api_client(
-        mcp_settings, settings.zumi_api, settings.auth, settings.client_secret
-    )
-    assert zumi_api is not None
-    research = ScriptedChatModel(
-        replies=[
-            _call("browser_navigate", url="https://example.org"),
-            AIMessage("Done."),
-        ]
-    )
-
-    for url in _serve(_navigating_browser(opened)):
-        async with open_sothoth(
-            UUID(RUN_ID),
-            RunTokenAuth(zumi_api, UUID(RUN_ID), UUID(USER), registered=True),
-            UUID(USER),
-            agent=load_agents(settings.agents)["sothoth"],
-            model=lambda: research,
-            recursion_limit=settings.recursion_limit,
-            checkpointer=InMemorySaver,
-            browser=BrowserServer(transport="streamable_http", url=url),
-            mcp=settings.mcp,
-            wiki=settings.wiki,
-            merge_model=lambda: research,
-            sessions=async_sessionmaker(create_engine(settings.database)),
-            event_stream=event_stream_on(
-                async_sessionmaker(create_engine(settings.database))
-            ),
-            sources=settings.sources,
-            sandbox=settings.sandbox,
-            e2b_api_key=None,
-            gate=settings.completion_gate,
-            crossref=settings.crossref,
-            grader=None,
-            grader_model=lambda: ScriptedChatModel(replies=[]),
-            deep_research=settings.deep_research,
-            quick_research=settings.quick_research,
-            spend=settings.spend,
-            note_model=lambda: pytest.fail("no page is noted"),
-            writer_model=lambda: pytest.fail("no section is written"),
-            support_model=lambda: ScriptedChatModel(
-                replies=[support_verdict("supported")]
-            ),
-            memory=None,
-            learner_store=InMemoryStore,
-            topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
-            learner=settings.learner,
-            mark_model=lambda: ScriptedChatModel(replies=[]),
-            quiz=settings.quiz,
-            experiments=settings.experiments,
-            slots=ExperimentSlots(settings.experiments),
-            drawer=load_agents(settings.agents)["drawer"],
-            drawer_model=lambda: research,
-            diagrams=settings.diagrams,
-            pictures=settings.pictures,
-            visuals=settings.visuals,
-            maths=settings.maths,
-            refresh=settings.source_refresh,
-        ) as graph:
-            await graph.ainvoke(
-                {"messages": [HumanMessage("Open example.org")]},
-                {"configurable": {"thread_id": "browse"}},
-            )
-
-    result = next(m for m in research.requests[1] if isinstance(m, ToolMessage))
-    if error is None:
-        assert opened == ["https://example.org"]
-        assert result.status == "success"
-    else:
-        assert opened == []
-        assert (result.status, result.text) == ("error", error)
-
-
-async def test_the_researcher_records_search_results_and_browses_only_with_browse(
-    database: Engine, run_id: UUID, api: ZumiApiStandIn, mcp: McpServer
-):
-    settings = get_settings()
-    opened: list[str] = []
-    api.scope = "openid search"
-    api.runs[str(run_id)] = USER
-    mcp.results.append(
-        {"title": "Pods", "url": "https://example.org/pods", "text": "A pod runs."}
-    )
-    zumi_api = zumi_api_client(
-        settings.mcp, settings.zumi_api, settings.auth, settings.client_secret
-    )
-    assert zumi_api is not None
-    research = ScriptedChatModel(
-        replies=[
-            _call(
-                "write_research_plan",
-                sub_questions=["What does a pod run?"],
-                note="k8s/pods.md",
-            ),
-            _call("task", description="Find pods", subagent_type="researcher"),
-            _call("read_file", file_path="/find-sources/SKILL.md"),
-            _call("web_search", query="pods"),
-            _call("browser_navigate", url="https://example.org"),
-            _call("Findings", findings=[]),
-            _call("mark_sub_question", number=1, status="not_found"),
-            AIMessage("Done."),
-        ]
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": "task"}}
-
-    for url in _serve(_navigating_browser(opened)):
-        async with open_sothoth(
-            run_id,
-            RunTokenAuth(zumi_api, run_id, UUID(USER), registered=True),
-            UUID(USER),
-            agent=load_agents(settings.agents)["sothoth"],
-            model=lambda: research,
-            recursion_limit=settings.recursion_limit,
-            checkpointer=InMemorySaver,
-            browser=BrowserServer(transport="streamable_http", url=url),
-            mcp=settings.mcp,
-            wiki=settings.wiki,
-            merge_model=lambda: research,
-            sessions=async_sessionmaker(create_engine(settings.database)),
-            event_stream=event_stream_on(
-                async_sessionmaker(create_engine(settings.database))
-            ),
-            sources=settings.sources,
-            sandbox=settings.sandbox,
-            e2b_api_key=None,
-            gate=settings.completion_gate,
-            crossref=settings.crossref,
-            grader=None,
-            grader_model=lambda: ScriptedChatModel(replies=[]),
-            deep_research=settings.deep_research,
-            quick_research=settings.quick_research,
-            spend=settings.spend,
-            note_model=lambda: pytest.fail("no page is noted"),
-            writer_model=lambda: pytest.fail("no section is written"),
-            support_model=lambda: ScriptedChatModel(
-                replies=[support_verdict("supported")]
-            ),
-            memory=None,
-            learner_store=InMemoryStore,
-            topic_model=lambda: ScriptedChatModel(replies=[topic_tags()]),
-            learner=settings.learner,
-            mark_model=lambda: ScriptedChatModel(replies=[]),
-            quiz=settings.quiz,
-            experiments=settings.experiments,
-            slots=ExperimentSlots(settings.experiments),
-            drawer=load_agents(settings.agents)["drawer"],
-            drawer_model=lambda: research,
-            diagrams=settings.diagrams,
-            pictures=settings.pictures,
-            visuals=settings.visuals,
-            maths=settings.maths,
-            refresh=settings.source_refresh,
-        ) as graph:
-            await graph.ainvoke(
-                {"messages": [HumanMessage("Find pods")], "deep_research": True},
-                config,
-            )
-            await graph.ainvoke(Command(resume={"type": "approve"}), config)
-
-    browsed = [m for m in research.requests[5] if m.type == "tool"][-1]
-    assert [m.name for m in research.requests[5] if m.type == "tool"] == [
-        "read_file",
-        "web_search",
-        "browser_navigate",
-    ]
-    assert mcp.ran == ["web_search"]
-    assert _rows(
-        database,
-        "SELECT kind, address FROM research_reads "
-        "JOIN research_sources ON research_sources.id = source_id "
-        "JOIN research_source_versions USING (source_id, version) "
-        "JOIN research_snapshots ON research_snapshots.id = snapshot_id",
-    ) == [{"kind": "snippet", "address": "https://example.org/pods"}]
-    assert opened == []
-    assert (browsed.status, browsed.text) == (
-        "error",
-        "This run may not use browser_navigate: its token doesn't grant browse",
-    )
 
 
 def test_the_research_agent_browses_inside_a_zumi_run(
@@ -1949,15 +1755,19 @@ def test_a_run_the_zumi_api_wont_register_ends_before_it_asks_for_a_run_token(
         with _app(HandingOverChatModel(replies=[]), research, browser) as client:
             events = _run(client, realm, "Open example.org", RUN_ID, mode="research")
 
-    _ends_as_tools_unavailable(events, database)
+    _ends_as_tools_unavailable(events)
     assert (api.asked, mcp.seen, opened, research.requests) == ([], [], [], [])
 
 
 def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
-    database: Engine, realm: Realm, api: ZumiApiStandIn, mcp: McpServer
+    database: Engine,
+    realm: Realm,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
 ):
-    api.runs[RUN_ID] = SOMEONE_ELSE
     opened: list[str] = []
+    dying = WaitingChatModel(replies=[AIMessage("The page couldn't be opened.")])
     research = ScriptedChatModel(
         replies=[
             _call("browser_navigate", url="https://example.org"),
@@ -1967,25 +1777,19 @@ def test_a_run_taken_over_whose_id_another_user_holds_gets_no_run_token(
 
     for url in _serve(_navigating_browser(opened)):
         browser = BrowserServer(transport="streamable_http", url=url)
-        with _app(HandingOverChatModel(replies=[]), research, browser) as client:
-            _run(client, realm, "Open example.org", RUN_ID, mode="research")
-        with database.begin() as connection:
-            for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
-                connection.execute(text(f"DELETE FROM {table}"))
-            connection.execute(
-                text("DELETE FROM run_events WHERE type <> 'RUN_STARTED'")
-            )
-            connection.execute(text("DELETE FROM messages WHERE role = 'assistant'"))
-            connection.execute(
-                text("UPDATE runs SET status = 'running', finished_at = NULL")
-            )
-        api.ended.clear()
-        research = ScriptedChatModel(
-            replies=[
-                _call("browser_navigate", url="https://example.org"),
-                AIMessage("The page couldn't be opened."),
-            ]
+        _crashed(
+            _app(HandingOverChatModel(replies=[]), dying, browser),
+            realm,
+            monkeypatch,
+            dying.called,
+            "Open example.org",
+            RUN_ID,
+            mode="research",
         )
+        dying.answers.set()
+        api.runs[RUN_ID] = SOMEONE_ELSE
+        api.issued.clear()
+        mcp.seen.clear()
         with _app(HandingOverChatModel(replies=[]), research, browser) as other:
             events = [
                 event
@@ -2320,12 +2124,12 @@ def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
     assert len(_rows(database, "SELECT id FROM runs")) == 1
 
 
-async def _checkpointed_links(thread: str) -> list[str]:
+def _checkpointed_links(client: TestClient, thread: str) -> list[str]:
     """The links the user gave that Zumi's checkpoint of the thread keeps"""
-    async with create_pool(get_settings().database) as pool:
-        saved = await AsyncPostgresSaver(pool).aget_tuple(
-            {"configurable": {"thread_id": thread}}
-        )
+    saved = client.portal.call(
+        cast(FastAPI, client.app).state.checkpointer.aget_tuple,
+        {"configurable": {"thread_id": thread}},
+    )
     assert saved is not None
     return saved.checkpoint["channel_values"]["pasted_links"]
 
@@ -2355,7 +2159,7 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
             e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
         )
         thread = _thread(client, realm)
-        before = asyncio.run(_checkpointed_links(thread))
+        before = _checkpointed_links(client, thread)
         saved = _run(
             client,
             realm,
@@ -2363,7 +2167,7 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
             saving,
             save={"runId": asking, "messageId": answer},
         )
-        after = asyncio.run(_checkpointed_links(thread))
+        after = _checkpointed_links(client, thread)
 
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert before == after == []
@@ -2376,14 +2180,6 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
         for request in tagger.requests
         for message in request
     )
-
-
-def _until(condition: Callable[[], bool]) -> None:
-    """Waits up to 5 seconds for condition to hold"""
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline
-        time.sleep(0.05)
 
 
 def _queued(client: TestClient, realm: Realm, run_id: str) -> None:
@@ -2604,7 +2400,7 @@ def test_a_due_job_reaches_zumi_as_a_job_and_never_as_the_users_words(
     assert store.queries == ["Tell me the weather", "Thanks"]
     assert [text for _, text in store.retained] == ["Thanks"]
     assert [(m["content"], m["scheduled"]) for m in transcript] == [
-        ("Tell me the weather", True),
+        ("Tell me the weather", False),
         ("Sunny, 21 degrees.", False),
         ("Thanks", False),
         ("You're welcome.", False),
@@ -2628,9 +2424,7 @@ def test_a_due_job_waits_for_the_running_answer_even_when_the_user_steers(
 
         assert _text(running.result(10)) == "Hi!"
         assert _text(due.result(10)) == "Sunny."
-    assert _rows(database, f"SELECT delivery FROM runs WHERE id = '{RUN_2}'") == [
-        {"delivery": "queue"}
-    ]
+    assert "<job>" in _humans(zumi, 1)[-1]
 
 
 @pytest.mark.parametrize(

@@ -1,16 +1,17 @@
 import asyncio
 import threading
-import time
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, override
-from uuid import uuid4
+from typing import Any, cast, override
+from uuid import UUID, uuid4
 
 import jsonpatch
 import pytest
-from fastapi import Request, Response
+from agent_runtime import AgentRuntime, RunEndRead, RunStatusRead
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -42,7 +43,7 @@ from tests.agents.zumi.test_zumi import (
     _zumi_api,
 )
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
-from tests.features.conftest import Event, _events, _rows, _thread
+from tests.features.conftest import Event, _events, _thread
 
 __all__ = ["browser", "web", "wiki_repo"]
 
@@ -67,6 +68,17 @@ NOTED = [
     ),
     _call("write_section", "call-1", path="deploy/kamal.md", heading="What Kamal does"),
 ]
+
+
+async def _state_delta(runtime: AgentRuntime, run_id: UUID) -> None:
+    """Waits for the run's first STATE_DELTA"""
+    async with aclosing(runtime.runs.join_stream(run_id)) as frames:
+        async for frame in frames:
+            if (
+                not isinstance(frame, RunEndRead | RunStatusRead)
+                and frame.type == "STATE_DELTA"
+            ):
+                return
 
 
 def _writer(section: str) -> ScriptedChatModel:
@@ -366,15 +378,8 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
         )
         if cancelled:
             assert stuck.wait(10)
-            deadline = time.monotonic() + 10
-            while not _rows(
-                database,
-                "SELECT 1 FROM run_events WHERE run_id = :run AND type = :type",
-                run=run_id,
-                type="STATE_DELTA",
-            ):
-                assert time.monotonic() < deadline
-                time.sleep(0.05)
+            runtime = cast(FastAPI, client.app).state.runner.runtime
+            client.portal.call(_state_delta, runtime, UUID(run_id))
             client.post(f"/runs/{run_id}/cancel", headers=api.realm.headers())
         events = [event for _, event in _events(streamed.result(30))]
         replayed = [

@@ -1,16 +1,14 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, true
+from sqlalchemy import false, func, select, true
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.features.runs.enums import RunStatus
 from src.features.runs.models import Run
-from src.features.runs.selects import COUNTS_AS_LATEST, DECISION_STANDS
 from src.features.threads import models
 from src.features.threads.enums import MessageRole, ThreadKind
-from src.features.threads.schemas import DeepResearchProgress, MessageRead, ThreadRead
+from src.features.threads.schemas import MessageRead, ThreadRead
 
 _THREAD_READ = (
     models.Thread.id,
@@ -99,84 +97,43 @@ async def get_thread_by_id(
     return None if thread is None else ThreadRead.model_validate(thread._asdict())
 
 
-async def list_deep_research_progress(
+async def list_research_thread_ids(
     sessions: async_sessionmaker[AsyncSession], user_id: UUID
-) -> list[DeepResearchProgress]:
-    """The user's research threads whose latest run, but a refused resume or a queued
-    run that never started, waits for them, waits to start or is running, newest first,
-    each with its latest question, asked by the latest such run with the user's text,
-    without its plan's progress"""
-    latest = (
-        select(Run.id, Run.status)
-        .where(
-            Run.thread_id == models.Thread.id,
-            DECISION_STANDS,
-            COUNTS_AS_LATEST,
-        )
-        .order_by(Run.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
-    asked = (
-        select(models.Message.content, Run.created_at)
-        .select_from(models.Message)
-        .join(Run, Run.id == models.Message.run_id)
-        .where(
-            models.Message.thread_id == models.Thread.id,
-            models.Message.role == MessageRole.user,
-            COUNTS_AS_LATEST,
-        )
-        .order_by(models.Message.created_at.desc())
-        .limit(1)
-        .lateral()
-    )
+) -> list[UUID]:
+    """The user's research threads, newest first"""
     async with sessions() as session:
-        rows = (
-            await session.execute(
-                select(
-                    models.Thread.id,
-                    latest.c.id.label("run_id"),
-                    latest.c.status,
-                    asked.c.content.label("question"),
-                    func.extract("epoch", func.now() - asked.c.created_at).label(
-                        "elapsed_s"
-                    ),
-                )
-                .select_from(models.Thread)
-                .join(latest, true())
-                .join(asked, true())
+        return list(
+            await session.scalars(
+                select(models.Thread.id)
                 .where(
                     models.Thread.user_id == user_id,
                     models.Thread.kind == ThreadKind.research,
-                    latest.c.status.in_(
-                        [
-                            RunStatus.registering,
-                            RunStatus.pending,
-                            RunStatus.running,
-                            RunStatus.interrupted,
-                        ]
-                    ),
                 )
                 .order_by(models.Thread.created_at.desc())
             )
-        ).all()
-    return [
-        DeepResearchProgress(
-            thread_id=row.id,
-            run_id=row.run_id,
-            status="awaiting_approval"
-            if row.status == RunStatus.interrupted
-            else row.status,
-            question=row.question,
-            elapsed_s=float(row.elapsed_s),
-            steps=None,
-            round=None,
-            max_rounds=None,
-            note=None,
-            interrupt_id=None,
         )
-        for row in rows
-    ]
+
+
+async def get_research_question(
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: UUID
+) -> tuple[str, datetime] | None:
+    """The thread's latest message from the user written no later than the run, and
+    when; none when there is none"""
+    async with sessions() as session:
+        row = (
+            await session.execute(
+                select(models.Message.content, models.Message.created_at)
+                .where(
+                    models.Message.thread_id == thread_id,
+                    models.Message.role == MessageRole.user,
+                    models.Message.created_at
+                    <= select(Run.created_at).where(Run.id == run_id).scalar_subquery(),
+                )
+                .order_by(models.Message.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+    return None if row is None else (row.content, row.created_at)
 
 
 async def list_threads(
@@ -219,15 +176,9 @@ async def list_thread_messages(
             models.Message.run_id,
             models.Message.role,
             models.Message.content,
-            and_(
-                models.Message.role == MessageRole.user,
-                Run.input["forwardedProps"]["source"].astext.is_not_distinct_from(
-                    "schedule"
-                ),
-            ).label("scheduled"),
+            false().label("scheduled"),
             models.Message.created_at,
         )
-        .join(Run, Run.id == models.Message.run_id)
         .where(models.Message.thread_id == thread_id)
         .order_by(models.Message.created_at.desc())
         .limit(limit)

@@ -52,8 +52,8 @@ def _used(
             ).scalar_one()
             connection.execute(
                 text(
-                    "INSERT INTO runs (id, thread_id, client_id, status, input,"
-                    " finished_at) VALUES (:run, :thread, 'app', 'finished', '{}', :at)"
+                    "INSERT INTO runs (id, thread_id, client_id,"
+                    " finished_at) VALUES (:run, :thread, 'app', :at)"
                 ),
                 {"run": run, "thread": thread, "at": at},
             )

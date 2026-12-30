@@ -23,10 +23,11 @@ def get_thread_service(
     sessions: Annotated[async_sessionmaker[AsyncSession], Depends(database)],
     request: Request,
 ) -> ThreadService:
-    """The thread service on the harness's tables, the agent serving each kind and the
-    threads' checkpoints"""
+    """The thread service on the harness's tables, the runner, the agent serving each
+    kind and the threads' checkpoints"""
     return ThreadService(
         sessions,
+        request.app.state.runner,
         request.app.state.agents,
         lambda: request.app.state.checkpointer,
         request.app.state.deep_research.max_rounds,

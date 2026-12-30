@@ -302,10 +302,10 @@ def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
         _run(client, realm, "Who wrote the first program?", mode="deep_research")
         _prefer(client, realm, capabilitiesOff=["research"])
         RESEARCH_MAY_ANSWER.set()
-        _settled(database, 3)
+        _settled(client, 3)
         planned = zumi.requests[0][-1]
         started = _decide(client, realm, database, {"type": "approve"})
-        _settled(database, 5)
+        _settled(client, 5)
 
     assert isinstance(planned, HumanMessage)
     assert "<status>waiting</status>" in planned.text

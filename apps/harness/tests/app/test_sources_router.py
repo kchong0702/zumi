@@ -24,8 +24,8 @@ def _run(database: Engine, user: str) -> str:
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind) "
                 "VALUES (:user, 'research') RETURNING id) "
-                "INSERT INTO runs (id, thread_id, client_id, status, input) "
-                "SELECT :run, id, 'zumi-channel', 'success', '{}' FROM thread"
+                "INSERT INTO runs (id, thread_id, client_id) "
+                "SELECT :run, id, 'zumi-channel' FROM thread"
             ),
             {"user": user, "run": run},
         )

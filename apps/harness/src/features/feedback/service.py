@@ -1,9 +1,10 @@
 from uuid import UUID
 
+from agent_runtime import RunStatus
+
 from src.core.config import EvalsSettings
 from src.core.exceptions import Conflict, InvalidInput, NotFound, ServiceUnavailable
 from src.features.feedback.schemas import AnswerRating
-from src.features.runs.enums import RunStatus
 from src.features.runs.schemas import RunRead
 from src.infrastructure import MlflowUnreachable, RunsNotTraced, TraceNotFound, rate_run
 

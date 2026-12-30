@@ -214,66 +214,30 @@ class RunSettings(BaseModel):
     )
 
     heartbeat_s: float = Field(default=10, gt=0)
-    """How often a process marks the runs it works on as alive"""
-
-    sweep_s: float = Field(default=15, gt=0)
-    """How often a process looks for runs whose process stopped marking them alive"""
+    """How often a process holds the outbox messages it works on for longer, and
+    probes its connection listening for wakes"""
 
     dead_after_s: float = Field(default=30, gt=0)
-    """A running run not marked alive for this long is taken over"""
-
-    resume_within_s: float = Field(default=600, gt=0)
-    """A taken-over run started this recently resumes; an older one ends as a
-    timeout"""
+    """An outbox message not held for this long is taken by another process"""
 
     poll_s: float = Field(default=5, gt=0)
-    """Longest a reader waits for a run's next event before looking again, in case
-    a notification was missed"""
+    """How often a process looks for due wakes in case a notification was missed, and
+    longest it backs off before listening for wakes again"""
 
     max_workers: int = Field(default=4, ge=1)
     """Most runs one process works on at once"""
 
-    max_attempts: int = Field(default=3, ge=1)
-    """Most times a run is taken over and resumed before it ends as a timeout"""
-
-    pending_timeout_s: float = Field(default=600, gt=0)
-    """A run that waits this long for a free worker on any process ends as a
-    timeout"""
-
-    wake_cancel_s: float = Field(default=20, gt=0)
-    """Longest a user's new run waits for the wake run on its thread it cancels to
-    end, before it is refused as the thread being busy"""
-
     cancel_wait_s: float = Field(default=20, gt=0)
     """Longest cancel_async_task waits for the task's run it cancels to end"""
 
-    max_wake_attempts: int = Field(default=3, ge=1)
-    """Most times a wake that fails is tried; waiting for a busy thread uses none, and
-    after them the thread's next run tells the news"""
-
     wake_retry_s: float = Field(default=30, gt=0)
-    """How long after a wake failed it is tried again"""
+    """How long after a wake's run could not be created it is tried again"""
 
     @model_validator(mode="after")
     def _lease_outlives_heartbeats(self) -> Self:
         """Refuses a dead_after_s shorter than two heartbeats"""
         if self.dead_after_s < 2 * self.heartbeat_s:
             raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
-        return self
-
-    @model_validator(mode="after")
-    def _cancel_waits_outlast_a_heartbeat_and_a_poll(self) -> Self:
-        """Refuses a wake_cancel_s or cancel_wait_s no longer than a heartbeat, which
-        sees every cancel a notification missed, and a poll, which sees every end one
-        missed"""
-        for field, wait_s in (
-            ("wake_cancel_s", self.wake_cancel_s),
-            ("cancel_wait_s", self.cancel_wait_s),
-        ):
-            if wait_s <= self.heartbeat_s + self.poll_s:
-                raise ValueError(
-                    f"runs.{field} must be longer than heartbeat_s and poll_s together"
-                )
         return self
 
 
@@ -534,15 +498,6 @@ class ZumiApiSettings(BaseModel):
 
     register_backoff_s: float = Field(default=2, ge=0)
     """How long the harness waits between two tries at registering a run"""
-
-    register_margin_s: float = Field(default=300, gt=0)
-    """How long past register_attempts times register_backoff_s a run may stay
-    registering before the sweep ends it as tools_unavailable"""
-
-    @property
-    def registering_timeout_s(self) -> float:
-        """How long a run may stay registering before the sweep ends it"""
-        return self.register_attempts * self.register_backoff_s + self.register_margin_s
 
 
 class WikiSettings(BaseModel):
@@ -879,10 +834,6 @@ class DeepResearchSettings(BaseModel):
 
     max_rounds: int = Field(default=3, ge=1)
     """Most rounds deep research takes on its plan before its report is checked"""
-
-    resume_within_s: float = Field(default=14400, gt=0)
-    """A taken-over run on a deep research thread started this recently resumes, in
-    place of [runs] resume_within_s; an older one ends as a timeout"""
 
     max_plan_refusals: int = Field(default=3, ge=0)
     """Most times a research call sends a proposed plan back to the model; the next

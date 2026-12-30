@@ -1,9 +1,12 @@
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractAsyncContextManager, nullcontext
+from functools import partial
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import httpx
@@ -142,11 +145,7 @@ def _served(
                     write_quiz,
                     ask_before_greeting,
                 ),
-                middleware=[
-                    SteerMiddleware(
-                        container.sessions(), container.event_stream(), name
-                    )
-                ],
+                middleware=[SteerMiddleware()],
                 checkpointer=container.checkpointer(),
             )
         ),
@@ -240,6 +239,16 @@ def _run(
     return [event for _, event in _events(response)]
 
 
+def _ended(client: TestClient, realm: Realm, run_id: str, **claims: object) -> Event:
+    """The run once the harness handled its end"""
+    deadline = time.monotonic() + 10
+    while (
+        run := client.get(f"/runs/{run_id}", headers=realm.headers(**claims)).json()
+    )["finishedAt"] is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return run
+
+
 def _text(events: list[Event]) -> str:
     return "".join(
         str(e["delta"]) for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"
@@ -253,3 +262,16 @@ def _human(model: ScriptedChatModel, request: int) -> list[str]:
 def _rows(database: Engine, query: str, **params: object) -> list[dict[str, object]]:
     with database.connect() as connection:
         return [dict(row._mapping) for row in connection.execute(text(query), params)]
+
+
+def _runs(client: TestClient, database: Engine) -> list[dict[str, object]]:
+    """Each run's client and the agent runtime's status of it, oldest first"""
+    runtime = cast(FastAPI, client.app).state.runner.runtime
+    statuses = {
+        run.run_id: run.status.value
+        for run in client.portal.call(partial(runtime.runs.list, page_size=1000)).runs
+    }
+    return [
+        {"client_id": row["client_id"], "status": statuses[row["id"]]}
+        for row in _rows(database, "SELECT id, client_id FROM runs ORDER BY created_at")
+    ]

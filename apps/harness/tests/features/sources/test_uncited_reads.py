@@ -69,8 +69,8 @@ def _read(
                 text(
                     "WITH thread AS (INSERT INTO threads (user_id, kind)"
                     " VALUES (gen_random_uuid(), 'research') RETURNING id)"
-                    " INSERT INTO runs (id, thread_id, client_id, status, input,"
-                    " finished_at) SELECT :run, id, 'app', :status, '{}',"
+                    " INSERT INTO runs (id, thread_id, client_id,"
+                    " finished_at) SELECT :run, id, 'app',"
                     " CASE WHEN :status = 'running' THEN NULL"
                     " ELSE now() - make_interval(days => :days) END FROM thread"
                 ),

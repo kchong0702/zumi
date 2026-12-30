@@ -120,7 +120,6 @@ from src.features.experiments.repository import list_run_results
 from src.features.runs.repository import get_run_spend
 from src.features.runs.usage import save_sandbox
 from src.features.threads.enums import ThreadKind
-from src.infrastructure.event_streams.run_event_stream import RunEventStream
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.sources import (
     PublicTransport,
@@ -155,7 +154,6 @@ async def open_sothoth(
     wiki: WikiSettings,
     merge_model: Callable[[], BaseChatModel],
     sessions: async_sessionmaker[AsyncSession],
-    event_stream: RunEventStream,
     sources: SourcesSettings,
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr | None,
@@ -410,11 +408,7 @@ async def open_sothoth(
                 ),
             ],
             middleware=[
-                *(
-                    [SteerMiddleware(sessions, event_stream, agent.name)]
-                    if retains
-                    else []
-                ),
+                *([SteerMiddleware()] if retains else []),
                 release_answer,
                 SourceListMiddleware(reader),
                 CitedReadsMiddleware(reader),
@@ -596,9 +590,6 @@ class SothothContainer(containers.DeclarativeContainer):
     sessions = providers.Dependency(instance_of=async_sessionmaker)
     """Sessions on the harness's own tables, which hold the sources ledger"""
 
-    event_stream = providers.Dependency()
-    """Where runs' events are recorded"""
-
     memory = providers.Dependency()
     """Where the agent recalls and keeps what the user says about themselves"""
 
@@ -730,7 +721,6 @@ class SothothContainer(containers.DeclarativeContainer):
             wiki=settings.provided.wiki,
             merge_model=merge_model.provider,
             sessions=sessions,
-            event_stream=event_stream,
             sources=settings.provided.sources,
             sandbox=settings.provided.sandbox,
             e2b_api_key=settings.provided.e2b_api_key,

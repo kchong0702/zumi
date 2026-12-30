@@ -78,6 +78,7 @@ def get_approval_service(
     """The approval service on the threads' checkpoints and the harness's tables"""
     return ApprovalService(
         sessions,
+        request.app.state.runner,
         lambda: request.app.state.checkpointer,
         request.app.state.approvals.expires_after,
     )

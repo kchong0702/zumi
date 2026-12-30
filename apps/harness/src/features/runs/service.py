@@ -3,6 +3,14 @@ from typing import Annotated
 from uuid import UUID
 
 from ag_ui.core import ResumeEntry, RunAgentInput, UserMessage
+from agent_runtime import (
+    MultitaskStrategy,
+    RunNotQueued,
+    RunOnOtherThread,
+    ThreadChanged,
+    ThreadNotFound,
+    ThreadStatus,
+)
 from langchain.agents.middleware.human_in_the_loop import (
     Action,
     ApproveDecision,
@@ -17,23 +25,17 @@ from src.agents.zumi.approval_choices import always_allow
 from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.approval_reply import says_yes
 from src.app.agui.events import user_text
-from src.app.agui.runner import Runner
+from src.app.agui.run_registry import RunRegistry
 from src.app.agui.served_agent import ServedAgent
 from src.app.preferences import get_preferences
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
-from src.features.approvals.errors import ApprovalNotWaiting
+from src.core.runners.runner import Runner
 from src.features.approvals.schemas import ApprovalChoice
 from src.features.approvals.service import ApprovalService
 from src.features.runs.enums import Delivery
-from src.features.runs.errors import (
-    InvalidAnswer,
-    RunExists,
-    RunNotQueued,
-    RunRefused,
-    ThreadBusy,
-)
-from src.features.runs.repository import get_answer_text, get_run, update_queued_message
+from src.features.runs.errors import InvalidAnswer, RunRefused
+from src.features.runs.repository import delete_run_message, update_queued_message
 from src.features.runs.schemas import (
     Allow,
     AllowEdited,
@@ -41,6 +43,7 @@ from src.features.runs.schemas import (
     Choose,
     Deny,
     ForwardedProps,
+    RunInputWrite,
     RunRead,
 )
 from src.features.threads.enums import ThreadKind
@@ -67,15 +70,18 @@ class RunService:
         self,
         sessions: async_sessionmaker[AsyncSession],
         runner: Runner,
+        registry: RunRegistry | None,
         agents: dict[ThreadKind, ServedAgent],
         threads: ThreadService,
         approvals: ApprovalService,
         learner_store: Callable[[], BaseStore],
     ) -> None:
-        """Holds the sessions on the harness's tables, this process's runner, the agent
-        serving each kind, the thread and approval services and users' preferences"""
+        """Holds the sessions on the harness's tables, the runner, where users' runs are
+        registered, the agent serving each kind, the thread and approval services and
+        users' preferences"""
         self._sessions = sessions
         self._runner = runner
+        self._registry = registry
         self._agents = agents
         self._threads = threads
         self._approvals = approvals
@@ -104,8 +110,7 @@ class RunService:
         answer = (
             None
             if served.answer_name is None
-            else await get_answer_text(
-                self._sessions,
+            else await self._runner.answer_text(
                 thread.id,
                 props.save.run_id,
                 served.answer_name,
@@ -129,19 +134,27 @@ class RunService:
         thread: ThreadRead,
         served: ServedAgent,
     ) -> Answers:
-        """The user's answers to what waits for them: the run's resume, or a yes to the
-        action they were shown when the whole message is one; none otherwise"""
-        if not served.asks_approval or await get_run(self._sessions, user_id, run_id):
+        """The user's answers: the run's resume, or a yes to the action they were shown
+        when the whole message is one, 409 while a run holds the thread; else none"""
+        if not served.asks_approval or await self._runner.get_run(user_id, run_id):
             return Answers(resume=run.resume or [])
         waiting = await self._approvals.waiting(thread.id)
         if message is not None:
-            shown = (
-                waiting.get(props.approval)
-                if props.approval is not None
+            said_yes = (
+                props.approval is not None
                 and isinstance(message.content, str)
                 and says_yes(message.content)
-                else None
             )
+            shown = waiting.get(props.approval) if said_yes else None
+            if said_yes and shown is None:
+                try:
+                    active = (
+                        await self._runner.runtime.threads.get(thread.id)
+                    ).active_run_id
+                except ThreadNotFound:
+                    active = None
+                if active is not None:
+                    raise RunRefused("Another run is running on this thread", active)
             if shown is None:
                 return Answers(resume=[])
             yes = (
@@ -204,14 +217,9 @@ class RunService:
             )
         return Answers(resume=resume, always_allowed=frozenset(always))
 
-    async def _agent(self, user_id: UUID, run: RunRead) -> ServedAgent:
-        """The agent that runs on the run's thread"""
-        thread = await self._threads.get(user_id, str(run.thread_id))
-        return self._agents[thread.kind]
-
     async def get(self, user_id: UUID, run_id: UUID) -> RunRead:
         """One of the user's runs; 404 when they have none by that id"""
-        found = await get_run(self._sessions, user_id, run_id)
+        found = await self._runner.get_run(user_id, run_id)
         if found is None:
             raise NotFound(f"No run {run_id}")
         return found
@@ -238,7 +246,7 @@ class RunService:
         answered = await self._answers(
             user.id, run_id, run, message, props, thread, served
         )
-        found = await get_run(self._sessions, user.id, run_id)
+        found = await self._runner.get_run(user.id, run_id)
         if found is not None and found.thread_id == thread.id:
             return run_id
         if found is not None:
@@ -251,6 +259,15 @@ class RunService:
                 "A run on a source refresh thread needs forwardedProps.refresh, and no "
                 "other run takes it"
             )
+        interrupted_by = None
+        if answered.resume:
+            try:
+                paused = await self._runner.runtime.threads.get(thread.id)
+            except ThreadNotFound:
+                paused = None
+            if paused is None or paused.status != ThreadStatus.interrupted:
+                raise RunRefused("The action no longer waits for an answer", None)
+            interrupted_by = paused.interrupted_by
         turn = RunAgentInput(
             thread_id=str(thread.id),
             run_id=run.run_id,
@@ -267,65 +284,99 @@ class RunService:
                 "answer_to_save": saving,
             },
         )
+        registered = self._registry is not None and await self._registry.register_run(
+            run_id, token
+        )
+        scheduled = props.source == "schedule"
         try:
-            await self._runner.start(
-                served,
-                thread.id,
-                user.id,
-                user.client_id,
-                turn,
-                None if message is None else user_text(message),
-                token,
-                Delivery.queue
-                if props.source == "schedule"
-                else (await get_preferences(self._learner_store(), user.id)).follow_up,
+            await self._runner.start_run(
+                served.name,
+                RunInputWrite(
+                    turn=turn,
+                    user_id=user.id,
+                    client_id=user.client_id,
+                    user_text=None if message is None else user_text(message),
+                    registered=registered,
+                ),
+                multitask_strategy=MultitaskStrategy.steer
+                if not scheduled
+                and (await get_preferences(self._learner_store(), user.id)).follow_up
+                == Delivery.steer
+                else MultitaskStrategy.enqueue,
+                yields=scheduled,
+                interrupted_by=interrupted_by,
             )
-        except RunExists as error:
-            if error.thread_id == thread.id:
-                return run_id
-            raise RunRefused("The run id is taken", None) from error
-        except ApprovalNotWaiting as error:
+        except (RunOnOtherThread, ThreadChanged) as error:
+            if registered and self._registry is not None:
+                await self._registry.end_run(run_id)
             raise RunRefused(
-                "The action no longer waits for an answer", None
-            ) from error
-        except ThreadBusy as error:
-            raise RunRefused(
-                "Another run is running on this thread", error.running_run_id
+                "The run id is taken"
+                if isinstance(error, RunOnOtherThread)
+                else "The action no longer waits for an answer",
+                None,
             ) from error
         for tool in answered.always_allowed:
             await always_allow(self._learner_store(), user.id, tool)
         return run_id
 
-    async def cancel(self, user_id: UUID, run: RunRead) -> None:
-        """Ends the user's run that is queued or waits to start as cancelled, or asks
-        the process working on it to cancel it; 409 when it already ended"""
-        served = await self._agent(user_id, run)
-        if not await self._runner.cancel(served.name, str(run.thread_id), run.id):
+    async def cancel(self, run: RunRead) -> None:
+        """Cancels the user's run; 409 when it already ended"""
+        if (await self._runner.runtime.runs.get(run.id)).ended_at is not None:
             raise Conflict(f"Run {run.id} already ended")
+        await self._runner.runtime.runs.cancel(run.id)
+
+    async def _queued_input(self, run: RunRead) -> RunInputWrite:
+        """The input the user's queued run was created or last updated with"""
+        return RunInputWrite.model_validate_json(
+            await self._runner.runtime.runs.get_input(run.id)
+        )
 
     async def edit_queued(self, run: RunRead, message: UserMessage) -> None:
         """Replaces the message of the user's queued run; 409 once it left the queue"""
+        queued = await self._queued_input(run)
+        text = user_text(message)
         try:
-            await update_queued_message(
-                self._sessions, run.id, message, user_text(message)
+            await self._runner.runtime.runs.update(
+                run.id,
+                input=queued.model_copy(
+                    update={
+                        "turn": queued.turn.model_copy(
+                            update={
+                                "messages": [
+                                    UserMessage(id=str(run.id), content=message.content)
+                                ]
+                            }
+                        ),
+                        "user_text": text,
+                    }
+                )
+                .model_dump_json()
+                .encode(),
             )
         except RunNotQueued as error:
             raise Conflict(f"Run {run.id} is no longer queued") from error
+        await update_queued_message(self._sessions, run.id, text)
 
-    async def delete_queued(self, user_id: UUID, run: RunRead) -> None:
+    async def delete_queued(self, run: RunRead) -> None:
         """Deletes the message of the user's queued run, which ends as cancelled; 409
         once it left the queue"""
-        served = await self._agent(user_id, run)
+        queued = await self._queued_input(run)
         try:
-            await self._runner.delete_queued(served.name, run.id)
+            await self._runner.runtime.runs.update(
+                run.id,
+                input=queued.model_copy(update={"deleted": True})
+                .model_dump_json()
+                .encode(),
+            )
+            await self._runner.runtime.runs.cancel(run.id, queued_only=True)
         except RunNotQueued as error:
             raise Conflict(f"Run {run.id} is no longer queued") from error
+        await delete_run_message(self._sessions, run.id)
 
-    async def send_now(self, user_id: UUID, run: RunRead) -> None:
+    async def send_now(self, run: RunRead) -> None:
         """Cancels the run holding the queued run's thread, which then runs before the
         thread's other queued runs; 409 once it left the queue"""
-        served = await self._agent(user_id, run)
         try:
-            await self._runner.send_now(served.name, str(run.thread_id), run.id)
+            await self._runner.runtime.runs.send_now(run.id)
         except RunNotQueued as error:
             raise Conflict(f"Run {run.id} is no longer queued") from error

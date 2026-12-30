@@ -1,14 +1,18 @@
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import AsyncMock
+from datetime import timedelta
+from functools import partial
+from typing import cast
 from uuid import UUID, uuid4
 
 import anyio
 import httpx
 import mlflow
 import pytest
+from agent_runtime import RunStatus
 from dependency_injector import providers
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from mcp.server.fastmcp import Context, FastMCP
@@ -318,15 +322,12 @@ def _statuses(client: TestClient, realm: Realm) -> list[object]:
     return [card["status"] for card in _cards(client, realm)]
 
 
-def _ended_two_days_ago(database: Engine) -> None:
-    """Has the run that asked the user end long enough ago for its action to expire"""
-    with database.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE runs SET finished_at = now() - interval '2 days'"
-                " WHERE status = 'interrupted'"
-            )
-        )
+def _expire_cards(client: TestClient) -> None:
+    """Has every card waiting for the user expire"""
+    app = cast(FastAPI, client.app)
+    app.state.approvals = app.state.approvals.model_copy(
+        update={"expires_after": timedelta(microseconds=1)}
+    )
 
 
 def _choose(client: TestClient, realm: Realm, mode: str) -> None:
@@ -853,8 +854,7 @@ async def test_an_action_nobody_answered_in_time_expires_and_the_chat_goes_on(
 
     with _app(zumi)[0] as client:
         _run(client, realm, "Email Ali I'm late")
-        _ended_two_days_ago(database)
-        client.portal.call(client.app.state.runner.sweep)
+        _expire_cards(client)
         [card] = _cards(client, realm)
         late = _answer(client, realm, card["id"], {"type": "approve"})
         later = _run(client, realm, "hi")
@@ -887,30 +887,6 @@ def test_a_due_job_waits_until_the_card_is_answered(
     assert before == ["waiting"]
     assert _text(denied) == "Not sent."
     assert _text(told) == "Sunny."
-
-
-def test_a_due_job_goes_on_once_the_card_expired(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), AIMessage("Sunny.")])
-    due_run = str(uuid4())
-
-    with _app(zumi)[0] as client, ThreadPoolExecutor() as pool:
-        _run(client, realm, "Email Ali I'm late")
-        due = pool.submit(
-            _run, client, realm, "Tell me the weather", due_run, source="schedule"
-        )
-        _queued(client, realm, due_run)
-        client.portal.call(client.app.state.runner.sweep)
-        before = _statuses(client, realm)
-        _ended_two_days_ago(database)
-        client.portal.call(client.app.state.runner.sweep)
-        told = due.result(10)
-        after = _statuses(client, realm)
-
-    assert (before, after) == (["waiting"], ["expired"])
-    assert _text(told) == "Sunny."
-    assert mail_mcp.ran == []
 
 
 def test_a_page_of_messages_brings_only_the_cards_of_its_runs(
@@ -964,8 +940,11 @@ def test_an_email_the_user_stopped_is_not_sent_again_by_their_next_message(
         card = _card(client, realm, SLOW)
         allowed = pool.submit(_answer, client, realm, card["id"], {"type": "approve"})
         _until(lambda: bool(mail_mcp.ran))
-        [running] = _rows(database, "SELECT id FROM runs WHERE status = 'running'")
-        client.post(f"/runs/{running['id']}/cancel", headers=realm.headers())
+        runtime = cast(FastAPI, client.app).state.runner.runtime
+        [running] = client.portal.call(
+            partial(runtime.runs.list, statuses=[RunStatus.running])
+        ).runs
+        client.post(f"/runs/{running.run_id}/cancel", headers=realm.headers())
         stopped = _streamed(allowed.result(10))
         said = _run(client, realm, "Stop, don't send anything")
 
@@ -1080,8 +1059,6 @@ def test_a_wake_behind_a_run_that_ends_asking_leaves_the_card_to_the_user(
         thread = UUID(_thread(client, realm))
         asked = pool.submit(_run, client, realm, "Email Ali I'm late")
         assert zumi.called.wait(10)
-        runner = client.app.state.runner
-        runner._until_ended = AsyncMock(wraps=runner._until_ended)
         with database.begin() as connection:
             connection.execute(
                 text(
@@ -1094,9 +1071,6 @@ def test_a_wake_behind_a_run_that_ends_asking_leaves_the_card_to_the_user(
                 ),
                 {"thread": thread},
             )
-        _until(lambda: runner._until_ended.called)
-        zumi.answers.set()
-        asked.result(10)
         _until(
             lambda: (
                 not _rows(
@@ -1104,6 +1078,8 @@ def test_a_wake_behind_a_run_that_ends_asking_leaves_the_card_to_the_user(
                 )
             )
         )
+        zumi.answers.set()
+        asked.result(10)
         [card] = _cards(client, realm)
         allowed = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
 

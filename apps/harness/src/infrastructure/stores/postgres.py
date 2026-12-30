@@ -1,6 +1,5 @@
 import asyncio
 
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -12,8 +11,8 @@ from src.db.engine import psycopg_url
 
 
 def create_pool(settings: DatabaseSettings) -> AsyncConnectionPool:
-    """A psycopg pool for LangGraph's checkpointer, working in the harness's schema;
-    it starts closed"""
+    """A psycopg pool for LangGraph's store, working in the harness's schema; it starts
+    closed"""
     return AsyncConnectionPool(
         psycopg_url(settings),
         min_size=1,
@@ -33,10 +32,9 @@ async def setup_postgres(
     engine: AsyncEngine,
     pool: AsyncConnectionPool,
     schema_name: str,
-    checkpointer: AsyncPostgresSaver,
     store: AsyncPostgresStore,
 ) -> None:
-    """Opens the pool and creates the schema and LangGraph's tables, one process
+    """Opens the pool and creates the schema and LangGraph's store tables, one process
     at a time, holding no transaction that LangGraph's index builds wait on"""
     await pool.open(wait=True)
     async with engine.connect() as connection:
@@ -48,7 +46,6 @@ async def setup_postgres(
         try:
             async with engine.begin() as ddl:
                 await ddl.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
-            await checkpointer.setup()
             await store.setup()
         finally:
             await lock.execute(

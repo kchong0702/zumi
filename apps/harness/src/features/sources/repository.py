@@ -799,7 +799,7 @@ async def uncite_reads(
     cited: Collection[str],
 ) -> None:
     """Marks uncited the reads of source_id by run_id's user's runs that ended before
-    run_id started whose snapshot isn't one of cited"""
+    run_id was sent whose snapshot isn't one of cited"""
     run = aliased(Run)
     async with sessions.begin() as session:
         await session.execute(
@@ -813,7 +813,7 @@ async def uncite_reads(
                     .where(
                         Thread.user_id == _run_user(run_id),
                         Run.finished_at
-                        < select(run.started_at)
+                        < select(run.created_at)
                         .where(run.id == run_id)
                         .scalar_subquery(),
                     )

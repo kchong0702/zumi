@@ -1,18 +1,21 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
+from agent_runtime import RunStatus
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.types import INTERRUPT
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.agui.served_agent import ServedAgent
 from src.core.exceptions import InvalidInput, NotFound
+from src.core.runners.runner import Runner
 from src.features.threads.enums import ThreadKind
 from src.features.threads.repository import (
     get_or_create_thread,
+    get_research_question,
     get_thread,
-    list_deep_research_progress,
+    list_research_thread_ids,
     list_thread_messages,
     list_threads,
 )
@@ -23,18 +26,28 @@ from src.features.threads.schemas import (
     ThreadRead,
 )
 
+_SHOWN = {
+    RunStatus.interrupted: "awaiting_approval",
+    RunStatus.pending: "pending",
+    RunStatus.running: "running",
+}
+"""How a deep research shows each status of its latest run it is shown in"""
+
 
 class ThreadService:
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
+        runner: Runner,
         agents: dict[ThreadKind, ServedAgent],
         checkpointer: Callable[[], BaseCheckpointSaver],
         max_rounds: int,
     ) -> None:
-        """Holds the sessions on the harness's tables, the agent serving each thread
-        kind, the threads' checkpoints and how many rounds deep research takes"""
+        """Holds the sessions on the harness's tables, the runner, the agent serving
+        each thread kind, the threads' checkpoints and how many rounds deep research
+        takes"""
         self._sessions = sessions
+        self._runner = runner
         self._agents = agents
         self._checkpointer = checkpointer
         self._max_rounds = max_rounds
@@ -124,11 +137,36 @@ class ThreadService:
         )
 
     async def deep_research(self, user_id: UUID) -> list[DeepResearchProgress]:
-        """The user's deep research that waits for them or is running, newest first"""
-        return [
-            await self._progress(research)
-            for research in await list_deep_research_progress(self._sessions, user_id)
-        ]
+        """The user's deep research whose latest run waits for them, waits to start or
+        is running, newest first"""
+        thread_ids = await list_research_thread_ids(self._sessions, user_id)
+        latest = await self._runner.latest_runs(thread_ids)
+        found: list[DeepResearchProgress] = []
+        for thread_id in thread_ids:
+            run = latest.get(thread_id)
+            if run is None or run.status not in _SHOWN:
+                continue
+            asked = await get_research_question(self._sessions, thread_id, run.id)
+            if asked is None:
+                continue
+            question, asked_at = asked
+            found.append(
+                await self._progress(
+                    DeepResearchProgress(
+                        thread_id=thread_id,
+                        run_id=run.id,
+                        status=_SHOWN[run.status],
+                        question=question,
+                        elapsed_s=(datetime.now(UTC) - asked_at).total_seconds(),
+                        steps=None,
+                        round=None,
+                        max_rounds=None,
+                        note=None,
+                        interrupt_id=None,
+                    )
+                )
+            )
+        return found
 
     async def list(
         self,

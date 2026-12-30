@@ -4,13 +4,12 @@ from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from ag_ui.core import ResumeEntry, RunAgentInput, RunErrorEvent, RunFinishedEvent
+from ag_ui.core import ResumeEntry, RunAgentInput
+from agent_runtime import RunStatus
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic.alias_generators import to_camel
 
 from src.agents.enums import Mode
-from src.features.runs.enums import RunErrorCode, RunStatus
-from src.features.threads.enums import ThreadKind
 
 
 class ModelUsage(BaseModel):
@@ -117,15 +116,25 @@ class ToolUsage(BaseModel):
     """The currency of the cost, such as USD"""
 
 
-class RunOutcome(BaseModel):
+class RunRead(BaseModel):
     model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
+        extra="forbid",
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
     )
+
+    id: UUID
+    """The run's id, the client's runId"""
+
+    thread_id: UUID
+    """The thread the run is on"""
 
     status: RunStatus
     """Where the run is, or how it ended"""
 
-    error_code: RunErrorCode | None
+    error_code: str | None
     """Why the run failed, when it did"""
 
     error: str | None
@@ -138,22 +147,7 @@ class RunOutcome(BaseModel):
     """When the run streamed its first text"""
 
     finished_at: datetime | None
-    """When the run ended, none before it does"""
-
-
-class RunResult(RunOutcome):
-    event: RunFinishedEvent | RunErrorEvent
-    """The terminal event the run sent"""
-
-
-class RunRead(RunOutcome):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    id: UUID
-    """The run's id, the client's runId"""
-
-    thread_id: UUID
-    """The thread the run is on"""
+    """When the harness handled the run's end, none before it does"""
 
     created_at: datetime
     """When the run was created"""
@@ -165,50 +159,34 @@ class RunEventRead(BaseModel):
     )
 
     id: int
-    """The event's row id, which orders a run's events"""
+    """The event's id, which orders a run's events"""
 
     data: str
     """The AG-UI event as JSON"""
 
 
-class LeasedRun(BaseModel):
+class RunInputWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: UUID
-    """The run's id"""
-
-    kind: ThreadKind
-    """The kind of the run's thread, which decides its agent"""
+    turn: RunAgentInput
+    """The AG-UI turn the run runs"""
 
     user_id: UUID
-    """The user the run's thread belongs to"""
+    """The user whose thread the run is on"""
 
     client_id: str
     """The client that sent the run, or the harness for a run it started"""
 
-    status: RunStatus
-    """Where the run is, or was just before it ended"""
+    user_text: str | None
+    """The text of the user's message for the transcript, none for a run without one"""
 
-    input: RunAgentInput | None
-    """The turn the run runs, none when the saved one can't be read"""
+    registered: bool
+    """Whether the Zumi API registered the run, which only a user's run needs"""
 
-    traceparent: str | None
-    """The trace of the request that sent the run, none when it wasn't traced"""
-
-    started_at: datetime | None
-    """When a process first started the run, none before one did"""
-
-    attempts: int
-    """Times a process took the run over, this time included"""
-
-    resumable: bool
-    """Whether the run hasn't ended and started recently enough to resume, by the
-    database's clock"""
-
-    cancel_requested: bool
-    """Whether someone asked to cancel the run"""
+    deleted: bool = False
+    """Whether the user deleted the queued run's message"""
 
 
 class RunConflict(BaseModel):
