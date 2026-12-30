@@ -22,7 +22,7 @@ use axum::{
         header::{CONTENT_TYPE, RETRY_AFTER},
     },
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use futures_util::{StreamExt, stream};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -717,6 +717,12 @@ impl FakeHarness {
                 post(learner_or_sources).delete(learner_or_sources),
             )
             .route("/sources", get(learner_or_sources))
+            .route("/approvals", get(learner_or_sources))
+            .route("/approvals/always-allowed", get(learner_or_sources))
+            .route(
+                "/approvals/always-allowed/{tool}",
+                delete(learner_or_sources),
+            )
             .with_state(Arc::clone(&harness));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
