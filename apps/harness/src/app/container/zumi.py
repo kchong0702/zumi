@@ -25,6 +25,8 @@ from src.agents.prompt import read_prompt
 from src.agents.steer import SteerMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.agents.zumi.scheduled_job_middleware import ScheduledJobMiddleware
+from src.agents.zumi.tell_time import tell_time
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import Executable
 from src.clients.llm_providers import llm_provider
@@ -77,9 +79,10 @@ async def open_zumi(
     cancel_wait_s: float,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
-    nothing of the user's, the MCP server's read-only tools but web_search, both with
-    the run's tokens, the user's memories, recalled and kept, deep research as
-    background tasks and the user's messages sent to steer the run"""
+    nothing of the user's, the MCP server's read-only tools but web_search and its tools
+    that schedule jobs, both with the run's tokens, the time where the user is, the
+    user's memories, recalled and kept, deep research as background tasks and the user's
+    messages sent to steer the run"""
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -88,7 +91,10 @@ async def open_zumi(
     mcp_tools = [
         tool
         for tool in await load_tools(
-            mcp, run_tokens, {tool.name for tool in [*own_tools, *tasks.tools]}
+            mcp,
+            run_tokens,
+            {tool.name for tool in [*own_tools, *tasks.tools]},
+            writes={"create_schedule", "update_schedule", "delete_schedule"},
         )
         if tool.name != "web_search"
     ]
@@ -102,6 +108,8 @@ async def open_zumi(
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
             SteerMiddleware(),
+            ScheduledJobMiddleware(),
+            tell_time,
             SummarizationMiddleware(
                 chat_model,
                 trigger=("tokens", summarization.trigger_tokens),

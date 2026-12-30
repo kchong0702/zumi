@@ -154,6 +154,7 @@ class RunService:
         registered = self._registry is not None and await self._registry.register_run(
             run_id, token
         )
+        scheduled = props.source == "schedule"
         try:
             await self._runner.start_run(
                 served.name,
@@ -165,9 +166,11 @@ class RunService:
                     registered=registered,
                 ),
                 multitask_strategy=MultitaskStrategy.steer
-                if (await get_preferences(self._store(), user.id)).follow_up
+                if not scheduled
+                and (await get_preferences(self._store(), user.id)).follow_up
                 == Delivery.steer
                 else MultitaskStrategy.enqueue,
+                yields=scheduled,
                 interrupted_by=interrupted_by,
             )
         except (RunOnOtherThread, ThreadChanged) as error:
