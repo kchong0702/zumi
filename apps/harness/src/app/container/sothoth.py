@@ -25,6 +25,7 @@ from src.agents.memory import (
     MemoryStore,
 )
 from src.agents.pictures import PicturesMiddleware
+from src.agents.research_off import ResearchOffMiddleware
 from src.agents.sothoth.check_support import check_support
 from src.agents.sothoth.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.deep_research import DeepResearchMiddleware
@@ -84,7 +85,7 @@ from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
 from src.app.agui import Executable
-from src.app.preferences import get_preferences
+from src.app.preferences import RESEARCH, get_preferences
 from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
@@ -191,7 +192,8 @@ async def open_sothoth(
     the turn only when it retains, and how well they know the question's topics, whose
     claims it records only then, the quiz skill's tools and, with an E2B key, Lean
     proofs, offered by skill, quick and deep research's limits, the user's own spend
-    limits and, only when it retains, the user's messages sent to steer the run"""
+    limits and, only when it retains, the user's messages sent to steer the run; while
+    the user has Research off, only refresh runs"""
     preferences = await get_preferences(store(), user_id)
     spend = preferences.limited(spend)
     loaded_tools = await load_tools(
@@ -487,6 +489,11 @@ async def open_sothoth(
                         None
                         if checkout is None
                         else partial(unsaved_page, checkout, wiki),
+                    ),
+                    *(
+                        [ResearchOffMiddleware()]
+                        if RESEARCH in preferences.capabilities_off
+                        else []
                     ),
                     *(
                         []

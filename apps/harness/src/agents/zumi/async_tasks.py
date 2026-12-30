@@ -281,7 +281,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         starts: bool = True,
     ) -> None:
         """Gives Zumi deepagents' async task tools over the research agent's deep
-        research threads, and tells it when a task's run ends"""
+        research threads, those that start research only when it starts, and tells it
+        when a task's run ends"""
         super().__init__()
         self._sessions = sessions
         """Sessions on the harness's tables, which hold each task's thread"""
@@ -343,6 +344,12 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
                 args_schema=ListAsyncTasksSchema,
             ),
         ]
+        if not starts:
+            self.tools = [
+                tool
+                for tool in self.tools
+                if tool.name not in ("start_async_task", "update_async_task")
+            ]
 
     async def _start(
         self, description: str, subagent_type: str, runtime: ToolRuntime
