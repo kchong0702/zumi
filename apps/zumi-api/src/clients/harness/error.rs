@@ -136,9 +136,12 @@ impl Error {
     }
 
     pub(crate) fn running_experiment(self) -> Self {
-        Self::Unavailable {
-            error: Box::new(self),
-            code: ErrorCode::ExperimentNotRun,
+        match self {
+            Self::Refused(StatusCode::PAYMENT_REQUIRED) => Self::DailyLimitReached,
+            error => Self::Unavailable {
+                error: Box::new(error),
+                code: ErrorCode::ExperimentNotRun,
+            },
         }
     }
 

@@ -282,6 +282,12 @@ async fn says_why_an_experiment_could_not_be_run_again(
             Some("5"),
         ),
         (
+            StatusCode::PAYMENT_REQUIRED,
+            StatusCode::PAYMENT_REQUIRED,
+            "daily_limit_reached",
+            None,
+        ),
+        (
             StatusCode::NOT_FOUND,
             StatusCode::NOT_FOUND,
             "not_found",
