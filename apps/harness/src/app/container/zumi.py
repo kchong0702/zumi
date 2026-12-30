@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import timedelta
 from functools import partial
 from typing import Protocol
 from uuid import UUID
@@ -121,6 +122,7 @@ async def open_zumi(
     cancel_wait_s: float,
     check_model: Callable[[], BaseChatModel],
     guardrail: ApprovalCheckSettings,
+    approval_expires_after: timedelta,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's tools but web_search, whose answers are
@@ -166,6 +168,8 @@ async def open_zumi(
             PatchToolCallsMiddleware(),
             ApprovalMiddleware(
                 mcp_tools,
+                sessions,
+                approval_expires_after,
                 store(),
                 user_id,
                 check_model,
@@ -238,7 +242,7 @@ class ZumiContainer(containers.DeclarativeContainer):
         max_tokens=settings.provided.approvals.check_max_tokens,
         gateway=settings.provided.model_gateway,
     )
-    """A new chat model that judges Zumi's actions before they run"""
+    """A new chat model that judges whether a typed reply already says yes"""
 
     agent_executable = providers.Singleton(
         Executable,
@@ -268,6 +272,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             cancel_wait_s=settings.provided.runs.cancel_wait_s,
             check_model=check_model.provider,
             guardrail=settings.provided.approvals.guardrail,
+            approval_expires_after=settings.provided.approvals.expires_after,
         ),
     )
     """zumi served over AG-UI, built for each run"""

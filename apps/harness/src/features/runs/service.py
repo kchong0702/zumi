@@ -21,8 +21,8 @@ from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
+from src.agents.zumi.approval_actions import action
 from src.agents.zumi.approval_choices import always_allow
-from src.agents.zumi.approval_policy import POLICY
 from src.agents.zumi.approval_reply import says_yes
 from src.app.agui.events import user_text
 from src.app.agui.executable import Executable
@@ -199,7 +199,7 @@ class RunService:
                 resume.append(entry.model_copy(update={"payload": _chosen(picked)}))
                 continue
             if isinstance(answer, Allow) and answer.always:
-                if not POLICY.can_always_allow(shown.tool):
+                if not action(shown.tool).can_always_allow:
                     raise InvalidInput(f"{shown.tool} asks every time")
                 always.add(shown.tool)
             resume.append(

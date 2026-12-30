@@ -1076,13 +1076,13 @@ class ApprovalSettings(BaseModel):
     """How long an action waits for the user before it is given up"""
 
     check_model: str = "glm-5.3"
-    """The model that judges an action; one [models] offers"""
+    """The model that judges such a reply; one [models] offers"""
 
     check_reasoning_effort: ReasoningEffort = "low"
     """How hard the checker reasons before answering; glm ignores it"""
 
     check_max_tokens: int = Field(default=2_000, gt=0)
-    """Most tokens that model may write for one action"""
+    """Most tokens that model may write for one reply"""
 
     guardrail: ApprovalCheckSettings = Field(default_factory=ApprovalCheckSettings)
     """How much of the chat the checker reads"""

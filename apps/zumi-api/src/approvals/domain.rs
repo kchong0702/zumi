@@ -25,7 +25,6 @@ pub(crate) struct Approval {
     tool: String,
     args: Map<String, Value>,
     target: Option<Map<String, Value>>,
-    reason: Option<String>,
     question: Option<Question>,
     can_always_allow: bool,
     status: Status,
