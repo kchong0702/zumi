@@ -128,15 +128,15 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 
 What the user knows is the harness's learner model. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
 
-| Route                                 | Query or body             | Harness route                             |
-| ------------------------------------- | ------------------------- | ----------------------------------------- |
-| `GET /api/topics`                     | none                      | `GET /learner/topics`                     |
-| `GET /api/quizzes`                    | `threadId`                | `GET /learner/quizzes`                    |
-| `POST /api/quizzes/{quiz_id}/answers` | `[{"question","choice"}]` | `POST /learner/quizzes/{quiz_id}/answers` |
+| Route                                 | Query or body                                        | Harness route                             |
+| ------------------------------------- | ---------------------------------------------------- | ----------------------------------------- |
+| `GET /api/topics`                     | none                                                 | `GET /learner/topics`                     |
+| `GET /api/quizzes`                    | `threadId`                                           | `GET /learner/quizzes`                    |
+| `POST /api/quizzes/{quiz_id}/answers` | `[{"question","choice"}]` or `[{"question","text"}]` | `POST /learner/quizzes/{quiz_id}/answers` |
 
 - **Topics.** Every topic the user has a level in: `[{"topic","level"}]`, where `level` is `new`, `claimed`, `known` or `fading`. The wiki doesn't record which topic a note is about, so the app shows the level of the topic named like the note's title or file name, ignoring case, and `new` without one.
 - **Quizzes.** The quizzes and check questions written in one chat, oldest first: `[{"id","runId","topic","check","questions":[{"question","options","answer"}],"level"}]`. `check` is true for one optional question after an answer. `options` is empty for an open question. `answer` is null until the user answers, then `{"choice","text","right","reason"}`, so the right answer of an unanswered question never leaves the harness. `level` is null until every question has an answer, then the level the result gave the topic.
-- **Quiz answers.** Records answers to choice questions given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. `question` and `choice` count from 1. The topic's level changes once the quiz's last question is answered.
+- **Quiz answers.** Records answers given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. A choice question takes the option as `choice`, and an open one the user's words as `text`, which a model marks, so the call may take up to `[harness] answer_timeout`, 60 seconds. `question` and `choice` count from 1. The topic's level changes once the quiz's last question is answered.
 
 Errors are those of [chat history](#chat-history), with these besides:
 
