@@ -25,6 +25,7 @@ pub(crate) enum ApprovalDecision {
     AlwaysAllow,
     Edit { args: Map<String, Value> },
     Deny,
+    Choose { choice: String },
 }
 
 pub(crate) enum Input {
