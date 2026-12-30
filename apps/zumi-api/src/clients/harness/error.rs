@@ -31,6 +31,7 @@ pub(crate) enum ErrorCode {
     NoteSourcesNotLoaded,
     ApprovalsNotLoaded,
     AlwaysAllowedNotChanged,
+    UsageNotLoaded,
 }
 
 impl ErrorCode {
@@ -55,6 +56,7 @@ impl ErrorCode {
             }
             Self::ApprovalsNotLoaded => "Unable to load what needs your OK right now. Try again.",
             Self::AlwaysAllowedNotChanged => "Unable to turn this off right now. Try again.",
+            Self::UsageNotLoaded => "Unable to load your usage right now. Try again.",
         }
     }
 
@@ -161,6 +163,13 @@ impl Error {
         Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::AlwaysAllowedNotChanged,
+        }
+    }
+
+    pub(crate) fn loading_usage(self) -> Self {
+        Self::Unavailable {
+            error: Box::new(self),
+            code: ErrorCode::UsageNotLoaded,
         }
     }
 }

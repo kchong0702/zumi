@@ -4,7 +4,7 @@ use telemetry::{OtelAxumLayer, http_metrics};
 
 use crate::{
     approvals, auth, experiments, history, learner, marketplace, preferences, schedules, sources,
-    state::AppState, uploads, wiki,
+    state::AppState, uploads, usage, wiki,
 };
 
 async fn health() -> Json<Value> {
@@ -30,6 +30,7 @@ pub(crate) fn router(
         .merge(experiments::router())
         .merge(learner::router())
         .merge(approvals::router())
+        .merge(usage::router())
         .merge(mcp)
         .layer(http_metrics())
         .layer(OtelAxumLayer::default())

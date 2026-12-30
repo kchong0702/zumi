@@ -21,6 +21,7 @@ flowchart LR
   app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, POST /api/marketplace/{id}/authorization, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   app -- "GET /api/approvals, GET and DELETE /api/approvals/always-allowed, app token" --> approvals
+  app -- "GET /api/usage, app token" --> usage
   subgraph api[Zumi API]
     auth[auth]
     history[history]
@@ -30,6 +31,7 @@ flowchart LR
     wiki -- "a note's sources" --> history
     learner[learner] --> history
     approvals[approvals] --> history
+    usage[usage] --> history
     mcp -- "schedule tools" --> schedules[schedules]
     mcp -- "the user's skills and connected items" --> marketplace[marketplace]
     mcp -- "a fresh access token" --> connections[connections]
@@ -50,7 +52,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /usage, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
@@ -91,7 +93,8 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
-| `approvals`     | The approval list, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`              |
+| `approvals`     | The approval list, sent to the harness through `clients::harness`                                                                        |
+| `usage`         | The usage route, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`                |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
@@ -234,6 +237,19 @@ The harness keeps each action Zumi asked the user about. The app answers one thr
 - **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. Nothing adds a tool yet: the app's `always_allow` answer goes to the harness through the channel service, not through this service.
 
 Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when the approvals can't be loaded, and 503 `approvals_not_loaded` when the always-allowed tools can't be read and 503 `always_allowed_not_changed` when one can't be turned off, while Postgres can't be reached.
+
+## Usage
+
+`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultRunLimit","defaultDailyLimit","currency"}`.
+
+- **Days.** `[{"day","runs","cost"}]`, one for every day, oldest first, `day` such as `2026-12-26`.
+- **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
+- **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
+- **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
+- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none; those they set are in the [preferences](#chat-history).
+- **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
+
+Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.
 
 ## Experiments
 

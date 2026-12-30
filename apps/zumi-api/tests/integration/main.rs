@@ -16,4 +16,5 @@ mod refreshes;
 mod schedules;
 mod sources;
 mod uploads;
+mod usage;
 mod wiki;
