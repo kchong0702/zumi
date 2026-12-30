@@ -5,6 +5,8 @@ from pathlib import Path
 from uuid import UUID
 
 import structlog
+from deepagents.backends import FilesystemBackend
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from dependency_injector import containers, providers
 from langchain.agents.middleware import HumanInTheLoopMiddleware, ToolErrorMiddleware
 from langchain_core.language_models import BaseChatModel
@@ -109,6 +111,7 @@ from src.core.config import (
     VisualsSettings,
     WikiSettings,
 )
+from src.core.wiki import WIKI_PERMISSIONS
 from src.features.experiments.repository import list_run_results
 from src.features.threads.enums import ThreadKind
 from src.infrastructure.experiments import ExperimentSlots
@@ -492,8 +495,12 @@ async def open_sothoth(
                     QuickSearchLimitMiddleware(quick_research),
                     SpendLimitMiddleware(sessions, user_id, spend),
                 ],
-                subagent_middleware=tool_calls,
                 subagents=[
+                    {
+                        **GENERAL_PURPOSE_SUBAGENT,
+                        "skills": ["/"],
+                        "middleware": tool_calls,
+                    },
                     researcher_subagent(
                         model(),
                         research_tools,
@@ -508,9 +515,16 @@ async def open_sothoth(
                         gate.max_cited_lines,
                         spend,
                         spent,
-                    )
+                    ),
                 ],
-                wiki=None if checkout is None else checkout.path,
+                routes={}
+                if checkout is None
+                else {
+                    "/wiki/": FilesystemBackend(
+                        root_dir=checkout.path, virtual_mode=True
+                    )
+                },
+                permissions=() if checkout is None else WIKI_PERMISSIONS,
             )
             .copy(update={"checkpointer": checkpointer()})
             .with_config(metadata={"emit-messages": False})
