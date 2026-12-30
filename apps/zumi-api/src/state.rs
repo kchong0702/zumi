@@ -4,9 +4,11 @@ use anyhow::Context;
 use axum::extract::FromRef;
 use keycloak_auth::Keycloak;
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     auth::Auth,
+    background::Background,
     clients::harness::Harness,
     config::Config,
     search::{Reranker, Search},
@@ -23,10 +25,15 @@ pub(crate) struct AppState {
     pub(crate) search: Arc<Search>,
     pub(crate) wiki: Wiki,
     pub(crate) sources: Sources,
+    pub(crate) stopping: CancellationToken,
 }
 
 impl AppState {
-    pub(crate) fn new(config: Config, pool: PgPool) -> anyhow::Result<Self> {
+    pub(crate) fn new(
+        config: Config,
+        pool: PgPool,
+        background: &Background,
+    ) -> anyhow::Result<Self> {
         let Config {
             app,
             auth,
@@ -94,6 +101,7 @@ impl AppState {
             search,
             wiki,
             sources,
+            stopping: background.stopping.clone(),
         })
     }
 }
