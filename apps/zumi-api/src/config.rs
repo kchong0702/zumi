@@ -5,6 +5,7 @@ mod gitea;
 mod harness;
 mod marketplace;
 mod mcp;
+mod nats;
 mod rerank;
 mod runs;
 mod schedules;
@@ -29,6 +30,7 @@ pub use gitea::GiteaServer;
 pub use harness::HarnessServer;
 pub use marketplace::Marketplace;
 pub use mcp::Mcp;
+pub use nats::NatsServer;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
 pub use schedules::Schedules;
@@ -50,6 +52,8 @@ pub struct Config {
     pub auth: keycloak_auth::Config,
     #[validate(nested)]
     pub harness: HarnessServer,
+    #[validate(nested)]
+    pub nats: NatsServer,
     #[validate(nested)]
     pub mcp: Mcp,
     #[validate(nested)]
@@ -178,6 +182,16 @@ mod tests {
             "schedules.retry_every",
         ),
         (
+            "a NATS url that isn't one",
+            ("ZUMI_API_NATS__URL", "http://localhost:4222"),
+            "nats.url",
+        ),
+        (
+            "a zero wait for an acknowledgement",
+            ("ZUMI_API_NATS__ACK_WAIT", "0s"),
+            "nats.ack_wait",
+        ),
+        (
             "no run scopes",
             ("ZUMI_API_RUNS__SCOPES", "[]"),
             "runs.scopes",
@@ -272,6 +286,8 @@ mod tests {
             assert_eq!(config.schedules.max_per_user, 50);
             assert_eq!(config.gitea.token_ttl.as_secs(), 86_400);
             assert_eq!(config.sources.max_bytes, 50_000_000);
+            assert!(config.nats.url.is_none());
+            assert!(config.nats.credentials.is_none());
 
             Ok(())
         });
@@ -336,11 +352,18 @@ mod tests {
             set_secrets(jail);
             jail.set_env("ZUMI_API_APP__PORT", "9000");
             jail.set_env("ZUMI_API_APP__REQUEST_TIMEOUT", "3m");
+            jail.set_env("ZUMI_API_NATS__URL", "tls://connect.ngs.global");
+            jail.set_env("ZUMI_API_NATS__CREDENTIALS", "/run/secrets/nats.creds");
 
             let config = load()?;
 
             assert_eq!(config.app.port.get(), 9000);
             assert_eq!(config.app.request_timeout.as_secs(), 180);
+            assert_eq!(config.nats.url.unwrap().host(), "connect.ngs.global");
+            assert_eq!(
+                config.nats.credentials.unwrap().to_str(),
+                Some("/run/secrets/nats.creds")
+            );
 
             Ok(())
         });
