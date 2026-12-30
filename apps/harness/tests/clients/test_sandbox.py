@@ -82,6 +82,10 @@ class FakeSandbox:
 
     async def get_info(self) -> SimpleNamespace:
         """The sandbox's size, as E2B reports it"""
+        while self.e2b.info_wait:
+            await asyncio.sleep(0.01)
+        if self.killed:
+            raise ConnectionError("The sandbox is gone")
         if self.e2b.info_fails:
             raise ConnectionError("E2B is unreachable")
         return SimpleNamespace(cpu_count=4, memory_mb=2048)
@@ -100,6 +104,7 @@ class FakeSandbox:
 class FakeE2B:
     create_wait: bool = False
     commands_wait: bool = False
+    info_wait: bool = False
     info_fails: bool = False
     kill_wait: bool = False
     kill_fails: bool = False
@@ -315,6 +320,22 @@ async def test_a_sandbox_is_billed_from_its_start_to_its_stop(
     assert ("a sandbox's cost is an estimate" in [log["event"] for log in logs]) == (
         "info_fails" in fails
     )
+
+
+async def test_a_sandbox_starts_and_stops_without_waiting_for_its_size(e2b: FakeE2B):
+    e2b.info_wait = True
+
+    async with open_sandbox(
+        SandboxSettings(), "zumi-code", E2B_KEY, RUN_ID, unbilled
+    ) as sandbox:
+        async with asyncio.timeout(5):
+            await sandbox.start()
+        stopping = asyncio.create_task(sandbox.stop())
+        async with asyncio.timeout(5):
+            while not e2b.sandboxes[0].killed:
+                await asyncio.sleep(0.01)
+        e2b.info_wait = False
+        await stopping
 
 
 async def test_a_sandbox_never_started_is_not_billed(e2b: FakeE2B):

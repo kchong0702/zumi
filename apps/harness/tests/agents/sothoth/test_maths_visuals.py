@@ -409,7 +409,7 @@ async def test_sothoth_draws_in_a_visuals_sandbox_without_internet_when_e2b_can(
 
     @asynccontextmanager
     async def open_sandbox(
-        settings: SandboxSettings, template: str, *args: Any
+        settings: SandboxSettings, template: str, *args: Any, **options: Any
     ) -> AsyncIterator[Drawing]:
         opened.append((settings, template))
         yield Drawing()
