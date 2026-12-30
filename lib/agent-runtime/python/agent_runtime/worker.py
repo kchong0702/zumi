@@ -28,32 +28,27 @@ type LeaseCall = grpc.aio.StreamStreamCall[
 
 
 class _Lease:
-    def __init__(self, call: LeaseCall, max_message_size: int) -> None:
-        """Write a leased run's frames in order and match the core's answers to them"""
-        self.call = call
+    def __init__(self, max_message_size: int) -> None:
+        """Queue a leased run's frames for its writer and match the core's answers to them"""
         self.max_message_size = max_message_size
-        self.lock = asyncio.Lock()
+        self.frames: asyncio.Queue[worker_pb2.LeaseRequest] = asyncio.Queue(64)
         self.answers: deque[asyncio.Future[worker_pb2.LeaseResponse]] = deque()
         self.lost = False
         self.cancel_reason: CancelReason | None = None
 
     async def send(self, request: worker_pb2.LeaseRequest) -> None:
-        """Write the frame after every frame sent before it"""
-        async with self.lock:
-            self._check(request)
-            await self._write(request)
+        """Queue the frame after every frame sent before it"""
+        self._check(request)
+        await self.frames.put(request)
 
     async def ask(self, request: worker_pb2.LeaseRequest) -> worker_pb2.LeaseResponse:
-        """Write the frame and wait for the core's answer to it"""
+        """Queue the frame and wait for the core's answer to it"""
+        self._check(request)
+        await self.frames.put(request)
+        if self.lost:
+            raise LeaseLost("the run's lease is gone")
         answer = asyncio.get_running_loop().create_future()
-        async with self.lock:
-            self._check(request)
-            self.answers.append(answer)
-            try:
-                await self._write(request)
-            except BaseException:
-                answer.cancel()
-                raise
+        self.answers.append(answer)
         return await answer
 
     def _check(self, request: worker_pb2.LeaseRequest) -> None:
@@ -65,13 +60,6 @@ class _Lease:
             )
         if self.lost:
             raise LeaseLost("the run's lease is gone")
-
-    async def _write(self, request: worker_pb2.LeaseRequest) -> None:
-        """Write the frame, raising LeaseLost when the stream is gone"""
-        try:
-            await self.call.write(request)
-        except (grpc.aio.AioRpcError, asyncio.InvalidStateError) as error:
-            raise LeaseLost("the run's lease is gone") from error
 
 
 class RunContext:
@@ -172,6 +160,15 @@ async def _run(handler: GraphHandler, ctx: RunContext) -> worker_pb2.LeaseReques
     return _finish(runs_pb2.RUN_STATUS_SUCCESS, result=result)
 
 
+async def _write(call: LeaseCall, lease: _Lease) -> None:
+    """Write the lease's queued frames in order until its stream is gone"""
+    try:
+        while True:
+            await call.write(await lease.frames.get())
+    except (grpc.aio.AioRpcError, asyncio.InvalidStateError):
+        pass
+
+
 async def _read(
     responses: AsyncIterator[worker_pb2.LeaseResponse],
     lease: _Lease,
@@ -198,11 +195,12 @@ async def _read(
                     break
     except grpc.aio.AioRpcError as error:
         logger.warning("a lease stream broke: %s", error.details())
-    lease.lost = True
-    for answer in lease.answers:
-        if not answer.done():
-            answer.set_exception(LeaseLost("the run's lease is gone"))
-    task.cancel()
+    finally:
+        lease.lost = True
+        for answer in lease.answers:
+            if not answer.done():
+                answer.set_exception(LeaseLost("the run's lease is gone"))
+        task.cancel()
 
 
 async def _end(
@@ -312,10 +310,11 @@ class Worker:
         leased: worker_pb2.LeaseResponse.Leased,
     ) -> None:
         """Run the leased run's handler and end its lease"""
-        lease = _Lease(call, self._max_message_size)
+        lease = _Lease(self._max_message_size)
         ctx = RunContext(leased, lease, self._draining)
         _leases[ctx.run.run_id] = ctx
         task = asyncio.create_task(_run(self._handlers[ctx.run.graph_id], ctx))
+        writer = asyncio.create_task(_write(call, lease))
         reader = asyncio.create_task(_read(responses, lease, task))
         try:
             end = await _end(task, lease)
@@ -326,6 +325,7 @@ class Worker:
             pass
         finally:
             task.cancel()
+            writer.cancel()
             reader.cancel()
             if _leases.get(ctx.run.run_id) is ctx:
                 del _leases[ctx.run.run_id]
