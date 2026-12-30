@@ -289,7 +289,12 @@ def _cards(client: TestClient, realm: Realm, **page: object) -> list[dict[str, o
     approvals = client.get(
         "/approvals",
         params={"thread_id": _thread(client, realm), **page},
-        headers=realm.headers(),
+        headers=realm.headers()
+        | {
+            "A2UI-Renderer-Capabilities": json.dumps(
+                {"1.0": {"supportedCatalogIds": ["zumi-cards"]}}
+            )
+        },
     ).json()
     surfaces = [approval["card"]["createSurface"] for approval in approvals]
     return [
@@ -339,6 +344,11 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
     with _app(zumi)[0] as client:
         asked = _run(client, realm, "Email Ali I'm late")
         [card] = _cards(client, realm)
+        [left_out] = client.get(
+            "/approvals",
+            params={"thread_id": card["threadId"]},
+            headers=realm.headers(),
+        ).json()
         ran_before = list(mail_mcp.ran)
         resumed = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
         again = _answer(client, realm, card["id"], {"type": "approve"})
@@ -362,6 +372,7 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
         "canAlwaysAllow": True,
         "status": "waiting",
     }
+    assert (left_out["id"], left_out["card"]) == (card["id"], None)
     assert ran_before == []
     assert mail_mcp.ran == ["sent ali@example.com: Running 15 minutes late."]
     assert _text(resumed) == "Sent it."
