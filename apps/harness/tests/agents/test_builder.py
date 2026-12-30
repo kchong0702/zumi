@@ -1,12 +1,14 @@
 import shutil
 from pathlib import Path
 
+from deepagents.backends import FilesystemBackend
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import Agent, build_agent
 from src.core.config import AgentSettings
+from src.core.wiki import WIKI_PERMISSIONS
 from tests.conftest import ScriptedChatModel
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -165,7 +167,11 @@ async def test_agent_edits_only_its_wiki_and_never_its_git_folder(tmp_path: Path
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     listed, read, git, skill, written, edited = [
         m for m in result["messages"] if isinstance(m, ToolMessage)
@@ -203,7 +209,11 @@ async def test_agent_writes_only_inside_a_subject_folder_of_its_wiki(tmp_path: P
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     at_root, root_edited, in_folder = [
         m for m in result["messages"] if isinstance(m, ToolMessage)
@@ -242,7 +252,11 @@ async def test_agent_writes_no_dot_path_outside_its_wiki_or_in_a_git_folder(
     )
 
     result = await build_agent(
-        Agent.load(greeter), model=model, recursion_limit=25, wiki=wiki
+        Agent.load(greeter),
+        model=model,
+        recursion_limit=25,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
     ).ainvoke({"messages": [HumanMessage("Greet Lovelace")]})
     next_run = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
     await build_agent(Agent.load(greeter), model=next_run, recursion_limit=25).ainvoke(
@@ -274,7 +288,11 @@ async def test_agent_never_writes_a_gitattributes_file_in_its_wiki(tmp_path: Pat
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     written = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert [m.status for m in written] == ["error", "error"]
@@ -320,7 +338,11 @@ async def test_agent_writes_no_dot_path_in_its_wiki_but_writes_its_pages(
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     written = {
         m.tool_call_id: m.status
@@ -365,7 +387,11 @@ async def test_agent_never_writes_or_edits_a_picture_in_its_wiki(tmp_path: Path)
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     answered = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert [m.status for m in answered] == ["error"] * 4 + ["success"]
@@ -409,7 +435,11 @@ async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path)
         ]
     )
 
-    result = await _ask(model, wiki=wiki)
+    result = await _ask(
+        model,
+        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+        permissions=WIKI_PERMISSIONS,
+    )
 
     answered = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert [m.status for m in answered] == ["error"] * len(calls)
