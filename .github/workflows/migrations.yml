@@ -97,6 +97,52 @@ jobs:
           cargo sqlx migrate revert --target-version 0 --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dchannel"
           cargo run -p channel-service migrate
 
+  agent-runtime:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: zumi
+          POSTGRES_PASSWORD: zumi
+          POSTGRES_DB: zumi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zumi -d zumi"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
+    env:
+      AGENT_RUNTIME_DATABASE__URL: postgresql://zumi:zumi@localhost:5432/zumi
+
+    defaults:
+      run:
+        working-directory: lib/agent-runtime
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Apply migrations
+        run: cargo run -p agent-runtime migrate
+
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features rustls,postgres
+
+      - name: Roll back and apply again
+        run: |
+          cargo sqlx migrate revert --target-version 0 --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dagent_runtime"
+          cargo run -p agent-runtime migrate
+
+      - name: Check the saved queries match (cargo sqlx prepare)
+        run: cargo sqlx prepare --check --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dagent_runtime"
+
   zumi-api:
     runs-on: ubuntu-latest
 
