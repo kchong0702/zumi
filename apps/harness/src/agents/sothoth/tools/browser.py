@@ -17,7 +17,7 @@ from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
 from z0_guardrail import untrusted
 
-from src.clients.sandbox import open_sandbox
+from src.clients.sandbox import BillSandbox, open_sandbox
 from src.clients.sandbox_templates import CDP_PORT, DEVTOOLS_ACTIVE_PORT
 from src.core.config import BrowserCommand, BrowserServer, E2BBrowser
 
@@ -86,7 +86,10 @@ async def _as_page(
 
 @asynccontextmanager
 async def _sandbox_browser(
-    browser: E2BBrowser, run_id: UUID
+    browser: E2BBrowser,
+    run_id: UUID,
+    bill: BillSandbox,
+    stops: list[asyncio.Task[None]] | None,
 ) -> AsyncIterator[StdioConnection]:
     """Starts a browser sandbox and yields a Playwright MCP that drives its Chromium
     over CDP; the sandbox stops on exit"""
@@ -95,7 +98,9 @@ async def _sandbox_browser(
         browser.sandbox.browser_template,
         browser.api_key,
         run_id,
+        bill,
         serves_localhost=True,
+        stops=stops,
     ) as run_sandbox:
         started = await run_sandbox.start()
         path = (await started.files.read(DEVTOOLS_ACTIVE_PORT)).splitlines()[1]
@@ -115,11 +120,13 @@ async def _sandbox_browser(
 async def open_browser(
     browser: BrowserCommand | BrowserServer | E2BBrowser,
     run_id: UUID,
+    bill: BillSandbox,
+    stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[list[BaseTool]]:
-    """Opens a Playwright MCP session, on a browser sandbox of its own for an E2B
-    browser, and yields its browser tools; the browser closes on exit"""
+    """Yields the browser tools of a Playwright MCP session that closes on exit, for an
+    E2B browser in a sandbox of its own, whose stops is open_sandbox's"""
     async with (
-        _sandbox_browser(browser, run_id)
+        _sandbox_browser(browser, run_id, bill, stops)
         if isinstance(browser, E2BBrowser)
         else nullcontext(
             StdioConnection(

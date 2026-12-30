@@ -21,8 +21,9 @@ class MemoryRetainState(AgentState):
 class MemoryRetainMiddleware(AgentMiddleware[MemoryRetainState]):
     state_schema = MemoryRetainState
 
-    def __init__(self, store: MemoryStore, user_id: UUID) -> None:
-        """Hands the memory store what the user said in each finished turn"""
+    def __init__(self, store: MemoryStore, user_id: UUID, run_id: UUID) -> None:
+        """Hands the memory store what the user said in the turn run_id once it
+        finished"""
         super().__init__()
         self._store = store
         self._user_id = user_id

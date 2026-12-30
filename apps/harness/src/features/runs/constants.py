@@ -7,6 +7,10 @@ RUN_QUEUED = "run_queued"
 """The name of the custom event a run queued behind its thread's active run sends
 after RUN_STARTED"""
 
+MEMORY_AGENT = "memory"
+"""The agent the calls Hindsight's model makes are saved as, each with its id in
+Hindsight as run_id"""
+
 HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
 

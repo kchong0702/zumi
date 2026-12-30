@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from langchain.agents import create_agent
@@ -33,7 +33,7 @@ async def _level(store: InMemoryStore, topic: str, now: datetime) -> Level:
 async def test_a_topic_is_new_until_a_passed_quiz_makes_it_known_and_it_fades_over_time():
     store = InMemoryStore()
     assert await _level(store, "FSRS", START) == Level.new
-    await record_quiz(store, UUID(USER), "FSRS", True, START, SETTINGS, None)
+    await record_quiz(store, UUID(USER), "FSRS", True, START, SETTINGS, None, uuid4())
     assert await _level(store, "fsrs ", START + timedelta(hours=1)) == Level.known
     assert await _level(store, "FSRS", START + timedelta(days=60)) == Level.fading
 
@@ -47,9 +47,13 @@ async def test_a_claim_makes_a_topic_claimed_and_only_a_quiz_answer_changes_it_a
     await record_claim(store, UUID(USER), "Kubernetes", START)
     assert await _level(store, "Kubernetes", START) == Level.claimed
     later = START + timedelta(minutes=5)
-    await record_quiz(store, UUID(USER), "Kubernetes", False, later, SETTINGS, None)
+    await record_quiz(
+        store, UUID(USER), "Kubernetes", False, later, SETTINGS, None, uuid4()
+    )
     assert await _level(store, "Kubernetes", later) == Level.new
-    await record_quiz(store, UUID(USER), "Kubernetes", True, later, SETTINGS, None)
+    await record_quiz(
+        store, UUID(USER), "Kubernetes", True, later, SETTINGS, None, uuid4()
+    )
     assert await _level(store, "Kubernetes", later) == Level.known
 
 
@@ -64,7 +68,7 @@ async def test_asking_again_soon_without_a_pass_rephrases_and_after_a_gap_recaps
     assert level.repeat == "rephrase"
     await record_seen(store, user, "Pods", SeenHow.asked, soon, SETTINGS, thread_id="b")
     await record_quiz(
-        store, user, "Pods", True, soon + timedelta(hours=1), SETTINGS, None
+        store, user, "Pods", True, soon + timedelta(hours=1), SETTINGS, None, uuid4()
     )
     [level] = await get_levels(
         store, user, ["Pods"], soon + timedelta(hours=2), SETTINGS, thread_id="c"
@@ -88,7 +92,7 @@ async def test_asking_again_soon_without_a_pass_rephrases_and_after_a_gap_recaps
 async def test_a_quiz_result_gives_memory_a_one_line_copy():
     memory = RememberingStore()
     await record_quiz(
-        InMemoryStore(), UUID(USER), "FSRS", False, START, SETTINGS, memory
+        InMemoryStore(), UUID(USER), "FSRS", False, START, SETTINGS, memory, uuid4()
     )
     assert [text for _, text in memory.retained] == [
         "Quiz result: the user failed a question on FSRS on 2026-12-01."
@@ -123,7 +127,7 @@ async def test_the_research_agent_is_told_a_new_topic_in_full_and_a_known_one_sh
     assert "- FSRS: new" in _system(model, 0)
     assert "a full explanation" in _system(model, 0)
     await record_quiz(
-        store, UUID(USER), "FSRS", True, datetime.now(UTC), SETTINGS, None
+        store, UUID(USER), "FSRS", True, datetime.now(UTC), SETTINGS, None, uuid4()
     )
     await graph.ainvoke({"messages": [HumanMessage("FSRS again?")]}, config)
     assert "- FSRS: known, last explained at: new" in _system(model, 1)

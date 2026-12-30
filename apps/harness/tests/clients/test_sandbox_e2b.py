@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from src.agents.sothoth.tools import open_browser, open_lean_proofs
 from src.clients.sandbox import open_sandbox
 from src.core.config import BrowserSandbox, E2BBrowser, SandboxSettings
+from tests.conftest import unbilled
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("E2B_API_KEY"),
@@ -19,7 +20,7 @@ async def test_a_real_sandbox_runs_a_command_without_internet_or_secrets_and_is_
     key = SecretStr(os.environ["E2B_API_KEY"])
 
     async with open_sandbox(
-        SandboxSettings(timeout_s=120), "base", key, uuid4()
+        SandboxSettings(timeout_s=120), "base", key, uuid4(), unbilled
     ) as sandbox:
         backend = await sandbox.backend()
         sandbox_id = backend.id
@@ -48,7 +49,11 @@ async def test_a_real_sandbox_with_internet_reaches_public_sites_but_no_private_
     key = SecretStr(os.environ["E2B_API_KEY"])
 
     async with open_sandbox(
-        SandboxSettings(timeout_s=120, internet=True), "base", key, uuid4()
+        SandboxSettings(timeout_s=120, internet=True),
+        "base",
+        key,
+        uuid4(),
+        unbilled,
     ) as sandbox:
         backend = await sandbox.backend()
         public = await backend.aexecute(_fetch("https://example.com"), timeout=30)
@@ -82,6 +87,7 @@ async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
             api_key=key,
         ),
         uuid4(),
+        unbilled,
     ) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
         opened = str(
@@ -99,7 +105,10 @@ async def test_real_lean_sandboxes_fail_a_proof_with_sorry_and_pass_a_clean_one(
     key = SecretStr(os.environ["E2B_API_KEY"])
 
     async with open_lean_proofs(
-        SandboxSettings(timeout_s=1800, command_timeout_s=900), key, uuid4()
+        SandboxSettings(timeout_s=1800, command_timeout_s=900),
+        key,
+        uuid4(),
+        unbilled,
     ) as tool:
         failed, passed = [
             str(await tool.ainvoke({"source": f"import Mathlib\n\n{theorem}\n"}))

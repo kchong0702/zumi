@@ -11,9 +11,11 @@ class MemoryStore(Protocol):
         """The user's memories that match query, none when the store fails"""
         ...
 
-    async def retain(self, user_id: UUID, message_id: str, text: str) -> None:
-        """Keeps what the user said about themselves in text; retaining message_id again
-        replaces what it kept"""
+    async def retain(
+        self, user_id: UUID, run_id: UUID, message_id: str, text: str
+    ) -> None:
+        """Keeps what the user said about themselves in text, which costs their run
+        run_id; retaining message_id again replaces what it kept"""
         ...
 
 

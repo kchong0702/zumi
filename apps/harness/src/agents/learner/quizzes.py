@@ -342,5 +342,14 @@ async def record_marks(
         right = [*before.values(), *(mark.right for mark in marks)]
         passed = _passed(quiz, right, pass_share)
         if passed is not None:
-            await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
+            await record_quiz(
+                store,
+                user_id,
+                quiz.topic,
+                passed,
+                at,
+                settings,
+                memory,
+                quiz.run_id or quiz.id,
+            )
     return QuizScore(right=sum(right), passed=passed)

@@ -228,7 +228,11 @@ async def open_zumi(
                 }
             ),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
-            *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
+            *(
+                []
+                if memory is None
+                else [MemoryRetainMiddleware(memory, user_id, run_id)]
+            ),
             ResearchModeMiddleware(open_research, sessions, runner()),
             *([research_modes_off] if RESEARCH in off else []),
             DailyLimitMiddleware(sessions, user_id, limits),
