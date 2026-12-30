@@ -261,14 +261,25 @@ def _publish_wake(database: Engine, attempts: int = 0) -> None:
         )
 
 
+def _steps(*statuses: str) -> list[dict[str, str]]:
+    """The listed steps of WRITE_PLAN's plan with statuses"""
+    return [
+        {"question": question, "status": status}
+        for question, status in zip(
+            ["Who wrote the first program?", "When?"], statuses, strict=True
+        )
+    ]
+
+
 def _answer(
     client: TestClient,
     realm: Realm,
     database: Engine,
     decision: dict[str, object],
+    interrupt_id: str | None = None,
 ) -> Response:
-    """Answers the deep research plan that last waited for the user with decision, as
-    the client does"""
+    """Answers the deep research plan that last waited for the user, or the one
+    interrupt_id names, with decision, as the client does"""
     research = {
         row["id"]
         for row in _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
@@ -290,9 +301,10 @@ def _answer(
             "messages": [],
             "resume": [
                 {
-                    "interruptId": json.loads(waiting.result or b"")["outcome"][
-                        "interrupts"
-                    ][0]["id"],
+                    "interruptId": interrupt_id
+                    or json.loads(waiting.result or b"")["outcome"]["interrupts"][0][
+                        "id"
+                    ],
                     "status": "resolved",
                     "payload": decision,
                 }
@@ -389,11 +401,13 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
         "status": "awaiting_approval",
         "question": QUESTION,
         "elapsedS": 0,
-        "steps": 2,
-        "stepsDone": 0,
+        "steps": _steps("open", "open"),
         "round": 0,
         "maxRounds": 3,
         "note": "history/first-program.md",
+        "interruptId": json.loads(paused.result or b"")["outcome"]["interrupts"][0][
+            "id"
+        ],
     }
     assert strangers_list.json() == []
     assert ended_list.json() == []
@@ -465,9 +479,9 @@ def test_a_deep_research_run_whose_replica_died_still_reports_to_zumi(
         runs = _runs(client, database)
 
     done = zumi.requests[0][-1]
-    assert [(e["status"], e["round"], e["steps"], e["stepsDone"]) for e in running] == [
-        ("running", 1, 2, 0)
-    ]
+    assert [
+        (e["status"], e["round"], e["steps"], e["interruptId"]) for e in running
+    ] == [("running", 1, _steps("open", "open"), None)]
     assert get_notification_metadata(done)["data"]["status"] == "success"
     assert REPORT in done.text
     assert _rows(
@@ -516,7 +530,7 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
     assert refused[-1]["type"] == "RUN_ERROR"
     assert refused[-1]["code"] == "invalid_resume"
     assert [(entry["status"], entry["steps"]) for entry in listed] == [
-        ("awaiting_approval", 2)
+        ("awaiting_approval", _steps("open", "open"))
     ]
     assert REPORT in zumi.requests[-1][-1].text
     assert [
@@ -531,6 +545,77 @@ def test_a_decision_that_doesnt_fit_the_plan_keeps_it_waiting(
         "success",
         "success",
     ]
+
+
+def test_a_change_the_user_asks_for_is_planned_again_and_waits_for_them(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    zumi = HandingOverChatModel(
+        replies=[
+            AIMessage("Your plan is ready."),
+            AIMessage("Your new plan is ready."),
+            AIMessage("Your report is done."),
+        ]
+    )
+    research = _HeldChatModel(
+        replies=[
+            WRITE_PLAN,
+            AIMessage(
+                "",
+                tool_calls=[
+                    {
+                        "name": "write_research_plan",
+                        "args": {
+                            "sub_questions": ["Where was the first program written?"],
+                            "note": "history/first-program.md",
+                        },
+                        "id": "c-changed-plan",
+                    }
+                ],
+            ),
+            MARK_FIRST,
+            AIMessage(REPORT),
+        ]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _run(client, realm, QUESTION, mode="deep_research")
+        RESEARCH_MAY_ANSWER.set()
+        _settled(client, 3)
+        [first] = client.get("/deep-research", headers=realm.headers()).json()
+        changed = _decide(
+            client, realm, database, {"type": "respond", "message": "Only ask where"}
+        )
+        _settled(client, 5)
+        outdated = _answer(
+            client, realm, database, {"type": "approve"}, first["interruptId"]
+        )
+        listed = client.get("/deep-research", headers=realm.headers()).json()
+        researched = _decide(client, realm, database, {"type": "approve"})
+        _settled(client, 8)
+        late = _answer(client, realm, database, {"type": "approve"})
+        ended_list = client.get("/deep-research", headers=realm.headers())
+
+    assert changed[-1]["outcome"]["type"] == "interrupt"
+    assert [event for _, event in _events(outdated)][-1]["code"] == "invalid_resume"
+    assert late.status_code == 409
+    assert [e["interruptId"] for e in listed] == [
+        changed[-1]["outcome"]["interrupts"][0]["id"]
+    ]
+    assert ended_list.json() == []
+    assert research.requests[1][-1].text == "Only ask where"
+    assert [(e["status"], e["round"], e["steps"]) for e in listed] == [
+        (
+            "awaiting_approval",
+            0,
+            [{"question": "Where was the first program written?", "status": "open"}],
+        )
+    ]
+    assert _text(researched).endswith(REPORT)
+    assert [
+        get_notification_metadata(request[-1])["data"]["status"]
+        for request in zumi.requests
+    ] == ["waiting", "waiting", "success"]
 
 
 def test_a_second_wake_for_the_same_news_tells_zumi_nothing(
