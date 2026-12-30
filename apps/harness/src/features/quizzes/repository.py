@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from sqlalchemy import Select, select
@@ -163,30 +164,25 @@ async def list_quizzes(
         )
 
 
-async def create_quiz_responses(
+@asynccontextmanager
+async def quiz_responses_kept(
     sessions: async_sessionmaker[AsyncSession],
     quiz_id: UUID,
     responses: Sequence[QuizResponseWrite],
-) -> list[bool] | None:
-    """Records the marked answers to some of quiz_id's questions and returns whether
-    each answer the quiz has now is right; None when one of them was answered before"""
+) -> AsyncIterator[dict[int, bool]]:
+    """Locks quiz_id and gives whether each answer it has is right, by question number;
+    keeps responses on leaving, unless the body raises"""
     async with sessions.begin() as session:
         await session.execute(
             select(models.Quiz.id).where(models.Quiz.id == quiz_id).with_for_update()
         )
-        before = (
-            await session.execute(
-                select(
-                    models.QuizResponse.question_number, models.QuizResponse.correct
-                ).where(models.QuizResponse.quiz_id == quiz_id)
-            )
-        ).all()
-        if {answered.question_number for answered in before} & {
-            response.question_number for response in responses
-        }:
-            return None
+        rows = await session.execute(
+            select(
+                models.QuizResponse.question_number, models.QuizResponse.correct
+            ).where(models.QuizResponse.quiz_id == quiz_id)
+        )
+        yield {row.question_number: row.correct for row in rows}
         await session.execute(
             insert(models.QuizResponse),
             [{"quiz_id": quiz_id, **response.model_dump()} for response in responses],
         )
-    return [answered.correct for answered in (*before, *responses)]
