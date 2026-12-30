@@ -20,6 +20,7 @@ pub(crate) enum PlanDecision {
 pub(crate) enum Input {
     Message {
         mode: Mode,
+        open_note: Option<String>,
         text: String,
     },
     PlanDecision {

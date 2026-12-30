@@ -116,7 +116,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": "normal" },
+            "forwardedProps": { "mode": "normal", "open_note": null },
         }))
     );
     assert_eq!(
@@ -146,11 +146,19 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
 }
 
 #[sqlx::test(migrations = false)]
-async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options: PgConnectOptions) {
+async fn sends_each_message_to_its_thread_with_its_mode_and_open_note(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    for mode in ["normal", "research", "deep_research"] {
+    for (mode, open_note) in [
+        ("normal", None),
+        ("research", None),
+        ("deep_research", None),
+        ("normal", Some("Kubernetes/Pods.md")),
+    ] {
         let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
 
         client
@@ -159,6 +167,7 @@ async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options:
                 "id": run_id,
                 "threadId": thread_id,
                 "mode": mode,
+                "openNote": open_note,
                 "text": "Hi",
             }))
             .await;
@@ -170,7 +179,11 @@ async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options:
 
         assert_eq!(
             (&body["runId"], &body["threadId"], &body["forwardedProps"]),
-            (&json!(run_id), &json!(thread_id), &json!({ "mode": mode })),
+            (
+                &json!(run_id),
+                &json!(thread_id),
+                &json!({ "mode": mode, "open_note": open_note })
+            ),
             "{mode} mode"
         );
     }
