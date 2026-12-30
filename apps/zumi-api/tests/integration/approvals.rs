@@ -14,7 +14,10 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
         StatusCode::OK,
         r#"[{ "id": "a1", "runId": "run-1", "threadId": "00000000-0000-0000-0000-00000000000a",
               "tool": "gmail_send_message", "args": { "to": "ali@example.com" }, "details": null,
-              "canAlwaysAllow": true, "status": "waiting", "toolCallId": "c1" }]"#,
+              "question": { "provider": "Google", "title": "Allow Zumi to send this?",
+              "message": "**To** ali@example.com",
+              "choices": [{ "value": "ALLOW_ONCE", "label": "Allow once", "kind": "once" }] },
+              "canAlwaysAllow": false, "status": "waiting", "toolCallId": "c1" }]"#,
     );
 
     let (status, approvals) = env
@@ -29,8 +32,11 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
     assert_eq!(
         approvals,
         json!([{ "id": "a1", "runId": "run-1", "threadId": THREAD, "tool": "gmail_send_message",
-            "args": { "to": "ali@example.com" }, "details": null, "canAlwaysAllow": true,
-            "status": "waiting" }])
+            "args": { "to": "ali@example.com" }, "details": null,
+            "question": { "provider": "Google", "title": "Allow Zumi to send this?",
+                "message": "**To** ali@example.com",
+                "choices": [{ "value": "ALLOW_ONCE", "label": "Allow once", "kind": "once" }] },
+            "canAlwaysAllow": false, "status": "waiting" }])
     );
 
     let requests = env.harness.requests();

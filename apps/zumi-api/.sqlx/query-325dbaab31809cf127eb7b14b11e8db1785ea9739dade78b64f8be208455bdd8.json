@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tool_idempotency_keys WHERE user_id = $1 AND created_at < now() - $2::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "325dbaab31809cf127eb7b14b11e8db1785ea9739dade78b64f8be208455bdd8"
+}

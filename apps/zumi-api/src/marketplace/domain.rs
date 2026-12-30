@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::connections::{Account, Authorization};
 
-use super::catalog::{Item, Kind, Permission, Server, SkillFiles};
+use super::catalog::{Item, Kind, Permission, Server, SkillFiles, Write};
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,11 +60,16 @@ pub(crate) struct Install {
     pub(crate) tools: Option<Vec<String>>,
 }
 
+pub(crate) struct Offered {
+    pub(crate) name: String,
+    pub(crate) write: Option<Write>,
+}
+
 pub(crate) struct Connected {
     pub(crate) id: String,
     pub(crate) url: Url,
     pub(crate) provider: String,
-    pub(crate) tools: BTreeMap<String, String>,
+    pub(crate) tools: BTreeMap<String, Offered>,
     pub(crate) reconnect_needed: bool,
 }
 

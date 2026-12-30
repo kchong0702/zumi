@@ -129,7 +129,8 @@ impl AppState {
             reranker,
         ));
 
-        let connected = ConnectedTools::new(marketplace.clone(), connections, connected);
+        let connected =
+            ConnectedTools::new(marketplace.clone(), connections, connected, pool.clone());
 
         let wiki = Wiki::new(Arc::clone(&auth), Arc::clone(&harness), http.clone(), gitea);
 

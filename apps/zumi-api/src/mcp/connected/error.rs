@@ -1,10 +1,18 @@
 use rmcp::{
+    model::ErrorCode,
     service::{ClientInitializeError, ServiceError},
     transport::streamable_http_client::StreamableHttpError,
 };
 use tokio::time;
 
 use crate::connections;
+
+pub(super) const NOT_RUN: [ErrorCode; 4] = [
+    ErrorCode::INVALID_REQUEST,
+    ErrorCode::METHOD_NOT_FOUND,
+    ErrorCode::INVALID_PARAMS,
+    ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY,
+];
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
@@ -51,6 +59,20 @@ impl Failure {
                 Self::Ask(error) => matches!(error, ServiceError::McpError(_)),
                 Self::Access(_) | Self::TimedOut(_) => false,
             },
+        }
+    }
+
+    pub(super) fn may_have_run(&self) -> bool {
+        match self {
+            Self::TimedOut(_) => true,
+            Self::Ask(ServiceError::McpError(error)) => !NOT_RUN.contains(&error.code),
+            Self::Ask(_) => match self.http() {
+                Some(StreamableHttpError::UnexpectedServerResponse(answer)) => {
+                    !answer.starts_with("HTTP 4")
+                }
+                _ => !self.is_refused(),
+            },
+            Self::Access(_) | Self::Connect(_) => false,
         }
     }
 
