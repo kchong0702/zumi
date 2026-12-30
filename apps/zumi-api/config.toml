@@ -117,3 +117,4 @@ upload_timeout = "25s"
 
 [uploads]
 max_bytes = 20_000_000
+max_picture_bytes = 3_000_000
