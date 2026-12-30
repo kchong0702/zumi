@@ -237,7 +237,6 @@ RUN_ID = uuid4()
 class LeanSandbox:
     sandbox_id: str
     created_with: dict[str, object]
-    all_stopping: asyncio.Barrier
     written: dict[str, str | bytes] = field(default_factory=dict)
     ran: list[str] = field(default_factory=list)
     killed: bool = False
@@ -281,9 +280,6 @@ class LeanSandbox:
         self.written[path] = content
 
     async def kill(self) -> None:
-        """Stops only while every other sandbox of the run stops too"""
-        async with asyncio.timeout(5):
-            await self.all_stopping.wait()
         self.killed = True
 
 
