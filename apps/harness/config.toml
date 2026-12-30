@@ -173,6 +173,8 @@ researcher_max_page_reads = 15
 
 [spend]
 currency = "USD"
+run_limit = 1.0
+
 
 [spend.tool_prices]
 tavily = 0.008

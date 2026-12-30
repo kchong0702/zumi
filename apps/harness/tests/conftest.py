@@ -349,7 +349,7 @@ class KeptUsage(RunUsage):
     async def run_spent(self) -> Decimal:
         """What this run's calls cost"""
         return sum((call.cost for call in self._calls), Decimal(0))
-        return self._spent_before + await self.run_spent()
+        return self._spent_before + sum(call.cost for call in self.calls)
 
 
 class WaitingChatModel(ScriptedChatModel):

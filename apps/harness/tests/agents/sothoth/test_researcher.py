@@ -492,9 +492,49 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
     assert ran == []
     assert sum(call["inputTokens"] for call in usage.agent_usage()) == 100
     assert (
-        "the user's daily limit" in researchers.asked["What does a pod run?"][1][0].text
+        "research spend limit for today"
+        in researchers.asked["What does a pod run?"][1][0].text
     )
     assert state["research_limit"] == "spend"
+
+
+async def test_a_researcher_returns_its_findings_once_the_run_costs_the_users_limit(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    ran: list[tuple[str, str]] = []
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            AIMessage("", tool_calls=_research("What does a pod run?")),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={
+            "What does a pod run?": [
+                _calls("fetch_source", 1, tokens=100, query="pods"),
+                _findings(),
+            ]
+        }
+    )
+    graph, _ = _graph(
+        sessions,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        tools=_stand_ins(ran),
+        spend=SPEND.model_copy(update={"run_limit": 0.05}),
+    )
+
+    state = await _researched(graph)
+
+    assert ran == []
+    assert (
+        "cost limit for one run" in researchers.asked["What does a pod run?"][1][0].text
+    )
+    assert state["research_limit"] == "run_spend"
 
 
 async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(

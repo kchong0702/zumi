@@ -904,8 +904,12 @@ class SpendSettings(BaseModel):
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     """The currency of every price and limit here, by its ISO 4217 code"""
 
-    """The most one user's runs may spend in a UTC day: at it, the research agent
-    refuses to start research, and research running stops"""
+    run_limit: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    """The most one run of a user who set no limit of their own may cost: at it,
+    research stops and Zumi answers without more tool calls"""
+
+    """The most the runs of a user who set no limit of their own may spend in a UTC day:
+    at it, research doesn't start, and research running stops"""
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""
 
