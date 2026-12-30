@@ -41,7 +41,9 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `telemetry`     | The workspace crate for logs, traces and metrics                                                                          |
 | `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                             |
-| `history`       | The chat history routes, the thread and message wire types, and the calls to the harness                                  |
+| `clients`       | `clients::harness`: `Harness`, the client that exchanges the app token and calls the harness, and the `Error` it answers  |
+| `domain`        | The thread types: `ThreadKind` and `Thread`                                                                               |
+| `history`       | The chat history routes and the message wire types                                                                        |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                    |
 | `rerank`        | The reranker, which scores texts against a query; web search uses it                                                      |
 | `search`        | Web search: one file per provider, the order they are asked in and the results' text                                      |
@@ -78,7 +80,7 @@ The harness is the only store of threads and messages. The Zumi API keeps no cop
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
-- **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is `general`, `subject` or `deep_research`. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
+- **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","createdAt"}]`, where `role` is `user` or `assistant`. To page back, send the oldest message's `createdAt` as `before`.
 - **Query.** The service parses the query into types and sends only the fields the app sent. A query it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
 
