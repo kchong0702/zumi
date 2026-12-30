@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET cancel_reason = CASE\n                WHEN $2 = 'requested' THEN $2\n                ELSE coalesce(cancel_reason, $2)\n            END\n            WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f255885c994c7c2d7fa01e39bdc83f1c63bbba0b8b029a80c21a8513c0a987f"
+}
