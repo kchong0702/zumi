@@ -62,13 +62,6 @@ SOURCE_READS = frozenset(
 its researchers"""
 
 
-REACHED = {
-    "time": "its time limit",
-    "spend": "the user's daily limit",
-}
-"""What the model is told of the time or spend limit research reached"""
-
-
 class ResearchLimitsState(DeepResearchState, ToolCallLimitState, EarlierAnswerState):
     refresh: NotRequired[str | None]
     """The source a refresh run refreshes, by its id, none in a research call"""
@@ -98,29 +91,23 @@ def _budget_prompt() -> Template:
 
 
 @cache
-def _quick_stop_prompt() -> Template:
+def _quick_stop_prompt() -> str:
     """What the model is told once quick research reached its time or spend limit"""
-    return Template(
-        read_prompt(Path(__file__).with_name("research_limits_middleware_stop.md"))
-    )
+    return read_prompt(Path(__file__).with_name("research_limits_middleware_stop.md"))
 
 
 @cache
-def _researcher_stop_prompt() -> Template:
+def _researcher_stop_prompt() -> str:
     """What a researcher is told once deep research reached its time or spend limit"""
-    return Template(
-        read_prompt(
-            Path(__file__).with_name("research_limits_middleware_researcher.md")
-        )
+    return read_prompt(
+        Path(__file__).with_name("research_limits_middleware_researcher.md")
     )
 
 
 @cache
-def _deep_stop_prompt() -> Template:
+def _deep_stop_prompt() -> str:
     """What the model is told once deep research reached its time or spend limit"""
-    return Template(
-        read_prompt(Path(__file__).with_name("research_limits_middleware_deep.md"))
-    )
+    return read_prompt(Path(__file__).with_name("research_limits_middleware_deep.md"))
 
 
 def _delegates(state: ResearchLimitsState) -> bool:
@@ -290,9 +277,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         reached = await self._reached(state)
         if reached is not None:
             prompts.append(
-                (
-                    _quick_stop_prompt() if _quick(state) else _deep_stop_prompt()
-                ).substitute(limit=REACHED[reached])
+                _quick_stop_prompt() if _quick(state) else _deep_stop_prompt()
             )
         if not prompts:
             return await handler(request.override(tools=tools))
@@ -318,35 +303,32 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         )
 
     def _blocked(
-        self,
-        state: ResearchLimitsState,
-        calls: list[ToolCall],
-        stopped: ResearchLimit | None,
+        self, state: ResearchLimitsState, calls: list[ToolCall], stopped: bool
     ) -> list[ToolMessage]:
         """A failed result for each of calls the research call's limits keep from
-        running: once it stopped at the time or spend limit stopped, every call but
-        those that write a note and write or mark a quiz in quick research, and every
-        call but those that write its report in deep research; in quick research a task
-        call, and each page read past max_page_reads; in deep research whose plan
-        started a call that reads sources, a task call of a subagent but the
-        researcher, and each researcher past max_subagents"""
+        running: once it stopped, every call but those that write a note and write or
+        mark a quiz in quick research, and every call but those that write its report
+        in deep research; in quick research a task call, and each page read past
+        max_page_reads; in deep research whose plan started a call that reads sources,
+        a task call of a subagent but the researcher, and each researcher past
+        max_subagents"""
         quick = _quick(state)
-        if stopped is not None and quick:
+        if stopped and quick:
             return [
                 _failed(
                     call,
-                    f"Quick research reached {REACHED[stopped]}, so this tool doesn't "
-                    "run now. Answer from what you have.",
+                    "Quick research reached its time or spend limit, so this tool "
+                    "doesn't run now. Answer from what you have.",
                 )
                 for call in calls
                 if call["name"] not in QUICK_WRAP_UP_TOOLS
             ]
-        if stopped is not None:
+        if stopped:
             return [
                 _failed(
                     call,
-                    f"Deep research reached {REACHED[stopped]}, so it researches no "
-                    "more. Write your report from what you have.",
+                    "Deep research reached its time or spend limit, so it researches "
+                    "no more. Write your report from what you have.",
                 )
                 for call in calls
                 if call["name"] not in WRAP_UP_TOOLS
@@ -440,7 +422,7 @@ class ResearchLimitsMiddleware(AgentMiddleware[ResearchLimitsState]):
         }
         calls = [call for call in messages[at].tool_calls if call["id"] not in answered]
         reached = await self._reached(state)
-        blocked = self._blocked(state, calls, reached)
+        blocked = self._blocked(state, calls, reached is not None)
         failed = {message.tool_call_id for message in blocked}
         reads = sum(
             call["name"] in PAGE_READS and call["id"] not in failed for call in calls
@@ -511,21 +493,14 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
         """Has the researcher return its findings once deep research reached its time
         or spend limit: tells it to, and offers it no tool and no skill, so its
         structured response's Findings is the only tool it can call"""
-        reached = await self._reached(request.state)
-        if reached is None:
+        if await self._reached(request.state) is None:
             return await handler(request)
         return await handler(
             request.override(
                 system_message=SystemMessage(
                     content_blocks=[
                         *request.system_message.content_blocks,
-                        {
-                            "type": "text",
-                            "text": "\n\n"
-                            + _researcher_stop_prompt().substitute(
-                                limit=REACHED[reached]
-                            ),
-                        },
+                        {"type": "text", "text": f"\n\n{_researcher_stop_prompt()}"},
                     ]
                 ),
                 tools=[],
@@ -552,14 +527,13 @@ class ResearcherLimitsMiddleware(AgentMiddleware[ResearcherLimitsState]):
         }
         calls = [call for call in messages[at].tool_calls if call["id"] not in answered]
         reads = state.get("researcher_page_reads", 0)
-        reached = await self._reached(state)
-        if reached is not None:
+        if await self._reached(state) is not None:
             return {
                 "messages": [
                     _failed(
                         call,
-                        f"Deep research reached {REACHED[reached]}, so you research no "
-                        "more. Return your findings now.",
+                        "Deep research reached its time or spend limit, so you "
+                        "research no more. Return your findings now.",
                     )
                     for call in calls
                 ]

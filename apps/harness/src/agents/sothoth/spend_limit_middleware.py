@@ -46,6 +46,7 @@ class SpendLimitMiddleware(AgentMiddleware[SpendLimitState]):
         self,
         sessions: async_sessionmaker[AsyncSession],
         user_id: UUID,
+        run_id: UUID,
         settings: SpendSettings,
     ) -> None:
         """Refuses to start research for user_id once their runs spent [spend]

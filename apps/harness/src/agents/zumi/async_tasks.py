@@ -277,6 +277,8 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
         runner: Runner,
         settings: DeepResearchSettings,
         cancel_wait_s: float,
+        *,
+        starts: bool = True,
     ) -> None:
         """Gives Zumi deepagents' async task tools over the research agent's deep
         research threads, and tells it when a task's run ends"""

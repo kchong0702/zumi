@@ -69,6 +69,20 @@ async def get_spend(
         return (await session.execute(select(models_cost + tools_cost))).scalar_one()
 
 
+async def get_run_spend(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, currency: str
+) -> Decimal:
+    """What the run's model and tool calls cost so far, only those in currency"""
+    models_cost, tools_cost = (
+        select(func.coalesce(func.sum(usage.cost), 0))
+        .where(usage.run_id == run_id, usage.currency == currency)
+        .scalar_subquery()
+        for usage in (models.RunModelUsage, models.RunToolUsage)
+    )
+    async with sessions() as session:
+        return (await session.execute(select(models_cost + tools_cost))).scalar_one()
+
+
 def _status(run: RuntimeRunRead) -> RunStatus:
     """The run's status, cancelled for a run that succeeded with RUN_FINISHED's
     cancelled outcome, such as a discarded research plan"""
