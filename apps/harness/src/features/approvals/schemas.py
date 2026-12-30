@@ -30,6 +30,9 @@ class Approval(BaseModel):
     """What the call changes, deletes or sends as it was before, named like the tool's
     arguments; none when they say it all"""
 
+    reason: str | None
+    """The checker's sentence to the user; none when it wasn't asked or failed"""
+
     status: ApprovalStatus
     """Whether it waits for the user, or how it was settled"""
 
