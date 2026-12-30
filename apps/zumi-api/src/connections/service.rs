@@ -17,11 +17,6 @@ use super::{
     repository::ConnectedAccountRepository,
 };
 
-/// The providers users can connect.
-///
-/// # Errors
-///
-/// Fails when the HTTP client can't be built.
 pub fn providers(config: &config::Connections) -> Result<Vec<Arc<dyn Provider>>, reqwest::Error> {
     let http = reqwest::Client::builder().timeout(config.timeout).build()?;
 
