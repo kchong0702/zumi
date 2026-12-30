@@ -62,3 +62,29 @@ def test_an_agents_own_max_tokens_replaces_its_models(monkeypatch: pytest.Monkey
     ]
 
     assert asked == [321, 32_000]
+
+
+def test_only_the_retry_middleware_retries_an_agents_model(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    container = Container()
+    container.settings.override(
+        providers.Object(
+            get_settings().model_copy(
+                update={
+                    "model_gateway": ModelGatewaySettings(
+                        url=HttpUrl("http://gateway.invalid"), key=SecretStr("key")
+                    ),
+                }
+            )
+        )
+    )
+
+    assert container.zumi.model().max_retries == 0
+    assert (
+        container.named_model()("claude-opus-5-5", reasoning_effort="low").max_retries
+        == 0
+    )
+    assert container.sothoth.support_model().max_retries == 2

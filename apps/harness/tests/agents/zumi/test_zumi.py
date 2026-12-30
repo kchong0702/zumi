@@ -421,7 +421,7 @@ def _app(
         providers.Object(lambda name, reasoning_effort: models[name])
     )
     if classifier is not None:
-        container.zumi.classifier_model.override(providers.Callable(classifier))
+        container.zumi.classifier_model.override(providers.Object(classifier))
     container.sothoth.model.override(providers.Object(research))
     container.sothoth.support_model.override(
         providers.Object(ScriptedChatModel(replies=[support_verdict("supported")]))

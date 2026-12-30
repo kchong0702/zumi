@@ -1059,8 +1059,8 @@ class ModelRetrySettings(BaseModel):
     )
 
     max_retries: int = Field(default=2, ge=0)
-    """Times an agent's failed model call is tried again, unless LangChain marks its
-    error as one that fails again, such as a refused key"""
+    """Times an agent's failed model call is tried again, its only retries, unless
+    LangChain marks its error as one that fails again, such as a refused key"""
 
     initial_delay_s: float = Field(default=1.0, ge=0)
     """Seconds before the first try again, give or take a quarter"""
@@ -1665,7 +1665,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
         """Refuses an agent, its fallback or choice, a side model, such as the support
-        model or the model router's classifier, on a model [models] does not offer"""
+        model or the model router's classifier, on a model [models] does not offer, and
+        a classifier on anthropic"""
         for agent in self.agents:
             choices = [choice.model for choice in agent.choices.values()]
             for model in (agent.model, *agent.fallbacks, *choices):
@@ -1706,6 +1707,10 @@ class Settings(BaseSettings):
         if router.classifier_model not in self.models:
             raise ValueError(
                 f"models are picked by {router.classifier_model}, which [models] does not offer"
+            )
+        if self.models[router.classifier_model].provider == "anthropic":
+            raise ValueError(
+                f"model_router.classifier_model {router.classifier_model} runs on anthropic, whose adaptive thinking stops the forced tool call a classifier answers with"
             )
         return self
 

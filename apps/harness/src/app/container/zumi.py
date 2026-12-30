@@ -157,8 +157,7 @@ async def open_zumi(
     installed, the time where the user is, the user's memories, recalled and kept, deep
     research as background tasks and the user's messages sent to steer the run, without
     what the user switched off and within the cost they let one run and one day
-    have, on the model model_router picks, if any, its model calls going through
-    model_middleware"""
+    have"""
     preferences = await get_preferences(store(), user_id)
     off = preferences.capabilities_off
     limits = preferences.limited(spend)
@@ -232,13 +231,6 @@ async def open_zumi(
             RunLimitMiddleware(
                 limits, partial(get_run_spend, sessions, run_id, limits.currency)
             ),
-            *await installed_skills(
-                {
-                    path: text
-                    for path, text in skill_files.items()
-                    if path.split("/")[1] not in off
-                }
-            ),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *(
                 []
@@ -260,6 +252,13 @@ async def open_zumi(
             *([] if memory is None else [MemoryRecallMiddleware(memory, user_id)]),
             *model_router(),
             *model_middleware(),
+            *await installed_skills(
+                {
+                    path: text
+                    for path, text in skill_files.items()
+                    if path.split("/")[1] not in off
+                }
+            ),
         ],
         checkpointer=checkpointer(),
         name=agent.name,
@@ -286,6 +285,12 @@ class ZumiContainer(containers.DeclarativeContainer):
     label_model = providers.Dependency()
     """Makes the chat model that writes short labels, such as a message's topics"""
 
+    named_model = providers.Dependency()
+    """Makes a new chat model by its exact name, such as an agent's fallback"""
+
+    classifier_model = providers.Dependency()
+    """Makes the chat model that picks the model an agent runs on for a run"""
+
     open_research_agent = providers.Dependency()
     """Opens the research agent's graph"""
 
@@ -302,33 +307,16 @@ class ZumiContainer(containers.DeclarativeContainer):
         reasoning_effort=registry.provided["zumi"].reasoning_effort,
         max_tokens=registry.provided["zumi"].max_tokens,
         gateway=settings.provided.model_gateway,
+        max_retries=0,
     )
     """A new chat model for zumi's model"""
-
-    named_model = providers.Factory(
-        partial,
-        llm_provider,
-        models=settings.provided.models,
-        gateway=settings.provided.model_gateway,
-    )
-    """Makes a new chat model by its exact name, such as an agent's fallback"""
-
-    classifier_model = providers.Factory(
-        llm_provider,
-        settings.provided.model_router.classifier_model,
-        models=settings.provided.models,
-        reasoning_effort=settings.provided.model_router.classifier_reasoning_effort,
-        max_tokens=settings.provided.model_router.classifier_max_tokens,
-        gateway=settings.provided.model_gateway,
-    )
-    """A new chat model that picks the model an agent runs on for a run"""
 
     model_router = providers.Factory(
         model_router_middleware,
         registry.provided["zumi"],
         named_model,
         settings.provided.model_router,
-        classifier_model.provider,
+        classifier_model,
         settings.provided.models,
     )
     """New middleware that picks the model zumi runs on for a run, none while

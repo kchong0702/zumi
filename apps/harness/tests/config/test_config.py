@@ -267,3 +267,10 @@ def test_a_side_model_the_harness_has_no_price_for_is_refused(
 
     with pytest.raises(ValidationError, match="glm-9, which .models. does not offer"):
         Settings()
+
+
+def test_a_classifier_on_anthropic_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZUMI_HARNESS_MODEL_ROUTER__CLASSIFIER_MODEL", "claude-opus-5-5")
+
+    with pytest.raises(ValidationError, match="claude-opus-5-5 runs on anthropic"):
+        Settings()

@@ -228,9 +228,8 @@ def draw_diagram_tool(
     wiki: Path,
     settings: DiagramSettings,
 ) -> BaseTool:
-    """draw_diagram, which has the drawer, on a new chat model from model whose calls go
-    through middleware, draw a spec in sandbox and save it in the wiki checkout at
-    wiki"""
+    """draw_diagram, which has the drawer, on a new chat model from model and with
+    middleware, draw a spec in sandbox and save it in the wiki checkout at wiki"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(

@@ -207,8 +207,7 @@ async def open_sothoth(
     claims it records only then, the quiz skill's tools and, with an E2B key, Lean
     proofs, offered by skill, quick and deep research's limits, the user's own spend
     limits and, only when it retains, the user's messages sent to steer the run; while
-    the user has Research off, only refresh runs; it and the drawer run on the models
-    model_router picks, if any, their calls going through model_middleware"""
+    the user has Research off, only refresh runs"""
     preferences = await get_preferences(store(), user_id)
     spend = preferences.limited(spend)
     bill = partial(save_sandbox, sessions, spend, user_id, run_id)
@@ -645,6 +644,12 @@ class SothothContainer(containers.DeclarativeContainer):
     label_model = providers.Dependency()
     """Makes the chat model that writes short labels, such as a message's topics"""
 
+    named_model = providers.Dependency()
+    """Makes a new chat model by its exact name, such as an agent's fallback"""
+
+    classifier_model = providers.Dependency()
+    """Makes the chat model that picks the model an agent runs on for a run"""
+
     mark_model = providers.Factory(
         llm_provider,
         settings.provided.quiz.mark_model,
@@ -665,33 +670,16 @@ class SothothContainer(containers.DeclarativeContainer):
         reasoning_effort=registry.provided["sothoth"].reasoning_effort,
         max_tokens=registry.provided["sothoth"].max_tokens,
         gateway=settings.provided.model_gateway,
+        max_retries=0,
     )
     """A new chat model for sothoth's model"""
-
-    named_model = providers.Factory(
-        partial,
-        llm_provider,
-        models=settings.provided.models,
-        gateway=settings.provided.model_gateway,
-    )
-    """Makes a new chat model by its exact name, such as an agent's fallback"""
-
-    classifier_model = providers.Factory(
-        llm_provider,
-        settings.provided.model_router.classifier_model,
-        models=settings.provided.models,
-        reasoning_effort=settings.provided.model_router.classifier_reasoning_effort,
-        max_tokens=settings.provided.model_router.classifier_max_tokens,
-        gateway=settings.provided.model_gateway,
-    )
-    """A new chat model that picks the model an agent runs on for a run"""
 
     model_router = providers.Factory(
         model_router_middleware,
         registry.provided["sothoth"],
         named_model,
         settings.provided.model_router,
-        classifier_model.provider,
+        classifier_model,
         settings.provided.models,
     )
     """New middleware that picks the model sothoth runs on for a run, none while
