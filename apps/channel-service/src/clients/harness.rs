@@ -9,7 +9,7 @@ use sse_stream::SseStream;
 
 use crate::{
     config,
-    domain::{self, AgentRun, EventId, HarnessEvent},
+    domain::{self, AgentRun, EventId, HarnessEvent, RunAction},
 };
 
 pub(crate) use error::Error;
@@ -126,13 +126,25 @@ impl Harness {
         Ok(self.events_of(send(request).await?))
     }
 
-    pub(crate) async fn cancel(&self, token: &AccessToken, run: &AgentRun) -> Result<(), Error> {
-        let request = self
-            .http
-            .post(format!("{}/runs/{}/cancel", self.url, run.id))
-            .bearer_auth(token.as_str());
+    pub(crate) async fn act(
+        &self,
+        token: &AccessToken,
+        run: &AgentRun,
+        action: &RunAction,
+    ) -> Result<(), Error> {
+        let url = format!("{}/runs/{}", self.url, run.id);
 
-        send(request).await?;
+        let request = match action {
+            RunAction::Cancel => self.http.post(format!("{url}/cancel")),
+            RunAction::Edit(text) => self
+                .http
+                .put(format!("{url}/message"))
+                .json(&json!({ "id": run.id, "role": "user", "content": text })),
+            RunAction::Delete => self.http.delete(url),
+            RunAction::SendNow => self.http.post(format!("{url}/send-now")),
+        };
+
+        send(request.bearer_auth(token.as_str())).await?;
 
         Ok(())
     }
