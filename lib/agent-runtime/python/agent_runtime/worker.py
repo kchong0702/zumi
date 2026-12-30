@@ -18,10 +18,12 @@ from agent_runtime.errors import (
     RunInterrupted,
 )
 from agent_runtime.generated import (
+    checkpoint_pb2,
     event_pb2,
     run_pb2,
     worker_service_pb2,
     worker_service_pb2_grpc,
+    write_pb2,
 )
 from agent_runtime.schemas import RunRead, TakenRunRead
 
@@ -102,9 +104,14 @@ class RunContext:
         )
         return [TakenRunRead.from_proto(run) for run in response.steers.runs]
 
-    async def save(self, request: worker_service_pb2.LeaseRequest) -> None:
-        """Save a PutCheckpoint or PutWrites frame with the events emitted before it"""
-        await self._lease.ask(request)
+    async def save(
+        self, frame: checkpoint_pb2.PutCheckpoint | write_pb2.PutWrites
+    ) -> None:
+        """Save a checkpoint or its writes with the events emitted before it"""
+        if isinstance(frame, checkpoint_pb2.PutCheckpoint):
+            await self._lease.ask(worker_service_pb2.LeaseRequest(put_checkpoint=frame))
+        else:
+            await self._lease.ask(worker_service_pb2.LeaseRequest(put_writes=frame))
 
 
 @dataclass(frozen=True)
