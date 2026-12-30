@@ -1,8 +1,8 @@
 {
-  "name": "x0-guardrail",
+  "name": "z0-guardrail",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "sourceRoot": "lib/x0-guardrail/src",
+  "sourceRoot": "lib/z0-guardrail/src",
   "tags": ["type:lib", "scope:backend"],
   "targets": {
     "lint": {
@@ -10,14 +10,14 @@
       "inputs": ["default", "uv"],
       "options": {
         "command": "uv run ruff check .",
-        "cwd": "lib/x0-guardrail"
+        "cwd": "lib/z0-guardrail"
       }
     },
     "format": {
       "executor": "nx:run-commands",
       "options": {
         "command": "uv run ruff format .",
-        "cwd": "lib/x0-guardrail"
+        "cwd": "lib/z0-guardrail"
       }
     },
     "format:check": {
@@ -25,7 +25,7 @@
       "inputs": ["default", "uv"],
       "options": {
         "command": "uv run ruff format --check .",
-        "cwd": "lib/x0-guardrail"
+        "cwd": "lib/z0-guardrail"
       }
     },
     "typecheck": {
@@ -33,7 +33,7 @@
       "inputs": ["default", "uv"],
       "options": {
         "command": "uv run pyright",
-        "cwd": "lib/x0-guardrail"
+        "cwd": "lib/z0-guardrail"
       }
     },
     "test": {
@@ -41,7 +41,7 @@
       "inputs": ["default", "uv"],
       "options": {
         "command": "uv run pytest",
-        "cwd": "lib/x0-guardrail"
+        "cwd": "lib/z0-guardrail"
       }
     }
   }

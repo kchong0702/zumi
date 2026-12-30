@@ -1,7 +1,7 @@
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from x0_guardrail import Policy
-from x0_guardrail.origins import address_origins
+from z0_guardrail import Policy
+from z0_guardrail.core.chat import address_origins
 
 
 def test_each_address_says_where_it_was_first_seen(policy: Policy):

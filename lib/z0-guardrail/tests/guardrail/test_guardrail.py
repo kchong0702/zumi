@@ -2,7 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from tests.conftest import ScriptedModel, calls, judgement
-from x0_guardrail import Guardrail, Mode, Policy, Verdict
+from z0_guardrail import Guardrail, GuardrailSettings, Mode, Policy, Verdict
 
 NOW = "Thursday 24 December 2026, 10:00 UTC"
 SEND = calls(("1", "send", {"to": "ali"}))
@@ -12,7 +12,9 @@ DELETE = calls(("1", "delete", {"id": "7"}))
 def _guardrail(policy: Policy, *answers: AIMessage) -> tuple[Guardrail, ScriptedModel]:
     """A guardrail whose checker gives these answers, and the checker's model"""
     checker = ScriptedModel(replies=list(answers))
-    return Guardrail(policy, lambda: checker, {"send", "delete"}), checker
+    return Guardrail(
+        policy, lambda: checker, {"send", "delete"}, GuardrailSettings()
+    ), checker
 
 
 async def test_an_action_the_user_asked_for_is_allowed(policy: Policy):

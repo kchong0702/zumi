@@ -1,20 +1,10 @@
-from enum import StrEnum
 from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
-
-class Mode(StrEnum):
-    ask = "ask"
-    """The user is asked before every action"""
-
-    auto = "auto"
-    """The checker decides which actions the user is asked about"""
-
-    always_approve = "always_approve"
-    """Every action runs, except those the policy always asks about"""
+from z0_guardrail.core.enums import Asked, Decision, Risk
 
 
 class Policy(BaseModel):
@@ -50,3 +40,43 @@ class Policy(BaseModel):
     def can_always_allow(self, tool: str) -> bool:
         """Whether the user may let every later call of the tool run"""
         return tool not in self.always_ask | self.always_check
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    decision: Decision
+    """Whether the action may run"""
+
+    reason: str
+    """What decided it, a Reason or a code of the client's own"""
+
+    message: str | None = None
+    """One sentence to a person on what matters most about the action; none when no
+    checker wrote one"""
+
+    approval: dict[str, JsonValue] | None = None
+    """Only with deny: the action may run once a person approves it; empty, since how
+    to ask is up to the client"""
+
+    @property
+    def needs_approval(self) -> bool:
+        """Whether a person can still let the denied action run"""
+        return self.approval is not None
+
+
+class Judgement(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    reason: str
+    """One short sentence to the user on what matters most about the action"""
+
+    risk: Risk
+    """What could go wrong if the action is a mistake"""
+
+    asked: Asked
+    """How clearly the user asked for the action"""
