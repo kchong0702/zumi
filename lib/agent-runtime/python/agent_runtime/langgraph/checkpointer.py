@@ -120,6 +120,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
 
     @override
     async def aget_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
+        """The config's checkpoint, or the latest one, with its pending writes"""
         configurable = config.get("configurable", {})
         with refusals():
             response = await self._stub.GetTuple(
@@ -141,6 +142,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         before: RunnableConfig | None = None,
         limit: int | None = None,
     ) -> AsyncIterator[CheckpointTuple]:
+        """The checkpoints that match the config and filter, newest first"""
         configurable = config.get("configurable", {}) if config else {}
         checkpoint_id = configurable.get("checkpoint_id")
         call = self._stub.List(
@@ -166,6 +168,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> RunnableConfig:
+        """Save the checkpoint with its new blobs, through the run's lease when it has one"""
         configurable = config.get("configurable", {})
         kind, value = self.serde.dumps_typed({**checkpoint, "channel_values": {}})
         put = checkpoints_pb2.PutCheckpoint(
@@ -209,6 +212,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         task_id: str,
         task_path: str = "",
     ) -> None:
+        """Save a task's writes, through the run's lease when it has one"""
         configurable = config.get("configurable", {})
         put = checkpoints_pb2.PutWrites(
             checkpoint_ns=configurable.get("checkpoint_ns", ""),
@@ -241,6 +245,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
 
     @override
     async def adelete_thread(self, thread_id: str) -> None:
+        """Delete the thread's checkpoints and their writes"""
         with refusals():
             await self._stub.DeleteThread(
                 checkpoints_pb2.DeleteThreadCheckpointsRequest(thread_id=thread_id),
@@ -251,6 +256,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
     async def aget_delta_channel_history(
         self, *, config: RunnableConfig, channels: Sequence[str]
     ) -> Mapping[str, DeltaChannelHistory]:
+        """Each channel's nearest stored value before the checkpoint, and its writes since"""
         if not channels:
             return {}
         configurable = config.get("configurable", {})
@@ -283,6 +289,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
 
     @override
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
+        """The config's checkpoint, or the latest one, read on the runtime's event loop"""
         return self._on_loop(self.aget_tuple(config))
 
     @override
@@ -294,6 +301,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         before: RunnableConfig | None = None,
         limit: int | None = None,
     ) -> Iterator[CheckpointTuple]:
+        """The checkpoints that match the config and filter, read on the runtime's event loop"""
         return iter(
             self._on_loop(
                 _collect(self.alist(config, filter=filter, before=before, limit=limit))
@@ -308,6 +316,7 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> RunnableConfig:
+        """Save the checkpoint on the runtime's event loop"""
         return self._on_loop(self.aput(config, checkpoint, metadata, new_versions))
 
     @override
@@ -318,21 +327,25 @@ class RuntimeCheckpointer(BaseCheckpointSaver[str]):
         task_id: str,
         task_path: str = "",
     ) -> None:
+        """Save a task's writes on the runtime's event loop"""
         self._on_loop(self.aput_writes(config, writes, task_id, task_path))
 
     @override
     def delete_thread(self, thread_id: str) -> None:
+        """Delete the thread's checkpoints on the runtime's event loop"""
         self._on_loop(self.adelete_thread(thread_id))
 
     @override
     def get_delta_channel_history(
         self, *, config: RunnableConfig, channels: Sequence[str]
     ) -> Mapping[str, DeltaChannelHistory]:
+        """Each channel's stored value and writes, read on the runtime's event loop"""
         return self._on_loop(
             self.aget_delta_channel_history(config=config, channels=channels)
         )
 
     @override
     def get_next_version(self, current: str | None, channel: None) -> str:
+        """The next sortable version string, in the Postgres saver's format"""
         number = 0 if current is None else int(str(current).split(".")[0])
         return f"{number + 1:032}.{random.random():016}"
