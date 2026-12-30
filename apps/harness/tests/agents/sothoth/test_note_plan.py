@@ -149,6 +149,7 @@ def _graph(
                 DeepResearchSettings(),
                 3,
                 settings.spend,
+                KeptUsage(settings.spend).run_spent,
                 KeptUsage(settings.spend).spent_today,
             )
         ],

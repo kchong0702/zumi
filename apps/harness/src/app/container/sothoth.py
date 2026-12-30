@@ -84,6 +84,7 @@ from src.agents.sothoth.write_page_note import write_page_note
 from src.agents.steer import SteerMiddleware
 from src.agents.untrusted import untrusted_results
 from src.app.agui import Executable
+from src.app.preferences import get_preferences
 from src.clients.crossref import crossref_client, crossref_retracted
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.llm_providers import llm_provider
@@ -116,6 +117,7 @@ from src.core.config import (
 )
 from src.core.wiki import WIKI_PERMISSIONS
 from src.features.experiments.repository import list_run_results
+from src.features.runs.repository import get_run_spend
 from src.features.threads.enums import ThreadKind
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.sources import (
@@ -188,8 +190,10 @@ async def open_sothoth(
     of deep research reports, and the user's memories that match the question, kept from
     the turn only when it retains, and how well they know the question's topics, whose
     claims it records only then, the quiz skill's tools and, with an E2B key, Lean
-    proofs, offered by skill, quick and deep research's limits, the user's daily spend
-    limit and, only when it retains, the user's messages sent to steer the run"""
+    proofs, offered by skill, quick and deep research's limits, the user's own spend
+    limits and, only when it retains, the user's messages sent to steer the run"""
+    preferences = await get_preferences(store(), user_id)
+    spend = preferences.limited(spend)
     loaded_tools = await load_tools(
         mcp,
         run_tokens,
@@ -329,6 +333,7 @@ async def open_sothoth(
             if checkout is None
             else NotesMiddleware(checkout.path, wiki.notes_max_chars)
         )
+        run_spent = partial(get_run_spend, sessions, run_id, spend.currency)
         spent = partial(spent_today, sessions, user_id, spend.currency)
         research_tools = [
             *browser_tools,
@@ -505,10 +510,11 @@ async def open_sothoth(
                         quick_research,
                         deep_research,
                         spend,
+                        run_spent,
                         spent,
                     ),
                     QuickSearchLimitMiddleware(quick_research),
-                    SpendLimitMiddleware(sessions, user_id, spend),
+                    SpendLimitMiddleware(sessions, user_id, run_id, spend),
                 ],
                 subagents=[
                     {
@@ -536,6 +542,7 @@ async def open_sothoth(
                         deep_research,
                         gate.max_cited_lines,
                         spend,
+                        run_spent,
                         spent,
                     ),
                 ],

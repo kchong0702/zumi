@@ -31,6 +31,7 @@ from src.core.config import (
     DeepResearchSettings,
     QuickResearchSettings,
     SourcesSettings,
+    SpendSettings,
     WikiSettings,
     get_settings,
 )
@@ -170,6 +171,7 @@ def _graph(
     spent_before: str = "0",
     writer: BaseChatModel | None = None,
     skill_tools: Sequence[BaseTool] = (),
+    spend: SpendSettings = SPEND,
 ) -> tuple[CompiledStateGraph, KeptUsage]:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
@@ -201,7 +203,11 @@ def _graph(
             SourcesMiddleware(reader),
             DeepResearchMiddleware(deep, _kept),
             ResearchLimitsMiddleware(
-                QuickResearchSettings(), deep, SPEND, usage.spent_today
+                QuickResearchSettings(),
+                deep,
+                spend,
+                usage.run_spent,
+                usage.spent_today,
             ),
         ],
         subagents=[
@@ -214,7 +220,8 @@ def _graph(
                 [SnippetsMiddleware(reader)],
                 deep,
                 3,
-                SPEND,
+                spend,
+                usage.run_spent,
                 usage.spent_today,
             )
         ],
