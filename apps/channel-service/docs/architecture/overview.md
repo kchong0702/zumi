@@ -116,7 +116,7 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 `Relays` keeps one relay task per run in the process, in a map from `AgentRunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the user id, `messages` holds the one user message, and `state`, `tools`, `context` and `forwardedProps` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode"}`, and `state`, `tools` and `context` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
@@ -130,7 +130,8 @@ sequenceDiagram
   participant H as harness
   A->>C: message {id, text}
   C->>K: exchange the app token (audience zumi-harness)
-  C->>H: POST /runs (runId = id)
+  C->>H: POST /runs (runId = id, threadId, forwardedProps.mode)
+  Note over C,H: another user's thread is 404, which the app gets as error not_found
   H-->>C: SSE RUN_STARTED without an id, events 101, 102
   C-->>A: RUN_STARTED, events 101, 102, to every socket of the user
   Note over C,H: the stream drops

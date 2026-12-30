@@ -1,3 +1,3 @@
 mod thread;
 
-pub(crate) use thread::{Thread, ThreadKind};
+pub(crate) use thread::{NewThread, Thread, ThreadKind};

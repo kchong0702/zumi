@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use zumi_api::db;
@@ -99,14 +99,15 @@ impl Env {
         self.get_with(path, Some(&format!("Bearer {token}"))).await
     }
 
-    async fn put_with(
+    async fn send_with(
         &self,
+        method: Method,
         path: &str,
         body: &str,
         authorization: Option<&str>,
     ) -> (StatusCode, Value) {
         let mut request = reqwest::Client::new()
-            .put(format!("http://{}{path}", self.address))
+            .request(method, format!("http://{}{path}", self.address))
             .header("content-type", "application/json")
             .body(body.to_owned());
 
@@ -124,7 +125,14 @@ impl Env {
     async fn put(&self, path: &str, body: &str) -> (StatusCode, Value) {
         let token = self.keycloak.app_token(ME, |_| {});
 
-        self.put_with(path, body, Some(&format!("Bearer {token}")))
+        self.send_with(Method::PUT, path, body, Some(&format!("Bearer {token}")))
+            .await
+    }
+
+    async fn post(&self, path: &str, body: &str) -> (StatusCode, Value) {
+        let token = self.keycloak.app_token(ME, |_| {});
+
+        self.send_with(Method::POST, path, body, Some(&format!("Bearer {token}")))
             .await
     }
 }
@@ -187,6 +195,114 @@ async fn lists_threads_of_every_kind_the_harness_has() {
     let listed = env.get("/api/threads").await;
 
     assert_eq!(listed, (StatusCode::OK, json!(threads)));
+}
+
+#[tokio::test]
+async fn opens_the_users_thread_and_answers_the_same_one_again() {
+    let env = Env::start().await;
+    let note = r#"{"kind":"note","subject":"Kubernetes"}"#;
+
+    let general = env.post("/api/threads", r#"{"kind":"general"}"#).await;
+    let (status, opened) = env.post("/api/threads", note).await;
+    let again = env.post("/api/threads", note).await;
+
+    assert_eq!(
+        general,
+        (StatusCode::OK, thread(MY_THREAD, "general", None))
+    );
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(
+        (&opened["kind"], &opened["subject"]),
+        (&json!("note"), &json!("Kubernetes"))
+    );
+    assert_eq!(again, (StatusCode::OK, opened));
+
+    let requests = env.harness.requests();
+
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| (request.path.as_str(), request.body.clone().unwrap()))
+            .collect::<Vec<_>>(),
+        [
+            ("/threads", json!({ "kind": "general" })),
+            (
+                "/threads",
+                json!({ "kind": "note", "subject": "Kubernetes" })
+            ),
+            (
+                "/threads",
+                json!({ "kind": "note", "subject": "Kubernetes" })
+            ),
+        ]
+    );
+
+    for request in requests {
+        assert_eq!(
+            (&request.claims["aud"], &request.claims["sub"]),
+            (&json!("zumi-harness"), &json!(ME.to_string())),
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuses_to_open_a_thread_it_cannot() {
+    let env = Env::start().await;
+    let general = r#"{"kind":"general"}"#;
+
+    let no_token = env
+        .send_with(Method::POST, "/api/threads", general, None)
+        .await;
+
+    let unknown_kind = env.post("/api/threads", r#"{"kind":"subject"}"#).await;
+    let no_kind = env.post("/api/threads", "{}").await;
+
+    assert!(env.harness.requests().is_empty());
+
+    *env.harness.answer.lock().unwrap() = Some((
+        StatusCode::UNPROCESSABLE_ENTITY,
+        r#"{"detail":"No agent runs on a general thread"}"#,
+    ));
+
+    let theirs = env.post("/api/threads", general).await;
+    *env.harness.answer.lock().unwrap() = Some((StatusCode::INTERNAL_SERVER_ERROR, "Traceback"));
+    let broken = env.post("/api/threads", general).await;
+
+    assert_eq!(no_token, (StatusCode::UNAUTHORIZED, Value::Null));
+
+    for (name, (status, body), want, code, message) in [
+        (
+            "an unknown kind",
+            unknown_kind,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The request is not valid.",
+        ),
+        (
+            "no kind",
+            no_kind,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The request is not valid.",
+        ),
+        (
+            "a kind the harness refuses",
+            theirs,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_request",
+            "The request is not valid.",
+        ),
+        (
+            "a harness that fails",
+            broken,
+            StatusCode::BAD_GATEWAY,
+            "harness_unavailable",
+            "Chat history is unavailable right now. Try again.",
+        ),
+    ] {
+        assert_eq!(status, want, "{name}");
+        assert_eq!(body, json!({ "code": code, "message": message }), "{name}");
+    }
 }
 
 #[tokio::test]
@@ -486,7 +602,12 @@ async fn refuses_preferences_without_an_app_token() {
     let (read, _) = env.get_with("/api/preferences", None).await;
 
     let (saved, _) = env
-        .put_with("/api/preferences", r#"{"followUp":"steer"}"#, None)
+        .send_with(
+            Method::PUT,
+            "/api/preferences",
+            r#"{"followUp":"steer"}"#,
+            None,
+        )
         .await;
 
     assert_eq!(

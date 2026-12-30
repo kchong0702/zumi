@@ -20,3 +20,10 @@ pub(crate) struct Thread {
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
 }
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct NewThread {
+    kind: ThreadKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
+}
