@@ -2,7 +2,6 @@ import asyncio
 import time
 from collections import Counter
 from collections.abc import Mapping
-from decimal import Decimal
 from itertools import chain
 from typing import NamedTuple, override
 from uuid import UUID
@@ -27,11 +26,13 @@ from langchain_core.outputs import (
     LLMResult,
 )
 from langgraph.errors import GraphRecursionError, is_invalid_resume
+from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.config import SpendSettings
 from src.features.runs.enums import RunErrorCode
+from src.features.runs.pricing import tool_cost
 from src.features.runs.repository import create_usage
 from src.features.runs.schemas import ModelUsage, ToolUsage
 from src.features.runs.usage import model_usage, save_usage
@@ -43,13 +44,34 @@ def _label(metadata: Mapping[str, object] | None, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _tool_provider(artifact: object) -> str | None:
-    """The provider an MCP tool's artifact names in its structured content"""
-    if not isinstance(artifact, Mapping):
-        return None
-    content = artifact.get("structured_content")
-    provider = content.get("provider") if isinstance(content, Mapping) else None
-    return provider if isinstance(provider, str) else None
+class _Tried(BaseModel):
+    provider: str | None = None
+    """The service asked, none for a tool of the harness's own"""
+
+    failed: bool
+    """Whether it gave no answer"""
+
+    results: int = 0
+    """The results it returned, or was sent to rank"""
+
+
+class _Answered(BaseModel):
+    provider: str | None = None
+    """The service that answered"""
+
+    tried: list[_Tried] = []
+    """Every service the call asked, when the tool lists them"""
+
+
+def _tried(message: ToolMessage) -> list[_Tried]:
+    """The services a tool call asked, which an MCP tool's artifact names in its
+    structured content"""
+    artifact = message.artifact
+    content = artifact.get("structured_content") if isinstance(artifact, dict) else None
+    answered = _Answered.model_validate(content or {})
+    return answered.tried or [
+        _Tried(provider=answered.provider, failed=message.status == "error")
+    ]
 
 
 class _ModelCall(NamedTuple):
@@ -170,22 +192,23 @@ class RunUsage(AsyncCallbackHandler):
         for usage in unsaved:
             await save_usage(self._sessions, self._user_id, self._run_id, usage)
 
-    async def _count_tool(
-        self, run_id: UUID, provider: str | None, failed: bool
-    ) -> None:
-        """Counts the tool call that ended"""
+    async def _count_tool(self, run_id: UUID, tried: list[_Tried]) -> None:
+        """Counts the tool call that ended once for each service it asked, its time on
+        the first"""
         agent, tool, started = self._tools.pop(run_id)
-        await self._count(
-            ToolUsage(
-                agent=agent,
-                tool=tool,
-                provider=provider,
-                failed=failed,
-                duration_ms=round((time.monotonic() - started) * 1000),
-                cost=self._spend.tool_prices.get(provider or "", Decimal(0)),
-                currency=self._spend.currency,
+        duration_ms = round((time.monotonic() - started) * 1000)
+        for number, service in enumerate(tried):
+            await self._count(
+                ToolUsage(
+                    agent=agent,
+                    tool=tool,
+                    provider=service.provider,
+                    failed=service.failed,
+                    duration_ms=0 if number else duration_ms,
+                    cost=tool_cost(self._spend, service.provider, service.results),
+                    currency=self._spend.currency,
+                )
             )
-        )
 
     @override
     async def on_chat_model_start(
@@ -276,13 +299,13 @@ class RunUsage(AsyncCallbackHandler):
     async def on_tool_end(
         self, output: object, *, run_id: UUID, **kwargs: object
     ) -> None:
-        """Counts the call, as failed when it returned an error to the model; an MCP
-        tool's structured content names the service that answered as its provider"""
-        message = output if isinstance(output, ToolMessage) else None
+        """Counts the call, as failed when it returned an error to the model, with the
+        services an MCP tool asked as its providers"""
         await self._count_tool(
             run_id,
-            _tool_provider(message.artifact) if message is not None else None,
-            message is not None and message.status == "error",
+            _tried(output)
+            if isinstance(output, ToolMessage)
+            else [_Tried(failed=False)],
         )
 
     @override
@@ -291,7 +314,7 @@ class RunUsage(AsyncCallbackHandler):
     ) -> None:
         """Counts the call as failed and remembers its error"""
         self._tool_errors.append(error)
-        await self._count_tool(run_id, None, True)
+        await self._count_tool(run_id, [_Tried(failed=True)])
 
     @override
     async def on_chain_error(
