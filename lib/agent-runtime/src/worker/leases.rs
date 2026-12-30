@@ -3,9 +3,15 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use sqlx::PgPool;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio_util::sync::CancellationToken;
 
-use crate::models::{CancelReason, Lease, RunId};
+use crate::{
+    models::{CancelReason, Lease, RunId, ThreadId},
+    proto::lease_response::Leased,
+    storage::runs,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
@@ -21,6 +27,13 @@ struct Entry {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) struct Claim {
+    pub lease: Lease,
+    pub thread_id: ThreadId,
+    pub leased: Leased,
+    pub control: UnboundedReceiver<Control>,
 }
 
 #[derive(Clone, Default)]
@@ -123,6 +136,43 @@ impl Leases {
 
     pub(crate) fn drop_again(&self, lease: Lease) {
         lock(&self.dropped).push(lease);
+    }
+
+    pub(crate) async fn claim(
+        &self,
+        pool: &PgPool,
+        graph_ids: &[String],
+        stopping: &CancellationToken,
+    ) -> Result<Option<Claim>, sqlx::Error> {
+        let mut transaction = pool.begin().await?;
+
+        let Some(claimed) = runs::claim(&mut transaction, graph_ids).await? else {
+            return Ok(None);
+        };
+
+        if stopping.is_cancelled() {
+            return Ok(None);
+        }
+
+        let lease = claimed.lease;
+        let thread_id = claimed.thread_id;
+        let leased = runs::leased(&mut transaction, claimed).await?;
+
+        let control = self.hold(lease);
+
+        if let Err(error) = transaction.commit().await {
+            self.release(lease);
+            return Err(error);
+        }
+
+        self.confirm(lease);
+
+        Ok(Some(Claim {
+            lease,
+            thread_id,
+            leased,
+            control,
+        }))
     }
 }
 

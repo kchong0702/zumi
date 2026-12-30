@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::ThreadId;
+use super::{ThreadId, ThreadStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RunId(Uuid);
@@ -107,4 +107,210 @@ pub struct Run {
     pub created_at: OffsetDateTime,
     pub started_at: Option<OffsetDateTime>,
     pub ended_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Placement {
+    Start,
+    Queue { supersede: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Changed,
+    NotIdle,
+    NotFound,
+}
+
+pub(crate) fn place(
+    thread_status: ThreadStatus,
+    thread_interrupted_by: Option<RunId>,
+    active_yields: Option<bool>,
+    multitask_strategy: MultitaskStrategy,
+    yields: bool,
+    interrupted_by: Option<RunId>,
+) -> Result<Placement, Refusal> {
+    let reject = multitask_strategy == MultitaskStrategy::Reject;
+
+    match (thread_status, interrupted_by) {
+        (ThreadStatus::Interrupted, Some(answered)) if thread_interrupted_by == Some(answered) => {
+            Ok(Placement::Start)
+        }
+        (_, Some(_)) => Err(Refusal::Changed),
+        (ThreadStatus::Idle, None) => Ok(Placement::Start),
+        (ThreadStatus::Interrupted, None) if !yields => Ok(Placement::Start),
+        (ThreadStatus::Interrupted | ThreadStatus::Busy, None) if reject => Err(Refusal::NotIdle),
+        (ThreadStatus::Interrupted, None) => Ok(Placement::Queue { supersede: false }),
+        (ThreadStatus::Busy, None) => Ok(Placement::Queue {
+            supersede: multitask_strategy == MultitaskStrategy::Now
+                || (!yields && active_yields == Some(true)),
+        }),
+        (ThreadStatus::Deleted, None) => Err(Refusal::NotFound),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::{MultitaskStrategy, Placement, Refusal, RunId, ThreadStatus, place};
+
+    fn run_id(n: u128) -> RunId {
+        Uuid::from_u128(n).into()
+    }
+
+    struct Thread {
+        status: ThreadStatus,
+        interrupted_by: Option<RunId>,
+    }
+
+    fn thread(status: ThreadStatus, interrupted_by: Option<RunId>) -> Thread {
+        Thread {
+            status,
+            interrupted_by,
+        }
+    }
+
+    #[derive(Debug)]
+    struct NewRun {
+        multitask_strategy: MultitaskStrategy,
+        yields: bool,
+        interrupted_by: Option<RunId>,
+    }
+
+    fn new_run(
+        multitask_strategy: MultitaskStrategy,
+        yields: bool,
+        interrupted_by: Option<RunId>,
+    ) -> NewRun {
+        NewRun {
+            multitask_strategy,
+            yields,
+            interrupted_by,
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Placed {
+        Start,
+        Queue,
+        QueueAndSupersede,
+        Changed,
+        NotIdle,
+    }
+
+    fn placed(thread: &Thread, active_yields: Option<bool>, run: &NewRun) -> Placed {
+        match place(
+            thread.status,
+            thread.interrupted_by,
+            active_yields,
+            run.multitask_strategy,
+            run.yields,
+            run.interrupted_by,
+        ) {
+            Ok(Placement::Start) => Placed::Start,
+            Ok(Placement::Queue { supersede: false }) => Placed::Queue,
+            Ok(Placement::Queue { supersede: true }) => Placed::QueueAndSupersede,
+            Err(Refusal::Changed) => Placed::Changed,
+            Err(Refusal::NotIdle) => Placed::NotIdle,
+            Err(refusal) => panic!("{refusal:?}"),
+        }
+    }
+
+    #[test]
+    fn an_idle_thread_starts_any_new_run() {
+        let idle = thread(ThreadStatus::Idle, None);
+
+        for (strategy, yields) in [
+            (MultitaskStrategy::Reject, false),
+            (MultitaskStrategy::Enqueue, true),
+            (MultitaskStrategy::Steer, false),
+            (MultitaskStrategy::Now, false),
+        ] {
+            assert_eq!(
+                placed(&idle, None, &new_run(strategy, yields, None)),
+                Placed::Start
+            );
+        }
+    }
+
+    #[test]
+    fn a_paused_thread_starts_answers_and_peoples_runs_and_holds_runs_that_yield() {
+        let paused = thread(ThreadStatus::Interrupted, Some(run_id(1)));
+
+        for (run, want) in [
+            (
+                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(1))),
+                Placed::Start,
+            ),
+            (
+                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(9))),
+                Placed::Changed,
+            ),
+            (
+                new_run(MultitaskStrategy::Reject, false, None),
+                Placed::Start,
+            ),
+            (
+                new_run(MultitaskStrategy::Enqueue, true, None),
+                Placed::Queue,
+            ),
+            (
+                new_run(MultitaskStrategy::Reject, true, None),
+                Placed::NotIdle,
+            ),
+        ] {
+            assert_eq!(placed(&paused, None, &run), want, "{run:?}");
+        }
+    }
+
+    #[test]
+    fn a_busy_thread_queues_new_runs_and_supersedes_for_now_and_for_people() {
+        let busy = thread(ThreadStatus::Busy, None);
+
+        for (yielding, run, want) in [
+            (
+                false,
+                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(1))),
+                Placed::Changed,
+            ),
+            (
+                false,
+                new_run(MultitaskStrategy::Reject, false, None),
+                Placed::NotIdle,
+            ),
+            (
+                true,
+                new_run(MultitaskStrategy::Reject, false, None),
+                Placed::NotIdle,
+            ),
+            (
+                false,
+                new_run(MultitaskStrategy::Enqueue, false, None),
+                Placed::Queue,
+            ),
+            (
+                false,
+                new_run(MultitaskStrategy::Steer, false, None),
+                Placed::Queue,
+            ),
+            (
+                false,
+                new_run(MultitaskStrategy::Now, false, None),
+                Placed::QueueAndSupersede,
+            ),
+            (
+                true,
+                new_run(MultitaskStrategy::Enqueue, false, None),
+                Placed::QueueAndSupersede,
+            ),
+            (
+                true,
+                new_run(MultitaskStrategy::Enqueue, true, None),
+                Placed::Queue,
+            ),
+        ] {
+            assert_eq!(placed(&busy, Some(yielding), &run), want, "{run:?}");
+        }
+    }
 }

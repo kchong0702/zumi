@@ -2,16 +2,14 @@ use std::{collections::HashMap, time::Duration};
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
-use tokio::sync::mpsc::UnboundedReceiver;
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     models::{
-        CancelReason, Lease, MultitaskStrategy, Run, RunId, RunStatus, ThreadId, ThreadStatus,
+        CancelReason, Lease, MultitaskStrategy, Placement, Refusal, Run, RunId, RunStatus,
+        ThreadId, ThreadStatus, place,
     },
     proto::{Event, TakenRun, lease_response::Leased},
     signals::{self, Channel},
-    worker::{Control, Leases},
 };
 
 use super::{
@@ -78,12 +76,6 @@ pub(crate) struct NewRun {
     pub traceparent: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Placement {
-    Start,
-    Queue { supersede: bool },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ending {
     pub status: RunStatus,
@@ -108,7 +100,7 @@ impl Ending {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Held {
+pub(crate) struct RunningRun {
     pub run: LockedRun,
     pub attempt: i32,
     pub drains: i32,
@@ -116,43 +108,18 @@ pub(crate) struct Held {
     pub expired: bool,
 }
 
-pub(crate) struct Claim {
+#[derive(Debug, Clone)]
+pub(crate) struct ClaimedRun {
     pub lease: Lease,
     pub thread_id: ThreadId,
-    pub leased: Leased,
-    pub control: UnboundedReceiver<Control>,
+    pub input: Vec<u8>,
 }
 
-fn place(
-    thread: &LockedThread,
-    active: Option<&LockedRun>,
-    run: &NewRun,
-) -> Result<Placement, StorageError> {
-    let reject = run.multitask_strategy == MultitaskStrategy::Reject;
-
-    match (thread.status, run.interrupted_by) {
-        (ThreadStatus::Interrupted, Some(answered)) if thread.interrupted_by == Some(answered) => {
-            Ok(Placement::Start)
-        }
-        (status, Some(_)) => Err(StorageError::ThreadChanged {
-            status,
-            interrupted_by: thread.interrupted_by,
-        }),
-        (ThreadStatus::Idle, None) => Ok(Placement::Start),
-        (ThreadStatus::Interrupted, None) if !run.yields => Ok(Placement::Start),
-        (ThreadStatus::Interrupted | ThreadStatus::Busy, None) if reject => {
-            Err(StorageError::ThreadNotIdle {
-                status: thread.status,
-                active_run_id: active.map(|active| active.id),
-            })
-        }
-        (ThreadStatus::Interrupted, None) => Ok(Placement::Queue { supersede: false }),
-        (ThreadStatus::Busy, None) => Ok(Placement::Queue {
-            supersede: run.multitask_strategy == MultitaskStrategy::Now
-                || (!run.yields && active.is_some_and(|active| active.yields)),
-        }),
-        (ThreadStatus::Deleted, None) => Err(StorageError::ThreadNotFound),
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CancelState {
+    pub attempt: i32,
+    pub status: RunStatus,
+    pub cancel_reason: Option<CancelReason>,
 }
 
 pub(crate) async fn find(
@@ -332,7 +299,7 @@ pub(crate) async fn end(
         return Ok(());
     }
 
-    signals::notify(connection, Channel::Ends, &run.graph_id).await?;
+    signals::notify(connection, Channel::EndedRuns, &run.graph_id).await?;
     signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
 
     if run.status.is_active() {
@@ -486,7 +453,25 @@ pub(crate) async fn create(pool: &PgPool, run: NewRun) -> Result<(Run, bool), St
     }
 
     let active = lock_active_run(&mut transaction, run.thread_id).await?;
-    let placement = place(&thread, active.as_ref(), &run)?;
+    let placement = place(
+        thread.status,
+        thread.interrupted_by,
+        active.as_ref().map(|active| active.yields),
+        run.multitask_strategy,
+        run.yields,
+        run.interrupted_by,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Changed => StorageError::ThreadChanged {
+            status: thread.status,
+            interrupted_by: thread.interrupted_by,
+        },
+        Refusal::NotIdle => StorageError::ThreadNotIdle {
+            status: thread.status,
+            active_run_id: active.as_ref().map(|active| active.id),
+        },
+        Refusal::NotFound => StorageError::ThreadNotFound,
+    })?;
 
     if !insert(&mut transaction, &run).await? {
         return Err(StorageError::RunOnOtherThread);
@@ -732,14 +717,10 @@ pub(crate) async fn steered(
 }
 
 pub(crate) async fn claim(
-    pool: &PgPool,
-    leases: &Leases,
+    connection: &mut PgConnection,
     graph_ids: &[String],
-    stopping: &CancellationToken,
-) -> Result<Option<Claim>, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-
-    let Some(claimed) = sqlx::query!(
+) -> Result<Option<ClaimedRun>, sqlx::Error> {
+    let claimed = sqlx::query!(
         r#"
             UPDATE runs
             SET status = 'running', attempt = attempt + 1, heartbeat_at = now(),
@@ -755,53 +736,47 @@ pub(crate) async fn claim(
         "#,
         graph_ids
     )
-    .fetch_optional(&mut *transaction)
-    .await?
-    else {
-        return Ok(None);
-    };
+    .fetch_optional(connection)
+    .await?;
 
-    if stopping.is_cancelled() {
-        return Ok(None);
-    }
+    Ok(claimed.map(|claimed| ClaimedRun {
+        lease: Lease {
+            run_id: claimed.id,
+            attempt: claimed.attempt,
+        },
+        thread_id: claimed.thread_id,
+        input: claimed.input,
+    }))
+}
 
-    let lease = Lease {
-        run_id: claimed.id,
-        attempt: claimed.attempt,
-    };
+pub(crate) async fn leased(
+    connection: &mut PgConnection,
+    claimed: ClaimedRun,
+) -> Result<Leased, sqlx::Error> {
+    let ClaimedRun {
+        lease,
+        thread_id,
+        input,
+    } = claimed;
 
-    let run = find(&mut transaction, lease.run_id)
+    let run = find(&mut *connection, lease.run_id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
-    let resuming = checkpoints::resuming(&mut transaction, claimed.thread_id, lease.run_id).await?;
+    let resuming = checkpoints::resuming(&mut *connection, thread_id, lease.run_id).await?;
     let steered = if lease.attempt > 1 {
-        steered(&mut transaction, lease.run_id).await?
+        steered(&mut *connection, lease.run_id).await?
     } else {
         Vec::new()
     };
 
-    signals::notify(&mut transaction, Channel::Events, &lease.run_id.to_string()).await?;
+    signals::notify(connection, Channel::Events, &lease.run_id.to_string()).await?;
 
-    let control = leases.hold(lease);
-
-    if let Err(error) = transaction.commit().await {
-        leases.release(lease);
-        return Err(error);
-    }
-
-    leases.confirm(lease);
-
-    Ok(Some(Claim {
-        lease,
-        thread_id: claimed.thread_id,
-        leased: Leased {
-            run: Some(run.into()),
-            input: claimed.input,
-            resuming,
-            steered,
-        },
-        control,
-    }))
+    Ok(Leased {
+        run: Some(run.into()),
+        input,
+        resuming,
+        steered,
+    })
 }
 
 pub(crate) async fn take_steers(
@@ -879,7 +854,7 @@ pub(crate) async fn lock_held(
     connection: &mut PgConnection,
     lease: Lease,
     dead_after: Duration,
-) -> Result<Option<Held>, sqlx::Error> {
+) -> Result<Option<RunningRun>, sqlx::Error> {
     let held = sqlx::query!(
         r#"
             SELECT id AS "id: RunId", thread_id AS "thread_id: ThreadId", graph_id,
@@ -897,7 +872,7 @@ pub(crate) async fn lock_held(
     .fetch_optional(connection)
     .await?;
 
-    Ok(held.map(|held| Held {
+    Ok(held.map(|held| RunningRun {
         run: LockedRun {
             id: held.id,
             thread_id: held.thread_id,
@@ -966,8 +941,9 @@ pub(crate) async fn renew(
 pub(crate) async fn cancel_state(
     pool: &PgPool,
     run_id: RunId,
-) -> Result<Option<(i32, RunStatus, Option<CancelReason>)>, sqlx::Error> {
-    let run = sqlx::query!(
+) -> Result<Option<CancelState>, sqlx::Error> {
+    sqlx::query_as!(
+        CancelState,
         r#"
             SELECT attempt, status AS "status: RunStatus",
                 cancel_reason AS "cancel_reason: CancelReason"
@@ -977,9 +953,7 @@ pub(crate) async fn cancel_state(
         run_id as RunId
     )
     .fetch_optional(pool)
-    .await?;
-
-    Ok(run.map(|run| (run.attempt, run.status, run.cancel_reason)))
+    .await
 }
 
 pub(crate) async fn expired(
@@ -1070,177 +1044,4 @@ pub(crate) async fn acknowledge_ended(
     transaction.commit().await?;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use uuid::Uuid;
-
-    use super::{
-        LockedRun, LockedThread, MultitaskStrategy, NewRun, Placement, RunId, RunStatus,
-        StorageError, ThreadId, ThreadStatus, place,
-    };
-
-    fn run_id(n: u128) -> RunId {
-        Uuid::from_u128(n).to_string().parse().unwrap()
-    }
-
-    fn thread(status: ThreadStatus, interrupted_by: Option<RunId>) -> LockedThread {
-        LockedThread {
-            id: Uuid::from_u128(100)
-                .to_string()
-                .parse::<ThreadId>()
-                .unwrap(),
-            status,
-            interrupted_by,
-        }
-    }
-
-    fn active(yields: bool) -> LockedRun {
-        LockedRun {
-            id: run_id(1),
-            thread_id: thread(ThreadStatus::Busy, None).id,
-            graph_id: "agent".to_owned(),
-            status: RunStatus::Running,
-            yields,
-        }
-    }
-
-    fn new_run(
-        multitask_strategy: MultitaskStrategy,
-        yields: bool,
-        interrupted_by: Option<RunId>,
-    ) -> NewRun {
-        NewRun {
-            id: run_id(2),
-            thread_id: thread(ThreadStatus::Idle, None).id,
-            graph_id: "agent".to_owned(),
-            input: Vec::new(),
-            multitask_strategy,
-            yields,
-            interrupted_by,
-            traceparent: None,
-        }
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    enum Placed {
-        Start,
-        Queue,
-        QueueAndSupersede,
-        Changed,
-        NotIdle,
-    }
-
-    fn placed(thread: &LockedThread, active: Option<&LockedRun>, run: &NewRun) -> Placed {
-        match place(thread, active, run) {
-            Ok(Placement::Start) => Placed::Start,
-            Ok(Placement::Queue { supersede: false }) => Placed::Queue,
-            Ok(Placement::Queue { supersede: true }) => Placed::QueueAndSupersede,
-            Err(StorageError::ThreadChanged { .. }) => Placed::Changed,
-            Err(StorageError::ThreadNotIdle { .. }) => Placed::NotIdle,
-            Err(error) => panic!("{error}"),
-        }
-    }
-
-    #[test]
-    fn an_idle_thread_starts_any_new_run() {
-        let idle = thread(ThreadStatus::Idle, None);
-
-        for (strategy, yields) in [
-            (MultitaskStrategy::Reject, false),
-            (MultitaskStrategy::Enqueue, true),
-            (MultitaskStrategy::Steer, false),
-            (MultitaskStrategy::Now, false),
-        ] {
-            assert_eq!(
-                placed(&idle, None, &new_run(strategy, yields, None)),
-                Placed::Start
-            );
-        }
-    }
-
-    #[test]
-    fn a_paused_thread_starts_answers_and_peoples_runs_and_holds_runs_that_yield() {
-        let paused = thread(ThreadStatus::Interrupted, Some(run_id(1)));
-
-        for (run, want) in [
-            (
-                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(1))),
-                Placed::Start,
-            ),
-            (
-                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(9))),
-                Placed::Changed,
-            ),
-            (
-                new_run(MultitaskStrategy::Reject, false, None),
-                Placed::Start,
-            ),
-            (
-                new_run(MultitaskStrategy::Enqueue, true, None),
-                Placed::Queue,
-            ),
-            (
-                new_run(MultitaskStrategy::Reject, true, None),
-                Placed::NotIdle,
-            ),
-        ] {
-            assert_eq!(placed(&paused, None, &run), want, "{run:?}");
-        }
-    }
-
-    #[test]
-    fn a_busy_thread_queues_new_runs_and_supersedes_for_now_and_for_people() {
-        let busy = thread(ThreadStatus::Busy, None);
-
-        for (yielding, run, want) in [
-            (
-                false,
-                new_run(MultitaskStrategy::Enqueue, false, Some(run_id(1))),
-                Placed::Changed,
-            ),
-            (
-                false,
-                new_run(MultitaskStrategy::Reject, false, None),
-                Placed::NotIdle,
-            ),
-            (
-                true,
-                new_run(MultitaskStrategy::Reject, false, None),
-                Placed::NotIdle,
-            ),
-            (
-                false,
-                new_run(MultitaskStrategy::Enqueue, false, None),
-                Placed::Queue,
-            ),
-            (
-                false,
-                new_run(MultitaskStrategy::Steer, false, None),
-                Placed::Queue,
-            ),
-            (
-                false,
-                new_run(MultitaskStrategy::Now, false, None),
-                Placed::QueueAndSupersede,
-            ),
-            (
-                true,
-                new_run(MultitaskStrategy::Enqueue, false, None),
-                Placed::QueueAndSupersede,
-            ),
-            (
-                true,
-                new_run(MultitaskStrategy::Enqueue, true, None),
-                Placed::Queue,
-            ),
-        ] {
-            assert_eq!(
-                placed(&busy, Some(&active(yielding)), &run),
-                want,
-                "{run:?}"
-            );
-        }
-    }
 }

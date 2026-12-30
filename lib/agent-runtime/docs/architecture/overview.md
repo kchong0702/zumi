@@ -14,7 +14,7 @@ flowchart LR
     signals[signals: one LISTEN connection]
   end
   storage --> db[(agent_runtime schema)]
-  db -- "NOTIFY run_pending, run_cancels, run_events, run_ends" --> signals
+  db -- "NOTIFY run_pending, run_cancels, run_events, ended_runs" --> signals
   signals --> worker
   signals --> runs
 ```
@@ -68,7 +68,7 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 
 The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into a `now` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
-Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
+Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `ended_runs` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 
 ## Leases
 
@@ -100,7 +100,7 @@ The sweep runs every `leases.sweep_interval` in every process. It hands back run
 
 ## End notices
 
-A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ended_runs.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
+A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ended_runs.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `ended_runs` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
 
 `DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeEndedRuns` of its last run.
 
@@ -114,7 +114,7 @@ A write through `PutCheckpoint` or `PutWrites` is refused with `THREAD_NOT_IDLE`
 
 ## Signals
 
-One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`, `run_events` and `run_ends`, and passes each notice to every waiting call. When the connection drops and comes back, waiting calls are told they may have missed notices and read the tables again, and they read them every `streams.poll_interval` anyway.
+One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`, `run_events` and `ended_runs`, and passes each notice to every waiting call. When the connection drops and comes back, waiting calls are told they may have missed notices and read the tables again, and they read them every `streams.poll_interval` anyway.
 
 ## Start and stop
 

@@ -1,12 +1,12 @@
 use sqlx::PgPool;
 
 use crate::{
-    config::Leases,
+    config,
     models::{CancelReason, Lease, Run, RunStatus},
-    proto::Event,
+    proto::{Event, lease_request::Finish},
     storage::{
         events::insert_events,
-        runs::{Ending, Held, end, find, hand_back, lock_held, step_aside, thread_id_of},
+        runs::{Ending, RunningRun, end, find, hand_back, lock_held, step_aside, thread_id_of},
         threads::lock_thread,
     },
 };
@@ -33,6 +33,34 @@ enum Outcome {
     Pending { drain: bool },
 }
 
+pub(crate) fn ending(finish: Finish) -> Result<Ending, WorkerError> {
+    let status = RunStatus::try_from(finish.status())
+        .ok()
+        .filter(|status| status.is_ended())
+        .ok_or_else(|| {
+            WorkerError::InvalidFrame("Finish needs the status the run ended with".to_owned())
+        })?;
+
+    if finish
+        .error_code
+        .as_deref()
+        .is_some_and(|code| [ATTEMPTS_EXHAUSTED, DRAINS_EXHAUSTED].contains(&code))
+    {
+        return Err(WorkerError::InvalidFrame(
+            "Finish can't use an error code the runtime reserves".to_owned(),
+        ));
+    }
+
+    Ok(Ending {
+        status,
+        cancel_reason: None,
+        taken_by: None,
+        error_code: finish.error_code,
+        error: finish.error,
+        result: finish.result,
+    })
+}
+
 fn failed(error_code: &str, error: String) -> Ending {
     Ending {
         status: RunStatus::Error,
@@ -44,7 +72,11 @@ fn failed(error_code: &str, error: String) -> Ending {
     }
 }
 
-fn outcome(held: &Held, closing: Closing, leases: &Leases) -> Result<Option<Outcome>, WorkerError> {
+fn outcome(
+    held: &RunningRun,
+    closing: Closing,
+    settings: &config::Leases,
+) -> Result<Option<Outcome>, WorkerError> {
     let stop = |ending: Ending| {
         if held.run.yields && held.cancel_reason == Some(CancelReason::Superseded) {
             Outcome::StepAside
@@ -63,17 +95,17 @@ fn outcome(held: &Held, closing: Closing, leases: &Leases) -> Result<Option<Outc
         (Closing::Finish(ending), Some(_)) if ending.status == RunStatus::Cancelled => stop(ending),
         (Closing::Finish(ending), _) => Outcome::End(ending),
         (_, Some(reason)) => stop(Ending::cancelled(reason)),
-        (Closing::Requeue, None) if held.drains >= leases.max_drains => Outcome::End(failed(
+        (Closing::Requeue, None) if held.drains >= settings.max_drains => Outcome::End(failed(
             DRAINS_EXHAUSTED,
-            format!("the run was handed back {} times", leases.max_drains),
+            format!("the run was handed back {} times", settings.max_drains),
         )),
         (Closing::Requeue | Closing::Recover, None) => Outcome::Pending { drain: true },
         (Closing::Abandon | Closing::Expire, None)
-            if held.attempt - held.drains >= leases.max_attempts =>
+            if held.attempt - held.drains >= settings.max_attempts =>
         {
             Outcome::End(failed(
                 ATTEMPTS_EXHAUSTED,
-                format!("the run's lease was lost {} times", leases.max_attempts),
+                format!("the run's lease was lost {} times", settings.max_attempts),
             ))
         }
         (Closing::Abandon | Closing::Expire, None) => Outcome::Pending { drain: false },
@@ -87,7 +119,7 @@ pub(crate) async fn close_lease(
     lease: Lease,
     closing: Closing,
     events: &[Event],
-    leases: &Leases,
+    settings: &config::Leases,
 ) -> Result<Option<Run>, WorkerError> {
     let mut transaction = pool.begin().await?;
 
@@ -97,11 +129,11 @@ pub(crate) async fn close_lease(
 
     lock_thread(&mut transaction, thread_id).await?;
 
-    let Some(held) = lock_held(&mut transaction, lease, leases.dead_after).await? else {
+    let Some(held) = lock_held(&mut transaction, lease, settings.dead_after).await? else {
         return Ok(None);
     };
 
-    let Some(outcome) = outcome(&held, closing, leases)? else {
+    let Some(outcome) = outcome(&held, closing, settings)? else {
         return Ok(None);
     };
 
@@ -127,16 +159,16 @@ mod tests {
     use uuid::Uuid;
 
     use crate::{
-        config::Leases,
+        config,
         models::{CancelReason, RunStatus},
-        storage::runs::{Ending, LockedRun},
+        storage::runs::{Ending, LockedRun, RunningRun},
         worker::WorkerError,
     };
 
-    use super::{ATTEMPTS_EXHAUSTED, Closing, DRAINS_EXHAUSTED, Held, Outcome, failed, outcome};
+    use super::{ATTEMPTS_EXHAUSTED, Closing, DRAINS_EXHAUSTED, Outcome, failed, outcome};
 
-    fn leases() -> Leases {
-        Leases {
+    fn settings() -> config::Leases {
+        config::Leases {
             heartbeat: Duration::from_secs(10),
             dead_after: Duration::from_secs(30),
             sweep_interval: Duration::from_secs(15),
@@ -146,8 +178,13 @@ mod tests {
         }
     }
 
-    fn held(yields: bool, attempt: i32, drains: i32, cancel_reason: Option<CancelReason>) -> Held {
-        Held {
+    fn held(
+        yields: bool,
+        attempt: i32,
+        drains: i32,
+        cancel_reason: Option<CancelReason>,
+    ) -> RunningRun {
+        RunningRun {
             run: LockedRun {
                 id: Uuid::from_u128(1).to_string().parse().unwrap(),
                 thread_id: Uuid::from_u128(2).to_string().parse().unwrap(),
@@ -173,8 +210,8 @@ mod tests {
         }
     }
 
-    fn decide(held: &Held, closing: Closing) -> Option<Outcome> {
-        outcome(held, closing, &leases()).unwrap()
+    fn decide(held: &RunningRun, closing: Closing) -> Option<Outcome> {
+        outcome(held, closing, &settings()).unwrap()
     }
 
     #[test]
@@ -203,7 +240,7 @@ mod tests {
         let refused = outcome(
             &held(false, 1, 0, None),
             Closing::Finish(finished(RunStatus::Cancelled)),
-            &leases(),
+            &settings(),
         );
 
         assert!(matches!(refused, Err(WorkerError::InvalidFrame(_))));
@@ -290,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_sweep_leaves_a_lease_that_was_renewed() {
-        let renewed = Held {
+        let renewed = RunningRun {
             expired: false,
             ..held(false, 1, 0, Some(CancelReason::Requested))
         };

@@ -17,18 +17,18 @@ pub(crate) enum Channel {
     Pending,
     Cancels,
     Events,
-    Ends,
+    EndedRuns,
 }
 
 impl Channel {
-    const ALL: [Self; 4] = [Self::Pending, Self::Cancels, Self::Events, Self::Ends];
+    const ALL: [Self; 4] = [Self::Pending, Self::Cancels, Self::Events, Self::EndedRuns];
 
     fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "run_pending",
             Self::Cancels => "run_cancels",
             Self::Events => "run_events",
-            Self::Ends => "run_ends",
+            Self::EndedRuns => "ended_runs",
         }
     }
 }
