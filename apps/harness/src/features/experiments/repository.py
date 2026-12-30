@@ -40,7 +40,7 @@ async def create_experiment(
     files: dict[str, str],
     code_sha256: str,
     author: Author,
-    run_id: str | None,
+    run_id: UUID | None,
 ) -> ExperimentRead:
     """Records a declared experiment and returns it with its id"""
     async with sessions.begin() as session:
@@ -151,7 +151,7 @@ async def list_experiment_runs(
 
 
 async def list_run_results(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ) -> dict[int, dict[str, float]]:
     """The metrics each experiment run the research agent started in run_id logged, by
     experiment run id"""

@@ -236,7 +236,7 @@ def _publish_wake(database: Engine, attempts: int = 0) -> None:
                 "'runId', runs.id, 'threadId', task.parent_thread_id), :attempts"
                 " FROM runs, threads AS task"
                 " WHERE task.kind = 'research' AND task.parent_thread_id IS NOT NULL"
-                " AND runs.id NOT IN (SELECT message->>'runId' FROM outbox"
+                " AND runs.id::text NOT IN (SELECT message->>'runId' FROM outbox"
                 " WHERE subject = 'threads.wake') LIMIT 1"
                 " RETURNING message->>'runId' AS run_id) SELECT pg_notify("
                 "current_schema() || '.run_wakes', run_id) FROM wake"
@@ -387,9 +387,9 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     assert listed["elapsedS"] > 0
     assert {**listed, "elapsedS": 0} == {
         "threadId": task_id,
-        "runId": _rows(database, "SELECT id FROM runs WHERE status = 'interrupted'")[0][
-            "id"
-        ],
+        "runId": _rows(
+            database, "SELECT id::text FROM runs WHERE status = 'interrupted'"
+        )[0]["id"],
         "status": "awaiting_approval",
         "question": QUESTION,
         "elapsedS": 0,
@@ -1590,20 +1590,20 @@ def test_a_wake_whose_process_died_after_zumi_answered_ends_with_that_answer(
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     worked = Runner._work
     ended = events._end
-    wakes: set[str] = set()
+    wakes: set[UUID] = set()
     died = threading.Event()
 
     def work(self: Runner, served: Any, turn: Any, *args: Any, **kwargs: Any) -> None:
         """Works as the runner does, noting each wake run"""
         if kwargs["client_id"] == WAKE_CLIENT:
-            wakes.add(turn.run_id)
+            wakes.add(UUID(turn.run_id))
         worked(self, served, turn, *args, **kwargs)
 
     async def end(
         connection: Any,
         event_stream: RunEventStream,
         owner: str,
-        run_id: str,
+        run_id: UUID,
         tally: Any,
         event: Any,
         on_end: Any,
@@ -1650,21 +1650,21 @@ def test_a_wake_with_no_news_whose_process_died_at_its_end_repeats_no_answer(
     research = ScriptedChatModel(replies=[WRITE_PLAN])
     worked = Runner._work
     ended = events._end
-    wakes: set[str] = set()
+    wakes: set[UUID] = set()
     armed = threading.Event()
     died = threading.Event()
 
     def work(self: Runner, served: Any, turn: Any, *args: Any, **kwargs: Any) -> None:
         """Works as the runner does, noting each wake run"""
         if kwargs["client_id"] == WAKE_CLIENT:
-            wakes.add(turn.run_id)
+            wakes.add(UUID(turn.run_id))
         worked(self, served, turn, *args, **kwargs)
 
     async def end(
         connection: Any,
         event_stream: RunEventStream,
         owner: str,
-        run_id: str,
+        run_id: UUID,
         tally: Any,
         event: Any,
         on_end: Any,
@@ -1958,7 +1958,7 @@ def test_zumi_gets_the_report_of_a_task_that_ends_while_it_cancels_it(
     )
 
     async def cancel_and_wait(
-        self: Runner, agent: str, thread_id: str, run_id: str, wait_s: float
+        self: Runner, agent: str, thread_id: str, run_id: UUID, wait_s: float
     ) -> bool:
         """Lets the task's run finish in place of cancelling it, and waits for its
         end"""

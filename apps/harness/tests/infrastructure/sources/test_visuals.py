@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -63,7 +64,7 @@ def _youtube(asked: list[str], status: int = 200) -> httpx.MockTransport:
 
 
 async def _transcript(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, wiki: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, wiki: Path
 ) -> str:
     read = await SourceReader(
         sessions,
@@ -93,7 +94,7 @@ def _part(
 
 async def _check(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     page: str,
     transport: httpx.AsyncBaseTransport,
@@ -107,7 +108,7 @@ async def _check(
 
 
 async def test_a_video_part_playing_the_lines_it_quotes_passes(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
     asked: list[str] = []
@@ -130,7 +131,7 @@ async def test_a_video_part_playing_the_lines_it_quotes_passes(
 
 
 async def test_a_video_part_is_read_as_a_browser_reads_its_html(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
     part = _part(0, 9, CAPTIONS[:2], f"[{snapshot}:1-2]")
@@ -157,7 +158,7 @@ async def test_a_video_part_is_read_as_a_browser_reads_its_html(
 )
 async def test_a_video_part_with_another_attribute_fails(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     attributes: str,
 ):
@@ -179,7 +180,7 @@ async def test_a_video_part_with_another_attribute_fails(
 
 
 async def test_a_video_part_may_quote_some_of_the_lines_it_plays(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
 
@@ -195,7 +196,7 @@ async def test_a_video_part_may_quote_some_of_the_lines_it_plays(
 
 
 async def test_a_video_part_ending_on_the_last_caption_plays_to_the_end(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
 
@@ -226,7 +227,7 @@ async def test_a_video_part_ending_on_the_last_caption_plays_to_the_end(
 
 
 async def test_a_video_part_quoting_a_line_not_in_the_transcript_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
     asked: list[str] = []
@@ -256,7 +257,7 @@ async def test_a_video_part_quoting_a_line_not_in_the_transcript_fails(
 
 
 async def test_a_video_part_whose_times_are_not_its_lines_times_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
 
@@ -279,7 +280,7 @@ async def test_a_video_part_whose_times_are_not_its_lines_times_fails(
 
 
 async def test_a_video_part_of_a_video_youtube_wont_embed_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
 
@@ -301,7 +302,7 @@ async def test_a_video_part_of_a_video_youtube_wont_embed_fails(
 
 
 async def test_a_video_part_quoting_another_videos_captions_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
 
@@ -334,7 +335,7 @@ async def test_a_video_part_quoting_another_videos_captions_fails(
     ],
 )
 async def test_media_no_source_traces_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, page: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, page: str
 ):
     failures = await _check(sessions, run_id, tmp_path, page, _youtube([]))
 
@@ -351,13 +352,13 @@ async def test_media_no_source_traces_fails(
     ],
 )
 async def test_the_wikis_own_images_and_code_pass(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, page: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, page: str
 ):
     assert await _check(sessions, run_id, tmp_path, page, _youtube([])) == {}
 
 
 async def test_media_the_page_had_before_the_run_is_not_checked(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     asked: list[str] = []
     kept = "![A pod](https://upload.wikimedia.org/pod.gif)\n"
@@ -371,7 +372,7 @@ async def test_media_the_page_had_before_the_run_is_not_checked(
 
 
 async def test_a_page_adding_more_video_parts_than_allowed_fails_without_asking_youtube(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     snapshot = await _transcript(sessions, run_id, tmp_path)
     part = _part(0, 9, CAPTIONS[:2], f"[{snapshot}:1-2]")
@@ -399,7 +400,7 @@ async def test_a_page_adding_more_video_parts_than_allowed_fails_without_asking_
 
 async def test_pages_are_read_off_the_event_loop(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):

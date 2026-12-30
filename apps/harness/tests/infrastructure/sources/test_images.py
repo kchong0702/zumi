@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -71,7 +72,7 @@ def _libraries(
 
 def _reader(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     transport: httpx.MockTransport,
 ) -> SourceReader:
@@ -93,7 +94,7 @@ def _reader(
 
 
 async def test_commons_finds_images_with_their_author_and_licence(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     asked: list[str] = []
     reader = _reader(sessions, run_id, tmp_path, _libraries(asked))
@@ -119,7 +120,7 @@ async def test_commons_finds_images_with_their_author_and_licence(
 
 
 async def test_commons_too_busy_to_search_says_so(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(
         sessions, run_id, tmp_path, _libraries([], commons="commons_busy.json")
@@ -135,7 +136,7 @@ async def test_commons_too_busy_to_search_says_so(
 
 
 async def test_openverse_finds_images_with_their_author_and_licence(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     asked: list[str] = []
     reader = _reader(sessions, run_id, tmp_path, _libraries(asked))
@@ -160,7 +161,7 @@ async def test_openverse_finds_images_with_their_author_and_licence(
 
 async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -200,7 +201,7 @@ async def test_a_saved_image_lands_in_the_wiki_and_the_ledger_with_its_source(
 
 async def test_an_image_saved_from_a_page_is_no_version_of_its_text(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -235,7 +236,7 @@ async def test_an_image_saved_from_a_page_is_no_version_of_its_text(
 
 
 async def test_a_file_that_is_no_image_is_not_saved(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(sessions, run_id, tmp_path, _libraries([], file_type="text/html"))
 
@@ -249,7 +250,7 @@ async def test_a_file_that_is_no_image_is_not_saved(
 
 
 async def test_a_saved_image_no_page_shows_is_taken_out_of_the_wiki(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(sessions, run_id, tmp_path, _libraries([]))
     _, path = await reader.save_image("commons", "File:Tcp-handshake.svg")
@@ -263,7 +264,7 @@ async def test_a_saved_image_no_page_shows_is_taken_out_of_the_wiki(
 
 
 async def _check(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, wiki: Path, page: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, wiki: Path, page: str
 ) -> dict[str, list[str]]:
     (wiki / "pods.md").write_text(page)
     return await visuals_traced(
@@ -278,7 +279,7 @@ async def _check(
 
 
 async def test_a_saved_image_shown_with_its_source_line_passes(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(sessions, run_id, tmp_path, _libraries([]))
     await reader.save_image("commons", "File:Tcp-handshake.svg")
@@ -295,7 +296,7 @@ async def test_a_saved_image_shown_with_its_source_line_passes(
 
 
 async def test_a_saved_image_without_its_source_line_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(sessions, run_id, tmp_path, _libraries([]))
     await reader.save_image("commons", "File:Tcp-handshake.svg")
@@ -346,7 +347,7 @@ async def test_a_saved_image_without_its_source_line_fails(
 )
 async def test_a_saved_image_shown_another_way_fails(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     page: str,
     reason: str,
@@ -355,7 +356,7 @@ async def test_a_saved_image_shown_another_way_fails(
 
 
 async def test_an_image_whose_library_wrote_line_breaks_passes_with_its_source_line(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     libraries = _libraries([])
 

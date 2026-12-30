@@ -187,7 +187,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         self,
         reader: SourceReader,
         sessions: async_sessionmaker[AsyncSession],
-        run_id: str,
+        run_id: UUID,
         wiki_settings: WikiSettings,
         wiki: Path | None,
         notes: Callable[[Mapping[str, Any], set[str]], Awaitable[dict[str, Any]]]

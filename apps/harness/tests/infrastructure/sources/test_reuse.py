@@ -1,10 +1,11 @@
 import asyncio
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.core.config import SourcesSettings
 from src.infrastructure.sources import SourceUnreadable
@@ -22,9 +23,9 @@ PODS = "https://example.org/pods"
 PAGES = {PODS: (200, "text/html", ARTICLE)}
 
 
-def _run_of(database: Engine, user: str) -> str:
+def _run_of(database: Engine, user: str) -> UUID:
     """A new run of a new research thread of user"""
-    run = str(uuid4())
+    run = uuid7()
     with database.begin() as connection:
         thread = connection.execute(
             text(
@@ -45,7 +46,7 @@ def _run_of(database: Engine, user: str) -> str:
 
 async def test_a_snapshot_an_earlier_run_fetched_is_reused_without_the_web(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -77,7 +78,7 @@ async def test_a_snapshot_an_earlier_run_fetched_is_reused_without_the_web(
 
 async def test_a_source_reused_then_asked_for_again_is_not_fetched_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -97,7 +98,7 @@ async def test_a_source_reused_then_asked_for_again_is_not_fetched_again(
 
 async def test_an_out_of_date_reuse_asked_for_again_is_fetched_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -118,7 +119,7 @@ async def test_an_out_of_date_reuse_asked_for_again_is_fetched_again(
 
 async def test_another_users_snapshot_is_never_reused(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -133,7 +134,7 @@ async def test_another_users_snapshot_is_never_reused(
 
 async def test_a_later_version_of_the_source_with_other_text_is_reported(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -162,7 +163,7 @@ async def test_a_later_version_of_the_source_with_other_text_is_reported(
 
 async def test_the_latest_read_of_a_snapshot_is_the_one_reused(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -187,7 +188,7 @@ async def test_the_latest_read_of_a_snapshot_is_the_one_reused(
 
 async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -211,7 +212,7 @@ async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot(
 
 async def test_a_snippet_is_a_version_never_compared_as_the_sources_text(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -235,7 +236,7 @@ async def test_a_snippet_is_a_version_never_compared_as_the_sources_text(
 
 async def test_two_runs_adding_versions_at_once_get_one_each(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -258,7 +259,7 @@ async def test_two_runs_adding_versions_at_once_get_one_each(
 
 async def test_page_notes_are_written_once_and_reused_without_the_note_model(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):

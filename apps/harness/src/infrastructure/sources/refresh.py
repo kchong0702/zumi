@@ -1,6 +1,7 @@
 import re
 from datetime import timedelta
 from functools import partial
+from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -79,7 +80,7 @@ def outdated_claims(page: str, old_ids: list[str]) -> str:
 
 
 async def record_cited_sources(
-    first_check_days: int, session: AsyncSession, run_id: str
+    first_check_days: int, session: AsyncSession, run_id: UUID
 ) -> None:
     """Marks the reads run_id cited and has each of their sources that may change
     checked first_check_days from now, in session's transaction"""
@@ -125,7 +126,7 @@ class ResearchSourceChecker:
         try:
             fresh = await SourceReader(
                 self._sessions,
-                "",
+                None,
                 self._sources,
                 self._transport,
                 self._captions,

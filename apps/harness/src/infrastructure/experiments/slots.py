@@ -16,7 +16,7 @@ class ExperimentSlots:
         self._held: Counter[str] = Counter()
 
     @contextmanager
-    def held(self, user_id: UUID, run_id: str | None) -> Iterator[None]:
+    def held(self, user_id: UUID, run_id: UUID | None) -> Iterator[None]:
         """Holds a slot while one of the user's experiments runs, in run run_id or,
         when none, from the editor; raises ExperimentUnrunnable when the process runs
         max_running already, the user max_running_per_user or the run

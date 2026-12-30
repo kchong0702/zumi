@@ -12,7 +12,7 @@ class MemoryStore(Protocol):
         ...
 
     async def retain(
-        self, user_id: UUID, run_id: str, message_id: str, text: str
+        self, user_id: UUID, run_id: UUID, message_id: str, text: str
     ) -> None:
         """Keeps what the user said about themselves in text in their run run_id;
         retaining message_id again replaces what it kept"""

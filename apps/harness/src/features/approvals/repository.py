@@ -122,7 +122,7 @@ async def _list(
     first: ColumnElement[datetime],
     end: ColumnElement[datetime],
     expires_after: timedelta,
-    but: str | None = None,
+    but: UUID | None = None,
 ) -> list[Approval]:
     """The approvals of the thread's runs from first until end, oldest first, as those
     runs and the one at end, all leaving out the run but, settled them"""
@@ -207,7 +207,7 @@ async def list_latest_approvals(
     session: AsyncSession,
     thread_id: UUID,
     expires_after: timedelta,
-    but: str | None = None,
+    but: UUID | None = None,
 ) -> list[Approval]:
     """The approvals since the thread's latest run that wasn't an answer, leaving out
     the run but; only these can wait for the user"""
@@ -227,7 +227,7 @@ async def list_waiting_approvals(
     session: AsyncSession,
     thread_id: UUID,
     expires_after: timedelta,
-    but: str | None = None,
+    but: UUID | None = None,
 ) -> dict[str, Approval]:
     """The thread's approvals that wait for the user, by id, leaving out the run but"""
     return {

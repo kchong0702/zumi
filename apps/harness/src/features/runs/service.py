@@ -116,6 +116,7 @@ class RunService:
     async def _answers(
         self,
         user_id: UUID,
+        run_id: UUID,
         run: RunAgentInput,
         message: UserMessage | None,
         props: ForwardedProps,
@@ -124,9 +125,7 @@ class RunService:
     ) -> Answers:
         """The user's answers to what waits for them: the run's resume, or a yes to the
         action they were shown when the whole message is one; none otherwise"""
-        if not served.asks_approval or await get_run(
-            self._sessions, user_id, run.run_id
-        ):
+        if not served.asks_approval or await get_run(self._sessions, user_id, run_id):
             return Answers(resume=run.resume or [])
         async with self._sessions() as session:
             waiting = await list_waiting_approvals(
@@ -207,7 +206,7 @@ class RunService:
         thread = await self._threads.get(user_id, str(run.thread_id))
         return self._agents[thread.kind]
 
-    async def get(self, user_id: UUID, run_id: str) -> RunRead:
+    async def get(self, user_id: UUID, run_id: UUID) -> RunRead:
         """One of the user's runs; 404 when they have none by that id"""
         found = await get_run(self._sessions, user_id, run_id)
         if found is None:
@@ -221,22 +220,24 @@ class RunService:
         message: UserMessage | None,
         props: ForwardedProps,
         token: str,
-    ) -> str:
+    ) -> UUID:
         """Queues the message or the resume as a run on the user's thread, or finds it;
         422 for a non-UUID id or a misplaced refresh, 409 for a taken id or busy thread"""
         thread = await self._threads.get(user.id, run.thread_id)
         served = self._agents[thread.kind]
-        saving = await self._answer_to_save(message, props, thread, served)
-        answered = await self._answers(user.id, run, message, props, thread, served)
         try:
-            canonical = str(UUID(run.run_id)) == run.run_id
+            run_id = UUID(run.run_id)
         except ValueError:
-            canonical = False
-        if not canonical:
+            run_id = None
+        if run_id is None or str(run_id) != run.run_id:
             raise InvalidInput("A run id must be a UUID, lowercase with hyphens")
-        found = await get_run(self._sessions, user.id, run.run_id)
+        saving = await self._answer_to_save(message, props, thread, served)
+        answered = await self._answers(
+            user.id, run_id, run, message, props, thread, served
+        )
+        found = await get_run(self._sessions, user.id, run_id)
         if found is not None and found.thread_id == thread.id:
-            return run.run_id
+            return run_id
         if found is not None:
             raise RunRefused("The run id is taken", None)
         if (
@@ -278,7 +279,7 @@ class RunService:
             )
         except RunExists as error:
             if error.thread_id == thread.id:
-                return run.run_id
+                return run_id
             raise RunRefused("The run id is taken", None) from error
         except ApprovalNotWaiting as error:
             raise RunRefused(
@@ -290,7 +291,7 @@ class RunService:
             ) from error
         for tool in answered.always_allowed:
             await always_allow(self._learner_store(), user.id, tool)
-        return run.run_id
+        return run_id
 
     async def cancel(self, user_id: UUID, run: RunRead) -> None:
         """Ends the user's run that is queued or waits to start as cancelled, or asks

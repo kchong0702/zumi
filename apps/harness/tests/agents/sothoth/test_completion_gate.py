@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import mlflow
@@ -106,7 +107,7 @@ class Crossref:
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
     support: Support,
@@ -164,7 +165,7 @@ def _outcomes(state: dict[str, Any]) -> list[str]:
 
 
 async def test_an_answer_citing_a_line_the_snapshot_lacks_is_sent_back_and_repaired(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -190,7 +191,7 @@ async def test_an_answer_citing_a_line_the_snapshot_lacks_is_sent_back_and_repai
 
 
 async def test_an_unsupported_claim_is_sent_back_and_repaired(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]."
     model = ScriptedChatModel(
@@ -214,7 +215,7 @@ async def test_an_unsupported_claim_is_sent_back_and_repaired(
 
 
 async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     mars = f"{CONTAINERS} The first pod ran on Mars [{PODS}:3].\n\nThat is all."
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(mars), AIMessage(mars)])
@@ -247,7 +248,7 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
 
 async def test_a_citation_of_a_source_read_in_an_earlier_run_fails_until_read_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -277,7 +278,7 @@ async def test_a_citation_of_a_source_read_in_an_earlier_run_fails_until_read_ag
 
 
 async def test_a_citation_written_wrong_or_naming_too_many_lines_is_sent_back(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -295,7 +296,7 @@ async def test_a_citation_written_wrong_or_naming_too_many_lines_is_sent_back(
 
 
 async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(replies=[AIMessage("Kubernetes came out in 2014.")])
     support = Support(unsupported=("2014",))
@@ -320,7 +321,7 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
 
 
 async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_read(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -351,7 +352,7 @@ async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_read(
 @pytest.mark.parametrize("closed", [True, False], ids=["closed", "open"])
 async def test_a_source_list_in_fenced_code_stays_in_the_answer(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     closed: bool,
 ):
@@ -373,7 +374,7 @@ async def test_a_source_list_in_fenced_code_stays_in_the_answer(
 
 
 async def test_a_source_list_a_crlf_answer_ends_with_is_replaced(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -399,7 +400,7 @@ async def test_a_source_list_a_crlf_answer_ends_with_is_replaced(
 
 async def test_a_title_cannot_add_a_line_to_the_source_list(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -428,7 +429,7 @@ async def test_a_title_cannot_add_a_line_to_the_source_list(
 
 async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_dropped(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -458,7 +459,7 @@ async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_droppe
 
 
 async def test_only_the_gate_writes_the_unverified_marker(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -495,7 +496,7 @@ async def test_only_the_gate_writes_the_unverified_marker(
 
 
 async def test_removing_the_unverified_marker_keeps_the_line_breaks_and_fenced_code(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     code = "```\nprint('[unverified]')\n```"
     model = ScriptedChatModel(
@@ -515,7 +516,7 @@ async def test_removing_the_unverified_marker_keeps_the_line_breaks_and_fenced_c
 
 
 async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
 
@@ -533,7 +534,7 @@ async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair
 
 
 async def test_the_wiki_is_saved_only_once_the_answer_passes(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -556,7 +557,7 @@ async def test_the_wiki_is_saved_only_once_the_answer_passes(
 
 
 async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[AIMessage("Pods run containers. Pods share a network. Pods die.")]
@@ -580,7 +581,7 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
 
 
 async def test_a_claim_citing_a_retracted_doi_is_sent_back_and_repaired(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     retracted = f"A pod runs one or more containers [{OLD_PODS}:2]."
     model = ScriptedChatModel(
@@ -614,7 +615,7 @@ async def test_a_claim_citing_a_retracted_doi_is_sent_back_and_repaired(
 @pytest.mark.parametrize("down", [httpx.ConnectError, TimeoutError])
 async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     down: type[Exception],
 ):
@@ -647,7 +648,7 @@ async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
 
 
 async def test_crossref_is_asked_about_a_doi_once_a_run(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
     model = ScriptedChatModel(
@@ -683,7 +684,7 @@ def _logged(metrics: dict[str, float]) -> Results:
 
 
 async def test_a_typed_number_a_run_logged_is_sent_back_naming_each_metric_it_equals(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[AIMessage("We split the data 2 ways."), AIMessage("We split it.")]
@@ -709,7 +710,7 @@ async def test_a_typed_number_a_run_logged_is_sent_back_naming_each_metric_it_eq
 
 
 async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_write_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     written = f"Dr. Smith wrote the first one in 2015 [{PODS}:3]."
     model = ScriptedChatModel(
@@ -741,7 +742,7 @@ async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_wr
 
 async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -781,7 +782,10 @@ async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
     ],
 )
 async def test_a_typed_number_no_logged_value_equals_passes(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, answer: str
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    tmp_path: Path,
+    answer: str,
 ):
     model = ScriptedChatModel(replies=[AIMessage(answer)])
 
@@ -802,7 +806,7 @@ async def test_a_typed_number_no_logged_value_equals_passes(
 
 
 async def test_a_typed_zero_with_an_exponent_too_large_for_a_decimal_equals_a_logged_zero(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -829,7 +833,7 @@ async def test_a_typed_zero_with_an_exponent_too_large_for_a_decimal_equals_a_lo
 
 async def test_a_cited_line_writing_a_number_too_large_for_a_decimal_passes(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -853,7 +857,7 @@ async def test_a_cited_line_writing_a_number_too_large_for_a_decimal_passes(
 
 
 async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     passing = "GPT-4 scored [run_1:accuracy] on 2026-12-01."
     model = ScriptedChatModel(
@@ -887,7 +891,7 @@ async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fai
 
 
 async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_no_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -932,7 +936,7 @@ async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_
 
 
 async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     answer = "Accuracy was [run_1:accuracy]!1"
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
@@ -957,7 +961,7 @@ async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a
 
 
 async def test_a_result_whose_value_markdown_would_strike_fails_and_shows_no_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     answer = "Accuracy was [run_1:accuracy] ~~then~~."
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
@@ -987,7 +991,7 @@ async def test_a_result_whose_value_markdown_would_strike_fails_and_shows_no_val
 
 
 async def test_a_result_cited_in_an_answer_holding_the_value_stand_in_fails_naming_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     answer = "Accuracy was [run_1:accuracy]. \ue000"
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
@@ -1011,7 +1015,7 @@ async def test_a_result_cited_in_an_answer_holding_the_value_stand_in_fails_nami
 
 
 async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     answer = "\u202eAccuracy was [run_1:accuracy]."
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
@@ -1050,7 +1054,7 @@ async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_v
 )
 async def test_a_cited_result_shows_its_value_exactly_as_logged(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     logged: float,
     shown: str,
@@ -1075,7 +1079,7 @@ async def test_a_cited_result_shows_its_value_exactly_as_logged(
 
 @pytest.mark.parametrize("typed", ["1234567", "1,234,567", "1.234567e6"])
 async def test_a_logged_value_typed_in_another_form_still_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, typed: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, typed: str
 ):
     model = ScriptedChatModel(
         replies=[AIMessage(f"We ran {typed} trials."), AIMessage("We ran trials.")]
@@ -1100,7 +1104,7 @@ async def test_a_logged_value_typed_in_another_form_still_fails(
 
 @pytest.mark.parametrize("value", ["0.912346", "0.5"])
 async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_log(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, value: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, value: str
 ):
     model = ScriptedChatModel(
         replies=[AIMessage(f"Accuracy was \u2066{value}\u2069 [run_1:accuracy].")]
@@ -1126,7 +1130,7 @@ async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_l
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
 async def test_a_value_the_gate_never_writes_is_not_removed_and_fails_its_sentence(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, value: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, value: str
 ):
     answer = f"Accuracy was \u2066{value}\u2069 [run_1:accuracy]."
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
@@ -1154,7 +1158,7 @@ async def test_a_value_the_gate_never_writes_is_not_removed_and_fails_its_senten
 )
 async def test_a_bidirectional_control_left_in_the_answer_shows_as_its_code_point(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     control: str,
     shown: str,
@@ -1208,7 +1212,7 @@ async def test_a_bidirectional_control_left_in_the_answer_shows_as_its_code_poin
 )
 async def test_a_logged_number_typed_with_a_sign_or_no_leading_digit_still_fails(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     answer: str,
     reason: str,
@@ -1239,7 +1243,7 @@ async def _traced_ask(graph: CompiledStateGraph, question: str) -> str:
     assert connecting is not None
     connecting.join()
     with traced_run(
-        "sothoth", "user", "t", "run", "research", "real", question
+        "sothoth", "user", "t", uuid4(), "research", "real", question
     ) as span:
         await _ask(graph, question)
     shutdown_run_traces(get_settings().evals.shutdown_grace_s)
@@ -1263,7 +1267,7 @@ def _reviewed() -> set[str]:
 
 async def test_a_claim_left_unverified_fails_the_support_check_feedback_and_is_reviewed(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     mlflow_experiment: str,
 ):
@@ -1291,7 +1295,7 @@ async def test_a_claim_left_unverified_fails_the_support_check_feedback_and_is_r
 
 async def test_an_answer_that_passes_logs_passing_checks_and_is_not_reviewed(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     mlflow_experiment: str,
 ):
@@ -1317,7 +1321,7 @@ async def test_an_answer_that_passes_logs_passing_checks_and_is_not_reviewed(
 
 async def test_wiki_edits_that_keep_failing_checks_fail_the_wiki_checks_feedback(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     mlflow_experiment: str,
 ):

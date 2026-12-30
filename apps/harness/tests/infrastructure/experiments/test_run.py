@@ -45,7 +45,7 @@ BAD_NAME = (
 
 async def _declare(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     files: dict[str, str],
     threshold: float = 0.8,
 ) -> ExperimentRead:
@@ -70,7 +70,7 @@ async def _declare(
 )
 async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     local_e2b: LocalE2B,
     threshold: float,
     verdict: Verdict,
@@ -146,7 +146,7 @@ async def test_a_run_logs_its_output_metrics_and_the_verdict_its_metric_gives(
 )
 async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     local_e2b: LocalE2B,
     script: str,
     error: str,
@@ -168,7 +168,7 @@ async def test_a_run_that_fails_or_logs_no_metric_is_logged_failed_with_why(
 
 
 async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_last(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, local_e2b: LocalE2B
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, local_e2b: LocalE2B
 ):
     experiment = await _declare(
         sessions, run_id, {"score.py": "while True:\n    print('x' * 10**6)\n"}
@@ -203,7 +203,7 @@ async def test_a_flooding_script_streams_its_output_but_its_log_keeps_only_the_l
 
 
 async def test_a_print_arrives_while_the_script_still_runs(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, local_e2b: LocalE2B
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, local_e2b: LocalE2B
 ):
     script = "import time\nprint('counting')\ntime.sleep(60)\n"
     experiment = await _declare(sessions, run_id, {"score.py": script})
@@ -231,7 +231,7 @@ async def test_a_print_arrives_while_the_script_still_runs(
 @pytest.mark.parametrize("folder", ["runs", "runs; touch hacked"])
 async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     local_e2b: LocalE2B,
     tmp_path: Path,
     folder: str,
@@ -257,7 +257,7 @@ async def test_a_run_runs_in_a_folder_of_its_own_in_the_configured_folder(
 
 async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     local_e2b: LocalE2B,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -283,7 +283,7 @@ async def test_a_runs_times_are_its_scripts_not_its_sandboxs_start(
 
 
 async def test_a_metrics_json_not_read_in_time_fails_the_run(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, local_e2b: LocalE2B
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, local_e2b: LocalE2B
 ):
     experiment = await _declare(
         sessions, run_id, {"score.py": "import os\nos.mkfifo('metrics.json')\n"}

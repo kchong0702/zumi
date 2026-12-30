@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 from functools import partial
+from uuid import UUID
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -86,7 +87,7 @@ async def _as_page(
 @asynccontextmanager
 async def _sandbox_browser(
     browser: E2BBrowser,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
     stops: list[asyncio.Task[None]] | None,
 ) -> AsyncIterator[StdioConnection]:
@@ -118,7 +119,7 @@ async def _sandbox_browser(
 @asynccontextmanager
 async def open_browser(
     browser: BrowserCommand | BrowserServer | E2BBrowser,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
     stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[list[BaseTool]]:

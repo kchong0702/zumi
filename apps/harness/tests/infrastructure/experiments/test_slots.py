@@ -11,11 +11,12 @@ def test_a_users_runs_and_editor_runs_share_the_users_cap():
         ExperimentSettings(max_running_per_user=2, max_running_per_run=3)
     )
     user = uuid4()
+    run_a, run_b = uuid4(), uuid4()
 
-    with slots.held(user, "run-a"), slots.held(user, None):
-        with pytest.raises(ExperimentUnrunnable), slots.held(user, "run-b"):
+    with slots.held(user, run_a), slots.held(user, None):
+        with pytest.raises(ExperimentUnrunnable), slots.held(user, run_b):
             pass
-        with slots.held(uuid4(), "run-b"):
+        with slots.held(uuid4(), run_b):
             pass
-    with slots.held(user, "run-b"), slots.held(user, None):
+    with slots.held(user, run_b), slots.held(user, None):
         pass

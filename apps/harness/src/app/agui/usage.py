@@ -137,7 +137,7 @@ class RunUsage(AsyncCallbackHandler):
         spend: SpendSettings,
         sessions: async_sessionmaker[AsyncSession],
         user_id: UUID,
-        run_id: str,
+        run_id: UUID,
     ) -> None:
         """Saves each model and tool call of user_id's run run_id of agent, whose models
         run on provider, with its price in spend, totals them, and keeps the error that
@@ -186,7 +186,7 @@ class RunUsage(AsyncCallbackHandler):
         usage = _estimated(call, answer)
         structlog.stdlib.get_logger().warning(
             "a model call's cost is an estimate",
-            run_id=self._run_id,
+            run_id=str(self._run_id),
             model=call.model,
             input_tokens=usage["input_tokens"],
             output_tokens=usage["output_tokens"],

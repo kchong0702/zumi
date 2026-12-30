@@ -179,7 +179,7 @@ async def test_read_file_lists_the_users_lines_and_marks_the_uncited_ones_from_y
 async def test_a_question_the_wiki_covers_is_answered_without_the_web(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     no_web: list[str],
@@ -260,7 +260,7 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
 )
 async def test_a_contradiction_is_flagged_beside_the_users_line_which_stays_as_written(
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     web: None,

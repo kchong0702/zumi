@@ -2,6 +2,7 @@ import asyncio
 import math
 from collections.abc import AsyncGenerator
 from contextlib import suppress
+from uuid import UUID
 
 import structlog
 from ag_ui.core import BaseEvent, EventType
@@ -40,22 +41,22 @@ class PostgresRunEventStream:
         """How often to probe the listening connection, and how long a reader waits
         before it looks again"""
 
-        self._readers: dict[str, set[asyncio.Event]] = {}
+        self._readers: dict[UUID, set[asyncio.Event]] = {}
         """What wakes each of this process's readers, by run id"""
 
-    async def _notify(self, session: AsyncSession, channel: str, run_id: str) -> None:
+    async def _notify(self, session: AsyncSession, channel: str, run_id: UUID) -> None:
         """Sends run_id to every process listening on the harness schema's channel,
         once session's transaction commits"""
         await session.execute(
             select(
                 func.pg_notify(
-                    func.concat(func.current_schema(), f".{channel}"), run_id
+                    func.concat(func.current_schema(), f".{channel}"), str(run_id)
                 )
             )
         )
 
     async def append(
-        self, session: AsyncSession, run_id: str, agent: str, event: BaseEvent
+        self, session: AsyncSession, run_id: UUID, agent: str, event: BaseEvent
     ) -> int:
         """Inserts agent's event in session's transaction, which wakes every process
         reading the run once it commits, and returns the event's id"""
@@ -72,13 +73,15 @@ class PostgresRunEventStream:
         return recorded.scalar_one()
 
     async def signal(
-        self, session: AsyncSession, signal: RunSignal, run_id: str
+        self, session: AsyncSession, signal: RunSignal, run_id: UUID
     ) -> None:
         """Sends the signal about the run to every process once session's transaction
         commits"""
         await self._notify(session, signal, run_id)
 
-    async def _events(self, run_id: str, after: int) -> tuple[bool, list[RunEventRead]]:
+    async def _events(
+        self, run_id: UUID, after: int
+    ) -> tuple[bool, list[RunEventRead]]:
         """Whether the run hasn't ended, and its events after the event id after but
         sources_cited and action_ran ones, in order"""
         async with self._sessions() as session:
@@ -104,7 +107,7 @@ class PostgresRunEventStream:
             ).all()
         return running, [RunEventRead.model_validate(row._asdict()) for row in rows]
 
-    async def read(self, run_id: str, after: int) -> AsyncGenerator[RunEventRead]:
+    async def read(self, run_id: UUID, after: int) -> AsyncGenerator[RunEventRead]:
         """The run's events after the event id after, then each new one until the run
         ends, looking again when a NOTIFY wakes it or after poll_s"""
         woken = asyncio.Event()
@@ -126,7 +129,7 @@ class PostgresRunEventStream:
             if not self._readers[run_id]:
                 del self._readers[run_id]
 
-    async def _notified(self) -> AsyncGenerator[tuple[str, str]]:
+    async def _notified(self) -> AsyncGenerator[tuple[str, UUID]]:
         """Each notification's channel and run id, on a connection of its own probed
         every heartbeat_s; raises when it fails"""
         probe_s = math.ceil(self._settings.heartbeat_s)
@@ -148,9 +151,9 @@ class PostgresRunEventStream:
                     sql.SQL("LISTEN {}").format(sql.Identifier(channel))
                 )
             async for notification in connection.notifies():
-                yield channels[notification.channel], notification.payload
+                yield channels[notification.channel], UUID(notification.payload)
 
-    async def listen(self) -> AsyncGenerator[tuple[RunSignal, str]]:
+    async def listen(self) -> AsyncGenerator[tuple[RunSignal, UUID]]:
         """Wakes this process's readers of each run with a new event, and gives each
         signal with its run's id, listening again with backoff up to poll_s after the
         connection fails"""

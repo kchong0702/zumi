@@ -41,7 +41,7 @@ class ServedAgent(BaseModel):
     it; a decision that gets one, any but to discard, leaves what it is on waiting"""
 
     open_graph: Callable[
-        [str, RunTokenAuth | None, UUID],
+        [UUID, RunTokenAuth | None, UUID],
         AbstractAsyncContextManager[CompiledStateGraph],
     ]
     """Opens the agent's graph for one run with anything the run holds open, such as a

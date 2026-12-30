@@ -27,7 +27,7 @@ def _approval(**changes: object) -> Approval:
     return Approval.model_validate(
         {
             "id": "approval-1",
-            "run_id": "run-1",
+            "run_id": "0b3c5d7e-9f2a-4c6d-8e0a-7d3c9a1e2f4b",
             "tool_call_id": "c1",
             "tool": "gmail_send_message",
             "args": {"to": ["ali@example.com"], "@path": "/args", "cc": None},

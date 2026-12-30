@@ -130,11 +130,13 @@ class HindsightMemory:
                 del self._counting[user_id]
 
     async def _retain(
-        self, user_id: UUID, run_id: str, message_id: str, text: str
+        self, user_id: UUID, run_id: UUID, message_id: str, text: str
     ) -> None:
         """Has Hindsight keep what text says about the user in their bank, made when
         missing, logs a failure or timeout, and starts counting what it costs"""
-        log = structlog.stdlib.get_logger().bind(user_id=str(user_id), run_id=run_id)
+        log = structlog.stdlib.get_logger().bind(
+            user_id=str(user_id), run_id=str(run_id)
+        )
         timeout_s = self._settings.retain_timeout_s
         try:
             async with (
@@ -157,7 +159,7 @@ class HindsightMemory:
         self._counting[user_id] = asyncio.create_task(self._count(user_id))
 
     async def retain(
-        self, user_id: UUID, run_id: str, message_id: str, text: str
+        self, user_id: UUID, run_id: UUID, message_id: str, text: str
     ) -> None:
         """Starts keeping what the user said about themselves in text and goes on
         without waiting for it; retaining message_id again replaces what it kept"""

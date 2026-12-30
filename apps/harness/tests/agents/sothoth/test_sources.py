@@ -93,7 +93,7 @@ def _planned(pods_id: str) -> list[AIMessage]:
 
 def _reader(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     write_note: WriteNote | None = None,
     page_chars: int = 80,
@@ -144,7 +144,9 @@ class _Cited(AsyncCallbackHandler):
     """Marks cited the run's reads of the snapshots the agent says it cites, as the
     run's end does"""
 
-    def __init__(self, sessions: async_sessionmaker[AsyncSession], run_id: str) -> None:
+    def __init__(
+        self, sessions: async_sessionmaker[AsyncSession], run_id: UUID
+    ) -> None:
         self._sessions = sessions
         self._run_id = run_id
 
@@ -168,7 +170,7 @@ class _Cited(AsyncCallbackHandler):
 
 async def _run(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     prompt: str,
     replies: list[AIMessage],
@@ -255,7 +257,7 @@ def _ledger(database: Engine) -> list[tuple[Any, ...]]:
 
 async def test_fetch_source_lists_a_long_sources_pages_and_opens_one_by_its_start(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -291,7 +293,7 @@ async def test_fetch_source_lists_a_long_sources_pages_and_opens_one_by_its_star
 
 
 async def test_a_source_that_fits_one_page_is_shown_whole(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     state, _ = await _run(
         sessions,
@@ -313,7 +315,7 @@ async def test_a_source_that_fits_one_page_is_shown_whole(
 
 async def test_a_long_sources_pages_are_noted_once_and_kept_with_its_snapshot(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -376,7 +378,7 @@ async def test_a_long_sources_pages_are_noted_once_and_kept_with_its_snapshot(
 
 
 async def test_a_page_list_shows_at_most_listed_pages_and_where_the_rest_start(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     state, _ = await _run(
         sessions,
@@ -408,7 +410,7 @@ class _NoteModel(ScriptedChatModel):
 
 
 async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     usage = KeptUsage(get_settings().spend)
     note_model = _NoteModel(
@@ -445,7 +447,7 @@ async def test_the_page_note_models_tokens_count_toward_the_research_calls_spend
 
 
 async def test_search_source_shows_the_best_passages_with_their_line_numbers(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 
@@ -479,7 +481,7 @@ async def test_search_source_shows_the_best_passages_with_their_line_numbers(
 
 async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -514,7 +516,7 @@ async def test_an_answer_that_saves_no_page_leaves_its_snapshots_out_of_the_wiki
 
 async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wiki(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -547,7 +549,7 @@ async def test_a_page_the_call_saves_keeps_only_the_snapshots_it_cites_in_the_wi
 
 async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -587,7 +589,7 @@ async def test_a_snapshot_only_an_answer_cited_is_reused_into_a_note_saved_later
 
 async def test_a_snapshot_only_a_quiz_cites_keeps_its_text_out_of_the_wiki(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -638,7 +640,7 @@ async def test_a_snapshot_only_a_quiz_cites_keeps_its_text_out_of_the_wiki(
 
 async def test_web_search_results_are_recorded_as_partial_reads(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -693,7 +695,7 @@ def _mcp_search(query: str) -> tuple[str, dict[str, Any]]:
 
 async def test_web_search_leaves_out_the_results_this_research_already_read(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -740,7 +742,7 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
 
 
 async def test_the_agent_cannot_write_into_the_wikis_sources(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     state, _ = await _run(
         sessions,
@@ -766,7 +768,7 @@ async def test_the_agent_cannot_write_into_the_wikis_sources(
 
 async def test_a_source_that_cannot_be_read_reaches_the_model_as_an_error(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -796,7 +798,7 @@ async def test_a_source_that_cannot_be_read_reaches_the_model_as_an_error(
 
 
 async def test_a_line_longer_than_a_page_is_shown_cut(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     state, _ = await _run(
         sessions,
@@ -814,7 +816,7 @@ async def test_a_line_longer_than_a_page_is_shown_cut(
 
 
 async def test_a_source_the_task_subagent_cannot_read_reaches_it_as_an_error(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     state, model = await _run(
         sessions,
@@ -840,7 +842,7 @@ async def test_a_source_the_task_subagent_cannot_read_reaches_it_as_an_error(
 
 async def test_a_link_the_task_subagent_reads_is_the_users_and_dropped_uncited(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -870,7 +872,7 @@ async def test_a_link_the_task_subagent_reads_is_the_users_and_dropped_uncited(
 
 async def test_research_calls_in_one_run_share_its_reads(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -908,7 +910,7 @@ async def test_research_calls_in_one_run_share_its_reads(
 
 async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -950,7 +952,7 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
 
 async def test_a_snapshot_an_earlier_answer_of_the_call_cited_keeps_its_text(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -981,7 +983,7 @@ async def test_a_snapshot_an_earlier_answer_of_the_call_cited_keeps_its_text(
 
 async def test_a_later_run_on_the_thread_reads_its_sources_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):

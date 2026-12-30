@@ -4,7 +4,6 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 from typing import Literal, override
-from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -111,9 +110,9 @@ class ZumiApi:
         self._harness_token_renew_at = 0.0
         """When, on the monotonic clock, to fetch the harness's own token again"""
 
-    def _run_url(self, run_id: str) -> str:
+    def _run_url(self, run_id: UUID) -> str:
         """The Zumi API's URL of the run"""
-        return f"{self._api_url}/api/runs/{quote(run_id, safe='')}"
+        return f"{self._api_url}/api/runs/{run_id}"
 
     async def _harness_bearer(self) -> dict[str, str]:
         """An Authorization header with the harness's own token, fetched again near its
@@ -131,7 +130,7 @@ class ZumiApi:
             )
         return {"Authorization": f"Bearer {self._harness_token.access_token}"}
 
-    async def register_run(self, run_id: str, access_token: str) -> bool:
+    async def register_run(self, run_id: UUID, access_token: str) -> bool:
         """Registers the run as the caller with access_token, trying again after a
         network error or a 5xx answer up to register_attempts times; logs each failure
         and returns whether it registered"""
@@ -155,7 +154,7 @@ class ZumiApi:
             except (httpx.HTTPError, ValidationError) as error:
                 structlog.stdlib.get_logger().warning(
                     "registering the run failed",
-                    run_id=run_id,
+                    run_id=str(run_id),
                     attempt=attempt + 1,
                     exc_info=True,
                 )
@@ -169,7 +168,7 @@ class ZumiApi:
                 return True
         return False
 
-    async def run_token(self, run_id: str, user_id: UUID) -> RunToken:
+    async def run_token(self, run_id: UUID, user_id: UUID) -> RunToken:
         """A new run token for user_id's run; raises RunTokenRefused when the Zumi API
         won't give it one again, and RunTokenUnavailable when it gives none otherwise"""
         try:
@@ -177,7 +176,7 @@ class ZumiApi:
                 response = await client.post(
                     f"{self._api_url}/api/run-tokens",
                     headers=await self._harness_bearer(),
-                    json={"runId": run_id, "userId": str(user_id)},
+                    json={"runId": str(run_id), "userId": str(user_id)},
                 )
             if response.is_error:
                 with suppress(ValidationError):
@@ -191,7 +190,7 @@ class ZumiApi:
                 "This run's token could not be fetched"
             ) from error
 
-    async def wiki_access(self, run_id: str, user_id: UUID) -> WikiAccess:
+    async def wiki_access(self, run_id: UUID, user_id: UUID) -> WikiAccess:
         """A new token for the wiki repo of user_id's run; raises WikiAccessUnavailable
         when the Zumi API gives none"""
         try:
@@ -199,7 +198,7 @@ class ZumiApi:
                 response = await client.post(
                     f"{self._api_url}/api/wiki-tokens",
                     headers=await self._harness_bearer(),
-                    json={"runId": run_id, "userId": str(user_id)},
+                    json={"runId": str(run_id), "userId": str(user_id)},
                 )
             response.raise_for_status()
             return WikiAccess.model_validate_json(response.content)
@@ -210,7 +209,7 @@ class ZumiApi:
 
     async def store_source(
         self,
-        run_id: str,
+        run_id: UUID,
         user_id: UUID,
         sha256: str,
         media_type: str,
@@ -225,7 +224,7 @@ class ZumiApi:
                     f"{self._api_url}/api/sources/{sha256}",
                     headers={
                         **await self._harness_bearer(),
-                        "Run-Id": run_id,
+                        "Run-Id": str(run_id),
                         "User-Id": str(user_id),
                         "Source-Origin": "user" if from_user else "web",
                         "Content-Type": media_type or "application/octet-stream",
@@ -236,7 +235,9 @@ class ZumiApi:
             return StoredSource.model_validate_json(response.content).url
         except (httpx.HTTPError, ValidationError):
             structlog.stdlib.get_logger().warning(
-                "the source's raw file was not kept", run_id=run_id, exc_info=True
+                "the source's raw file was not kept",
+                run_id=str(run_id),
+                exc_info=True,
             )
             return None
 
@@ -288,7 +289,7 @@ class ZumiApi:
             )
         return media_type, bytes(content)
 
-    async def end_run(self, run_id: str) -> None:
+    async def end_run(self, run_id: UUID) -> None:
         """Ends the run, logging a failure"""
         try:
             async with traced_client(timeout=self._mcp.timeout_s) as client:
@@ -298,11 +299,13 @@ class ZumiApi:
             response.raise_for_status()
         except (httpx.HTTPError, ValidationError):
             structlog.stdlib.get_logger().warning(
-                "ending the run at the Zumi API failed", run_id=run_id, exc_info=True
+                "ending the run at the Zumi API failed",
+                run_id=str(run_id),
+                exc_info=True,
             )
 
     def run_tokens(
-        self, run_id: str, user_id: UUID, registered: bool
+        self, run_id: UUID, user_id: UUID, registered: bool
     ) -> "RunTokenAuth":
         """The tokens user_id's run acts with; an unregistered run gets none"""
         return RunTokenAuth(self, run_id, user_id, registered)
@@ -310,7 +313,7 @@ class ZumiApi:
 
 class RunTokenAuth(httpx.Auth):
     def __init__(
-        self, api: ZumiApi, run_id: str, user_id: UUID, registered: bool
+        self, api: ZumiApi, run_id: UUID, user_id: UUID, registered: bool
     ) -> None:
         """Sends the MCP server the run's id and token for user_id from api and hands
         out its wiki token, both renewed before they expire; an unregistered run gets
@@ -399,7 +402,7 @@ class RunTokenAuth(httpx.Auth):
     ) -> AsyncGenerator[httpx.Request, httpx.Response]:
         """Sends request with the run's id and token, and once more with a new token
         when the MCP server answers 401"""
-        request.headers["Run-Id"] = self._run_id
+        request.headers["Run-Id"] = str(self._run_id)
         token = await self._current(renew=False)
         request.headers["Authorization"] = f"Bearer {token.access_token}"
         response = yield request

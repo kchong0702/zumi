@@ -61,7 +61,7 @@ class MemoryCall(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: str
+    id: UUID
     """The call's id in Hindsight, which never changes"""
 
     model: str | None
@@ -149,7 +149,7 @@ class RunResult(RunOutcome):
 class RunRead(RunOutcome):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    id: str
+    id: UUID
     """The run's id, the client's runId"""
 
     thread_id: UUID
@@ -176,7 +176,7 @@ class LeasedRun(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    id: str
+    id: UUID
     """The run's id"""
 
     kind: ThreadKind
@@ -223,7 +223,7 @@ class RunConflict(BaseModel):
     message: str
     """Why the run was refused"""
 
-    run_id: str | None
+    run_id: UUID | None
     """The run already running on the thread, or none when the run id is taken on
     another thread"""
 

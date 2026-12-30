@@ -1,3 +1,6 @@
+from uuid import UUID
+
+
 class RunsNotTraced(Exception):
     def __init__(self) -> None:
         """Says runs aren't traced, so feedback on them has nowhere to go"""
@@ -5,7 +8,7 @@ class RunsNotTraced(Exception):
 
 
 class TraceNotFound(Exception):
-    def __init__(self, run_id: str) -> None:
+    def __init__(self, run_id: UUID) -> None:
         """Says MLflow holds no trace of the run"""
         super().__init__(f"No trace of run {run_id}")
 

@@ -41,7 +41,7 @@ def model_usage(
 async def save_usage(
     sessions: async_sessionmaker[AsyncSession],
     user_id: UUID,
-    run_id: str,
+    run_id: UUID,
     usage: ModelUsage | ToolUsage,
 ) -> None:
     """Saves one model or tool call of the user's run, logging it when that fails"""
@@ -50,7 +50,7 @@ async def save_usage(
     except SQLAlchemyError:
         structlog.stdlib.get_logger().exception(
             "a call's usage was not saved",
-            run_id=run_id,
+            run_id=str(run_id),
             usage=usage.model_dump(mode="json"),
         )
 
@@ -59,7 +59,7 @@ async def save_sandbox(
     sessions: async_sessionmaker[AsyncSession],
     spend: SpendSettings,
     user_id: UUID,
-    run_id: str,
+    run_id: UUID,
     seconds: float,
     vcpus: int,
     memory_mb: int,
@@ -90,7 +90,7 @@ async def save_memory(
 ) -> None:
     """Saves the calls Hindsight's model made for the user that aren't saved yet, at
     its price in spend, as the agent memory's; logs it when that fails"""
-    usages: dict[str, ModelUsage] = {}
+    usages: dict[UUID, ModelUsage] = {}
     for call in calls:
         read = call.input_tokens or 0
         thought = call.thoughts_tokens or 0
@@ -115,4 +115,6 @@ async def save_memory(
 
     for call_id in saved:
         if usages[call_id].input_tokens == 0:
-            log.warning("Hindsight didn't report what a call used", call_id=call_id)
+            log.warning(
+                "Hindsight didn't report what a call used", call_id=str(call_id)
+            )

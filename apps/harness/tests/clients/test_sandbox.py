@@ -43,7 +43,7 @@ from src.features.threads.enums import ThreadKind
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel, unbilled
 
 E2B_KEY = SecretStr("e2b-team-key")
-RUN_ID = "run-1"
+RUN_ID = uuid4()
 GREETER = AgentSettings(
     name="greeter",
     path=Path(__file__).parents[1] / "agents/fixtures/greeter/profile.yaml",
@@ -388,7 +388,7 @@ async def test_a_sandbox_reaches_only_public_addresses_and_only_with_internet(
     assert e2b.sandboxes[0].created_with == {
         "template": "zumi-code",
         "timeout": 120,
-        "metadata": {"run_id": RUN_ID},
+        "metadata": {"run_id": str(RUN_ID)},
         "network": {
             "deny_out": blocked,
             "allow_public_traffic": False,
@@ -421,7 +421,7 @@ async def test_the_browser_runs_in_its_own_sandbox_driven_over_cdp_and_stops_wit
     assert "wss://127.0.0.1:9/devtools/browser/fake-browser" in opened
     [sandbox] = e2b.sandboxes
     assert sandbox.created_with["template"] == "zumi-browser"
-    assert sandbox.created_with["metadata"] == {"run_id": RUN_ID}
+    assert sandbox.created_with["metadata"] == {"run_id": str(RUN_ID)}
     assert sandbox.created_with["network"] == {
         "deny_out": PRIVATE_RANGES,
         "mask_request_host": "localhost:${PORT}",
@@ -444,7 +444,7 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Served
 
     @asynccontextmanager
     async def open_graph(
-        run_id: str, _: RunTokenAuth | None, __: UUID
+        run_id: UUID, _: RunTokenAuth | None, __: UUID
     ) -> AsyncIterator[CompiledStateGraph]:
         async with open_sandbox(
             SandboxSettings(), "zumi-code", E2B_KEY, run_id, unbilled

@@ -1,5 +1,5 @@
 import hashlib
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, Request, Response
@@ -63,13 +63,13 @@ async def test_a_raw_source_is_kept_by_its_hash_through_the_zumi_api(
         sha256 = hashlib.sha256(PDF).hexdigest()
 
         stored = await RunTokenAuth(
-            api, "run-1", UUID(USER), registered=True
+            api, UUID(RUN_ID), UUID(USER), registered=True
         ).store_source(sha256, "application/pdf", PDF, from_user=True)
         unregistered = await RunTokenAuth(
-            api, "run-2", UUID(USER), registered=False
+            api, uuid4(), UUID(USER), registered=False
         ).store_source(sha256, "application/pdf", PDF, from_user=True)
         refused = await RunTokenAuth(
-            api, "run-1", UUID(USER), registered=True
+            api, UUID(RUN_ID), UUID(USER), registered=True
         ).store_source("0" * 64, "application/pdf", PDF, from_user=False)
 
     assert stored == f"https://zumi.test/api/sources/{sha256}"
@@ -77,7 +77,7 @@ async def test_a_raw_source_is_kept_by_its_hash_through_the_zumi_api(
     assert refused is None
     assert kept == [
         {
-            "run": "run-1",
+            "run": RUN_ID,
             "user": USER,
             "origin": "user",
             "type": "application/pdf",
@@ -108,7 +108,7 @@ async def test_a_run_reads_a_file_its_user_uploaded_with_the_runs_token(
         uploads={(USER, sha256): ("application/pdf", PDF)},
     )
     for url in _serve(_zumi_api(stand_in), path=""):
-        auth = RunTokenAuth(_client(url, monkeypatch), RUN_ID, UUID(USER), True)
+        auth = RunTokenAuth(_client(url, monkeypatch), UUID(RUN_ID), UUID(USER), True)
 
         read = await auth.read_upload(sha256, 1000)
 
@@ -149,7 +149,7 @@ async def test_a_file_the_zumi_api_or_the_limits_refuse_is_unreadable(
     )
     for url in _serve(_zumi_api(stand_in), path=""):
         auth = RunTokenAuth(
-            _client(url, monkeypatch), RUN_ID, UUID(run_user), registered
+            _client(url, monkeypatch), UUID(RUN_ID), UUID(run_user), registered
         )
 
         with pytest.raises(UploadUnreadable, match=refusal):
@@ -166,7 +166,7 @@ async def test_a_file_whose_bytes_do_not_match_its_hash_is_unreadable(
         uploads={(USER, sha256): ("application/pdf", PDF)},
     )
     for url in _serve(_zumi_api(stand_in), path=""):
-        auth = RunTokenAuth(_client(url, monkeypatch), RUN_ID, UUID(USER), True)
+        auth = RunTokenAuth(_client(url, monkeypatch), UUID(RUN_ID), UUID(USER), True)
 
         with pytest.raises(UploadUnreadable, match="doesn't match"):
             await auth.read_upload(sha256, 1000)

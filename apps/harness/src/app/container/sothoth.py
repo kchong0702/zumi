@@ -143,7 +143,7 @@ from src.infrastructure.wiki import (
 
 @asynccontextmanager
 async def open_sothoth(
-    run_id: str,
+    run_id: UUID,
     run_tokens: RunTokenAuth | None,
     user_id: UUID,
     agent: Agent,

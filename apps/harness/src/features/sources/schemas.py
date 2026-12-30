@@ -70,7 +70,7 @@ class SourceRead(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    run_id: str
+    run_id: UUID
     """The run that read the snapshot"""
 
     source_id: UUID

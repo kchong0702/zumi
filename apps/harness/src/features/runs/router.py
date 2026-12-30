@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Annotated
+from uuid import UUID
 
 from ag_ui.core import RunAgentInput, UserMessage
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -88,7 +89,7 @@ def forwarded_props(
 
 
 async def callers_run(
-    run_id: str,
+    run_id: UUID,
     user: Annotated[User, Depends(current_user)],
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> RunRead:
@@ -103,14 +104,14 @@ async def started_run(
     props: Annotated[ForwardedProps, Depends(forwarded_props)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     service: Annotated[RunService, Depends(get_run_service)],
-) -> str:
+) -> UUID:
     """Starts the run through the run service, or finds it, before its events stream"""
     return await service.start(user, run, message, props, credentials.credentials)
 
 
 @router.post("/runs", response_class=EventSourceResponse)
 async def run_agent(
-    run_id: Annotated[str, Depends(started_run)],
+    run_id: Annotated[UUID, Depends(started_run)],
     runs: Annotated[Runner, Depends(runner)],
     last_event_id: Annotated[int, Header()] = 0,
 ) -> AsyncIterator[ServerSentEvent]:

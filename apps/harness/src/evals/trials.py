@@ -1,7 +1,7 @@
 import asyncio
 import time
 from collections.abc import Callable, Mapping
-from uuid import uuid4
+from uuid import UUID
 
 import httpx
 import mlflow
@@ -9,13 +9,14 @@ from ag_ui.core import Event, RunFinishedEvent, RunFinishedInterruptOutcome
 from mlflow.entities import Trace
 from mlflow.genai.judges.base import Judge
 from pydantic import BaseModel, ConfigDict, TypeAdapter
+from uuid_utils.compat import uuid7
 
 from src.clients.keycloak import client_token
 from src.core.config import Settings
 from src.evals.cases import EvalCase
 from src.evals.errors import EvalsSignedOut, TrialUntraced
 
-Ask = Callable[[EvalCase], str]
+Ask = Callable[[EvalCase], UUID]
 """Runs a case's question on the harness; the id of the run whose answer is judged"""
 
 
@@ -24,7 +25,7 @@ class Trial(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    run_id: str
+    run_id: UUID
     """The harness run the trial asked as"""
 
     trace_id: str
@@ -78,7 +79,7 @@ def harness_ask(
     """Asks a case as an eval run at client, signed in by headers: quick in research
     mode on the general thread, deep on a new research thread, approving its plan"""
 
-    def ask(case: EvalCase) -> str:
+    def ask(case: EvalCase) -> UUID:
         props = {
             "mode": "research" if case.mode == "quick" else "deep_research",
             "source": "eval",
@@ -89,14 +90,14 @@ def harness_ask(
             json={"kind": "general" if case.mode == "quick" else "research"},
         )
         thread.raise_for_status()
-        asked = str(uuid4())
+        asked = uuid7()
         answered = client.post(
             "/runs",
             headers=headers(),
             timeout=timeout_s,
             json={
                 "threadId": thread.json()["id"],
-                "runId": asked,
+                "runId": str(asked),
                 "messages": [
                     {"id": "question", "role": "user", "content": case.question}
                 ],
@@ -117,14 +118,14 @@ def harness_ask(
             ended.outcome, RunFinishedInterruptOutcome
         ):
             return asked
-        researched = str(uuid4())
+        researched = uuid7()
         client.post(
             "/runs",
             headers=headers(),
             timeout=timeout_s,
             json={
                 "threadId": thread.json()["id"],
-                "runId": researched,
+                "runId": str(researched),
                 "messages": [],
                 "resume": [
                     {
@@ -141,7 +142,7 @@ def harness_ask(
     return ask
 
 
-def _trace(run_id: str, wait_s: float) -> Trace:
+def _trace(run_id: UUID, wait_s: float) -> Trace:
     """The trace of run_id, waiting up to wait_s for it to reach MLflow; raises
     TrialUntraced"""
     deadline = time.monotonic() + wait_s

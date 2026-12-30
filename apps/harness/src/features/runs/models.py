@@ -50,7 +50,7 @@ class Run(AuditMixin, Base):
         ),
     )
 
-    id: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
     thread_id: Mapped[UUID] = mapped_column(ForeignKey("threads.id"))
     client_id: Mapped[str]
     status: Mapped[RunStatus] = mapped_column(EnumText(RunStatus))
@@ -77,7 +77,7 @@ class RunEvent(AuditMixin, Base):
     __table_args__ = (Index("ix_run_events_run_id_id", "run_id", "id"),)
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     agent: Mapped[str]
     type: Mapped[str] = mapped_column(Computed("event->>'type'", persisted=True))
     event: Mapped[dict[str, JsonValue]]
@@ -95,7 +95,7 @@ class RunModelUsage(AuditMixin, Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[UUID]
-    run_id: Mapped[str]
+    run_id: Mapped[UUID]
     agent: Mapped[str]
     provider: Mapped[str]
     model: Mapped[str | None]
@@ -120,7 +120,7 @@ class RunToolUsage(AuditMixin, Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[UUID]
-    run_id: Mapped[str]
+    run_id: Mapped[UUID]
     agent: Mapped[str]
     tool: Mapped[str]
     provider: Mapped[str | None]

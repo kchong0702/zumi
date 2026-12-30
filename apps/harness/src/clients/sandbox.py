@@ -3,6 +3,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import NamedTuple
+from uuid import UUID
 
 import structlog
 from e2b import ALL_TRAFFIC, AsyncSandbox, SandboxNetworkOpts
@@ -54,7 +55,7 @@ class RunSandbox:
         settings: SandboxSettings,
         template: str,
         api_key: SecretStr,
-        run_id: str,
+        run_id: UUID,
         bill: BillSandbox,
         serves_localhost: bool,
     ) -> None:
@@ -97,7 +98,7 @@ class RunSandbox:
         sandbox = await AsyncSandbox.create(
             template=self._template,
             timeout=self._settings.timeout_s,
-            metadata={"run_id": self._run_id},
+            metadata={"run_id": str(self._run_id)},
             network={**rules, "allow_public_traffic": False},
             lifecycle={"on_timeout": "kill"},
             api_key=self._api_key.get_secret_value(),
@@ -167,7 +168,7 @@ async def open_sandbox(
     settings: SandboxSettings,
     template: str,
     api_key: SecretStr,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
     serves_localhost: bool = False,
     stops: list[asyncio.Task[None]] | None = None,

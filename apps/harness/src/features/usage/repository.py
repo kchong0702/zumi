@@ -94,7 +94,7 @@ async def list_tools(
 
 async def list_top_runs(
     session: AsyncSession, user_id: UUID, since: datetime, currency: str, limit: int
-) -> Sequence[tuple[str, UUID, ThreadKind, str | None, datetime, int, Decimal]]:
+) -> Sequence[tuple[UUID, UUID, ThreadKind, str | None, datetime, int, Decimal]]:
     """The limit most expensive of user_id's ended runs that still exist: each one's id,
     thread, its thread's kind, the user's text, when it ended, its tokens and cost"""
     calls = union_all(

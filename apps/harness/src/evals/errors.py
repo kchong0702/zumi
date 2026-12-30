@@ -1,3 +1,6 @@
+from uuid import UUID
+
+
 class JudgeNotConfigured(Exception):
     def __init__(self, name: str) -> None:
         """Says config.toml has no [[judges]] table of that name"""
@@ -13,7 +16,7 @@ class EvalsModelUnset(Exception):
 
 
 class TrialUntraced(Exception):
-    def __init__(self, run_id: str) -> None:
+    def __init__(self, run_id: UUID) -> None:
         """Says MLflow never got the trace of the trial's run"""
         super().__init__(f"MLflow has no trace of the eval run {run_id}")
 

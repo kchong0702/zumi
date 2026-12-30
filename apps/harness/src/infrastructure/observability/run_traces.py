@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from typing import Literal
+from uuid import UUID
 
 import mlflow
 import structlog
@@ -162,7 +163,7 @@ def traced_run(
     agent: str,
     user_id: str,
     thread_id: str,
-    run_id: str,
+    run_id: UUID,
     mode: str,
     source: RunSource,
     question: str,
@@ -172,10 +173,15 @@ def traced_run(
     check sends it to review once it ends, apart from the run"""
     with mlflow.start_span(name=agent, span_type=SpanType.AGENT) as span:
         mlflow.update_current_trace(
-            tags={"agent": agent, "run_id": run_id, "mode": mode, "source": source},
+            tags={
+                "agent": agent,
+                "run_id": str(run_id),
+                "mode": mode,
+                "source": source,
+            },
             user=user_id,
             session_id=thread_id,
-            client_request_id=run_id,
+            client_request_id=str(run_id),
         )
         span.set_inputs({"question": question, "mode": mode})
         try:
@@ -208,7 +214,7 @@ def log_check(name: str, passed: bool, rationale: str, model: str | None) -> Non
 
 
 def _rate(
-    queue: str, run_id: str, user_id: str, helpful: bool, comment: str | None
+    queue: str, run_id: UUID, user_id: str, helpful: bool, comment: str | None
 ) -> None:
     """Records the user's rating as feedback on the run's latest trace, replacing
     their earlier one, and sends an unhelpful one to the review queue"""
@@ -255,7 +261,7 @@ def _rate(
 
 
 async def rate_run(
-    run_id: str, user_id: str, helpful: bool, comment: str | None, timeout_s: float
+    run_id: UUID, user_id: str, helpful: bool, comment: str | None, timeout_s: float
 ) -> None:
     """Records the user's rating of the run's answer, with their comment, as feedback
     on its latest trace on the MLflow threads, replacing their earlier rating; raises

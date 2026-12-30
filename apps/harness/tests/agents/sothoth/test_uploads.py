@@ -69,7 +69,7 @@ ANSWER = f"The slides say attention is all you need [{SLIDES_ID}:1]."
 
 def _sothoth(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
     uploads: Uploads,
@@ -112,7 +112,7 @@ def _sothoth(
 
 async def _ask(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     prompts: list[str],
     replies: list[AIMessage],
@@ -132,7 +132,7 @@ async def _ask(
 
 async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -153,7 +153,7 @@ async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
 
 async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -179,7 +179,7 @@ async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
 
 async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -211,7 +211,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
 
 async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -309,7 +309,7 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
 )
 async def test_an_upload_that_cannot_be_read_reaches_the_model_as_an_error(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
     prompt: str,

@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from ag_ui.core import CustomEvent
@@ -42,7 +42,7 @@ async def _listeners(database: Engine, count: int) -> list[int]:
 
 
 @pytest.fixture
-def signals() -> asyncio.Queue[tuple[RunSignal, str]]:
+def signals() -> asyncio.Queue[tuple[RunSignal, UUID]]:
     """The signals the process of reading got"""
     return asyncio.Queue()
 
@@ -51,7 +51,7 @@ def signals() -> asyncio.Queue[tuple[RunSignal, str]]:
 async def reading(
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
-    signals: asyncio.Queue[tuple[RunSignal, str]],
+    signals: asyncio.Queue[tuple[RunSignal, UUID]],
 ) -> AsyncIterator[PostgresRunEventStream]:
     """The run event stream of another process, which listens"""
     stream = event_stream_on(sessions)
@@ -69,7 +69,7 @@ async def reading(
 
 
 async def _append(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, name: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, name: str
 ) -> int:
     """Appends a custom event called name as a process of its own"""
     async with sessions.begin() as session:
@@ -86,7 +86,7 @@ def _name(event: RunEventRead) -> str:
 async def test_a_reader_gets_another_processs_event_once_it_commits(
     sessions: async_sessionmaker[AsyncSession],
     reading: PostgresRunEventStream,
-    run_id: str,
+    run_id: UUID,
 ):
     events = reading.read(run_id, 0)
     following = asyncio.create_task(anext(events))
@@ -107,7 +107,7 @@ async def test_a_reader_gets_another_processs_event_once_it_commits(
 async def test_an_event_whose_transaction_rolls_back_is_never_read(
     sessions: async_sessionmaker[AsyncSession],
     reading: PostgresRunEventStream,
-    run_id: str,
+    run_id: UUID,
 ):
     async with sessions() as session:
         await event_stream_on(sessions).append(
@@ -123,7 +123,7 @@ async def test_an_event_whose_transaction_rolls_back_is_never_read(
 
 
 async def test_reading_an_ended_run_gives_its_later_events_and_stops(
-    sessions: async_sessionmaker[AsyncSession], database: Engine, run_id: str
+    sessions: async_sessionmaker[AsyncSession], database: Engine, run_id: UUID
 ):
     first = await _append(sessions, run_id, "first")
     await _append(sessions, run_id, "second")
@@ -137,9 +137,7 @@ async def test_reading_an_ended_run_gives_its_later_events_and_stops(
             _name(event)
             async for event in event_stream_on(sessions).read(run_id, first)
         ]
-        unknown = [
-            event async for event in event_stream_on(sessions).read(str(uuid4()), 0)
-        ]
+        unknown = [event async for event in event_stream_on(sessions).read(uuid4(), 0)]
 
     assert read == ["second"]
     assert unknown == []
@@ -149,8 +147,8 @@ async def test_reading_an_ended_run_gives_its_later_events_and_stops(
 async def test_a_signal_reaches_another_process_once_it_commits(
     sessions: async_sessionmaker[AsyncSession],
     reading: PostgresRunEventStream,
-    signals: asyncio.Queue[tuple[RunSignal, str]],
-    run_id: str,
+    signals: asyncio.Queue[tuple[RunSignal, UUID]],
+    run_id: UUID,
     signal: RunSignal,
 ):
     async with sessions.begin() as session:
@@ -166,8 +164,8 @@ async def test_readers_and_signals_reach_again_after_the_listening_connection_dr
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
     reading: PostgresRunEventStream,
-    signals: asyncio.Queue[tuple[RunSignal, str]],
-    run_id: str,
+    signals: asyncio.Queue[tuple[RunSignal, UUID]],
+    run_id: UUID,
 ):
     events = reading.read(run_id, 0)
     following = asyncio.create_task(anext(events))

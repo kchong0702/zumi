@@ -9,6 +9,7 @@ from ag_ui.core import RunAgentInput, RunFinishedEvent, UserMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.app.agui.events import run_queued, run_started
 from src.core.config import get_settings
@@ -46,15 +47,16 @@ async def _pending(
     user_id: UUID | None = None,
     thread_id: UUID | None = None,
     queued: Delivery | None = None,
-) -> str:
+) -> UUID:
     """A new pending run of greeter on a research thread of its own, of user_id or a
     new user, or on thread_id, queued for delivery behind its runs when given"""
     thread = await get_or_create_thread(
         sessions, user_id or uuid4(), ThreadKind.research, None, None, thread_id
     )
+    run_id = uuid7()
     turn = RunAgentInput(
         thread_id=str(thread.id),
-        run_id=str(uuid4()),
+        run_id=str(run_id),
         messages=[UserMessage(id="m", content="Hi")],
     )
     await create_run(
@@ -71,12 +73,12 @@ async def _pending(
         None if queued is None else run_queued("greeter", queued),
         queued or Delivery.queue,
     )
-    return turn.run_id
+    return run_id
 
 
-async def _drain(sessions: async_sessionmaker[AsyncSession], owner: str) -> list[str]:
+async def _drain(sessions: async_sessionmaker[AsyncSession], owner: str) -> list[UUID]:
     """Leases pending runs for owner, a few at a time, until none is left"""
-    leased: list[str] = []
+    leased: list[UUID] = []
     while runs := await lease_pending(sessions, owner, [ThreadKind.research], 600, 3):
         leased += [run.id for run in runs]
     return leased
@@ -138,7 +140,7 @@ async def test_a_process_that_lost_its_run_to_a_takeover_cannot_end_it(
         status=RunStatus.finished,
         error_code=None,
         error=None,
-        event=RunFinishedEvent(thread_id="thread", run_id=run_id),
+        event=RunFinishedEvent(thread_id="thread", run_id=str(run_id)),
         first_token_at=None,
         finished_at=datetime.now(UTC),
         answer="",
@@ -221,7 +223,7 @@ async def test_a_queued_run_that_never_started_is_not_its_threads_latest_nor_wak
                 status=RunStatus.cancelled,
                 error_code=None,
                 error=None,
-                event=RunFinishedEvent(thread_id=str(thread.id), run_id=cancelled),
+                event=RunFinishedEvent(thread_id=str(thread.id), run_id=str(cancelled)),
                 first_token_at=None,
                 finished_at=datetime.now(UTC),
                 answer="",
@@ -242,7 +244,7 @@ async def test_a_queued_run_that_never_started_is_not_its_threads_latest_nor_wak
         assert connection.execute(text("SELECT count(*) FROM outbox")).scalar() == 0
 
 
-def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: str):
+def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: UUID):
     with database.begin() as connection:
         other = connection.execute(
             text(
@@ -265,7 +267,7 @@ def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: str):
         )
 
 
-def test_an_events_type_is_the_one_its_json_holds(database: Engine, run_id: str):
+def test_an_events_type_is_the_one_its_json_holds(database: Engine, run_id: UUID):
     with database.begin() as connection:
         connection.execute(
             text(
@@ -381,7 +383,7 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_
             {"run": run},
         )
 
-    async def record_cited(session: AsyncSession, run_id: str) -> None:
+    async def record_cited(session: AsyncSession, run_id: UUID) -> None:
         """Records what the run cited, with src_cccccccccccc pinned"""
         await update_cited_reads(session, run_id)
         await create_research_source_checks(
@@ -402,7 +404,7 @@ async def test_a_runs_end_marks_cited_the_reads_its_events_cite_not_its_quizzes_
                 status=RunStatus.finished,
                 error_code=None,
                 error=None,
-                event=RunFinishedEvent(thread_id="t", run_id=run),
+                event=RunFinishedEvent(thread_id="t", run_id=str(run)),
                 first_token_at=None,
                 finished_at=datetime.now(UTC),
                 answer="",

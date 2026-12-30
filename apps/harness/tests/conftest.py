@@ -42,6 +42,7 @@ from opentelemetry.util._once import Once
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.app.agui.usage import RunUsage
 from src.core.config import NatsSettings, Settings, SpendSettings, get_settings
@@ -355,7 +356,7 @@ class KeptUsage(RunUsage):
             spend,
             async_sessionmaker(),
             UUID(USER),
-            "kept",
+            uuid7(),
         )
         self._spent_before = spent_before
 
@@ -432,7 +433,7 @@ class RememberingStore:
         return list(self.memories.get(user_id, []))
 
     async def retain(
-        self, user_id: UUID, run_id: str, message_id: str, text: str
+        self, user_id: UUID, run_id: UUID, message_id: str, text: str
     ) -> None:
         """Records the message and keeps its text as a memory"""
         self.retained.append((message_id, text))
@@ -591,9 +592,9 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
 
 
 @pytest.fixture
-def run_id(database: Engine) -> str:
+def run_id(database: Engine) -> UUID:
     """A run of USER's general thread, in the test's schema"""
-    run = str(uuid4())
+    run = uuid7()
     with database.begin() as connection:
         thread = connection.execute(
             text(

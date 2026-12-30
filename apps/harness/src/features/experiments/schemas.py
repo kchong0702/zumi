@@ -45,7 +45,7 @@ class ExperimentRead(BaseModel):
     author: Author
     """Who wrote it: the research agent, or the user by running edited code"""
 
-    run_id: str | None
+    run_id: UUID | None
     """The research agent's run that declared it, the only run that may run it, none
     for the user's"""
 

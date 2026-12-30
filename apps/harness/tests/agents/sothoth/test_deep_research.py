@@ -2,6 +2,7 @@ import subprocess
 from functools import partial
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
@@ -73,7 +74,7 @@ async def _kept(page: str) -> Unsaved | None:
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
     support: Support,
@@ -152,7 +153,7 @@ def _steps(*statuses: str) -> list[dict[str, str]]:
 
 
 async def test_deep_research_plans_first_and_researches_once_the_user_starts_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -197,7 +198,7 @@ async def test_deep_research_plans_first_and_researches_once_the_user_starts_it(
 
 
 async def test_the_research_runs_the_plan_as_the_user_edited_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     edited = {"sub_questions": ["What does a pod run?"], "note": "k8s/pods.md"}
     model = ScriptedChatModel(
@@ -222,7 +223,7 @@ async def test_the_research_runs_the_plan_as_the_user_edited_it(
 
 
 async def test_research_without_the_wiki_shows_and_writes_no_note(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
@@ -256,7 +257,7 @@ async def test_research_without_the_wiki_shows_and_writes_no_note(
     ],
 )
 async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, note: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, note: str
 ):
     model = ScriptedChatModel(replies=[WRITE_PLAN, WRITE_PLAN])
     graph = _graph(sessions, run_id, tmp_path, model, Support())
@@ -286,7 +287,7 @@ async def test_a_plan_whose_note_is_no_page_path_goes_back_to_be_planned_again(
 
 
 async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -314,7 +315,7 @@ async def test_a_proposed_plan_whose_note_is_no_page_path_never_reaches_the_user
 @pytest.mark.parametrize("bad_first", [True, False])
 async def test_plans_proposed_together_go_back_to_be_proposed_one_at_a_time(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     bad_first: bool,
 ):
@@ -342,7 +343,7 @@ async def test_plans_proposed_together_go_back_to_be_proposed_one_at_a_time(
 
 
 async def test_research_whose_plans_keep_failing_fails_with_no_plan(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     bad = _call("write_research_plan", "call-bad", **{**PLAN, "note": "sources/a.md"})
     model = ScriptedChatModel(replies=[bad, bad, WRITE_PLAN])
@@ -371,7 +372,7 @@ def _ignoring(wiki: Path, pattern: str) -> UnsavedPage:
 
 
 async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_again(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ignored = _ignoring(tmp_path, "drafts/")
     left_out = {**PLAN, "note": "drafts/pods.md"}
@@ -405,7 +406,7 @@ async def test_a_note_the_wikis_gitignore_leaves_out_goes_back_to_be_planned_aga
 
 @pytest.mark.parametrize("note", [":(glob)k8s/pods.md", ":(top)drafts/pods.md"])
 async def test_a_note_named_like_a_git_pathspec_is_checked_as_written(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path, note: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, note: str
 ):
     model = ScriptedChatModel(
         replies=[_call("write_research_plan", "call-plan", **{**PLAN, "note": note})]
@@ -423,7 +424,7 @@ async def test_a_note_named_like_a_git_pathspec_is_checked_as_written(
 )
 async def test_a_note_the_checkout_has_no_room_for_goes_back_to_be_planned_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     blocker: str,
     kind: str,
@@ -448,7 +449,7 @@ async def test_a_note_the_checkout_has_no_room_for_goes_back_to_be_planned_again
 
 
 async def test_a_note_the_wiki_cant_check_goes_back_to_be_planned_again(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     async def failing(page: str) -> Unsaved | None:
         if page == "kubernetes/broken.md":
@@ -470,7 +471,7 @@ async def test_a_note_the_wiki_cant_check_goes_back_to_be_planned_again(
 
 
 async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(replies=[WRITE_PLAN, AIMessage(CONTAINERS)])
     support = Support()
@@ -487,7 +488,7 @@ async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
 
 
 async def test_a_round_that_leaves_sub_questions_unmarked_is_followed_by_the_next(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -516,7 +517,7 @@ async def test_a_round_that_leaves_sub_questions_unmarked_is_followed_by_the_nex
 
 
 async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -550,7 +551,7 @@ async def test_the_gate_sends_back_a_report_that_leaves_a_sub_question_unmarked(
 
 
 async def test_a_sub_question_marked_not_found_is_listed_without_a_repair(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
@@ -576,7 +577,7 @@ async def test_a_sub_question_marked_not_found_is_listed_without_a_repair(
 
 
 async def test_a_sub_question_still_uncovered_after_the_repairs_is_listed_unverified(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     wrong = _call(
         "mark_sub_question",

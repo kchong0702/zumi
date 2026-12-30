@@ -72,7 +72,7 @@ def web(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 )
 async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     web: list[str],
@@ -171,7 +171,7 @@ async def test_a_note_lands_with_a_checked_video_part_and_a_sourced_image(
 )
 async def test_an_image_library_failing_unexpectedly_gives_the_model_only_its_type(
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     monkeypatch: pytest.MonkeyPatch,

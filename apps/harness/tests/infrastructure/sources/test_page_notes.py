@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from sqlalchemy import Engine
@@ -23,7 +24,7 @@ SETTINGS = SourcesSettings(page_chars=80)
 
 async def test_a_later_fetch_notes_only_the_pages_an_earlier_one_has_no_note_on(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -63,7 +64,7 @@ async def test_a_later_fetch_notes_only_the_pages_an_earlier_one_has_no_note_on(
 
 async def test_only_the_first_max_noted_pages_are_noted_even_by_a_later_fetch(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -95,7 +96,7 @@ async def test_only_the_first_max_noted_pages_are_noted_even_by_a_later_fetch(
 
 
 async def test_a_page_note_is_written_from_at_most_page_chars_characters(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     noted: list[str] = []
     notes = "https://example.org/notes.txt"
@@ -117,7 +118,7 @@ async def test_a_page_note_is_written_from_at_most_page_chars_characters(
 
 
 async def test_a_text_read_twice_at_once_is_noted_once(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     noted: list[str] = []
 
@@ -144,7 +145,7 @@ async def test_a_text_read_twice_at_once_is_noted_once(
 
 
 async def test_a_read_cancelled_while_its_pages_are_noted_leaves_the_notes_to_others(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     noted: list[str] = []
     started = asyncio.Event()
@@ -176,7 +177,7 @@ async def test_a_read_cancelled_while_its_pages_are_noted_leaves_the_notes_to_ot
 
 
 async def test_noting_a_cancelled_read_left_stops_when_the_reader_closes(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     stopped: list[str] = []
     started = asyncio.Event()

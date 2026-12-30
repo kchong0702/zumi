@@ -4,7 +4,7 @@ from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any, Literal, override
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid5
 
 from ag_ui.core import RunAgentInput, UserMessage
 from deepagents.middleware.async_subagents import (
@@ -27,6 +27,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
@@ -46,7 +47,7 @@ StartRun = Callable[[str, UUID, UUID, RunAgentInput, str | None], Awaitable[None
 """Queues a run of the named agent on one of the user's threads as the harness, with
 the user's text for the transcript"""
 
-CancelRun = Callable[[str, str, str], Awaitable[bool]]
+CancelRun = Callable[[str, str, UUID], Awaitable[bool]]
 """Cancels the named agent's queued runs on a thread and a run on it, and waits up to
 [runs] cancel_wait_s for it to end; whether it ended"""
 
@@ -97,7 +98,7 @@ def task_notification(
         "task_id": task_id,
         "agent_name": RESEARCH_AGENT,
         "status": status,
-        "run_id": run.id,
+        "run_id": str(run.id),
     }
     return add_notification_metadata(
         HumanMessage(
@@ -160,7 +161,7 @@ async def start_research_task(
         uuid5(parent_thread_id, key),
     )
     turn = _turn(thread.id, description, str(thread.id), pasted_links=pasted_links)
-    if await get_run(sessions, user_id, turn.run_id) is None:
+    if await get_run(sessions, user_id, thread.id) is None:
         try:
             await start_run("sothoth", thread.id, user_id, turn, description)
         except RunExists as error:
@@ -193,10 +194,10 @@ def _seen(task: AsyncTask, run: RunRead) -> AsyncTask:
     """task as its thread's latest run, run, shows it now"""
     status = task_status(run)
     now = _now()
-    changed = status != task["status"] or run.id != task["run_id"]
+    changed = status != task["status"] or str(run.id) != task["run_id"]
     return {
         **task,
-        "run_id": run.id,
+        "run_id": str(run.id),
         "status": status,
         "last_checked_at": now,
         "last_updated_at": now if changed else task["last_updated_at"],
@@ -213,7 +214,7 @@ async def moved_on(
         if task["status"] not in ("pending", "running", "waiting"):
             continue
         run = await get_latest_run(sessions, UUID(task["thread_id"]))
-        if task_status(run) != task["status"] or run.id != task["run_id"]:
+        if task_status(run) != task["status"] or str(run.id) != task["run_id"]:
             moved[task_id] = run
     return moved
 
@@ -377,7 +378,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
                 {task_id: seen},
             )
         thread_id = UUID(task["thread_id"])
-        turn = _turn(thread_id, message, str(uuid4()))
+        turn = _turn(thread_id, message, str(uuid7()))
         await self._start_run(
             "sothoth",
             thread_id,

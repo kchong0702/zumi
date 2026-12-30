@@ -22,7 +22,7 @@ async def run_refused(_: Request, error: RunRefused) -> JSONResponse:
         content={
             "detail": RunConflict(
                 message=error.message, run_id=error.run_id
-            ).model_dump(by_alias=True)
+            ).model_dump(mode="json", by_alias=True)
         },
     )
 

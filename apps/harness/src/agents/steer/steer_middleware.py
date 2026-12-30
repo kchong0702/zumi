@@ -1,4 +1,5 @@
 from typing import Any, override
+from uuid import UUID
 
 from ag_ui_langgraph.utils import agui_messages_to_langchain
 from langchain.agents.middleware import AgentMiddleware, AgentState
@@ -39,7 +40,7 @@ class SteerMiddleware(AgentMiddleware):
         if run_id is None:
             return None
         turns = await update_steered_runs(
-            self._sessions, self._event_stream, run_id, self._agent
+            self._sessions, self._event_stream, UUID(run_id), self._agent
         )
         if not turns:
             return None

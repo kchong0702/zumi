@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from functools import partial, update_wrapper
 from operator import attrgetter
 from typing import Annotated
+from uuid import UUID
 
 from e2b import AsyncSandbox, CommandExitException, CommandResult, TimeoutException
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
@@ -292,7 +293,7 @@ async def _check_lean_proof(
 async def open_lean_proofs(
     settings: SandboxSettings,
     api_key: SecretStr,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
     stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[BaseTool]:

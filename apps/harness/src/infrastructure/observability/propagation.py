@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
@@ -36,12 +37,12 @@ def get_traceparent() -> str | None:
 
 
 @contextmanager
-def run_span(agent: str, run_id: str, traceparent: str | None) -> Iterator[None]:
+def run_span(agent: str, run_id: UUID, traceparent: str | None) -> Iterator[None]:
     """A span of one run, in the trace that traceparent names or else in a new one"""
     headers = {} if traceparent is None else {"traceparent": traceparent}
     with get_tracer(__name__).start_as_current_span(
         f"run {agent}",
         context=TraceContextTextMapPropagator().extract(headers),
-        attributes={"agent": agent, "run_id": run_id},
+        attributes={"agent": agent, "run_id": str(run_id)},
     ):
         yield

@@ -5,6 +5,7 @@ from collections.abc import Collection, Mapping
 from functools import cache
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
+from uuid import UUID
 
 import httpx
 import lxml.html
@@ -168,7 +169,7 @@ def _seconds(line: str) -> int | None:
 
 async def _video_part_fails(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     settings: SourcesSettings,
     transport: httpx.AsyncBaseTransport,
     block: MediaBlock,
@@ -267,7 +268,7 @@ async def _video_part_fails(
 
 
 async def _saved_image_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, shown: SavedImage
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, shown: SavedImage
 ) -> str | None:
     """Why shown isn't the embed of an image the user saved with its Source line under
     it, none when it is"""
@@ -303,7 +304,7 @@ def _added(
 
 async def visuals_traced(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     settings: SourcesSettings,
     transport: httpx.AsyncBaseTransport,
     root: Path,

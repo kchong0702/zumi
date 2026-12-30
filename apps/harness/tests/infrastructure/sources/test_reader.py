@@ -4,6 +4,7 @@ import os
 from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
+from uuid import UUID
 from zipfile import ZipFile
 
 import httpx
@@ -136,7 +137,7 @@ def _captions(video: str, languages: Sequence[str]) -> FetchedTranscript:
 
 def _reader(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     pages: dict[str, tuple[int, str, bytes]],
     asked: list[str] | None = None,
@@ -186,7 +187,7 @@ def _snapshot(wiki: Path, source_id: str) -> tuple[dict[str, object], list[str]]
 
 async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -233,7 +234,7 @@ async def test_a_page_becomes_a_snapshot_whose_numbered_lines_name_its_sentences
 
 
 async def test_the_same_text_always_gets_the_same_id_and_lines(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     (tmp_path / "a").mkdir()
@@ -250,7 +251,7 @@ async def test_the_same_text_always_gets_the_same_id_and_lines(
 
 
 async def test_a_github_file_becomes_a_snapshot_numbered_by_its_lines(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(
         sessions,
@@ -281,7 +282,7 @@ async def test_a_github_file_becomes_a_snapshot_numbered_by_its_lines(
 
 
 async def test_a_youtube_video_becomes_a_snapshot_of_its_timed_captions(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     kept = Kept()
     reader = _reader(sessions, run_id, tmp_path, {}, kept=kept)
@@ -302,7 +303,7 @@ async def test_a_youtube_video_becomes_a_snapshot_of_its_timed_captions(
 
 
 async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     sandbox = FakeSandbox({"blocks.json": json.dumps(BLOCKS).encode()})
     reader = _reader(
@@ -331,7 +332,7 @@ async def test_a_pdf_becomes_a_snapshot_read_by_docling_in_the_sandbox(
 
 async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -376,7 +377,7 @@ async def test_a_pdf_the_user_uploaded_becomes_a_snapshot_marked_theirs(
 
 
 async def test_a_word_document_is_read_by_docling_with_no_page_limit(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     essay = b"PK\x03\x04 essay"
     sha256 = hashlib.sha256(essay).hexdigest()
@@ -411,7 +412,7 @@ async def test_a_word_document_is_read_by_docling_with_no_page_limit(
 )
 async def test_an_uploaded_page_or_text_file_is_read_by_its_kind(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     media_type: str,
     content: bytes,
@@ -429,7 +430,7 @@ async def test_an_uploaded_page_or_text_file_is_read_by_its_kind(
 
 async def test_an_upload_with_more_pages_than_an_upload_may_have_is_refused(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -461,7 +462,7 @@ async def test_an_upload_with_more_pages_than_an_upload_may_have_is_refused(
 )
 async def test_an_upload_the_run_cannot_fetch_is_unreadable(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     uploads: Uploads | None,
     refusal: str,
@@ -473,7 +474,7 @@ async def test_an_upload_the_run_cannot_fetch_is_unreadable(
 
 
 async def test_an_upload_of_a_kind_fetch_source_does_not_read_is_refused(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     png = b"\x89PNG a photo"
     sha256 = hashlib.sha256(png).hexdigest()
@@ -486,7 +487,7 @@ async def test_an_upload_of_a_kind_fetch_source_does_not_read_is_refused(
 
 
 async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     shell = (
         b"<html><body><div id='app'></div><script src='app.js'></script></body></html>"
@@ -515,7 +516,7 @@ async def test_a_page_that_needs_javascript_is_rendered_in_the_sandbox_first(
 
 async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -551,7 +552,7 @@ async def test_a_page_read_again_reuses_its_snapshot_without_fetching_it(
 
 
 async def test_a_read_records_the_doi_its_address_or_page_names(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(
         sessions,
@@ -592,7 +593,7 @@ async def test_a_read_records_the_doi_its_address_or_page_names(
 
 async def test_the_same_text_at_another_address_reuses_the_snapshot(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -621,7 +622,7 @@ async def test_the_same_text_at_another_address_reuses_the_snapshot(
 
 
 async def test_a_link_the_user_gave_is_marked_theirs_and_kept_private(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     kept = Kept()
     reader = _reader(
@@ -639,7 +640,7 @@ async def test_a_link_the_user_gave_is_marked_theirs_and_kept_private(
 
 
 async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_count_as_cited(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     other = ARTICLE.replace(b"Pods", b"Nodes").replace(b'href="/pods"', b"")
     third = ARTICLE.replace(b"Pods", b"Jobs").replace(b'href="/pods"', b"")
@@ -675,7 +676,7 @@ async def test_only_snapshots_a_note_cites_stay_in_the_wiki_and_count_as_cited(
 
 async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -699,7 +700,7 @@ async def test_a_search_result_counts_as_read_with_a_snapshot_of_its_text(
 
 async def test_a_search_result_with_nul_characters_is_kept_without_them(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -731,7 +732,7 @@ async def test_fetching_refuses_addresses_that_are_not_public(url: str):
 
 
 async def test_reading_the_same_text_twice_writes_the_same_snapshot_file(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     (tmp_path / "a").mkdir()
@@ -750,7 +751,7 @@ async def test_reading_the_same_text_twice_writes_the_same_snapshot_file(
 
 
 async def test_a_snapshot_file_holding_other_lines_is_written_again(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -769,7 +770,7 @@ async def test_a_snapshot_file_holding_other_lines_is_written_again(
 
 
 async def test_a_snapshot_file_whose_front_matter_alone_differs_is_kept(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     pods_id = source_id(text_sha256("\n".join(ARTICLE_LINES)))
@@ -788,7 +789,7 @@ async def test_a_snapshot_file_whose_front_matter_alone_differs_is_kept(
 
 async def test_a_text_whose_id_a_snapshot_of_another_text_has_cannot_be_read(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -809,7 +810,7 @@ async def test_a_text_whose_id_a_snapshot_of_another_text_has_cannot_be_read(
 
 async def test_a_text_whose_id_a_stored_snapshot_of_another_text_has_cannot_be_read(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     database: Engine,
     tmp_path: Path,
 ):
@@ -855,7 +856,7 @@ async def test_a_text_whose_id_a_stored_snapshot_of_another_text_has_cannot_be_r
 
 
 async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     asked: list[str] = []
     claims = ARTICLE.replace(b'href="/pods"', b'href="https://example.org/pods"')
@@ -879,7 +880,7 @@ async def test_a_page_naming_another_sites_page_canonical_does_not_stand_in_for_
 
 
 async def test_a_page_naming_a_page_read_earlier_as_canonical_is_read_itself(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     site_wide = ARTICLE.replace(b'href="/pods"', b'href="/"')
     reader = _reader(
@@ -908,7 +909,7 @@ async def test_a_page_naming_a_page_read_earlier_as_canonical_is_read_itself(
 )
 async def test_a_page_with_no_text_cannot_be_read(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     content: bytes,
 ):
@@ -924,7 +925,7 @@ async def test_a_page_with_no_text_cannot_be_read(
 
 
 async def test_line_breaks_and_nested_lists_keep_words_apart(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     page = b"""<html><body><article><h1>Poem</h1>
 <p>Roses are red<br>Violets are blue. They grow in many gardens across the land.</p>
@@ -943,7 +944,7 @@ async def test_line_breaks_and_nested_lists_keep_words_apart(
 
 
 async def test_a_text_file_with_nul_bytes_is_kept_without_them(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     reader = _reader(
         sessions,
@@ -958,7 +959,7 @@ async def test_a_text_file_with_nul_bytes_is_kept_without_them(
 
 
 async def test_keeping_cited_snapshots_keeps_snapshots_the_reader_did_not_write(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pages = {"https://example.org/pods": (200, "text/html", ARTICLE)}
     earlier = await _reader(sessions, run_id, tmp_path, pages).read(
@@ -992,7 +993,7 @@ async def test_a_sandbox_output_growing_after_it_is_measured_is_not_taken_in_who
 
 
 async def test_a_paragraph_longer_than_split_chars_is_cut_before_it_is_split(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     words = " ".join(f"word{number}" for number in range(60))
     page = f"<html><body><article><p>{words}</p></article></body></html>".encode()
@@ -1058,7 +1059,7 @@ def _pdf(words: Sequence[str]) -> bytes:
     reason="ZUMI_HARNESS_TEST_DOCLING_CONTAINER names no container with Docling",
 )
 async def test_docling_in_a_sandbox_reads_a_real_pdf(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     pdf = _pdf(["Pods run containers. Nodes run pods.", "A service routes traffic."])
     sandbox = DockerSandbox(DOCLING_CONTAINER)
@@ -1162,7 +1163,7 @@ async def test_docling_in_a_sandbox_reads_a_real_word_document():
     reason="ZUMI_HARNESS_TEST_CHROMIUM_CONTAINER names no container with Chromium",
 )
 async def test_chromium_in_a_sandbox_renders_a_page_that_needs_javascript(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     url = (
         "data:text/html,<div id=app></div><script>document.getElementById('app')"

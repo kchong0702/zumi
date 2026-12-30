@@ -1,4 +1,5 @@
 from functools import partial, update_wrapper
+from uuid import UUID
 
 import structlog
 from langchain.agents.middleware import ToolCallRequest
@@ -45,7 +46,7 @@ async def _declare_experiment(
     settings: ExperimentSettings,
     wiki: WikiSettings,
     checkout: Checkout | None,
-    run_id: str,
+    run_id: UUID,
     name: str,
     hypothesis: str,
     metric_name: str,
@@ -97,7 +98,7 @@ def declare_experiment_tool(
     settings: ExperimentSettings,
     wiki: WikiSettings,
     checkout: Checkout | None,
-    run_id: str,
+    run_id: UUID,
 ) -> BaseTool:
     """declare_experiment, which records the run's experiments and writes their code
     into checkout's experiments folder when there is one"""
@@ -152,7 +153,7 @@ async def _run_experiment(
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr,
     slots: ExperimentSlots,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
     experiment_id: int,
 ) -> str:
@@ -202,7 +203,7 @@ def run_experiment_tool(
     sandbox: SandboxSettings,
     e2b_api_key: SecretStr,
     slots: ExperimentSlots,
-    run_id: str,
+    run_id: UUID,
     bill: BillSandbox,
 ) -> BaseTool:
     """run_experiment, which runs each of the run's declared experiments in a sandbox

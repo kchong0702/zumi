@@ -80,7 +80,7 @@ async def _retained(
     memory: HindsightMemory, user_id: UUID, message_id: str, text: str
 ) -> None:
     """Retains text and waits until Hindsight kept it"""
-    await memory.retain(user_id, "run-1", message_id, text)
+    await memory.retain(user_id, uuid4(), message_id, text)
     await asyncio.gather(*memory._retaining)
 
 
@@ -287,7 +287,7 @@ async def test_a_retain_and_what_hindsight_does_later_are_each_counted_once(
     with _slow_hindsight(0.3, calls=calls, working=["pending", "processing"]) as url:
         memory = _counted(url, sessions)
         started = time.monotonic()
-        await memory.retain(UUID(USER), "run-1", "m-1", "I know Kubernetes.")
+        await memory.retain(UUID(USER), uuid4(), "m-1", "I know Kubernetes.")
         took = time.monotonic() - started
         while not _saved(database):
             await asyncio.sleep(0.1)
@@ -301,7 +301,7 @@ async def test_a_retain_and_what_hindsight_does_later_are_each_counted_once(
     assert took < 0.2
     assert counted == [
         (
-            *(call["id"], "memory", "gateway", "glm-5.3"),
+            *(UUID(call["id"]), "memory", "gateway", "glm-5.3"),
             *(1_000, 150, 50, 400, Decimal("0.001604")),
             datetime.fromisoformat(str(call["ended_at"])),
         )
@@ -331,7 +331,7 @@ async def test_what_a_stopped_app_did_not_count_is_counted_at_the_next_retain(
         await _all_counted(memory)
 
     assert left == []
-    assert {row[0] for row in _saved(database)} == {call["id"] for call in calls}
+    assert {row[0] for row in _saved(database)} == {UUID(call["id"]) for call in calls}
 
 
 @needs_postgres

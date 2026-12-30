@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path as FilePath
 from pathlib import PurePosixPath
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
@@ -16,6 +16,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.agents.sothoth.spend_limit_middleware import daily_limit_answer
 from src.app.preferences import get_preferences
@@ -201,7 +202,7 @@ class ShownExperiment(BaseModel):
         populate_by_name=True,
     )
 
-    run_id: str
+    run_id: UUID
     """The research agent's run that declared it"""
 
     name: str
@@ -237,7 +238,7 @@ def experiments(request: Request) -> Experiments:
 
 @asynccontextmanager
 async def _users_wiki(
-    setup: Experiments, user: User, token: str, run_id: str
+    setup: Experiments, user: User, token: str, run_id: UUID
 ) -> AsyncIterator[tuple[Checkout, Access]]:
     """A checkout of the caller's wiki, reached as run_id, which is registered for
     the request and ended after it, even when the request is cancelled; raises
@@ -437,7 +438,7 @@ async def experiment(
     their wiki can't be reached"""
     runs = await _runs(setup, user, name)
     try:
-        async with _users_wiki(setup, user, credentials.credentials, str(uuid4())) as (
+        async with _users_wiki(setup, user, credentials.credentials, uuid7()) as (
             checkout,
             _,
         ):
@@ -516,7 +517,7 @@ async def run_experiment(
     again as theirs when they changed it, and updates each note it is in, streaming
     started, output as the code prints it, then finished with its card or failed with
     why"""
-    run_id = str(uuid4())
+    run_id = uuid7()
     yield ServerSentEvent(event="started", data={"name": name})
     try:
         async with _users_wiki(setup, user, credentials.credentials, run_id) as (
@@ -640,7 +641,7 @@ async def add_to_note(
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {added.run} of {name}")
     try:
-        async with _users_wiki(setup, user, credentials.credentials, str(uuid4())) as (
+        async with _users_wiki(setup, user, credentials.credentials, uuid7()) as (
             checkout,
             access,
         ):
@@ -676,7 +677,7 @@ async def undo_add_to_note(
     out, and does nothing when the note doesn't show run; the errors are add_to_note's"""
     runs = await _runs(setup, user, name)
     try:
-        async with _users_wiki(setup, user, credentials.credentials, str(uuid4())) as (
+        async with _users_wiki(setup, user, credentials.credentials, uuid7()) as (
             checkout,
             access,
         ):

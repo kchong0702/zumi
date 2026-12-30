@@ -73,7 +73,7 @@ from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
 GITEA_URL = os.environ.get("ZUMI_HARNESS_TEST_GITEA_URL", "")
 GITEA_ADMIN = os.environ.get("ZUMI_HARNESS_TEST_GITEA_ADMIN", "")
-RUN_ID = "5e2a8c4f-1d3b-4f6a-9c8e-0b2d4f6a8c1e"
+RUN_ID = UUID("5e2a8c4f-1d3b-4f6a-9c8e-0b2d4f6a8c1e")
 PODS = "# Pods\n\nA pod runs containers.\n\nPods are scheduled onto nodes.\n"
 ARTICLE_ID = source_id(text_sha256("\n".join(ARTICLE_LINES)))
 CONTAINERS = f"A pod runs one or more containers [{ARTICLE_ID}:2]."
@@ -300,7 +300,7 @@ def _open(
     browser: BrowserServer,
     wiki: WikiSettings,
     merge_model: ScriptedChatModel | None = None,
-    run_id: str = RUN_ID,
+    run_id: UUID = RUN_ID,
     checkpointer: Callable[[], BaseCheckpointSaver] = InMemorySaver,
     writer: Callable[[], ScriptedChatModel] = lambda: pytest.fail(
         "no section is written"
@@ -395,7 +395,7 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
         "Linked from: none\n</search_wiki>"
     )
     assert "The user's wiki is a folder of markdown pages" in model.requests[0][0].text
-    assert wiki_api.asked == [{"runId": RUN_ID, "userId": USER}]
+    assert wiki_api.asked == [{"runId": str(RUN_ID), "userId": USER}]
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "k8s/pods.md").read_text() == PODS.replace(
         "onto nodes.", "onto nodes, as [[k8s/pods]] says."
@@ -819,7 +819,7 @@ def _ledger(database: Engine) -> list[str]:
 )
 async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cites(
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     web: None,
@@ -877,7 +877,7 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
 async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_werent_saved(
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser: BrowserServer,
     web: None,

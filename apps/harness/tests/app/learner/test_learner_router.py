@@ -287,7 +287,7 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
 
 @pytest.mark.usefixtures("snapshot")
 def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_that(
-    database: Engine, realm: Realm, run_id: str
+    database: Engine, realm: Realm, run_id: UUID
 ):
     quiz = QuizWrite(
         id=uuid4(),
@@ -331,7 +331,7 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
     }
     shown = {
         "id": str(quiz.id),
-        "runId": run_id,
+        "runId": str(run_id),
         "topic": "Pods",
         "check": False,
         "questions": [question, question],
@@ -535,4 +535,4 @@ def test_marking_inside_a_run_counts_once(
         database,
         "SELECT run_id, input_tokens, output_tokens FROM run_model_usage"
         " WHERE input_tokens > 0",
-    ) == [{"run_id": run, "input_tokens": 1_000, "output_tokens": 10_000}]
+    ) == [{"run_id": UUID(run), "input_tokens": 1_000, "output_tokens": 10_000}]

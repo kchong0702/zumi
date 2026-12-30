@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -18,6 +18,7 @@ from langgraph.store.memory import InMemoryStore
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.app.app import create_app
 from src.app.container import Container
@@ -149,7 +150,7 @@ def _commit_as_ada(clone: Path, note: str, text: str) -> None:
 
 
 async def _ran_by_the_agent(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, api: ZumiApiStandIn
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, api: ZumiApiStandIn
 ):
     """The research agent's experiment, its code and a note in the wiki, run once"""
     settings = get_settings()
@@ -194,7 +195,7 @@ async def _ran_again(
 ) -> ExperimentRunRead:
     """The research agent's experiment, run once more"""
     async with open_sandbox(
-        SandboxSettings(), "zumi-code", SecretStr("key"), "again", unbilled
+        SandboxSettings(), "zumi-code", SecretStr("key"), uuid4(), unbilled
     ) as sandbox:
         return await execute_experiment(
             sessions,
@@ -219,7 +220,7 @@ def _sse(text: str) -> list[tuple[str, dict]]:
 
 async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_it(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -295,7 +296,7 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
         [call] = connection.execute(
             text("SELECT user_id, run_id, tool, provider, cost FROM run_tool_usage")
         )
-    assert call.run_id in api.registered
+    assert str(call.run_id) in api.registered
     assert (call.user_id, call.tool, call.provider) == (UUID(USER), "sandbox", "e2b")
     assert call.cost > 0
 
@@ -313,7 +314,7 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
 )
 async def test_an_experiment_is_added_only_to_a_note_of_the_users_wiki(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -332,7 +333,7 @@ async def test_an_experiment_is_added_only_to_a_note_of_the_users_wiki(
 
 async def test_another_users_experiment_is_not_found(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -349,7 +350,7 @@ async def test_another_users_experiment_is_not_found(
 
 async def test_a_rerun_at_the_daily_limit_is_refused_before_a_sandbox_starts(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -372,7 +373,7 @@ async def test_a_rerun_at_the_daily_limit_is_refused_before_a_sandbox_starts(
 
 async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -408,7 +409,7 @@ async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
 
 async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -444,7 +445,7 @@ async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
 
 async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_code(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -488,7 +489,7 @@ async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_cod
 
 async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -549,7 +550,7 @@ async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
 )
 async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -608,7 +609,7 @@ async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
 
 async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -698,7 +699,7 @@ def _add(client: TestClient, realm: Realm, run: str, note: str) -> httpx.Respons
 @pytest.mark.parametrize("ending", ["\n", "\n\n\n", "\r\n"])
 async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_nothing(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -727,7 +728,7 @@ async def test_undo_leaves_the_users_own_note_exactly_as_it_was_and_twice_does_n
 
 async def test_undo_puts_the_earlier_result_back_and_keeps_later_edits(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -762,7 +763,7 @@ async def test_undo_puts_the_earlier_result_back_and_keeps_later_edits(
 
 async def test_undo_keeps_a_result_the_user_wrote_in(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -787,7 +788,7 @@ async def test_undo_keeps_a_result_the_user_wrote_in(
 
 async def test_a_rerun_says_it_left_a_result_the_user_wrote_in(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -819,7 +820,7 @@ async def test_a_rerun_says_it_left_a_result_the_user_wrote_in(
 
 async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -852,7 +853,7 @@ async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
 
 async def test_undo_of_a_newer_result_the_user_moved_puts_the_earlier_one_back(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -879,7 +880,7 @@ async def test_undo_of_a_newer_result_the_user_moved_puts_the_earlier_one_back(
 
 async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -908,7 +909,7 @@ async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
 
 async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -938,7 +939,7 @@ async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
 
 async def test_undo_takes_a_result_out_when_the_user_deleted_the_earlier_one(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -961,7 +962,7 @@ async def test_undo_takes_a_result_out_when_the_user_deleted_the_earlier_one(
 
 async def test_adding_a_result_saves_its_code_when_the_run_never_did(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -983,7 +984,7 @@ async def test_adding_a_result_saves_its_code_when_the_run_never_did(
 async def test_a_threads_experiments_are_listed_with_their_results(
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
@@ -1023,7 +1024,7 @@ async def test_a_threads_experiments_are_listed_with_their_results(
     assert going[0]["codePath"] is None
     assert ended == [
         {
-            "runId": run_id,
+            "runId": str(run_id),
             "name": "modulo-hits",
             "claim": "Nine in ten numbers aren't multiples of ten.",
             "prediction": {
@@ -1044,12 +1045,13 @@ async def test_a_threads_experiments_are_listed_with_their_results(
 async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
     sessions: async_sessionmaker[AsyncSession],
     database: Engine,
-    run_id: str,
+    run_id: UUID,
     realm: Realm,
     api: ZumiApiStandIn,
     local_e2b: LocalE2B,
 ):
     first = await _ran_by_the_agent(sessions, run_id, api)
+    later = uuid7()
     with database.begin() as connection:
         thread_id = connection.execute(
             text(
@@ -1060,9 +1062,9 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
         connection.execute(
             text(
                 "INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " VALUES ('later', :thread, 'zumi-channel', 'running', '{}')"
+                " VALUES (:run, :thread, 'zumi-channel', 'running', '{}')"
             ),
-            {"thread": thread_id},
+            {"thread": thread_id, "run": later},
         )
         connection.execute(
             text(
@@ -1076,7 +1078,7 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
         sessions,
         **first.experiment.model_dump(exclude={"id", "created_at", "name", "run_id"}),
         name="later-one",
-        run_id="later",
+        run_id=later,
     )
     client = TestClient(_app())
 

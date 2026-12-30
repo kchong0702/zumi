@@ -95,7 +95,7 @@ async def answer_quiz(
             request.app.state.spend,
             request.app.state.sessions,
             user.id,
-            quiz.run_id or str(quiz.id),
+            quiz.run_id or quiz.id,
         )
         try:
             marks = await mark_answers(

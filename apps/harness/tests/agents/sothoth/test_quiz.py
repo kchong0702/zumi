@@ -29,7 +29,7 @@ pytestmark = [
 SOURCE = "src_aaaaaaaaaaaa"
 
 READ = SourceRead(
-    run_id="run",
+    run_id=uuid4(),
     source_id=uuid4(),
     version=1,
     snapshot_id=SOURCE,
@@ -110,7 +110,7 @@ OPEN = {
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
     store: InMemoryStore,
@@ -141,7 +141,7 @@ def _tool_results(result: dict) -> list[str]:
 
 @pytest.mark.usefixtures("snapshot")
 async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     store = InMemoryStore()
     memory = RememberingStore()
@@ -234,7 +234,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
 
 @pytest.mark.usefixtures("snapshot")
 async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     store = InMemoryStore()
     model = ScriptedChatModel(
@@ -283,7 +283,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
 
 @pytest.mark.usefixtures("snapshot")
 async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_answer(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     store = InMemoryStore()
     model = ScriptedChatModel(

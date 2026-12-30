@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
+from uuid import UUID, uuid4
 
 import pytest
 from langchain.agents.middleware import (
@@ -126,7 +127,7 @@ class _SendsBackOnce(AgentMiddleware):
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
     grader: Callable[[], BaseChatModel],
@@ -190,7 +191,7 @@ def _payload(grader: ScriptedChatModel, call: int) -> str:
 
 
 async def test_a_deep_report_missing_a_rubric_item_is_sent_back_and_repaired(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -235,7 +236,7 @@ async def test_a_deep_report_missing_a_rubric_item_is_sent_back_and_repaired(
 
 
 async def test_the_completion_gate_checks_a_report_before_the_grader_grades_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -261,7 +262,7 @@ async def test_the_completion_gate_checks_a_report_before_the_grader_grades_it(
 
 
 async def test_a_report_still_missing_an_item_after_max_grades_lists_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -287,7 +288,7 @@ async def test_a_report_still_missing_an_item_after_max_grades_lists_it(
 
 async def test_the_grade_that_ends_grading_is_the_rubric_check_feedback_on_the_trace(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     mlflow_experiment: str,
 ):
@@ -307,7 +308,7 @@ async def test_the_grade_that_ends_grading_is_the_rubric_check_feedback_on_the_t
     connecting.join()
 
     with traced_run(
-        "sothoth", "user", "t", "run", "research", "real", QUESTION
+        "sothoth", "user", "t", uuid4(), "research", "real", QUESTION
     ) as span:
         await _researched(
             _graph(sessions, run_id, tmp_path, model, lambda: grader, max_grades=2)
@@ -324,7 +325,7 @@ async def test_the_grade_that_ends_grading_is_the_rubric_check_feedback_on_the_t
 @pytest.mark.parametrize("copied", [True, False])
 async def test_a_report_written_again_after_grading_stopped_still_lists_once(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     copied: bool,
 ):
@@ -362,7 +363,7 @@ async def test_a_report_written_again_after_grading_stopped_still_lists_once(
 
 
 async def test_a_grader_that_fails_after_a_revision_lists_the_items_it_found_missing(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -384,7 +385,7 @@ async def test_a_grader_that_fails_after_a_revision_lists_the_items_it_found_mis
 
 
 async def test_a_report_the_grader_fails_lists_the_items_it_found_missing(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[WRITE_PLAN, FETCH_PODS, MARK_FIRST, MARK_SECOND, AIMessage(CONTAINERS)]
@@ -398,7 +399,7 @@ async def test_a_report_the_grader_fails_lists_the_items_it_found_missing(
 
 
 async def test_a_grader_that_cannot_run_lists_only_what_the_gate_listed(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     def no_gateway() -> BaseChatModel:
         raise ValueError("glm models need the gateway")
@@ -414,7 +415,7 @@ async def test_a_grader_that_cannot_run_lists_only_what_the_gate_listed(
 
 
 async def test_an_answer_that_is_not_deep_research_is_not_graded(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
     grader = ScriptedChatModel(replies=[_grade("needs_revision", GAP)])

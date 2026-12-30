@@ -1,4 +1,5 @@
 import os
+from uuid import uuid4
 
 import pytest
 from e2b import AsyncSandbox, NotFoundException
@@ -19,7 +20,7 @@ async def test_a_real_sandbox_runs_a_command_without_internet_or_secrets_and_is_
     key = SecretStr(os.environ["E2B_API_KEY"])
 
     async with open_sandbox(
-        SandboxSettings(timeout_s=120), "base", key, "e2b-test-run", unbilled
+        SandboxSettings(timeout_s=120), "base", key, uuid4(), unbilled
     ) as sandbox:
         backend = await sandbox.backend()
         sandbox_id = backend.id
@@ -51,7 +52,7 @@ async def test_a_real_sandbox_with_internet_reaches_public_sites_but_no_private_
         SandboxSettings(timeout_s=120, internet=True),
         "base",
         key,
-        "e2b-net-test",
+        uuid4(),
         unbilled,
     ) as sandbox:
         backend = await sandbox.backend()
@@ -85,7 +86,7 @@ async def test_a_real_browser_sandbox_is_driven_over_cdp_and_stopped(
             sandbox=SandboxSettings(timeout_s=120),
             api_key=key,
         ),
-        "e2b-test-run",
+        uuid4(),
         unbilled,
     ) as tools:
         navigate = next(tool for tool in tools if tool.name == "browser_navigate")
@@ -106,7 +107,7 @@ async def test_real_lean_sandboxes_fail_a_proof_with_sorry_and_pass_a_clean_one(
     async with open_lean_proofs(
         SandboxSettings(timeout_s=1800, command_timeout_s=900),
         key,
-        "e2b-lean-test",
+        uuid4(),
         unbilled,
     ) as tool:
         failed, passed = [

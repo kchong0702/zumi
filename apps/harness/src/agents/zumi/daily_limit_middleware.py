@@ -46,7 +46,9 @@ class DailyLimitMiddleware(AgentMiddleware[ModeState]):
         run_id = config["metadata"]["run_id"]
         if state["messages"][-1].id != run_id:
             await create_wake_tomorrow(
-                self._sessions, UUID(config["configurable"]["thread_id"]), run_id
+                self._sessions,
+                UUID(config["configurable"]["thread_id"]),
+                UUID(run_id),
             )
             return ended
         answer = AIMessage(text, id=str(uuid4()))

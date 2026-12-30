@@ -1739,8 +1739,8 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
     for url in _serve(_navigating_browser(opened)):
         async with open_sothoth(
-            RUN_ID,
-            RunTokenAuth(zumi_api, RUN_ID, UUID(USER), registered=True),
+            UUID(RUN_ID),
+            RunTokenAuth(zumi_api, UUID(RUN_ID), UUID(USER), registered=True),
             UUID(USER),
             agent=load_agents(settings.agents)["sothoth"],
             model=lambda: research,
@@ -1800,12 +1800,12 @@ async def test_the_research_agent_browses_only_while_the_run_token_grants_browse
 
 
 async def test_the_researcher_records_search_results_and_browses_only_with_browse(
-    database: Engine, run_id: str, api: ZumiApiStandIn, mcp: McpServer
+    database: Engine, run_id: UUID, api: ZumiApiStandIn, mcp: McpServer
 ):
     settings = get_settings()
     opened: list[str] = []
     api.scope = "openid search"
-    api.runs[run_id] = USER
+    api.runs[str(run_id)] = USER
     mcp.results.append(
         {"title": "Pods", "url": "https://example.org/pods", "text": "A pod runs."}
     )

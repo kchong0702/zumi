@@ -121,7 +121,7 @@ def _spent(database: Engine, cost: str) -> None:
             text(
                 "INSERT INTO run_tool_usage (user_id, run_id, agent, tool, provider,"
                 " failed, duration_ms, cost, currency) VALUES (:user,"
-                " gen_random_uuid()::text, 'research-agent', 'web_search', 'tavily',"
+                " gen_random_uuid(), 'research-agent', 'web_search', 'tavily',"
                 " false, 0, :cost, 'USD')"
             ),
             {"user": USER, "cost": cost},

@@ -82,7 +82,7 @@ class RunCost(BaseModel):
         populate_by_name=True,
     )
 
-    run_id: str
+    run_id: UUID
     """The run's id"""
 
     thread_id: UUID

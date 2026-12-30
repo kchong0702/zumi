@@ -72,7 +72,7 @@ from src.infrastructure.event_streams.run_event_stream import RunEventStream
 class OpenSothoth(Protocol):
     def __call__(
         self,
-        run_id: str,
+        run_id: UUID,
         run_tokens: RunTokenAuth | None,
         user_id: UUID,
         *,
@@ -114,7 +114,7 @@ async def _untrusted_accounts(
 
 @asynccontextmanager
 async def open_zumi(
-    run_id: str,
+    run_id: UUID,
     run_tokens: RunTokenAuth | None,
     user_id: UUID,
     agent: Agent,

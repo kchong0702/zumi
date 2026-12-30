@@ -202,10 +202,10 @@ async def _agent_events(
         yield CustomEvent(name="run_resumed", value=None)
     try:
         async with served.open_graph(
-            turn.run_id,
+            UUID(turn.run_id),
             None
             if registry is None
-            else registry.run_tokens(turn.run_id, user_id, registered),
+            else registry.run_tokens(UUID(turn.run_id), user_id, registered),
             user_id,
         ) as graph:
             thread = (
@@ -496,10 +496,10 @@ async def _end(
     session: AsyncSession,
     event_stream: RunEventStream,
     owner: str | None,
-    run_id: str,
+    run_id: UUID,
     tally: _RunTally,
     event: RunFinishedEvent | RunErrorEvent,
-    on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
 ) -> LeasedRun | None:
     """Ends the run with event, stamped, while owner holds it or, with no owner, while
     it is registering, pending or queued, first sending the saved shared state again
@@ -536,22 +536,22 @@ async def _end(
             structlog.stdlib.get_logger().info(
                 "run ended",
                 agent=agent,
-                run_id=run_id,
+                run_id=str(run_id),
                 status=result.status,
                 error_code=result.error_code,
             )
             return ended
     if owner is not None:
         structlog.stdlib.get_logger().warning(
-            "run lost to another process", agent=tally.agent, run_id=run_id
+            "run lost to another process", agent=tally.agent, run_id=str(run_id)
         )
     return None
 
 
-def cancelled(thread_id: str, run_id: str) -> RunFinishedEvent:
+def cancelled(thread_id: str, run_id: UUID) -> RunFinishedEvent:
     """The RUN_FINISHED that ends the run on the thread as cancelled"""
     return RunFinishedEvent(
-        thread_id=thread_id, run_id=run_id, outcome=RunFinishedCancelledOutcome()
+        thread_id=thread_id, run_id=str(run_id), outcome=RunFinishedCancelledOutcome()
     )
 
 
@@ -603,10 +603,10 @@ async def end_run(
     event_stream: RunEventStream,
     owner: str | None,
     served: ServedAgent,
-    run_id: str,
+    run_id: UUID,
     started_at: datetime,
     event: RunFinishedEvent | RunErrorEvent,
-    on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
 ) -> LeasedRun | None:
     """Ends a run no process works on with event, while owner holds it, or while it
     is registering, pending or queued with no owner; says how the run it ended stood,
@@ -635,19 +635,20 @@ async def _record(
     resumed: bool,
     registered: bool,
     registry: RunRegistry | None,
-    cancels: Collection[str],
+    cancels: Collection[UUID],
     ended: Callable[[], None],
     spawn: Callable[[Coroutine[None, None, None]], None],
-    on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
 ) -> None:
     """Runs user_id's turn, recording each event while owner holds the run, then calls
     ended and ends it at the registry; a cancel in cancels ends it as cancelled. A run
     the registry didn't register, such as one the harness started, gets no run tokens
     and isn't ended there. The queued runs whose messages joined it, which the registry
     registered when they were queued, are ended there in work spawn starts"""
+    run_id = UUID(turn.run_id)
     finished = False
     ended_here = False
-    steered: list[str] = []
+    steered: list[UUID] = []
     session = sessions()
     try:
         async with aclosing(
@@ -669,7 +670,7 @@ async def _record(
                             session,
                             event_stream,
                             owner,
-                            turn.run_id,
+                            run_id,
                             tally,
                             event,
                             on_end,
@@ -683,17 +684,17 @@ async def _record(
                         isinstance(event, CustomEvent)
                         and event.name == MESSAGES_STEERED
                     ):
-                        steered.extend(event.value["runIds"])
+                        steered.extend(UUID(steer) for steer in event.value["runIds"])
                     agent, stamped = tally.stamped(event)
                     await create_run_event(
-                        session, event_stream, turn.run_id, owner, agent, stamped
+                        session, event_stream, run_id, owner, agent, stamped
                     )
     except RunLost:
         structlog.stdlib.get_logger().warning(
-            "run lost to another process", agent=served.name, run_id=turn.run_id
+            "run lost to another process", agent=served.name, run_id=str(run_id)
         )
     except asyncio.CancelledError:
-        if finished or turn.run_id not in cancels:
+        if finished or run_id not in cancels:
             raise
         with anyio.CancelScope(shield=True):
             async with sessions() as ending:
@@ -702,9 +703,9 @@ async def _record(
                         ending,
                         event_stream,
                         owner,
-                        turn.run_id,
+                        run_id,
                         tally,
-                        cancelled(turn.thread_id, turn.run_id),
+                        cancelled(turn.thread_id, run_id),
                         on_end,
                     )
                     is not None
@@ -718,7 +719,7 @@ async def _record(
                     ending,
                     event_stream,
                     owner,
-                    turn.run_id,
+                    run_id,
                     tally,
                     RunErrorEvent(
                         message=str(
@@ -736,10 +737,10 @@ async def _record(
             await session.close()
             await usage.saved()
             if ended_here and registered and registry is not None:
-                await registry.end_run(turn.run_id)
+                await registry.end_run(run_id)
             if registry is not None:
-                for run_id in steered:
-                    spawn(registry.end_run(run_id))
+                for steer in steered:
+                    spawn(registry.end_run(steer))
 
 
 async def record_run(
@@ -753,34 +754,35 @@ async def record_run(
     resumed: bool,
     registered: bool,
     registry: RunRegistry | None,
-    cancels: Collection[str],
+    cancels: Collection[UUID],
     ended: Callable[[], None],
     spawn: Callable[[Coroutine[None, None, None]], None],
-    on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
     traceparent: str | None,
     spend: SpendSettings,
 ) -> None:
     """Runs user_id's turn as _record does, in traceparent's trace, and traced in MLflow
     with its answer, as an eval run when its forwardedProps say so, else a real one"""
     set_actor(user_actor(user_id))
+    run_id = UUID(turn.run_id)
     usage = RunUsage(
         served.name,
         served.model_provider,
         spend,
         sessions,
         user_id,
-        turn.run_id,
+        run_id,
     )
     tally = _RunTally(served, started_at, usage)
     props = turn.forwarded_props or {}
     source = "eval" if props.get("source") == "eval" else "real"
     with (
-        run_span(served.name, turn.run_id, traceparent),
+        run_span(served.name, run_id, traceparent),
         traced_run(
             served.name,
             str(user_id),
             turn.thread_id,
-            turn.run_id,
+            run_id,
             str(props.get("mode", "normal")),
             source,
             user_text(turn.messages[-1])

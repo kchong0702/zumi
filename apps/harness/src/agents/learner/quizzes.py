@@ -162,7 +162,7 @@ class ShownQuiz(BaseModel):
     id: UUID
     """The quiz's id"""
 
-    run_id: str | None
+    run_id: UUID | None
     """The run that wrote it"""
 
     topic: str
@@ -350,6 +350,6 @@ async def record_marks(
                 at,
                 settings,
                 memory,
-                quiz.run_id or str(quiz.id),
+                quiz.run_id or quiz.id,
             )
     return QuizScore(right=sum(right), passed=passed)

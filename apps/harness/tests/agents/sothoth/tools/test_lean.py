@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from e2b import (
@@ -28,7 +29,7 @@ LEAN_IMAGE = os.environ.get("ZUMI_HARNESS_TEST_LEAN_IMAGE", "")
 """The tag to build the Lean template's Dockerfile as, for a container that stands in
 for its E2B sandbox"""
 
-RUN_ID = "lean-run"
+RUN_ID = uuid4()
 E2B_FINALIZE = """
 RUN apt-get update && apt-get install -y sudo \\
     && echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers \\
@@ -275,8 +276,8 @@ theorem square_nonneg (x : ℝ) : 0 ≤ x ^ 2 := sq_nonneg x
         )
     ]
     assert [(sandbox["template"], sandbox["metadata"]) for sandbox in created] == [
-        ("zumi-lean", {"run_id": RUN_ID}),
-        ("zumi-lean", {"run_id": RUN_ID}),
+        ("zumi-lean", {"run_id": str(RUN_ID)}),
+        ("zumi-lean", {"run_id": str(RUN_ID)}),
     ]
 
 

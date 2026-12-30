@@ -216,7 +216,7 @@ async def test_a_save_that_failed_is_tried_once_more_when_the_run_ends(
     database: Engine, sessions: async_sessionmaker[AsyncSession]
 ):
     usage = RunUsage(
-        "greeter", "openai", get_settings().spend, sessions, UUID(USER), "run"
+        "greeter", "openai", get_settings().spend, sessions, UUID(USER), uuid4()
     )
     call = uuid4()
 
@@ -254,8 +254,9 @@ async def test_a_call_saved_already_is_never_saved_twice(
         currency="USD",
     )
 
+    run = uuid4()
     for usage in (call, call, call.model_copy(update={"provider": "tavily"})):
-        await create_usage(sessions, UUID(USER), "run", usage)
+        await create_usage(sessions, UUID(USER), run, usage)
 
     assert _rows(
         database, "SELECT provider, created_at FROM run_tool_usage ORDER BY id"

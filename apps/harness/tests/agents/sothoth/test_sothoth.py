@@ -212,6 +212,8 @@ def test_the_app_serves_sothoth_over_ag_ui(realm: Realm):
 
 PROOF = "import Mathlib\n\ntheorem two_add_two : 2 + 2 = 4 := by norm_num\n"
 
+RUN_ID = uuid4()
+
 
 @dataclass
 class LeanSandbox:
@@ -307,7 +309,7 @@ async def _prove_in_sothoth(
         ]
     )
     async with open_sothoth(
-        "run-1",
+        RUN_ID,
         None,
         uuid4(),
         load_agents(settings.agents)["sothoth"],
@@ -385,7 +387,7 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
     )
     for sandbox in (builder, checker):
         assert sandbox.created_with["template"] == "zumi-lean"
-        assert sandbox.created_with["metadata"] == {"run_id": "run-1"}
+        assert sandbox.created_with["metadata"] == {"run_id": str(RUN_ID)}
         assert sandbox.created_with["network"] == {
             "deny_out": [ALL_TRAFFIC],
             "expose_localhost_ports": False,
@@ -406,7 +408,7 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
         costs = connection.execute(
             text("SELECT run_id, tool, provider FROM run_tool_usage")
         ).all()
-    assert [tuple(cost) for cost in costs] == [("run-1", "sandbox", "e2b")] * 2
+    assert [tuple(cost) for cost in costs] == [(RUN_ID, "sandbox", "e2b")] * 2
 
 
 @pytest.mark.postgres

@@ -408,6 +408,7 @@ async def test_a_wake_after_a_message_the_user_stopped_stays_silent_over_the_lim
 ):
     _spent(database, "5")
     thread = str(uuid4())
+    wake = str(uuid4())
     zumi = create_agent(
         UncallableChatModel(replies=[]),
         middleware=[DailyLimitMiddleware(sessions, UUID(USER), get_settings().spend)],
@@ -415,12 +416,12 @@ async def test_a_wake_after_a_message_the_user_stopped_stays_silent_over_the_lim
 
     ended = await zumi.ainvoke(
         {"messages": [HumanMessage("Never mind", id="stopped")]},
-        {"configurable": {"thread_id": thread}, "metadata": {"run_id": "wake"}},
+        {"configurable": {"thread_id": thread}, "metadata": {"run_id": wake}},
     )
 
     assert [message.text for message in ended["messages"]] == ["Never mind"]
     assert _rows(database, "SELECT message FROM outbox") == [
-        {"message": {"threadId": thread, "runId": "wake"}}
+        {"message": {"threadId": thread, "runId": wake}}
     ]
 
 

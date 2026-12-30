@@ -156,7 +156,7 @@ def _retried(database: Engine, source: UUID) -> bool:
         )
 
 
-def _ended_before(database: Engine, run_id: str) -> None:
+def _ended_before(database: Engine, run_id: UUID) -> None:
     """Starts run_id a day ago, as the runner does, after every other run ended 8 days
     ago"""
     with database.begin() as connection:
@@ -176,7 +176,7 @@ def _ended_before(database: Engine, run_id: str) -> None:
 
 
 async def _refresh(
-    run_id: str,
+    run_id: UUID,
     model: ScriptedChatModel,
     browser,
     wiki: WikiSettings,
@@ -202,7 +202,7 @@ async def _refresh(
 async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_repair(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -243,7 +243,7 @@ async def test_a_changed_source_moves_its_exact_sentences_and_sends_the_rest_to_
 async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -274,7 +274,7 @@ async def test_over_the_daily_budget_the_rest_waits_for_tomorrow_without_a_model
 async def test_a_refresh_over_the_users_daily_limit_is_sent_again_the_next_day_uncounted(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -336,7 +336,7 @@ async def test_a_refresh_over_the_users_daily_limit_is_sent_again_the_next_day_u
 async def test_a_source_that_cant_be_read_again_is_retried(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -359,7 +359,7 @@ async def test_a_source_that_cant_be_read_again_is_retried(
 async def test_a_source_with_no_older_text_ends_the_refresh_without_a_model(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -383,7 +383,7 @@ async def test_a_source_with_no_older_text_ends_the_refresh_without_a_model(
 async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_are_left(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -410,7 +410,7 @@ async def test_a_page_the_user_wrote_in_keeps_its_lines_and_only_changed_claims_
 async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -433,7 +433,7 @@ async def test_a_moved_answer_mentions_the_users_lines_only_when_a_page_has_them
 async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_retried(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -467,7 +467,7 @@ async def test_a_repair_that_leaves_a_claim_is_sent_back_then_marked_and_retried
 async def test_a_repair_sent_back_that_then_fixes_the_claim_is_done(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -500,7 +500,7 @@ async def test_a_repair_sent_back_that_then_fixes_the_claim_is_done(
 async def test_a_refresh_whose_save_fails_is_retried(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -537,7 +537,7 @@ async def test_a_refresh_whose_save_fails_is_retried(
 async def test_a_page_the_user_wrote_in_is_listed_and_not_refreshed_again(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -568,7 +568,7 @@ async def test_a_repair_run_that_reaches_a_limit_stops_before_its_next_model_cal
     value: str,
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -614,7 +614,7 @@ async def test_a_repair_run_that_reaches_a_limit_stops_before_its_next_model_cal
 async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sweep_deletes_them(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -665,7 +665,7 @@ async def test_a_refresh_uncites_the_users_reads_of_text_no_page_cites_so_the_sw
 async def test_a_refresh_leaves_cited_the_reads_of_a_run_that_ended_after_it_started(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,
@@ -708,7 +708,7 @@ async def test_a_refresh_leaves_cited_the_reads_of_a_run_that_ended_after_it_sta
 async def test_a_user_whose_refresh_found_no_page_citing_the_source_gets_no_refresh_on_its_next_change(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki_api: WikiApi,
     browser,
     monkeypatch: pytest.MonkeyPatch,

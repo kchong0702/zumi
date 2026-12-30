@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import mlflow
 import pytest
 from mlflow.entities import AssessmentSource
@@ -12,7 +14,7 @@ from tests.evals.conftest import Gateway
 def _labelled(answer: str, answered: bool) -> None:
     """A traced run that answered answer, which the user labels answered or not"""
     with traced_run(
-        "zumi", "user", "t", "r", "research", "real", "Who wrote it?"
+        "zumi", "user", "t", uuid4(), "research", "real", "Who wrote it?"
     ) as span:
         span.set_outputs(answer)
     mlflow.flush_trace_async_logging()

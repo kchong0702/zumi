@@ -11,6 +11,7 @@ import structlog
 from ag_ui.core import CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.agents.enums import Mode
 from src.app.agui.events import (
@@ -110,7 +111,7 @@ class Runner:
         approval_expires_after: timedelta,
         agents: Sequence[ServedAgent],
         registry: RunRegistry | None,
-        on_end: Callable[[AsyncSession, str], Awaitable[None]],
+        on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
     ) -> None:
         """Works on agents' runs in this process, apart from the requests that start
         or read them, and takes over the runs of processes that stopped"""
@@ -155,7 +156,7 @@ class Runner:
         self._registry = registry
         """Where runs are registered and ended, none when no run acts for its user"""
 
-        self._workers: dict[str, asyncio.Task[None]] = {}
+        self._workers: dict[UUID, asyncio.Task[None]] = {}
         """The task recording each run this process works on, until the run ends"""
 
         self._tasks: set[asyncio.Task[None]] = set()
@@ -189,7 +190,7 @@ class Runner:
         )
         """Sends the messages to other services through the message queue"""
 
-        self._cancels: set[str] = set()
+        self._cancels: set[UUID] = set()
         """The runs whose workers this process cancelled because someone asked"""
 
         self._leasing = asyncio.Lock()
@@ -209,10 +210,11 @@ class Runner:
         """Drops the run's worker once it stopped, starts a pending run on the free
         worker, relays what its end added to the outbox and logs what the worker failed
         with"""
-        if self._workers.get(turn.run_id) is task:
-            del self._workers[turn.run_id]
+        run_id = UUID(turn.run_id)
+        if self._workers.get(run_id) is task:
+            del self._workers[run_id]
         self._tasks.discard(task)
-        self._cancels.discard(turn.run_id)
+        self._cancels.discard(run_id)
         if not self._stopping:
             self._spawn(_logged(self.lease))
         self._relay.notify()
@@ -235,6 +237,7 @@ class Runner:
     ) -> None:
         """Starts the task that records user_id's turn, sent by client_id, in
         traceparent's trace, in a context of its own so MLflow traces it apart"""
+        run_id = UUID(turn.run_id)
         task = asyncio.create_task(
             record_run(
                 self._sessions,
@@ -248,7 +251,7 @@ class Runner:
                 _registered(client_id),
                 self._registry,
                 self._cancels,
-                lambda: self._workers.pop(turn.run_id, None),
+                lambda: self._workers.pop(run_id, None),
                 self._spawn,
                 self._on_end,
                 traceparent,
@@ -256,7 +259,7 @@ class Runner:
             ),
             context=contextvars.Context(),
         )
-        self._workers[turn.run_id] = task
+        self._workers[run_id] = task
         self._tasks.add(task)
         task.add_done_callback(lambda done: self._forget(turn, done))
 
@@ -264,7 +267,7 @@ class Runner:
         self,
         owner: str | None,
         served: ServedAgent,
-        run_id: str,
+        run_id: UUID,
         started_at: datetime,
         event: RunFinishedEvent | RunErrorEvent,
     ) -> bool:
@@ -293,10 +296,10 @@ class Runner:
             self._spawn(self._registry.end_run(run_id))
         return ended is not None
 
-    async def lease(self) -> set[str]:
+    async def lease(self) -> set[UUID]:
         """Starts this process's free workers on the oldest pending runs of its agents
         and returns their ids"""
-        started: set[str] = set()
+        started: set[UUID] = set()
         async with self._leasing:
             free = self._settings.max_workers - len(self._workers)
             if self._stopping or free <= 0:
@@ -333,7 +336,7 @@ class Runner:
                 started.add(run.id)
         return started
 
-    async def cancel(self, agent: str, thread_id: str, run_id: str) -> bool:
+    async def cancel(self, agent: str, thread_id: str, run_id: UUID) -> bool:
         """Ends the agent's run on the thread as cancelled while it is registering, queued
         or waits to start, or asks the process working on it to cancel it; says whether
         it had not ended"""
@@ -348,7 +351,7 @@ class Runner:
         return await update_cancel_requested(self._sessions, self._event_stream, run_id)
 
     async def cancel_and_wait(
-        self, agent: str, thread_id: str, run_id: str, wait_s: float
+        self, agent: str, thread_id: str, run_id: UUID, wait_s: float
     ) -> bool:
         """Cancels the agent's run on the thread and says whether it ended within
         wait_s"""
@@ -363,7 +366,7 @@ class Runner:
         return True
 
     async def cancel_task(
-        self, agent: str, thread_id: str, run_id: str, wait_s: float
+        self, agent: str, thread_id: str, run_id: UUID, wait_s: float
     ) -> bool:
         """Cancels the agent's queued runs on the thread, then its run as cancel_and_wait
         does"""
@@ -393,6 +396,7 @@ class Runner:
         registers a registering run at the registry as the caller, ending a run that
         fails it as tools_unavailable, and starts a pending run here when a worker is
         free, else tells every process it waits"""
+        run_id = UUID(turn.run_id)
         registering = access_token is not None and self._registry is not None
         queued: CustomEvent | None = None
         registered_early = False
@@ -446,13 +450,13 @@ class Runner:
                         continue
                     if registering:
                         registered_early = await self._registry.register_run(
-                            turn.run_id, access_token
+                            run_id, access_token
                         )
                         unregistered = not registered_early
                     queued = run_queued(served.name, delivery)
         except BaseException as error:
             if registered_early and not isinstance(error, RunExists):
-                self._spawn(self._registry.end_run(turn.run_id))
+                self._spawn(self._registry.end_run(run_id))
             raise
         if client_id == WAKE_CLIENT:
             self._relay.notify()
@@ -462,7 +466,7 @@ class Runner:
                 self._event_stream,
                 None,
                 served,
-                turn.run_id,
+                run_id,
                 datetime.now(UTC),
                 RunErrorEvent(
                     message=TOOLS_UNAVAILABLE, code=RunErrorCode.tools_unavailable
@@ -473,32 +477,32 @@ class Runner:
         if status == RunStatus.queued:
             return
         if status == RunStatus.registering:
-            if not await self._registry.register_run(turn.run_id, access_token):
+            if not await self._registry.register_run(run_id, access_token):
                 await self._end_run(
                     None,
                     served,
-                    turn.run_id,
+                    run_id,
                     datetime.now(UTC),
                     RunErrorEvent(
                         message=TOOLS_UNAVAILABLE, code=RunErrorCode.tools_unavailable
                     ),
                 )
                 return
-            if not await update_run_registered(self._sessions, turn.run_id):
-                self._spawn(self._registry.end_run(turn.run_id))
+            if not await update_run_registered(self._sessions, run_id):
+                self._spawn(self._registry.end_run(run_id))
                 return
-        if turn.run_id not in await self.lease():
+        if run_id not in await self.lease():
             async with self._sessions.begin() as session:
-                await self._event_stream.signal(session, RunSignal.pending, turn.run_id)
+                await self._event_stream.signal(session, RunSignal.pending, run_id)
 
-    async def send_now(self, agent: str, thread_id: str, run_id: str) -> None:
+    async def send_now(self, agent: str, thread_id: str, run_id: UUID) -> None:
         """Puts the queued run first in its thread's queue and cancels the thread's
         active run; raises RunNotQueued once it isn't queued"""
         active = await update_run_sent_now(self._sessions, self._event_stream, run_id)
         if active is not None:
             await self.cancel(agent, thread_id, active)
 
-    async def delete_queued(self, agent: str, run_id: str) -> None:
+    async def delete_queued(self, agent: str, run_id: UUID) -> None:
         """Deletes the agent's queued run's message and ends the run as cancelled here
         and at the registry; raises RunNotQueued once it isn't queued"""
         await delete_queued_message(self._sessions, self._event_stream, run_id, agent)
@@ -525,7 +529,7 @@ class Runner:
             None,
         )
 
-    async def _until_ended(self, run_id: str) -> None:
+    async def _until_ended(self, run_id: UUID) -> None:
         """Waits until the run ended"""
         async with aclosing(self.events(run_id, sys.maxsize)) as events:
             async for _ in events:
@@ -545,16 +549,17 @@ class Runner:
                     "dropping the wake of a gone thread", thread_id=str(wake.thread_id)
                 )
                 return True
+            run_id = uuid7()
             turn = RunAgentInput(
                 thread_id=str(thread.id),
-                run_id=str(uuid4()),
+                run_id=str(run_id),
                 state={},
                 messages=[],
                 tools=[],
                 context=[],
                 forwarded_props={"mode": Mode.normal},
             )
-            traceparent = await get_run_traceparent(self._sessions, wake.run_id)
+            traceparent = await get_run_traceparent(self._sessions, UUID(wake.run_id))
             while True:
                 async with self._sessions() as session:
                     if await list_waiting_approvals(
@@ -582,11 +587,11 @@ class Runner:
                         log.info(
                             "the thread is busy, so its wake waits for its run",
                             thread_id=str(wake.thread_id),
-                            run_id=busy.running_run_id,
+                            run_id=str(busy.running_run_id),
                         )
                         await self._until_ended(busy.running_run_id)
-            await self._until_ended(turn.run_id)
-            run = await get_run(self._sessions, thread.user_id, turn.run_id)
+            await self._until_ended(run_id)
+            run = await get_run(self._sessions, thread.user_id, run_id)
             return run is not None and run.status in (
                 RunStatus.finished,
                 RunStatus.interrupted,
@@ -604,7 +609,7 @@ class Runner:
         finally:
             await self._message_queue.close()
 
-    def _cancel(self, run_id: str) -> None:
+    def _cancel(self, run_id: UUID) -> None:
         """Cancels this process's worker on the run, which ends it as cancelled"""
         if run_id in self._workers and run_id not in self._cancels:
             self._cancels.add(run_id)
@@ -618,7 +623,7 @@ class Runner:
         beat = await update_heartbeats(self._sessions, self.owner, list(self._workers))
         for run_id in beat.lost & self._workers.keys():
             structlog.stdlib.get_logger().warning(
-                "run lost to another process", run_id=run_id
+                "run lost to another process", run_id=str(run_id)
             )
             self._workers[run_id].cancel()
         for run_id in beat.cancel_requested:
@@ -645,7 +650,7 @@ class Runner:
                 served = self._kinds[run.kind]
                 started_at = run.started_at or datetime.now(UTC)
                 structlog.stdlib.get_logger().warning(
-                    "run taken over", agent=served.name, run_id=run.id
+                    "run taken over", agent=served.name, run_id=str(run.id)
                 )
                 ending = stale_end(run, self._settings.max_attempts)
                 if ending is not None:
@@ -747,7 +752,7 @@ class Runner:
             await self.stop()
             await release(self._sessions, self.owner)
 
-    async def events(self, run_id: str, after: int) -> AsyncIterator[ServerSentEvent]:
+    async def events(self, run_id: UUID, after: int) -> AsyncIterator[ServerSentEvent]:
         """The run's events recorded after the event id after, then each new one as it
         is recorded until the run ends, as SSE whose ids are the events' ids"""
         async with aclosing(self._event_stream.read(run_id, after)) as events:

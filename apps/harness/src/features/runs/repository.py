@@ -70,10 +70,10 @@ class Heartbeat(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    lost: frozenset[str]
+    lost: frozenset[UUID]
     """The running runs this process no longer owns"""
 
-    cancel_requested: frozenset[str]
+    cancel_requested: frozenset[UUID]
     """The owner's running runs someone asked to cancel"""
 
 
@@ -114,7 +114,7 @@ _LEASED_RUN = (
 async def create_usage(
     sessions: async_sessionmaker[AsyncSession],
     user_id: UUID,
-    run_id: str,
+    run_id: UUID,
     usage: ModelUsage | ToolUsage,
 ) -> None:
     """Adds one model or tool call of the user's run, unless an earlier save whose
@@ -131,8 +131,8 @@ async def create_usage(
 async def create_memory_usage(
     sessions: async_sessionmaker[AsyncSession],
     user_id: UUID,
-    usages: dict[str, ModelUsage],
-) -> set[str]:
+    usages: dict[UUID, ModelUsage],
+) -> set[UUID]:
     """Adds each call made for the user's memories, by its id in Hindsight, that isn't
     there yet, and returns the ids it added"""
     async with sessions.begin() as session:
@@ -196,7 +196,7 @@ async def get_spend(
 
 
 async def get_run_spend(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, currency: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, currency: str
 ) -> Decimal:
     """What the run's model and tool calls cost so far, only those in currency"""
     models_cost, tools_cost = (
@@ -231,7 +231,7 @@ async def get_latest_run(
 
 
 async def get_run_traceparent(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ) -> str | None:
     """The trace of the request that sent the run, none when it wasn't traced"""
     async with sessions() as session:
@@ -248,7 +248,7 @@ async def _lock_thread(session: AsyncSession, thread_id: UUID) -> None:
     )
 
 
-async def _lock_run_thread(session: AsyncSession, run_id: str) -> UUID | None:
+async def _lock_run_thread(session: AsyncSession, run_id: UUID) -> UUID | None:
     """Locks the run's thread as _lock_thread does and returns it, none without the
     run"""
     return await session.scalar(
@@ -285,6 +285,7 @@ async def create_run(
     an answer to an action that doesn't wait and ThreadBusy for a busy thread
     or, without queued, for a turn with user text on a thread it must wait on"""
     props = turn.forwarded_props or {}
+    run_id = UUID(turn.run_id)
     try:
         async with sessions.begin() as session:
             scheduled = props.get("source") == "schedule"
@@ -322,7 +323,7 @@ async def create_run(
             status = status if queued is None else RunStatus.queued
             await session.execute(
                 insert(models.Run).values(
-                    id=turn.run_id,
+                    id=run_id,
                     thread_id=thread,
                     client_id=client_id,
                     status=status,
@@ -337,7 +338,7 @@ async def create_run(
                 and (turn.resume or scheduled or announced is not None)
             ):
                 waiting = await list_waiting_approvals(
-                    session, thread, approval_expires_after, turn.run_id
+                    session, thread, approval_expires_after, run_id
                 )
                 for answer in turn.resume or []:
                     if answer.interrupt_id not in waiting:
@@ -351,19 +352,19 @@ async def create_run(
                     insert(Message).values(
                         id=uuid4(),
                         thread_id=thread,
-                        run_id=turn.run_id,
+                        run_id=run_id,
                         role=MessageRole.user,
                         content=user_text,
                     )
                 )
-            await event_stream.append(session, turn.run_id, agent, started)
+            await event_stream.append(session, run_id, agent, started)
             if queued is not None:
-                await event_stream.append(session, turn.run_id, agent, queued)
+                await event_stream.append(session, run_id, agent, queued)
         return status
     except IntegrityError as error:
         async with sessions() as session:
             existing = await session.scalar(
-                select(models.Run.thread_id).where(models.Run.id == turn.run_id)
+                select(models.Run.thread_id).where(models.Run.id == run_id)
             )
             if existing is not None:
                 raise RunExists(existing) from error
@@ -385,7 +386,7 @@ async def create_run(
 
 async def list_queued_runs(
     sessions: async_sessionmaker[AsyncSession], thread_id: UUID
-) -> list[str]:
+) -> list[UUID]:
     """The ids of the thread's queued runs"""
     async with sessions() as session:
         return list(
@@ -467,7 +468,7 @@ async def update_expired_threads(
 async def update_steered_runs(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
-    run_id: str,
+    run_id: UUID,
     agent: str,
 ) -> list[RunAgentInput]:
     """Ends the queued runs on run_id's thread sent to steer as steered into run_id and
@@ -507,8 +508,8 @@ async def update_steered_runs(
                 agent,
                 RunFinishedEvent(
                     thread_id=str(row.thread_id),
-                    run_id=row.id,
-                    result={"steeredInto": run_id},
+                    run_id=str(row.id),
+                    result={"steeredInto": str(run_id)},
                     timestamp=round(time.time() * 1000),
                     metadata={"agent": agent},
                 ),
@@ -518,7 +519,7 @@ async def update_steered_runs(
 
 async def update_queued_message(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     message: UserMessage,
     text: str,
 ) -> None:
@@ -540,7 +541,9 @@ async def update_queued_message(
             .values(
                 input=turn.model_copy(
                     update={
-                        "messages": [UserMessage(id=run_id, content=message.content)]
+                        "messages": [
+                            UserMessage(id=str(run_id), content=message.content)
+                        ]
                     }
                 ).model_dump(mode="json", by_alias=True)
             )
@@ -555,7 +558,7 @@ async def update_queued_message(
 async def delete_queued_message(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
-    run_id: str,
+    run_id: UUID,
     agent: str,
 ) -> None:
     """Deletes the queued run's message from the transcript and ends the run of agent
@@ -576,7 +579,7 @@ async def delete_queued_message(
             agent,
             RunFinishedEvent(
                 thread_id=str(thread_id),
-                run_id=run_id,
+                run_id=str(run_id),
                 outcome=RunFinishedCancelledOutcome(),
                 timestamp=round(time.time() * 1000),
                 metadata={"agent": agent},
@@ -587,8 +590,8 @@ async def delete_queued_message(
 async def update_run_sent_now(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
-    run_id: str,
-) -> str | None:
+    run_id: UUID,
+) -> UUID | None:
     """Marks the queued run sent now and returns its thread's active run, or starts it
     when there is none; raises RunNotQueued once it isn't queued"""
     async with sessions.begin() as session:
@@ -615,7 +618,7 @@ async def update_run_sent_now(
 
 
 async def update_run_registered(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ) -> bool:
     """Moves the run from registering to pending; whether it was still registering"""
     async with sessions.begin() as session:
@@ -635,7 +638,7 @@ async def update_run_registered(
 async def create_run_event(
     session: AsyncSession,
     event_stream: RunEventStream,
-    run_id: str,
+    run_id: UUID,
     owner: str,
     agent: str,
     event: BaseEvent,
@@ -665,7 +668,9 @@ def _leased_run(row: Row, leased: bool) -> LeasedRun:
     except ValidationError as error:
         if leased:
             structlog.stdlib.get_logger().error(
-                "the run's saved turn can't be read", run_id=row.id, error=str(error)
+                "the run's saved turn can't be read",
+                run_id=str(row.id),
+                error=str(error),
             )
         turn = None
 
@@ -687,11 +692,11 @@ def _leased_run(row: Row, leased: bool) -> LeasedRun:
 async def update_run_end(
     session: AsyncSession,
     event_stream: RunEventStream,
-    run_id: str,
+    run_id: UUID,
     owner: str | None,
     agent: str,
     result: RunResult,
-    on_end: Callable[[AsyncSession, str], Awaitable[None]],
+    on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
 ) -> LeasedRun | None:
     """Ends the run in one transaction with its terminal event and answer, what on_end
     does with the session and the run's id, and, when its thread has a parent thread and
@@ -745,7 +750,11 @@ async def update_run_end(
         ):
             await create_outbox_messages(
                 session,
-                [ThreadWakePayload(thread_id=ended.parent_thread_id, run_id=run_id)],
+                [
+                    ThreadWakePayload(
+                        thread_id=ended.parent_thread_id, run_id=str(run_id)
+                    )
+                ],
             )
             await event_stream.signal(session, RunSignal.wake, run_id)
         await on_end(session, run_id)
@@ -766,14 +775,14 @@ async def update_run_end(
 
 
 async def create_wake_tomorrow(
-    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: str
+    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: UUID
 ) -> None:
     """Adds a threads.wake message for the thread, in run_id's trace, due the next
     midnight UTC"""
     async with sessions.begin() as session:
         await create_outbox_messages(
             session,
-            [ThreadWakePayload(thread_id=thread_id, run_id=run_id)],
+            [ThreadWakePayload(thread_id=thread_id, run_id=str(run_id))],
             NEXT_MIDNIGHT,
         )
 
@@ -816,7 +825,7 @@ async def get_answer_text(
 async def update_cancel_requested(
     sessions: async_sessionmaker[AsyncSession],
     event_stream: RunEventStream,
-    run_id: str,
+    run_id: UUID,
 ) -> bool:
     """Marks the running run as asked to be cancelled and signals its owner; whether
     it was still running"""
@@ -834,7 +843,7 @@ async def update_cancel_requested(
 
 
 async def update_heartbeats(
-    sessions: async_sessionmaker[AsyncSession], owner: str, run_ids: Collection[str]
+    sessions: async_sessionmaker[AsyncSession], owner: str, run_ids: Collection[UUID]
 ) -> Heartbeat:
     """Marks owner's runs among run_ids alive, and says which of run_ids are running
     without owner and which of them someone asked to cancel"""
@@ -1000,7 +1009,7 @@ async def release(sessions: async_sessionmaker[AsyncSession], owner: str) -> Non
 
 
 async def get_run(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID, run_id: str
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID, run_id: UUID
 ) -> RunRead | None:
     """The run, when it is on one of the user's threads"""
     async with sessions() as session:

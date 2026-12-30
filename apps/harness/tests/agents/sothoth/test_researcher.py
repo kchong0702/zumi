@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, override
+from uuid import UUID
 
 import httpx
 import pytest
@@ -160,7 +161,7 @@ def _stand_ins(ran: list[tuple[str, str]]) -> list[BaseTool]:
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     lead: ScriptedChatModel,
     researchers: _Researchers,
@@ -239,7 +240,7 @@ def _results(state: dict[str, Any]) -> dict[str, ToolMessage]:
 
 
 async def test_a_researcher_reads_the_file_its_task_names(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     notes = b"The release moves to Friday."
     asset = f"asset:{hashlib.sha256(notes).hexdigest()}"
@@ -286,7 +287,7 @@ async def test_a_researcher_reads_the_file_its_task_names(
 
 
 async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     lead = ScriptedChatModel(
         replies=[
@@ -330,7 +331,7 @@ async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(
 
 
 async def test_the_lead_is_offered_no_source_tool_by_a_skill_once_its_plan_started(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     web_search, _ = _stand_ins([])
     lead = ScriptedChatModel(
@@ -357,7 +358,7 @@ async def test_the_lead_is_offered_no_source_tool_by_a_skill_once_its_plan_start
 
 
 async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     lead = ScriptedChatModel(
         replies=[_plan(*QUESTIONS, "Sub-question 6?"), _plan(*QUESTIONS)]
@@ -376,7 +377,7 @@ async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
 
 
 async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     lead = ScriptedChatModel(
         replies=[
@@ -397,7 +398,7 @@ async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
 
 
 async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     lead = ScriptedChatModel(
@@ -442,7 +443,7 @@ async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
 
 
 async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_calls(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     lead = ScriptedChatModel(
@@ -482,7 +483,7 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
 
 
 async def test_a_researcher_returns_its_findings_once_the_run_costs_the_users_limit(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     lead = ScriptedChatModel(
@@ -521,7 +522,7 @@ async def test_a_researcher_returns_its_findings_once_the_run_costs_the_users_li
 
 
 async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     lead = ScriptedChatModel(
@@ -562,7 +563,7 @@ async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(
 
 
 async def test_a_researcher_at_the_spend_limit_can_only_return_its_findings(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     web_search, fetch_source = _stand_ins(ran)
@@ -604,7 +605,7 @@ async def test_a_researcher_at_the_spend_limit_can_only_return_its_findings(
 
 
 async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     ran: list[tuple[str, str]] = []
     web_search, fetch_source = _stand_ins(ran)
@@ -655,7 +656,7 @@ async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
 
 
 async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     lead = ScriptedChatModel(
         replies=[

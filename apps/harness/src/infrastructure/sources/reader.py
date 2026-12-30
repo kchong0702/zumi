@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -124,7 +125,7 @@ class SourceReader:
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        run_id: str,
+        run_id: UUID | None,
         settings: SourcesSettings,
         transport: httpx.AsyncBaseTransport,
         captions: Captions,
@@ -140,7 +141,7 @@ class SourceReader:
         """The harness's database, which holds the ledger"""
 
         self._run_id = run_id
-        """The run reading the sources"""
+        """The run reading the sources, none for a check outside a run"""
 
         self._settings = settings
         """Limits on fetching and reading a source"""

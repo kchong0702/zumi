@@ -32,12 +32,12 @@ async def _spent(
     sessions: async_sessionmaker[AsyncSession],
     cost: str,
     searches: int = 0,
-    run_id: str = "",
+    run_id: UUID | None = None,
     currency: str = "USD",
 ) -> None:
     """Records a model call at cost in currency, and searches Tavily answered at a cent
     each, of the user's run run_id, else of a new one"""
-    run_id = run_id or str(uuid4())
+    run_id = run_id or uuid4()
     await create_usage(
         sessions,
         UUID(USER),
@@ -73,7 +73,9 @@ async def _spent(
 
 
 async def _ask(
-    sessions: async_sessionmaker[AsyncSession], run_id: str = "new", **given: object
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID | None = None,
+    **given: object,
 ) -> tuple[str, ScriptedChatModel]:
     """The research call's answer to a question in the run run_id, and its model"""
     model = ScriptedChatModel(replies=[AIMessage("Pods run containers.")])
@@ -82,7 +84,7 @@ async def _ask(
         [],
         middleware=[
             SpendLimitMiddleware(
-                sessions, UUID(USER), run_id, SpendSettings(daily_limit=5.0)
+                sessions, UUID(USER), run_id or uuid4(), SpendSettings(daily_limit=5.0)
             )
         ],
     )
@@ -107,7 +109,7 @@ async def test_research_is_refused_once_the_users_spend_today_reached_the_limit(
 
 
 async def test_research_is_refused_once_the_run_that_asks_costs_the_users_limit(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     await _spent(sessions, "0.99", searches=1, run_id=run_id)
 
@@ -118,7 +120,7 @@ async def test_research_is_refused_once_the_run_that_asks_costs_the_users_limit(
 
 
 async def test_research_is_refused_on_what_a_run_still_going_spent(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     await _spent(sessions, "5", run_id=run_id)
 
@@ -129,7 +131,7 @@ async def test_research_is_refused_on_what_a_run_still_going_spent(
 
 
 async def test_research_started_again_stops_on_what_its_run_spent_before(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     spend = SpendSettings(run_limit=10.0, daily_limit=5.0)
     ran: list[str] = []
@@ -187,7 +189,7 @@ async def test_paid_searches_count_toward_the_users_spend_today(
 
 
 async def test_what_was_spent_in_another_currency_does_not_count(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     await _spent(sessions, "100", searches=1, run_id=run_id, currency="EUR")
 
@@ -213,7 +215,7 @@ async def test_research_under_the_limit_or_spent_before_today_goes_ahead(
 
 
 async def test_a_refresh_run_is_refused_at_the_daily_limit_but_not_at_a_runs_cost(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     await _spent(sessions, "4.99", run_id=run_id)
     under, _ = await _ask(sessions, run_id, refresh=str(uuid4()))

@@ -272,7 +272,7 @@ async def create_source_read(
     sessions: async_sessionmaker[AsyncSession],
     snapshot: Snapshot,
     *,
-    run_id: str,
+    run_id: UUID,
     address: str,
     normalized_address: str,
     found_by: Author,
@@ -346,7 +346,7 @@ async def create_read(
 
 
 async def get_run_read(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, normalized_address: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, normalized_address: str
 ) -> SourceRead | None:
     """The latest snapshot of normalized_address that run_id read"""
     async with sessions() as session:
@@ -365,7 +365,7 @@ async def get_run_read(
     return None if found is None else SourceRead.model_validate(found._asdict())
 
 
-def _run_user(run_id: str) -> ColumnElement[UUID]:
+def _run_user(run_id: UUID) -> ColumnElement[UUID]:
     """The user whose thread run_id is on"""
     run = aliased(Run)
     thread = aliased(Thread)
@@ -407,7 +407,7 @@ async def get_snapshot_notes(
 
 
 async def get_user_source(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, snapshot_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, snapshot_id: str
 ) -> SourceRead | None:
     """run_id's user's latest read of the source snapshot snapshot_id"""
     async with sessions() as session:
@@ -495,7 +495,7 @@ async def list_user_sources(
 
 
 async def get_user_image(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, image_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, image_id: str
 ) -> SourceRead | None:
     """The latest save of the image image_id by run_id's user"""
     async with sessions() as session:
@@ -511,7 +511,7 @@ async def get_user_image(
 
 
 async def get_run_user_id(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ) -> UUID | None:
     """The user whose thread run_id is on"""
     async with sessions() as session:
@@ -575,7 +575,7 @@ async def list_older_texts(
 
 
 async def list_run_sources(
-    sessions: async_sessionmaker[AsyncSession], run_id: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ) -> list[SourceRead]:
     """The sources run_id read, oldest first, without search results and images"""
     async with sessions() as session:
@@ -587,7 +587,7 @@ async def list_run_sources(
     return [SourceRead.model_validate(row._asdict()) for row in found]
 
 
-async def update_cited_reads(session: AsyncSession, run_id: str) -> None:
+async def update_cited_reads(session: AsyncSession, run_id: UUID) -> None:
     """Marks cited run_id's reads of the snapshots its sources_cited events list"""
     await session.execute(
         update(models.ResearchRead)
@@ -608,7 +608,7 @@ async def update_cited_reads(session: AsyncSession, run_id: str) -> None:
 
 async def create_research_source_checks(
     session: AsyncSession,
-    run_id: str,
+    run_id: UUID,
     first_check: timedelta,
     pinned: Callable[[str], bool],
 ) -> None:
@@ -782,7 +782,7 @@ async def delete_outdated_citation(
 
 
 async def delete_run_outdated_citation(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, source_id: UUID
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, source_id: UUID
 ) -> None:
     """Deletes run_id's user's outdated citation of source_id, so no refresh is sent
     again"""
@@ -797,7 +797,7 @@ async def delete_run_outdated_citation(
 
 async def uncite_reads(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     source_id: UUID,
     cited: Collection[str],
 ) -> None:
@@ -883,7 +883,7 @@ async def delete_unused_snapshot(session: AsyncSession, snapshot_id: str) -> Non
 
 async def count_refresh_tokens(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     since: datetime,
     currency: str,
 ) -> int:

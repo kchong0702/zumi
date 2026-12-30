@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -58,7 +59,7 @@ DECLARE = AIMessage(
 
 @pytest.fixture
 def tools(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, local_e2b: LocalE2B
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, local_e2b: LocalE2B
 ) -> list[BaseTool]:
     return [
         declare_experiment_tool(
@@ -89,7 +90,7 @@ async def _events(graph: CompiledStateGraph, question: str) -> list[dict[str, An
 
 async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     tools: list[BaseTool],
 ):
@@ -136,7 +137,7 @@ async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
 
 async def test_a_result_the_model_types_instead_of_citing_fails_experiment_honesty(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     tools: list[BaseTool],
 ):
@@ -167,7 +168,7 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
 
 async def test_a_result_of_no_run_of_this_turn_stays_unverified(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     tools: list[BaseTool],
 ):
@@ -195,7 +196,7 @@ async def test_a_result_of_no_run_of_this_turn_stays_unverified(
 
 async def test_an_experiment_of_another_turn_or_changed_code_needs_declaring_again(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     tools: list[BaseTool],
 ):
@@ -251,7 +252,7 @@ def _declare(name: str, script: str, call: str) -> AIMessage:
 
 async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_metrics(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     local_e2b: LocalE2B,
 ):
@@ -320,7 +321,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
 )
 async def test_parallel_runs_past_a_cap_fail_with_why_and_start_no_sandbox(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     tmp_path: Path,
     local_e2b: LocalE2B,
     settings: ExperimentSettings,
@@ -402,7 +403,7 @@ def _commit(wiki: Path, email: str, message: str) -> None:
 
 
 async def test_declaring_writes_the_code_to_the_wiki_unless_the_user_edited_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     wiki = tmp_path / "wiki"
     _init(wiki)
@@ -432,7 +433,7 @@ async def test_declaring_writes_the_code_to_the_wiki_unless_the_user_edited_it(
 
 
 async def test_the_agent_cannot_write_into_the_wikis_experiments(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[

@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, override
+from uuid import UUID
 
 import pytest
 from langchain.agents.middleware import HumanInTheLoopMiddleware
@@ -93,7 +94,7 @@ async def _written_pages(wiki: Path) -> frozenset[str]:
 
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
     writer: Callable[[], BaseChatModel],
@@ -163,7 +164,7 @@ def _results(state: dict[str, Any]) -> dict[str, ToolMessage]:
 
 
 async def test_a_plan_on_an_unread_source_or_lines_outside_one_is_refused_with_why(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -214,7 +215,7 @@ async def test_a_plan_on_an_unread_source_or_lines_outside_one_is_refused_with_w
 
 
 async def test_a_section_resting_on_too_many_characters_is_refused(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -245,7 +246,7 @@ async def test_a_section_resting_on_too_many_characters_is_refused(
 
 
 async def test_a_note_is_refused_without_a_plan(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -280,7 +281,7 @@ async def test_a_note_is_refused_without_a_plan(
 
 
 async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     def edit(call_id: str, old: str, new: str) -> AIMessage:
         return _call(
@@ -358,7 +359,7 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
 
 
 async def test_sections_are_written_in_order_each_from_only_its_lines(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -406,7 +407,7 @@ async def test_sections_are_written_in_order_each_from_only_its_lines(
 
 
 async def test_a_plan_replaces_the_sections_a_page_has_and_adds_the_others_after_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     (tmp_path / "k8s").mkdir()
     (tmp_path / "k8s/pods.md").write_text(
@@ -443,7 +444,7 @@ async def test_a_plan_replaces_the_sections_a_page_has_and_adds_the_others_after
 
 
 async def test_planning_a_page_again_rewrites_its_sections_in_place(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     again = f"A pod runs its containers [{PODS}:2]."
     model = ScriptedChatModel(
@@ -489,7 +490,7 @@ class _EditedMeanwhile(ScriptedChatModel):
 
 
 async def test_an_edit_made_while_a_section_is_written_is_kept(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     page = tmp_path / "k8s/pods.md"
     page.parent.mkdir()
@@ -513,7 +514,7 @@ async def test_an_edit_made_while_a_section_is_written_is_kept(
 
 
 async def test_a_writer_failure_is_told_to_the_agent_and_the_section_retried(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -557,7 +558,7 @@ async def test_a_writer_failure_is_told_to_the_agent_and_the_section_retried(
 
 
 async def test_a_section_with_a_claim_citing_no_planned_lines_is_refused(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     wide = "How it is told"
     model = ScriptedChatModel(
@@ -641,7 +642,7 @@ async def test_a_section_with_a_claim_citing_no_planned_lines_is_refused(
 
 
 async def test_a_section_the_writer_keeps_failing_waits_for_a_new_plan(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -676,7 +677,7 @@ async def test_a_section_the_writer_keeps_failing_waits_for_a_new_plan(
 
 
 async def test_the_writer_gets_only_the_end_of_a_long_page(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     (tmp_path / "k8s").mkdir()
     (tmp_path / "k8s/pods.md").write_text(f"# Pods\n\n{'x' * 150}\n\nLast line.\n")
@@ -693,7 +694,7 @@ async def test_the_writer_gets_only_the_end_of_a_long_page(
 
 
 async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[
@@ -764,7 +765,7 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
 
 
 async def test_the_writers_tokens_count_toward_the_research_calls_spend(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     usage = KeptUsage(get_settings().spend)
     model = ScriptedChatModel(
@@ -795,7 +796,7 @@ async def test_the_writers_tokens_count_toward_the_research_calls_spend(
 
 
 async def test_a_deep_research_report_left_out_of_its_note_is_sent_to_plan_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
         replies=[

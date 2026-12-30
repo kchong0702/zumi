@@ -213,7 +213,7 @@ async def record_quiz(
     at: datetime,
     settings: LearnerSettings,
     memory: MemoryStore | None,
-    run_id: str,
+    run_id: UUID,
 ) -> None:
     """Reviews the topic's FSRS card with the user's quiz or check answer, marks its
     earlier repeats passed after on a pass, and gives memory a one-line copy, which

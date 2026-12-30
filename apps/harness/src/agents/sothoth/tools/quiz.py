@@ -43,7 +43,7 @@ from src.infrastructure.sources import SourceReader, claims
 async def _write_quiz(
     sessions: async_sessionmaker[AsyncSession],
     user_id: UUID,
-    run_id: str,
+    run_id: UUID,
     reader: SourceReader,
     max_cited_lines: int,
     topic: str,
@@ -128,7 +128,7 @@ async def _write_quiz(
 def write_quiz_tool(
     sessions: async_sessionmaker[AsyncSession],
     user_id: UUID,
-    run_id: str,
+    run_id: UUID,
     reader: SourceReader,
     settings: QuizSettings,
     max_cited_lines: int,

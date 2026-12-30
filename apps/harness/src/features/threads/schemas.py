@@ -91,7 +91,7 @@ class DeepResearchProgress(BaseModel):
     thread_id: UUID
     """The deep research thread"""
 
-    run_id: str
+    run_id: UUID
     """Its latest run, which waits for the user, waits to start or is running"""
 
     status: Literal["awaiting_approval", "registering", "pending", "running"]
@@ -134,7 +134,7 @@ class MessageRead(BaseModel):
     id: UUID
     """The message's id"""
 
-    run_id: str
+    run_id: UUID
     """The run the message belongs to"""
 
     role: MessageRole

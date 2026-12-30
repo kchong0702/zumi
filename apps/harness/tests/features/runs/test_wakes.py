@@ -6,6 +6,7 @@ import pytest
 from ag_ui.core import RunErrorEvent, RunFinishedEvent
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 
 from src.features.runs.enums import RunErrorCode, RunStatus
 from src.features.runs.repository import update_run_end
@@ -22,7 +23,7 @@ pytestmark = [
 ]
 
 
-def _task_run(database: Engine, parent: bool = True) -> tuple[UUID | None, str]:
+def _task_run(database: Engine, parent: bool = True) -> tuple[UUID | None, UUID]:
     """A pending run of a research thread of a new user's, which the user's general
     thread started when parent is set, with that thread's id"""
     user = uuid4()
@@ -40,7 +41,7 @@ def _task_run(database: Engine, parent: bool = True) -> tuple[UUID | None, str]:
             ),
             {"user": user, "parent": zumi if parent else None},
         ).scalar_one()
-        run = str(uuid4())
+        run = uuid7()
         connection.execute(
             text(
                 "INSERT INTO runs (id, thread_id, client_id, status, input)"
@@ -53,12 +54,12 @@ def _task_run(database: Engine, parent: bool = True) -> tuple[UUID | None, str]:
 
 async def _end(
     sessions: async_sessionmaker[AsyncSession],
-    run_id: str,
+    run_id: UUID,
     error_code: RunErrorCode | None = None,
 ) -> None:
     """Ends the pending run, as an error with error_code when given"""
     event = (
-        RunFinishedEvent(thread_id="t", run_id=run_id)
+        RunFinishedEvent(thread_id="t", run_id=str(run_id))
         if error_code is None
         else RunErrorEvent(message="failed", code=error_code)
     )
@@ -94,5 +95,8 @@ async def test_only_a_task_run_whose_resume_wasnt_refused_leaves_a_wake(
     await _end(sessions, alone)
 
     assert _rows(database, "SELECT subject, message FROM outbox") == [
-        {"subject": "threads.wake", "message": {"threadId": str(zumi), "runId": woken}}
+        {
+            "subject": "threads.wake",
+            "message": {"threadId": str(zumi), "runId": str(woken)},
+        }
     ]

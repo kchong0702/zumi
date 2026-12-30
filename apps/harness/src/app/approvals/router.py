@@ -43,7 +43,7 @@ class ShownApproval(BaseModel):
     id: str
     """What an answer to it names"""
 
-    run_id: str
+    run_id: UUID
     """The run that asked, or that ran it without asking"""
 
     thread_id: UUID

@@ -62,6 +62,6 @@ class Message(AuditMixin, Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     thread_id: Mapped[UUID]
-    run_id: Mapped[str]
+    run_id: Mapped[UUID]
     role: Mapped[MessageRole] = mapped_column(EnumText(MessageRole))
     content: Mapped[str]

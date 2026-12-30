@@ -529,7 +529,7 @@ def test_another_users_thread_is_not_found_for_runs_messages_or_listing(
         404,
         {"detail": "No thread t"},
     )
-    assert _rows(database, "SELECT id FROM runs") == [{"id": RUN_1}]
+    assert _rows(database, "SELECT id FROM runs") == [{"id": UUID(RUN_1)}]
     assert len(model.requests) == 1
 
 
@@ -561,8 +561,8 @@ def test_another_client_of_the_user_sees_the_same_threads_and_runs(
         "You're Ada.",
     ]
     assert _rows(database, "SELECT id, client_id FROM runs ORDER BY id") == [
-        {"id": RUN_1, "client_id": "zumi-channel"},
-        {"id": RUN_2, "client_id": "zumi-api"},
+        {"id": UUID(RUN_1), "client_id": "zumi-channel"},
+        {"id": UUID(RUN_2), "client_id": "zumi-api"},
     ]
 
 
@@ -768,8 +768,8 @@ def test_a_run_that_waits_for_the_user_ends_interrupted_and_a_resume_goes_on(
         ("assistant", "Hello, Ada!", RUN_2),
     ]
     assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
-        {"id": RUN_1, "status": "interrupted"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "interrupted"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 
@@ -1083,8 +1083,8 @@ def test_of_two_runs_started_at_once_on_a_thread_one_waits_queued_for_the_other(
     )
     assert [events[-1]["type"] for events in streams] == ["RUN_FINISHED"] * 2
     assert _rows(database, "SELECT id, status FROM runs ORDER BY id") == [
-        {"id": RUN_1, "status": "finished"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "finished"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 
@@ -1266,8 +1266,8 @@ def test_a_resume_whose_replica_died_goes_on_without_asking_the_user_again(
         "Ada",
     ]
     assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
-        {"id": RUN_1, "status": "interrupted"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "interrupted"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 
@@ -1568,8 +1568,8 @@ def test_a_resume_whose_replica_died_after_its_last_checkpoint_ends_with_that_an
         ("assistant", "Hello, Ada!"),
     ]
     assert _rows(database, "SELECT id, status FROM runs ORDER BY created_at") == [
-        {"id": RUN_1, "status": "interrupted"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "interrupted"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 
@@ -1662,8 +1662,8 @@ def test_a_run_beyond_max_workers_waits_pending_until_a_worker_is_free(
     assert later[-1]["type"] == "RUN_FINISHED"
     assert _text(later) == "Hello!"
     assert _rows(database, "SELECT id, status FROM runs ORDER BY id") == [
-        {"id": RUN_1, "status": "finished"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "finished"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 
@@ -2092,8 +2092,8 @@ def test_a_message_sent_to_steer_after_the_runs_last_model_call_runs_next_on_its
     assert (_text(first), _text(later)) == ("Hi!", "Bye!")
     assert _human(model, 1) == ["Greet Lovelace", "Also say bye"]
     assert _rows(database, "SELECT id, status FROM runs ORDER BY id") == [
-        {"id": RUN_1, "status": "finished"},
-        {"id": RUN_2, "status": "finished"},
+        {"id": UUID(RUN_1), "status": "finished"},
+        {"id": UUID(RUN_2), "status": "finished"},
     ]
 
 

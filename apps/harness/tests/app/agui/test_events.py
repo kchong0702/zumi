@@ -120,7 +120,7 @@ def _states(events: list[Event]) -> list[Event]:
     ]
 
 
-@pytest.mark.parametrize("error", [asyncio.CancelledError(), RunLost("run")])
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), RunLost(uuid4())])
 async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_closes(
     error: BaseException,
 ):
@@ -128,7 +128,7 @@ async def test_an_error_while_an_event_is_saved_stays_itself_when_the_agent_clos
 
     @asynccontextmanager
     async def open_graph(
-        run_id: str, run_tokens: None, user_id: UUID
+        run_id: UUID, run_tokens: None, user_id: UUID
     ) -> AsyncIterator[CompiledStateGraph]:
         async with (
             served.open_graph(run_id, run_tokens, user_id) as graph,

@@ -8,6 +8,7 @@ import pytest
 from ag_ui.core import RunFinishedEvent
 from sqlalchemy import Engine, Row, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from uuid_utils.compat import uuid7
 from youtube_transcript_api import FetchedTranscript
 
 from src.core.config import SourceRefreshSettings, SourcesSettings
@@ -75,7 +76,7 @@ def _no_captions(video: str, languages: Sequence[str]) -> FetchedTranscript:
 
 
 async def _read(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, site: Site
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, site: Site
 ) -> UUID:
     """Reads PAGE in the run and marks the read cited, returning its source's id"""
     read = await SourceReader(
@@ -96,7 +97,7 @@ async def _read(
 
 
 async def _cite(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, site: Site
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, site: Site
 ) -> UUID:
     """Reads PAGE in the run and adds its source's check as the run's end does"""
     source_id = await _read(sessions, run_id, site)
@@ -183,7 +184,7 @@ def _retries(database: Engine) -> list[tuple[object, ...]]:
 
 
 async def test_a_cited_source_is_first_checked_a_week_after_its_run_ends(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     source_id = await _cite(sessions, run_id, Site(OLD))
 
@@ -209,7 +210,7 @@ async def test_a_cited_source_is_first_checked_a_week_after_its_run_ends(
     "url", ["https://arxiv.org/abs/2401.01234v2", f"asset:{'a1' * 32}"]
 )
 async def test_a_source_whose_address_pins_a_version_gets_no_check(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine, url: str
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine, url: str
 ):
     await _read(sessions, run_id, Site(OLD))
     with database.begin() as connection:
@@ -230,7 +231,7 @@ async def test_a_source_whose_address_pins_a_version_gets_no_check(
 
 
 async def test_an_unchanged_source_waits_twice_as_long_for_each_next_check(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
@@ -251,7 +252,7 @@ async def test_an_unchanged_source_waits_twice_as_long_for_each_next_check(
 
 
 async def test_a_new_file_with_the_same_text_is_unchanged(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
@@ -267,22 +268,23 @@ async def test_a_new_file_with_the_same_text_is_unchanged(
 
 
 async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an_older_one(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
     reader = uuid4()
+    other_run = uuid7()
     with database.begin() as connection:
         connection.execute(
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'general') RETURNING id),"
                 " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT 'other-run', id, 'app', 'finished', '{}' FROM thread)"
+                " SELECT :run, id, 'app', 'finished', '{}' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by,"
-                " cited) VALUES ('other-run', :source, 1, 'agent', true)"
+                " cited) VALUES (:run, :source, 1, 'agent', true)"
             ),
-            {"user": reader, "source": source_id},
+            {"user": reader, "source": source_id, "run": other_run},
         )
     checker = _checker(sessions, httpx.MockTransport(site))
     site.page = NEW
@@ -305,7 +307,7 @@ async def test_a_changed_source_adds_a_version_and_refreshes_each_user_citing_an
 
 
 async def test_a_run_that_reads_a_change_refreshes_each_user_citing_older_text_once(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     source_id = await _cite(sessions, run_id, Site(OLD))
     await _read(sessions, _run_of(database, str(uuid4())), Site(NEW))
@@ -327,7 +329,7 @@ async def test_a_run_that_reads_a_change_refreshes_each_user_citing_older_text_o
 
 
 async def test_a_check_after_a_run_read_a_change_asks_without_the_etag_it_kept(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD, etag='"v1"')
     source_id = await _cite(sessions, run_id, site)
@@ -345,7 +347,7 @@ async def test_a_check_after_a_run_read_a_change_asks_without_the_etag_it_kept(
 
 
 async def test_a_user_who_cites_only_a_search_result_of_a_changed_source_gets_no_refresh(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
@@ -362,12 +364,12 @@ async def test_a_user_who_cites_only_a_search_result_of_a_changed_source_gets_no
                 " thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'general') RETURNING id),"
                 " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT 'search-run', id, 'app', 'finished', '{}' FROM thread)"
+                " SELECT :run, id, 'app', 'finished', '{}' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by,"
-                " cited) SELECT 'search-run', :source, version, 'agent', true"
+                " cited) SELECT :run, :source, version, 'agent', true"
                 " FROM version"
             ),
-            {"user": searcher, "source": source_id},
+            {"user": searcher, "source": source_id, "run": uuid7()},
         )
     site.page = NEW
 
@@ -381,27 +383,28 @@ async def test_a_user_who_cites_only_a_search_result_of_a_changed_source_gets_no
 
 
 async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
     quizzer = uuid4()
+    quiz_run = uuid7()
     with database.begin() as connection:
         connection.execute(
             text(
                 "WITH thread AS (INSERT INTO threads (user_id, kind)"
                 " VALUES (:user, 'research') RETURNING id),"
                 " run AS (INSERT INTO runs (id, thread_id, client_id, status, input)"
-                " SELECT 'quiz-run', id, 'app', 'pending', '{}' FROM thread)"
+                " SELECT :run, id, 'app', 'pending', '{}' FROM thread)"
                 " INSERT INTO research_reads (run_id, source_id, version, found_by)"
-                " VALUES ('quiz-run', :source, 1, 'agent')"
+                " VALUES (:run, :source, 1, 'agent')"
             ),
-            {"user": quizzer, "source": source_id},
+            {"user": quizzer, "source": source_id, "run": quiz_run},
         )
         connection.execute(
             text(
                 "WITH quiz AS (INSERT INTO quizzes (id, user_id, run_id, topic, type)"
-                " VALUES (gen_random_uuid(), :user, 'quiz-run', 'Pods', 'quick')"
+                " VALUES (gen_random_uuid(), :user, :run, 'Pods', 'quick')"
                 " RETURNING id),"
                 " question AS (INSERT INTO quiz_questions (quiz_id, question_number,"
                 " format, question) SELECT id, 1, 'multiple_choice', 'What runs?'"
@@ -410,20 +413,20 @@ async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
                 " version, line_start, line_end)"
                 " SELECT quiz_id, 1, :source, 1, 1, 1 FROM question"
             ),
-            {"user": quizzer, "source": source_id},
+            {"user": quizzer, "source": source_id, "run": quiz_run},
         )
     async with sessions() as session:
         await update_run_end(
             session,
             event_stream_on(sessions),
-            "quiz-run",
+            quiz_run,
             None,
             "sothoth",
             RunResult(
                 status=RunStatus.finished,
                 error_code=None,
                 error=None,
-                event=RunFinishedEvent(thread_id="t", run_id="quiz-run"),
+                event=RunFinishedEvent(thread_id="t", run_id=str(quiz_run)),
                 first_token_at=None,
                 finished_at=datetime.now(UTC),
                 answer="",
@@ -443,7 +446,7 @@ async def test_a_user_whose_quiz_alone_cites_a_changed_source_gets_no_refresh(
 
 
 async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot_and_refreshes_no_one_citing_that_text(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD)
     source_id = await _cite(sessions, run_id, site)
@@ -462,7 +465,7 @@ async def test_text_that_changes_back_is_a_new_version_of_the_old_snapshot_and_r
 
 
 async def test_a_source_that_answers_not_modified_is_not_read_again(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     site = Site(OLD, etag='"v1"')
     source_id = await _cite(sessions, run_id, site)
@@ -480,7 +483,7 @@ async def test_a_source_that_answers_not_modified_is_not_read_again(
 
 
 async def test_a_source_that_cant_be_read_is_checked_again_after_the_same_wait(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     source_id = await _cite(sessions, run_id, Site(OLD))
 
@@ -497,7 +500,7 @@ async def test_a_source_that_cant_be_read_is_checked_again_after_the_same_wait(
 
 
 async def test_a_gone_source_is_no_longer_checked(
-    sessions: async_sessionmaker[AsyncSession], run_id: str, database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
 ):
     await _cite(sessions, run_id, Site(OLD))
     with database.begin() as connection:
@@ -548,7 +551,7 @@ def test_a_claim_left_on_the_old_snapshot_is_highlighted_once_after_its_list_mar
 
 
 async def test_only_refresh_tokens_paid_in_the_currency_count_toward_the_budget(
-    database: Engine, sessions: async_sessionmaker[AsyncSession], run_id: str
+    database: Engine, sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     with database.begin() as connection:
         connection.execute(
