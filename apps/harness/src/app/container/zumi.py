@@ -35,10 +35,12 @@ from src.agents.zumi.approval_middleware import ApprovalMiddleware
 from src.agents.zumi.async_tasks import AsyncTasksMiddleware, CancelRun, StartRun
 from src.agents.zumi.installed_skills import installed_skills
 from src.agents.zumi.research_mode_middleware import ResearchModeMiddleware
+from src.agents.zumi.run_limit_middleware import RunLimitMiddleware
 from src.agents.zumi.scheduled_job_middleware import ScheduledJobMiddleware
 from src.agents.zumi.tell_time import tell_time
 from src.agents.zumi.tools import research_agent_tool
 from src.app.agui import ServedAgent
+from src.app.preferences import get_preferences
 from src.clients.llm_providers import llm_provider
 from src.clients.mcp import (
     load_skills,
@@ -53,8 +55,10 @@ from src.core.config import (
     McpSettings,
     PicturesSettings,
     Settings,
+    SpendSettings,
     SummarizationSettings,
 )
+from src.features.runs.repository import get_run_spend
 from src.features.threads.enums import ThreadKind
 from src.infrastructure import PRIVATE
 from src.infrastructure.event_streams.run_event_stream import RunEventStream
@@ -123,6 +127,7 @@ async def open_zumi(
     cancel_run: CancelRun,
     deep_research: DeepResearchSettings,
     check_model: Callable[[], BaseChatModel],
+    spend: SpendSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's tools but web_search, whose answers are
@@ -130,7 +135,9 @@ async def open_zumi(
     OK before one that changes something as they chose and what their account's provider
     asks them about a call, the pictures the user attached, the skills the user
     installed, the time where the user is, the user's memories, recalled and kept, deep
-    research as background tasks and the user's messages sent to steer the run"""
+    research as background tasks and the user's messages sent to steer the run, within
+    the cost they let one run have"""
+    preferences = await get_preferences(learner_store(), user_id)
     open_research = partial(
         open_research_agent, run_id, run_tokens, user_id, retains=False
     )
@@ -169,7 +176,6 @@ async def open_zumi(
                 trigger=("tokens", summarization.trigger_tokens),
                 keep=("messages", summarization.keep_messages),
             ),
-            *await installed_skills(skill_files),
             PatchToolCallsMiddleware(),
             ApprovalMiddleware(
                 mcp_tools,
@@ -178,6 +184,11 @@ async def open_zumi(
                 check_model,
                 partial(read_tool, mcp, run_tokens),
             ),
+            RunLimitMiddleware(
+                preferences.limited(spend),
+                partial(get_run_spend, sessions, run_id, spend.currency),
+            ),
+            *await installed_skills(skill_files),
             ToolErrorMiddleware(mcp_tool_error, tools=mcp_tools),
             *([] if memory is None else [MemoryRetainMiddleware(memory, user_id)]),
             LearnerMiddleware(
@@ -282,6 +293,7 @@ class ZumiContainer(containers.DeclarativeContainer):
             cancel_run=cancel_run,
             deep_research=settings.provided.deep_research,
             check_model=check_model.provider,
+            spend=settings.provided.spend,
         ),
     )
     """zumi served over AG-UI, built for each run"""

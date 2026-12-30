@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.research_limits_middleware import ResearchLimitsMiddleware
 from src.agents.sothoth.spend_limit_middleware import (
+    RUN_SPEND_REACHED,
     SPEND_REACHED,
     SpendLimitMiddleware,
     spent_today,
 )
 from src.core.config import DeepResearchSettings, QuickResearchSettings, SpendSettings
-from src.features.runs.repository import create_usage
+from src.features.runs.repository import create_usage, get_run_spend
 from src.features.runs.schemas import ModelUsage, ToolUsage
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 
@@ -72,15 +73,17 @@ async def _spent(
 
 
 async def _ask(
-    sessions: async_sessionmaker[AsyncSession], **given: object
+    sessions: async_sessionmaker[AsyncSession], run_id: str = "new", **given: object
 ) -> tuple[str, ScriptedChatModel]:
-    """The research call's answer to a question, and its model"""
+    """The research call's answer to a question in the run run_id, and its model"""
     model = ScriptedChatModel(replies=[AIMessage("Pods run containers.")])
     graph = create_agent(
         model,
         [],
         middleware=[
-            SpendLimitMiddleware(sessions, UUID(USER), SpendSettings(daily_limit=5.0))
+            SpendLimitMiddleware(
+                sessions, UUID(USER), run_id, SpendSettings(daily_limit=5.0)
+            )
         ],
     )
     state = await graph.ainvoke(
@@ -103,6 +106,17 @@ async def test_research_is_refused_once_the_users_spend_today_reached_the_limit(
     assert model.requests == []
 
 
+async def test_research_is_refused_once_the_run_that_asks_costs_the_users_limit(
+    sessions: async_sessionmaker[AsyncSession], run_id: str
+):
+    await _spent(sessions, "0.99", searches=1, run_id=run_id)
+
+    answer, model = await _ask(sessions, run_id)
+
+    assert answer == f"{RUN_SPEND_REACHED}, $1.00, so I can't start this research."
+    assert model.requests == []
+
+
 async def test_research_is_refused_on_what_a_run_still_going_spent(
     sessions: async_sessionmaker[AsyncSession], run_id: str
 ):
@@ -117,7 +131,7 @@ async def test_research_is_refused_on_what_a_run_still_going_spent(
 async def test_research_started_again_stops_on_what_its_run_spent_before(
     sessions: async_sessionmaker[AsyncSession], run_id: str
 ):
-    spend = SpendSettings(daily_limit=5.0)
+    spend = SpendSettings(run_limit=10.0, daily_limit=5.0)
     ran: list[str] = []
 
     async def fetch_source(url: str) -> str:
@@ -149,6 +163,7 @@ async def test_research_started_again_stops_on_what_its_run_spent_before(
                 QuickResearchSettings(),
                 DeepResearchSettings(),
                 spend,
+                partial(get_run_spend, sessions, run_id, spend.currency),
                 partial(spent_today, sessions, UUID(USER), spend.currency),
             )
         ],
@@ -172,11 +187,11 @@ async def test_paid_searches_count_toward_the_users_spend_today(
 
 
 async def test_what_was_spent_in_another_currency_does_not_count(
-    sessions: async_sessionmaker[AsyncSession], database: Engine
+    sessions: async_sessionmaker[AsyncSession], run_id: str
 ):
-    await _spent(sessions, "100", searches=1, currency="EUR")
+    await _spent(sessions, "100", searches=1, run_id=run_id, currency="EUR")
 
-    answer, _ = await _ask(sessions)
+    answer, _ = await _ask(sessions, run_id)
 
     assert answer == "Pods run containers."
 

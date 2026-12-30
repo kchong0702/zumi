@@ -29,6 +29,7 @@ from src.core.config import (
     DeepResearchSettings,
     QuickResearchSettings,
     SourcesSettings,
+    SpendSettings,
     WikiSettings,
     get_settings,
 )
@@ -167,6 +168,7 @@ def _graph(
     spent_before: str = "0",
     writer: BaseChatModel | None = None,
     skill_tools: Sequence[BaseTool] = (),
+    spend: SpendSettings = SPEND,
 ) -> tuple[CompiledStateGraph, KeptUsage]:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
@@ -196,7 +198,11 @@ def _graph(
             SourcesMiddleware(reader),
             DeepResearchMiddleware(deep, _kept),
             ResearchLimitsMiddleware(
-                QuickResearchSettings(), deep, SPEND, usage.spent_today
+                QuickResearchSettings(),
+                deep,
+                spend,
+                usage.run_spent,
+                usage.spent_today,
             ),
         ],
         subagents=[
@@ -206,7 +212,8 @@ def _graph(
                 [SnippetsMiddleware(reader)],
                 deep,
                 3,
-                SPEND,
+                spend,
+                usage.run_spent,
                 usage.spent_today,
             )
         ],
@@ -473,6 +480,45 @@ async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_cal
         in researchers.asked["What does a pod run?"][1][0].text
     )
     assert state["research_limit"] == "spend"
+
+
+async def test_a_researcher_returns_its_findings_once_the_run_costs_the_users_limit(
+    sessions: async_sessionmaker[AsyncSession], run_id: str, tmp_path: Path
+):
+    ran: list[tuple[str, str]] = []
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("What does a pod run?"),
+            AIMessage("", tool_calls=_research("What does a pod run?")),
+            _marked(1),
+            AIMessage("Nothing answers it."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={
+            "What does a pod run?": [
+                _calls("fetch_source", 1, tokens=100, query="pods"),
+                _findings(),
+            ]
+        }
+    )
+    graph, _ = _graph(
+        sessions,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        tools=_stand_ins(ran),
+        spend=SPEND.model_copy(update={"run_limit": 0.05}),
+    )
+
+    state = await _researched(graph)
+
+    assert ran == []
+    assert (
+        "cost limit for one run" in researchers.asked["What does a pod run?"][1][0].text
+    )
+    assert state["research_limit"] == "run_spend"
 
 
 async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(

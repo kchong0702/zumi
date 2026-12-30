@@ -29,6 +29,7 @@ _IDS = count()
 ANSWER = AIMessage("Pods run containers. I couldn't cover who wrote the first one.")
 
 SPEND = SpendSettings(
+    run_limit=10.0,
     daily_limit=1.0,
     prices={
         "gpt-6-luna": ModelPrice(
@@ -105,6 +106,7 @@ async def _research(
     deep: DeepResearchSettings | None = None,
     model: ScriptedChatModel | None = None,
     spent_before: str = "0",
+    spend: SpendSettings = SPEND,
     **given: object,
 ) -> tuple[dict[str, Any], list[str], list[dict[str, Any]], ScriptedChatModel]:
     """The state after research on replies, or by model, for a user whose other
@@ -122,7 +124,9 @@ async def _research(
         system_prompt="You research.",
         middleware=[
             DeepResearchMiddleware(deep, None),
-            ResearchLimitsMiddleware(quick, deep, SPEND, usage.spent_today),
+            ResearchLimitsMiddleware(
+                quick, deep, spend, usage.run_spent, usage.spent_today
+            ),
             QuickSearchLimitMiddleware(quick),
         ],
         checkpointer=InMemorySaver(),
@@ -218,6 +222,51 @@ async def test_quick_research_stops_once_todays_spend_and_its_own_reach_the_limi
     assert "spend limit for today" in model.requests[1][0].text
     assert state["research_limit"] == "spend"
     assert events == [{"limit": "spend"}]
+
+
+async def test_quick_research_stops_once_its_run_costs_the_users_limit():
+    state, ran, events, model = await _research(
+        [
+            _calls("fetch_source", tokens=100),
+            _calls("fetch_source", tokens=100),
+            ANSWER,
+        ],
+        spend=SPEND.model_copy(update={"run_limit": 0.15}),
+    )
+
+    assert ran == ["fetch_source"]
+    assert "cost limit for one run" not in model.requests[1][0].text
+    assert "cost limit for one run" in model.requests[2][0].text
+    [refused] = [
+        message.text
+        for message in state["messages"]
+        if isinstance(message, ToolMessage) and message.status == "error"
+    ]
+    assert "Quick research reached the user's cost limit for one run" in refused
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] == "run_spend"
+    assert events == [{"limit": "run_spend"}]
+
+
+async def test_deep_research_whose_run_costs_the_users_limit_writes_its_report():
+    state, ran, _, model = await _research(
+        [
+            _plan("What does a pod run?"),
+            _calls("task", tokens=300),
+            _calls("task", "write_file"),
+            ANSWER,
+        ],
+        deep=DeepResearchSettings(max_rounds=3),
+        spend=SPEND.model_copy(update={"run_limit": 0.9, "daily_limit": 50.0}),
+        deep_research=True,
+    )
+
+    assert ran == ["task", "write_file"]
+    assert _failed(state) == ["task"]
+    assert "cost limit for one run" in model.requests[2][0].text
+    assert state["messages"][-1].text == ANSWER.text
+    assert state["research_limit"] == "run_spend"
+    assert state["research_round"] == 1
 
 
 async def test_quick_research_stopped_at_its_time_still_writes_notes_and_quizzes():
