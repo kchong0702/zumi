@@ -2,7 +2,14 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, Identity, Index, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Identity,
+    Index,
+    UniqueConstraint,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
@@ -10,8 +17,8 @@ from src.db.mixins import AuditMixin
 
 
 class Run(AuditMixin, Base):
-    """Each run of an agent on a thread: the client that sent it, when it wrote its
-    first text and when it ended"""
+    """Each run of an agent on a thread: the client that sent it, whether a due job sent
+    it, when it wrote its first text and when it ended"""
 
     __tablename__ = "runs"
     __table_args__ = (
@@ -22,6 +29,7 @@ class Run(AuditMixin, Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     thread_id: Mapped[UUID] = mapped_column(ForeignKey("threads.id"))
     client_id: Mapped[str]
+    scheduled: Mapped[bool] = mapped_column(server_default=false())
     first_token_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
 

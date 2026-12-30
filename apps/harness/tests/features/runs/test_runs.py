@@ -26,8 +26,8 @@ pytestmark = [
 ]
 
 
-async def _run(sessions: async_sessionmaker[AsyncSession]) -> UUID:
-    """A new run on a research thread of a new user"""
+async def _run(sessions: async_sessionmaker[AsyncSession], **props: object) -> UUID:
+    """A new run on a research thread of a new user, with forwardedProps props"""
     thread = await get_or_create_thread(sessions, uuid4(), ThreadKind.research, None)
     run_id = uuid7()
     await create_or_update_run(
@@ -40,7 +40,7 @@ async def _run(sessions: async_sessionmaker[AsyncSession]) -> UUID:
                 messages=[UserMessage(id=str(run_id), content="Hi")],
                 tools=[],
                 context=[],
-                forwarded_props={},
+                forwarded_props=props,
             ),
             user_id=thread.user_id,
             client_id="zumi-channel",
@@ -72,6 +72,23 @@ def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: UUID):
             ),
             {"id": str(uuid4()), "thread": other, "run": run_id},
         )
+
+
+@pytest.mark.parametrize(("source", "scheduled"), [("schedule", True), ("real", False)])
+async def test_a_run_a_due_job_sent_is_kept_as_scheduled(
+    sessions: async_sessionmaker[AsyncSession],
+    database: Engine,
+    source: str,
+    scheduled: bool,
+):
+    run_id = await _run(sessions, source=source)
+
+    with database.connect() as connection:
+        kept = connection.execute(
+            text("SELECT scheduled FROM runs WHERE id = :id"), {"id": run_id}
+        ).scalar_one()
+
+    assert kept == scheduled
 
 
 @pytest.mark.parametrize(

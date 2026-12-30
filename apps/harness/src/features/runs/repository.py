@@ -229,15 +229,19 @@ async def list_page_runs(
 async def create_or_update_run(
     sessions: async_sessionmaker[AsyncSession], run: RunInputWrite
 ) -> None:
-    """Adds the run and its user's message, or sets the message to the run's text, with
-    a wake run's start in the outbox when it adds the run; a deleted message stays
-    deleted"""
+    """Adds the run, scheduled when a due job sent it, and its user's message, or sets
+    an undeleted message to the run's text; a new wake run's start goes to the outbox"""
     run_id = UUID(run.turn.run_id)
     thread_id = UUID(run.turn.thread_id)
     async with sessions.begin() as session:
         added = await session.scalar(
             upsert(models.Run)
-            .values(id=run_id, thread_id=thread_id, client_id=run.client_id)
+            .values(
+                id=run_id,
+                thread_id=thread_id,
+                client_id=run.client_id,
+                scheduled=(run.turn.forwarded_props or {}).get("source") == "schedule",
+            )
             .on_conflict_do_nothing()
             .returning(models.Run.id)
         )

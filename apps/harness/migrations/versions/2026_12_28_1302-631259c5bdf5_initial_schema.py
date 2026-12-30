@@ -2,7 +2,7 @@
 
 Revision ID: 631259c5bdf5
 Revises:
-Create Date: 2026-12-28 11:05:17.494106
+Create Date: 2026-12-28 13:02:39.786261
 
 """
 
@@ -369,6 +369,9 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("thread_id", sa.Uuid(), nullable=False),
         sa.Column("client_id", sa.Text(), nullable=False),
+        sa.Column(
+            "scheduled", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
         sa.Column("first_token_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_by", sa.Text(), server_default="system", nullable=False),

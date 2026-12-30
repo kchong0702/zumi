@@ -2400,7 +2400,7 @@ def test_a_due_job_reaches_zumi_as_a_job_and_never_as_the_users_words(
     assert store.queries == ["Tell me the weather", "Thanks"]
     assert [text for _, text in store.retained] == ["Thanks"]
     assert [(m["content"], m["scheduled"]) for m in transcript] == [
-        ("Tell me the weather", False),
+        ("Tell me the weather", True),
         ("Sunny, 21 degrees.", False),
         ("Thanks", False),
         ("You're welcome.", False),
