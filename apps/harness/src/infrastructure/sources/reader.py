@@ -375,13 +375,14 @@ class SourceReader:
         if noting is None:
             noting = asyncio.create_task(self._pages(sha256, lines))
             self._noting[sha256] = noting
-        if self._store_raw is not None and upload_sha256(url) is None:
-            await self._store_raw(
-                hashlib.sha256(fetched.raw).hexdigest(),
-                fetched.media_type,
-                fetched.raw,
-                from_user,
+        file_id = hashlib.sha256(fetched.raw).hexdigest()
+        kept = (
+            self._store_raw is not None
+            and upload_sha256(url) is None
+            and await self._store_raw(
+                file_id, fetched.media_type, fetched.raw, from_user
             )
+        )
         read = await create_source_read(
             self._sessions,
             Snapshot(
@@ -403,6 +404,7 @@ class SourceReader:
             normalized_address=asked,
             found_by=Author.user if from_user else Author.agent,
             read_at=datetime.now(UTC),
+            file_id=file_id if kept else None,
         )
         if read is None:
             raise clash
