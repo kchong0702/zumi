@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT b.channel, b.version, b.type AS kind, b.blob\n            FROM jsonb_each_text($3) AS v (channel, version)\n            JOIN checkpoint_blobs b\n                ON b.thread_id = $1 AND b.checkpoint_ns = $2\n                AND b.channel = v.channel AND b.version = v.version\n            ORDER BY b.channel\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "channel"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "blob",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "blob"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6cfd2c70b18706323c774943f44f8297ca7e0f9f6ebd3a23b6424cf61894caa7"
+}

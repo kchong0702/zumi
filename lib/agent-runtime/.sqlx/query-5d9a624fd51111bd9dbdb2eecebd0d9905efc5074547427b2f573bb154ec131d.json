@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT w.checkpoint_id, w.channel, w.type AS kind, w.blob, w.task_id, w.task_path,\n                w.idx\n            FROM checkpoint_writes w\n            JOIN unnest($3::text[], $4::text[]) AS p (channel, checkpoint_id)\n                ON w.channel = p.channel AND w.checkpoint_id = p.checkpoint_id\n            WHERE w.thread_id = $1 AND w.checkpoint_ns = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "checkpoint_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "checkpoint_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "channel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "channel"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "blob",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "blob"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "task_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "task_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "task_path"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "idx",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_writes",
+            "name": "idx"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5d9a624fd51111bd9dbdb2eecebd0d9905efc5074547427b2f573bb154ec131d"
+}

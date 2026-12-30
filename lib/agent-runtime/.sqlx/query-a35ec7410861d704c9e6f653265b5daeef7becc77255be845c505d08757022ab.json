@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO checkpoint_writes (thread_id, checkpoint_ns, checkpoint_id, task_id,\n                task_path, idx, channel, type, blob)\n            SELECT $1, $2, $3, $4, $5, w.idx, w.channel, w.type, w.blob\n            FROM unnest($6::int4[], $7::text[], $8::text[], $9::bytea[])\n                AS w (idx, channel, type, blob)\n            ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id, task_id, idx) DO UPDATE\n            SET channel = EXCLUDED.channel, type = EXCLUDED.type, blob = EXCLUDED.blob\n            WHERE $10\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4Array",
+        "TextArray",
+        "TextArray",
+        "ByteaArray",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a35ec7410861d704c9e6f653265b5daeef7becc77255be845c505d08757022ab"
+}
