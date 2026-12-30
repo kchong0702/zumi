@@ -5,5 +5,6 @@ mod handlers;
 mod repository;
 
 pub(crate) use connected::ConnectedTools;
-pub use domain::{RUN_ID, TOOL_CALL_ID};
+pub(crate) use domain::TOOL_SCOPES;
+pub use domain::{DISABLED_LOG_TARGETS, RUN_ID, TOOL_CALL_ID};
 pub(crate) use handlers::router;

@@ -1,4 +1,4 @@
-use rmcp::model::{CallToolResult, ContentBlock, ResourceContents};
+use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 
 pub(super) fn readable(result: &CallToolResult) -> String {
     let texts: Vec<&str> = result
@@ -22,6 +22,12 @@ pub(super) fn readable(result: &CallToolResult) -> String {
         .structured_content
         .as_ref()
         .map_or_else(|| "The answer has no text.".to_owned(), ToString::to_string)
+}
+
+pub(super) fn writes(tool: &Tool) -> bool {
+    tool.annotations
+        .as_ref()
+        .is_some_and(|annotations| annotations.read_only_hint == Some(false))
 }
 
 pub(super) fn problem(text: String) -> CallToolResult {

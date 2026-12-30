@@ -841,6 +841,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
         connections: Connections {
             timeout: Duration::from_secs(1),
             tools_max_age: Duration::from_hours(1),
+            tools_retry_after: Duration::from_mins(1),
             max_result_chars: 40,
             google: OAuthClient {
                 client_id: String::new(),

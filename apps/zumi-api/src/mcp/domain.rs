@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::schedules::Change;
 
+pub const DISABLED_LOG_TARGETS: &[&str] = &["rmcp::transport::worker"];
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";

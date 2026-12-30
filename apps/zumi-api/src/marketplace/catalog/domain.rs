@@ -38,6 +38,7 @@ pub(crate) enum Kind {
 pub(crate) struct Server {
     pub(crate) url: Url,
     pub(crate) provider: String,
+    #[serde(default)]
     pub(crate) scopes: Vec<String>,
     pub(crate) tools: Vec<String>,
 }
@@ -149,10 +150,6 @@ fn server(entry: &mut Entry, providers: &[&str]) -> Result<Content, Problem> {
 
     if !providers.contains(&server.provider.as_str()) {
         return Err(Problem::Provider(server.provider));
-    }
-
-    if server.scopes.is_empty() {
-        return Err(Problem::Empty("scopes"));
     }
 
     if server.tools.is_empty() {

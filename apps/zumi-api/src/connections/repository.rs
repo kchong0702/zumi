@@ -20,8 +20,7 @@ impl<'c> ConnectedAccountRepository<'c> {
         sqlx::query_as!(
             Account,
             "SELECT user_id, provider, account AS name, scopes, tokens, nonce, expires_at, \
-             reconnect_needed FROM connected_accounts WHERE user_id = $1 AND provider = $2 \
-             FOR UPDATE",
+             reconnect_needed FROM connected_accounts WHERE user_id = $1 AND provider = $2",
             user_id,
             provider
         )
