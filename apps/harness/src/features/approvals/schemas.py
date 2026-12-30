@@ -1,9 +1,43 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from src.features.approvals.enums import ApprovalStatus
+
+
+class ApprovalChoice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    value: str
+    """What the provider is told when the user picks it"""
+
+    label: str
+    """The provider's words for it"""
+
+    kind: Literal["once", "always", "deny"]
+    """Whether it lets this call run, this and later ones, or none"""
+
+
+class ApprovalQuestion(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    provider: str
+    """The provider's name, such as Google"""
+
+    title: str
+    """What the provider asks"""
+
+    message: str
+    """What the provider says of the call, in Markdown"""
+
+    choices: tuple[ApprovalChoice, ...]
+    """The provider's own answers, one of which the user picks"""
 
 
 class Approval(BaseModel):
@@ -28,6 +62,9 @@ class Approval(BaseModel):
 
     reason: str | None
     """The checker's sentence to the user; none when it wasn't asked or failed"""
+
+    question: ApprovalQuestion | None = None
+    """What the account's provider, such as Google, asked the user about the call"""
 
     status: ApprovalStatus
     """Whether it waits for the user, or how it was settled"""

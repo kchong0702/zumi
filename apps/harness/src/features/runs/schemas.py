@@ -265,6 +265,18 @@ class Deny(BaseModel):
     """The user says no"""
 
 
+class Choose(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    type: Literal["choose"]
+    """The user answers what the account's provider asked them"""
+
+    choice: str
+    """The value of the provider's choice they picked"""
+
+
 class Answers(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
