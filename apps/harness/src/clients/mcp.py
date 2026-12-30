@@ -1,5 +1,7 @@
+import hashlib
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
+from typing import Literal
 
 import httpx
 import structlog
@@ -8,10 +10,12 @@ from langchain.tools import ToolRuntime
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest, ToolCallInterceptor
-from langchain_mcp_adapters.sessions import StreamableHttpConnection
+from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_session
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
-from mcp.types import CallToolResult
+from mcp import ClientSession
+from mcp.types import CallToolResult, TextResourceContents
+from pydantic import AnyUrl, BaseModel, ConfigDict
 
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpSettings
@@ -51,6 +55,20 @@ async def _send_tool_call_id(
     return await handler(request)
 
 
+def _connection(
+    mcp: McpSettings, url: str, run_tokens: RunTokenAuth
+) -> StreamableHttpConnection:
+    """How to reach the MCP server at url with the run's tokens"""
+    return StreamableHttpConnection(
+        transport="streamable_http",
+        url=url,
+        auth=run_tokens,
+        timeout=mcp.timeout_s,
+        sse_read_timeout=mcp.timeout_s,
+        session_kwargs={"read_timeout_seconds": timedelta(seconds=mcp.timeout_s)},
+    )
+
+
 async def load_tools(
     mcp: McpSettings,
     run_tokens: RunTokenAuth | None,
@@ -67,16 +85,7 @@ async def load_tools(
     try:
         tools = await load_mcp_tools(
             None,
-            connection=StreamableHttpConnection(
-                transport="streamable_http",
-                url=mcp.url,
-                auth=run_tokens,
-                timeout=mcp.timeout_s,
-                sse_read_timeout=mcp.timeout_s,
-                session_kwargs={
-                    "read_timeout_seconds": timedelta(seconds=mcp.timeout_s)
-                },
-            ),
+            connection=_connection(mcp, mcp.url, run_tokens),
             tool_interceptors=[_send_tool_call_id, *interceptors],
         )
     except* Exception:
@@ -101,3 +110,84 @@ async def load_tools(
     return [
         tool for tool in tools if tool.name not in withheld and tool.name not in taken
     ]
+
+
+class _ListSkills(BaseModel):
+    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+
+    method: Literal["skills/list"] = "skills/list"
+    """The MCP Skills extension's (SEP-2640) request for every skill"""
+
+
+class _SkillFile(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    uri: str
+    """Where the file is read, such as skill://daily-plan/SKILL.md"""
+
+    digest: str
+    """sha256: and the file's SHA-256 in hex"""
+
+
+class _Skill(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    uri: str
+    """The URI of the skill's SKILL.md"""
+
+    resources: tuple[_SkillFile, ...]
+    """Every file of the skill"""
+
+
+class _Skills(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore", frozen=True, use_attribute_docstrings=True
+    )
+
+    skills: tuple[_Skill, ...]
+    """The skills the user installed"""
+
+
+async def _skill_files(session: ClientSession, skill: _Skill) -> dict[str, str]:
+    """The skill's files by path, such as /daily-plan/SKILL.md; none when one doesn't
+    match its digest"""
+    files: dict[str, str] = {}
+    for file in skill.resources:
+        text = "".join(
+            contents.text
+            for contents in (await session.read_resource(AnyUrl(file.uri))).contents
+            if isinstance(contents, TextResourceContents)
+        )
+        if f"sha256:{hashlib.sha256(text.encode()).hexdigest()}" != file.digest:
+            structlog.stdlib.get_logger().error(
+                "the agent runs without a skill that doesn't match its digest",
+                skill=skill.uri,
+                file=file.uri,
+            )
+            return {}
+        files[file.uri.removeprefix("skill:/")] = text
+    return files
+
+
+async def load_skills(
+    mcp: McpSettings, run_tokens: RunTokenAuth | None
+) -> dict[str, str]:
+    """The files of the skills the run's user installed, by path; none without an MCP
+    server, and without those a failing MCP server didn't serve"""
+    if mcp.url is None or run_tokens is None:
+        return {}
+    files: dict[str, str] = {}
+    try:
+        async with create_session(_connection(mcp, mcp.url, run_tokens)) as session:
+            await session.initialize()
+            for skill in (await session.send_request(_ListSkills(), _Skills)).skills:
+                files |= await _skill_files(session, skill)
+    except* Exception:
+        structlog.stdlib.get_logger().warning(
+            "the agent runs without some or all of the user's skills", exc_info=True
+        )
+    return files
