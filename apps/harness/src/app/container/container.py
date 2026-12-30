@@ -210,6 +210,7 @@ class Container(containers.DeclarativeContainer):
         sandbox=settings.provided.sandbox,
         e2b_api_key=settings.provided.e2b_api_key,
         settings=settings.provided.experiments,
+        spend=settings.provided.spend,
         slots=experiment_slots,
         maths=settings.provided.maths,
     )

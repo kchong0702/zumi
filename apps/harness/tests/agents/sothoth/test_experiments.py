@@ -22,7 +22,7 @@ from tests.agents.sothoth.test_completion_gate import (
     _sent_back,
 )
 from tests.agents.sothoth.test_sources import _call
-from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.conftest import DATABASE_URL, ScriptedChatModel, unbilled
 from tests.fixtures.local_e2b import LocalE2B
 
 pytestmark = [
@@ -72,6 +72,7 @@ def tools(
             SecretStr("key"),
             ExperimentSlots(ExperimentSettings()),
             run_id,
+            unbilled,
         ),
     ]
 
@@ -275,6 +276,7 @@ async def test_a_process_an_earlier_experiment_left_cannot_write_a_later_ones_me
             SecretStr("key"),
             ExperimentSlots(settings),
             run_id,
+            unbilled,
         ),
     ]
 
@@ -355,6 +357,7 @@ async def test_parallel_runs_past_a_cap_fail_with_why_and_start_no_sandbox(
             SecretStr("key"),
             ExperimentSlots(settings),
             run_id,
+            unbilled,
         ),
     ]
 

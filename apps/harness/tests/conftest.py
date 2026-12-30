@@ -259,6 +259,10 @@ def _outside_any_repo(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key)
 
 
+async def unbilled(seconds: float, vcpus: int, memory_mb: int) -> None:
+    """Counts no sandbox"""
+
+
 def with_usage(reply: AIMessage) -> AIMessage:
     """reply reporting its usage as a provider does, no tokens when its script gives
     none"""
