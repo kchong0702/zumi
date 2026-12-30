@@ -728,6 +728,24 @@ async fn reads_and_saves_the_users_preferences_with_a_token_exchanged_for_the_ha
 }
 
 #[tokio::test]
+async fn passes_the_users_switches_and_limits_through() {
+    let env = Env::start().await;
+
+    let chosen = json!({
+        "capabilitiesOff": ["research", "google-calendar"],
+        "runLimit": 0.25,
+        "dailyLimit": 2.0,
+    });
+
+    let saved = env.put("/api/preferences", &chosen.to_string()).await;
+    let after = env.get("/api/preferences").await;
+
+    assert_eq!(saved, (StatusCode::OK, chosen.clone()));
+    assert_eq!(after, (StatusCode::OK, chosen.clone()));
+    assert_eq!(env.harness.preferences(ME), Some(chosen));
+}
+
+#[tokio::test]
 async fn refuses_preferences_without_an_app_token() {
     let env = Env::start().await;
 
