@@ -149,10 +149,8 @@ max_plan_refusals = 3
 max_report_chars = 20000
 grader = "deep_research_grader"
 max_grades = 3
-max_s = 1800
 max_subagents = 5
-subagent_max_searches = 10
-subagent_max_page_reads = 15
+tasks_per_sub_question = 2
 
 [spend]
 currency = "USD"

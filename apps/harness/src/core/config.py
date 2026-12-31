@@ -758,20 +758,12 @@ class DeepResearchSettings(BaseModel):
     """Most times the grader grades one report; the report is sent back after each
     grade but the last that finds a rubric item missing"""
 
-    max_s: float = Field(default=1800, gt=0)
-    """Most seconds one deep research job researches, counted from when the user
-    starts its plan; past it, the job stops researching and writes its report"""
-
     max_subagents: int = Field(default=5, ge=1)
-    """Most researcher subagents one deep research job starts, one per sub-question;
-    a plan has at most this many sub-questions"""
+    """Most sub-questions a deep research plan has, each given to its own
+    researcher"""
 
-    subagent_max_searches: int = Field(default=10, ge=0)
-    """Most web_search calls one researcher subagent makes"""
-
-    subagent_max_page_reads: int = Field(default=15, ge=0)
-    """Most fetch_source and browser_navigate calls one researcher subagent makes,
-    each later part of a long source counted"""
+    tasks_per_sub_question: int = Field(default=2, ge=1)
+    """Most task calls a deep research job makes per sub-question its plan may have"""
 
 
 PAID_PROVIDERS = ("tavily", "exa", "brave")
