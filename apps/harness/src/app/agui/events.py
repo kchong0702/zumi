@@ -32,6 +32,7 @@ from ag_ui.core import (
     UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
+from ag_ui_langgraph.agent import PreparedStream
 from ag_ui_langgraph.types import State
 from ag_ui_langgraph.utils import agui_messages_to_langchain
 from anthropic import AnthropicError
@@ -46,7 +47,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command, StateUpdate
+from langgraph.types import Command, StateSnapshot, StateUpdate
 from openai import OpenAIError
 
 from src.app.agui.executable import Executable
@@ -165,7 +166,58 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+def _as_update(output: Any) -> Any:
+    """output, or when it holds Commands, as a node returns them, their updates of
+    this graph's state merged in order, with every message they add"""
+    outputs = output if isinstance(output, list) else [output]
+    if not any(isinstance(item, Command) for item in outputs):
+        return output
+    merged: dict[str, Any] = {"messages": []}
+    for item in outputs:
+        update = (
+            item.update
+            if isinstance(item, Command) and item.graph is None
+            else item
+            if isinstance(item, dict)
+            else {}
+        )
+        if not isinstance(update, dict):
+            continue
+        added = update.get("messages", [])
+        merged |= {
+            **update,
+            "messages": [
+                *merged["messages"],
+                *(added if isinstance(added, list) else [added]),
+            ],
+        }
+    return merged
+
+
+async def _with_updates(events: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    """events, with each node's Commands at its end as the state update they make"""
+    async with aclosing(events) as stream:
+        async for event in stream:
+            output = event["data"].get("output")
+            update = _as_update(output)
+            yield (
+                event
+                if event["event"] != "on_chain_end" or update is output
+                else {**event, "data": {**event["data"], "output": update}}
+            )
+
+
 class _ResumingAgent(LangGraphAgent):
+    @override
+    async def prepare_stream(
+        self, input: RunAgentInput, agent_state: State, config: RunnableConfig
+    ) -> PreparedStream:
+        """The adapter's stream, with nodes' Commands read as state updates"""
+        prepared = await super().prepare_stream(input, agent_state, config)
+        if prepared["stream"] is None:
+            return prepared
+        return {**prepared, "stream": _with_updates(prepared["stream"])}
+
     @override
     def langgraph_default_merge_state(
         self, state: State, messages: list[BaseMessage], input: RunAgentInput
@@ -203,18 +255,39 @@ class SharedState:
         self.sent: dict[str, object] | None = None
 
 
+def _stopped(state: StateSnapshot) -> StateSnapshot:
+    """The innermost state of state's subgraphs that stopped at an action"""
+    return next(
+        (
+            _stopped(task.state)
+            for task in state.tasks
+            if isinstance(task.state, StateSnapshot) and task.state.interrupts
+        ),
+        state,
+    )
+
+
 async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
-    """Closes every unfinished call of a thread that stopped at an action, keeping what
-    the finished ones did, in a checkpoint of no run, so LangGraph takes the turn's input"""
-    state = await graph.aget_state(config)
-    if not state.interrupts:
+    """Closes every unfinished call of a thread stopped at an action, keeping the
+    finished ones, in a checkpoint of no run, so LangGraph takes the turn's input"""
+    outer = await graph.aget_state(config, subgraphs=True)
+    if not outer.interrupts:
         return
+    state = _stopped(outer)
     messages = state.values["messages"]
     asked = next(
         message for message in reversed(messages) if isinstance(message, AIMessage)
     )
+    finished = [
+        message
+        for task in state.tasks
+        if task.result
+        for message in task.result.get("messages", [])
+    ]
     done = {
-        message.tool_call_id for message in messages if isinstance(message, ToolMessage)
+        message.tool_call_id
+        for message in [*messages, *finished]
+        if isinstance(message, ToolMessage)
     }
     closed = [
         ToolMessage(
@@ -224,7 +297,14 @@ async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
         if call["id"] not in done
     ]
     await graph.abulk_update_state(
-        {**config, "metadata": {"run_id": ""}},
+        {
+            **config,
+            "configurable": {
+                **config.get("configurable", {}),
+                "checkpoint_ns": state.config["configurable"]["checkpoint_ns"],
+            },
+            "metadata": {"run_id": ""},
+        },
         [
             [
                 StateUpdate(values, as_node="tools")
@@ -235,6 +315,19 @@ async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
             ]
         ],
     )
+    for task in outer.tasks:
+        if isinstance(task.state, StateSnapshot) and task.state.interrupts:
+            await graph.abulk_update_state(
+                {**config, "metadata": {"run_id": ""}},
+                [
+                    [
+                        StateUpdate(
+                            {"messages": [*messages, *finished, *closed]},
+                            as_node=task.name,
+                        )
+                    ]
+                ],
+            )
 
 
 async def agent_events(
@@ -250,16 +343,8 @@ async def agent_events(
     news: Callable[[Mapping[str, Any]], Awaitable[MessageLikeRepresentation | None]]
     | None = None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
-    the saved one, as the thread's latest checkpoint holds it, when resumed or the
-    thread's last run stopped partway, not at an interrupt, else once it differs from
-    the saved one, as one snapshot then JSON Patch deltas, without other snapshots,
-    the custom event that repeats a message sent whole or the arguments of
-    write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
-    in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
-    shared state, as the run's state events update it, and the last sent one in
-    shared; with news, a wake's, the agent runs on the notification news finds in its
-    state, and the run finishes at once without one"""
+    """The turn's AG-UI events after RUN_STARTED with its shared state, ending in
+    RUN_FINISHED or RUN_ERROR; with news, a wake runs on the news it finds"""
     finished = False
     settings = UserSettings.model_validate(turn.forwarded_props or {})
     if resumed:
