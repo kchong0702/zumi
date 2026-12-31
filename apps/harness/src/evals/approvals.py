@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from z0_guardrail import ApprovalCheckSettings, judge, runs
 
 from src.agents.zumi.checks.approval_policy import POLICY
-from src.agents.zumi.middlewares.scheduled_job_middleware import SCHEDULE
+from src.features.runs.constants import SCHEDULE
 from src.infrastructure import PRIVATE
 
 CASES = Path(__file__).with_name("approval_cases.yaml")
