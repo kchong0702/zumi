@@ -639,6 +639,17 @@ async def unsaved_page(
     return Unsaved(reason="ignored", path=page) if code == 0 else None
 
 
+async def page_at_start(checkout: Checkout, settings: WikiSettings, page: str) -> str:
+    """The text page had when the checkout started, by its path from the wiki's root,
+    empty when it wasn't there"""
+    if checkout.base is None:
+        return ""
+    code, text = await _git(
+        settings, checkout.path, "show", f"{checkout.base}:{page}", check=False
+    )
+    return text if code == 0 else ""
+
+
 async def written_pages(checkout: Checkout, settings: WikiSettings) -> frozenset[str]:
     """The files the run wrote since the checkout started, saved or not, by their paths
     from the wiki's root; those it deleted are left out"""

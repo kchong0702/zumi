@@ -21,6 +21,7 @@ from src.features.sources.repository import (
     get_run_read,
     get_snapshot_notes,
     get_user_source,
+    list_older_texts,
     list_run_sources,
     update_cited_reads,
 )
@@ -586,6 +587,15 @@ class SourceReader:
     async def snapshots(self) -> dict[str, list[str]]:
         """The lines of each source snapshot the run read, by id"""
         return {read.snapshot_id: read.text.split("\n") for read in await self.reads()}
+
+    async def older_snapshots(self) -> dict[str, str]:
+        """The id of each older text of the sources the run read, with the id of the
+        one it read"""
+        return {
+            old: read.snapshot_id
+            for read in await self.reads()
+            for old in await list_older_texts(self._sessions, read)
+        }
 
     async def keep_cited_snapshots(self) -> None:
         """Leaves in the wiki only the snapshots and images this reader wrote that a

@@ -71,13 +71,11 @@ On Kubernetes, give each a `CronJob` with that `schedule`, `timeZone: Etc/UTC`, 
 
 Two that run at once share the work, so an overlap is safe. `check-sources` and `retry-refreshes` write `citations.refresh` messages to the outbox, which a running harness sends (see [job commands](../architecture/overview.md#job-commands)).
 
-### The completion gate
+### The citation checks
 
 The research agent's answer reaches the client only after the completion gate checks it (see [the completion gate](../architecture/overview.md#the-completion-gate)). `[completion_gate]` in `config.toml` sets how many lines one citation may name (`max_cited_lines`), how often an answer is sent back to fix its failing claims (`max_repairs`), how many claims one answer sends the support model at once (`max_concurrent_checks`), how many claims and characters an answer may hold to be checked at all (`max_claims` and `max_answer_chars`), the support model (`support_model`), which must be one `[models]` offers, and the most tokens one support check may write (`support_max_tokens`). The default, `glm` `glm-5.3`, runs through the gateway, so it needs `ZUMI_HARNESS_MODEL_GATEWAY__URL` and `ZUMI_HARNESS_MODEL_GATEWAY__KEY` in `.env`. Without them the support check can't run, the harness logs "the support check failed", and every claim that passes the code checks is listed in the answer's first paragraph, under "Couldn't verify:", and shown followed by `[unverified]` unless it is a fenced code block. To check claims with a model you have a key for, set the model, such as `ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL=gpt-6-luna`.
 
-The gate also asks Crossref's public REST API whether each cited DOI is retracted (see [retractions](../architecture/overview.md#retractions)). `[crossref]` sets its address (`url`), how long one lookup may take (`timeout_s`), how many run at once (`max_connections`) and which update types count as a retraction (`retraction_types`). It needs no key and sends the `[sources] user_agent`. Without a network to reach it, the harness logs "the retraction lookup failed", and each claim citing a source with a DOI is listed under "Couldn't verify:".
-
-The gate's tests use a stand-in support check. The gate's tests use a stand-in Crossref too, and `tests/clients/test_crossref.py` checks `crossref_retracted` against a local stand-in of its API. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
+The checks' tests use a stand-in support check. `tests/agents/sothoth/test_check_support.py` also asks the configured support model about one supported and one unsupported claim when `ZUMI_HARNESS_TEST_LIVE_MODELS` is set, with the model's keys in `.env`, and skips that test otherwise. CI sets stand-in gateway values, so a test can't use them to tell whether a real model answers.
 
 ## Several processes
 

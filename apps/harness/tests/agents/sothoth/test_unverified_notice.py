@@ -4,22 +4,23 @@ import time
 from collections.abc import Sequence
 from html.parser import HTMLParser
 from itertools import pairwise
-from typing import Any, override
+from typing import override
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage
-from langgraph.runtime import Runtime
 from markdown_it import MarkdownIt
 
 from src.agents.sothoth.checks.check_support import SupportVerdict
-from src.agents.sothoth.checks.completion_gate import (
-    CompletionGateMiddleware,
-    GateRound,
+from src.agents.sothoth.checks.citation_checker import (
+    CitationChecker,
     Results,
+    marked,
+    notice,
+    unmarked,
 )
 from src.core.config import CompletionGateSettings
 from src.features.sources.schemas import SourceRead
+from src.infrastructure.sources import claims
 from src.infrastructure.sources.reader import SourceReader
 
 SOURCE = "src_0123456789ab"
@@ -39,11 +40,6 @@ class _NothingRead(SourceReader):
     @override
     async def reads(self) -> list[SourceRead]:
         return []
-
-
-async def _no_record(doi: str) -> bool | None:
-    """Stands in for Crossref holding no record of any DOI"""
-    return None
 
 
 async def _down(claim: str, lines: Sequence[str]) -> SupportVerdict:
@@ -87,33 +83,24 @@ async def _accuracy() -> dict[int, dict[str, float]]:
     return {1: {"accuracy": 0.9}}
 
 
-async def _gated(
-    answer: str,
-    rounds: list[GateRound] | None = None,
-    results: Results = _no_results,
-) -> dict[str, Any]:
-    """The gate's update to the state of a research call that read nothing, logged
-    results, had the gate's rounds and ended with answer, with no support check and no
-    repairs"""
-    update = await CompletionGateMiddleware(
-        _NothingRead(),
-        _down,
-        _no_record,
-        results,
-        CompletionGateSettings(max_repairs=0),
-    ).aafter_agent(
-        {
-            "messages": [
-                AIMessage(
-                    answer, response_metadata={"normalized_finish_reason": "stop"}
-                )
-            ],
-            "completion_gate": rounds or [],
-        },
-        Runtime(),
+async def _gated(answer: str, results: Results = _no_results) -> tuple[str, list[str]]:
+    """The answer the user sees when a research call that read nothing and logged
+    results ended with answer, with the support check down and no repairs left, and the
+    claims that failed"""
+    text = unmarked(answer)
+    found = await asyncio.to_thread(claims, text)
+    checked = await CitationChecker(
+        _NothingRead(), _down, results, CompletionGateSettings(max_repairs=0)
+    ).check(found, {})
+    failing = [
+        claim
+        for claim, result in zip(found, checked, strict=True)
+        if result["failures"]
+    ]
+    shown = await asyncio.to_thread(
+        lambda: notice([claim.text for claim in failing]) + marked(text, failing)
     )
-    assert update
-    return update
+    return shown, [claim.text for claim in failing]
 
 
 @pytest.mark.parametrize(
@@ -135,52 +122,31 @@ async def _gated(
 async def test_every_claim_that_failed_is_listed_as_code_in_the_answers_first_paragraph(
     answer: str,
 ):
-    update = await _gated(answer)
+    text, failing = await _gated(answer)
     shown = _Codes()
-    shown.feed(MarkdownIt("gfm-like2").render(update["messages"][0].text))
+    shown.feed(MarkdownIt("gfm-like2").render(text))
 
-    failed = [
-        " ".join(claim["claim"].splitlines())
-        for claim in update["completion_gate"][-1]["claims"]
-        if claim["failures"]
-    ]
+    failed = [" ".join(claim.splitlines()) for claim in failing]
     assert failed
     assert [text for within, text in shown.codes[: len(failed)]] == failed
     assert all(within == ["p"] for within, _ in shown.codes[: len(failed)])
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [TABLE, "Pods run.\n\n```py\nx = 1", "Pods run.\n\n```py\nx = 1\n```\n\nDone."],
-)
-async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
-    answer: str,
-):
-    shown = await _gated(answer)
-
-    assert "messages" not in await _gated(
-        shown["messages"][0].text, shown["completion_gate"]
-    )
-
-
-async def test_an_answer_the_gate_showed_with_controls_is_checked_bare():
-    shown = await _gated(
+async def test_an_answer_with_controls_shows_each_as_its_code_point():
+    shown, _ = await _gated(
         "Pods run\u202e. Accuracy was [run_1:accuracy].", results=_accuracy
     )
 
-    assert shown["messages"][0].text == (
+    assert shown == (
         "Couldn't verify: ` Pods runU+202E. `, ` Accuracy was [run_1:accuracy]. `\n\n"
         "Pods runU+202E. [unverified] Accuracy was [run_1:accuracy]. [unverified]"
     )
-    assert "messages" not in await _gated(
-        shown["messages"][0].text, shown["completion_gate"], results=_accuracy
-    )
 
 
-async def test_an_answer_that_only_looks_like_the_gates_list_is_checked_whole():
-    update = await _gated("Couldn't verify: x")
+async def test_an_answer_that_only_looks_like_the_list_of_failing_claims_is_checked_whole():
+    shown, _ = await _gated("Couldn't verify: x")
 
-    assert update["messages"][0].text == (
+    assert shown == (
         "Couldn't verify: ` Couldn't verify: x `\n\nCouldn't verify: x [unverified]"
     )
 
@@ -195,7 +161,7 @@ async def test_an_answer_that_only_looks_like_the_gates_list_is_checked_whole():
         "Pods run." + " \t" * 50000,
     ],
 )
-async def test_other_tasks_keep_running_while_the_gate_splits_a_long_answer(
+async def test_other_tasks_keep_running_while_the_checks_split_a_long_answer(
     answer: str,
 ):
     ticks = [time.monotonic()]

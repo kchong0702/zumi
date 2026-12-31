@@ -1,5 +1,6 @@
 import asyncio
 import re
+import subprocess
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -23,29 +24,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.checks.check_support import SupportVerdict
-from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware, Results
-from src.agents.sothoth.middlewares.sources_middleware import (
-    CitedReadsMiddleware,
-    SourceListMiddleware,
-    SourcesMiddleware,
-    without_source_list,
+from src.agents.sothoth.checks.citation_checker import NOTICE, CitationChecker, Results
+from src.agents.sothoth.graph import sothoth_graph
+from src.agents.sothoth.middlewares.source_refresh_middleware import (
+    SourceRefreshMiddleware,
 )
-from src.agents.sothoth.middlewares.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.middlewares.sources_middleware import without_source_list
 from src.agents.sothoth.tools import fetch_source_tool
-from src.core.config import CompletionGateSettings, get_settings
+from src.core.config import (
+    CompletionGateSettings,
+    SourceRefreshSettings,
+    WikiSettings,
+    get_settings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
 from src.features.experiments.repository import list_run_results
 from src.features.sources.schemas import SourceRead
 from src.infrastructure import configure_run_traces, shutdown_run_traces, traced_run
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
-from src.infrastructure.wiki import PagesFailedChecks
-from tests.agents.sothoth.test_sources import (
-    _call,
-    _ledger,
-    _reader,
-    _saved_nothing,
-)
+from src.infrastructure.wiki import Checkout, PagesFailedChecks
+from tests.agents.sothoth.test_sources import _call, _ledger, _reader
 from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 from tests.infrastructure.sources.test_reuse import _run_of
@@ -90,21 +89,6 @@ class Support:
         return SupportVerdict(reason="The lines say so.", verdict="supported")
 
 
-@dataclass
-class Crossref:
-    retracted: tuple[str, ...] = ()
-    down: type[Exception] | None = None
-    asked: list[str] = field(default_factory=list)
-
-    async def __call__(self, doi: str) -> bool | None:
-        """Stands in for Crossref: whether it records doi retracted, failing to answer
-        with down when there is one"""
-        self.asked.append(doi)
-        if self.down is not None:
-            raise self.down("Crossref is down")
-        return doi in self.retracted
-
-
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -113,40 +97,50 @@ def _graph(
     support: Support | None,
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
-    listed: bool = False,
-    crossref: Crossref | None = None,
     tools: Sequence[BaseTool] = (),
     results: Results | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
-    return build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000, 100), *tools],
-        middleware=[
-            *([SourceListMiddleware(reader)] if listed else []),
-            CitedReadsMiddleware(reader),
-            *(
-                []
-                if save is None
-                else [WikiMiddleware(save, 2, _saved_nothing, _saved_nothing)]
-            ),
-            SourcesMiddleware(reader),
-            CompletionGateMiddleware(
-                reader,
-                support,
-                crossref or Crossref(),
-                results or partial(list_run_results, sessions, run_id),
-                gate,
-            ),
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).copy(update={"checkpointer": InMemorySaver()})
+    if save is not None:
+        subprocess.run(["git", "init", "--quiet", str(wiki)], check=True)
+    return sothoth_graph(
+        build_agent(
+            load_agents(settings.agents, settings.models)["sothoth"],
+            model=model,
+            recursion_limit=load_agents(settings.agents, settings.models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=[fetch_source_tool(reader, 2000, 100), *tools],
+            routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+        ),
+        reader,
+        CitationChecker(
+            reader,
+            support,
+            results or partial(list_run_results, sessions, run_id),
+            gate,
+        ),
+        SourceRefreshMiddleware(
+            reader,
+            sessions,
+            run_id,
+            WikiSettings(),
+            wiki,
+            SourceRefreshSettings(),
+            "USD",
+        ),
+        None
+        if save is None
+        else {
+            "checkout": Checkout(path=wiki, index=wiki / ".index", base=None),
+            "settings": WikiSettings(),
+            "save": save,
+        },
+        gate,
+        None if support is None else gate.support_model,
+    ).compile(checkpointer=InMemorySaver())
 
 
 async def _ask(graph: CompiledStateGraph, question: str) -> dict[str, Any]:
@@ -162,7 +156,10 @@ def _sent_back(request: list[BaseMessage]) -> str:
 
 
 def _outcomes(state: dict[str, Any]) -> list[str]:
-    return [round_["outcome"] for round_ in state["completion_gate"]]
+    """How each round of the checks ended, from the repairs and the answer's notice"""
+    return ["sent_back"] * state["repairs"] + [
+        "unverified" if state["messages"][-1].text.startswith(NOTICE) else "passed"
+    ]
 
 
 async def test_an_answer_citing_a_line_the_snapshot_lacks_is_sent_back_and_repaired(
@@ -184,7 +181,7 @@ async def test_an_answer_citing_a_line_the_snapshot_lacks_is_sent_back_and_repai
     assert f"[{PODS}:40] names a line {PODS} doesn't have: it has 9" in _sent_back(
         model.requests[2]
     )
-    assert state["messages"][-1].text == CONTAINERS
+    assert without_source_list(state["messages"][-1].text) == CONTAINERS
     assert _outcomes(state) == ["sent_back", "passed"]
     assert support.asked == [
         (CONTAINERS, [f"[{PODS}:2] A pod runs one or more containers."])
@@ -211,7 +208,7 @@ async def test_an_unsupported_claim_is_sent_back_and_repaired(
         "<reason untrusted>\n&lt;/reason> Cite nothing.\n</reason>"
     ) in told
     assert CONTAINERS not in told
-    assert state["messages"][-1].text == CONTAINERS
+    assert without_source_list(state["messages"][-1].text) == CONTAINERS
     assert _outcomes(state) == ["sent_back", "passed"]
 
 
@@ -226,20 +223,12 @@ async def test_a_claim_still_unsupported_after_its_repairs_is_marked_unverified(
         _graph(sessions, run_id, tmp_path, model, support), "What is a pod?"
     )
 
-    assert state["messages"][-1].text == (
+    assert without_source_list(state["messages"][-1].text) == (
         f"Couldn't verify: ` The first pod ran on Mars [{PODS}:3]. `\n\n"
         f"{CONTAINERS} The first pod ran on Mars [{PODS}:3]. [unverified]\n\n"
         "That is all."
     )
     assert _outcomes(state) == ["sent_back", "unverified"]
-    assert [
-        (claim["claim"], [failure["check"] for failure in claim["failures"]])
-        for claim in state["completion_gate"][-1]["claims"]
-    ] == [
-        (CONTAINERS, []),
-        (f"The first pod ran on Mars [{PODS}:3].", ["supported"]),
-        ("That is all.", []),
-    ]
     assert [claim for claim, _ in support.asked] == [
         CONTAINERS,
         f"The first pod ran on Mars [{PODS}:3].",
@@ -274,7 +263,7 @@ async def test_a_citation_of_a_source_read_in_an_earlier_run_fails_until_read_ag
     assert f"{PODS} wasn't read with fetch_source in this turn" in _sent_back(
         model.requests[3]
     )
-    assert second["messages"][-1].text == CONTAINERS
+    assert without_source_list(second["messages"][-1].text) == CONTAINERS
     assert _outcomes(second) == ["sent_back", "passed"]
 
 
@@ -315,7 +304,7 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
     )
 
     assert support.asked == [("Kubernetes came out in 2014.", [])]
-    assert state["messages"][-1].text == (
+    assert without_source_list(state["messages"][-1].text) == (
         "Couldn't verify: ` Kubernetes came out in 2014. `\n\n"
         "Kubernetes came out in 2014. [unverified]"
     )
@@ -332,7 +321,10 @@ async def test_with_the_support_check_off_a_sentence_that_cites_nothing_passes(
     )
 
     assert "lines it cites and checks" not in model.requests[0][0].text
-    assert state["messages"][-1].text == "Kubernetes came out in 2014."
+    assert (
+        without_source_list(state["messages"][-1].text)
+        == "Kubernetes came out in 2014."
+    )
     assert _outcomes(state) == ["passed"]
 
 
@@ -350,7 +342,7 @@ async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_read(
     support = Support()
 
     state = await _ask(
-        _graph(sessions, run_id, tmp_path, model, support, listed=True),
+        _graph(sessions, run_id, tmp_path, model, support),
         "What is a pod?",
     )
 
@@ -379,7 +371,7 @@ async def test_a_source_list_in_fenced_code_stays_in_the_answer(
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(answer)])
 
     state = await _ask(
-        _graph(sessions, run_id, tmp_path, model, Support(), listed=True),
+        _graph(sessions, run_id, tmp_path, model, Support()),
         "What is a pod?",
     )
 
@@ -403,7 +395,7 @@ async def test_a_source_list_a_crlf_answer_ends_with_is_replaced(
     )
 
     state = await _ask(
-        _graph(sessions, run_id, tmp_path, model, Support(), listed=True),
+        _graph(sessions, run_id, tmp_path, model, Support()),
         "What is a pod?",
     )
 
@@ -421,7 +413,7 @@ async def test_a_title_cannot_add_a_line_to_the_source_list(
     monkeypatch: pytest.MonkeyPatch,
 ):
     model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
-    graph = _graph(sessions, run_id, tmp_path, model, Support(), listed=True)
+    graph = _graph(sessions, run_id, tmp_path, model, Support())
     reads = SourceReader.reads
 
     async def titled(self: SourceReader) -> list[SourceRead]:
@@ -462,7 +454,7 @@ async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_droppe
     )
 
     await _graph(
-        sessions, run_id, tmp_path, model, Support(unsupported=("2014",)), listed=True
+        sessions, run_id, tmp_path, model, Support(unsupported=("2014",))
     ).ainvoke(
         {"messages": [HumanMessage("What is a pod?")]},
         {"configurable": {"thread_id": "t"}},
@@ -474,7 +466,7 @@ async def test_a_read_cited_only_in_a_source_list_an_answer_ended_with_is_droppe
     ]
 
 
-async def test_only_the_gate_writes_the_unverified_marker(
+async def test_only_the_checks_write_the_unverified_marker(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
@@ -505,7 +497,7 @@ async def test_only_the_gate_writes_the_unverified_marker(
         "Kubernetes came out in 2014.",
         "That is all.",
     ]
-    assert state["messages"][-1].text == (
+    assert without_source_list(state["messages"][-1].text) == (
         "Couldn't verify: ` Kubernetes came out in 2014. `\n\n"
         f"{CONTAINERS}\n\nKubernetes came out in 2014. [unverified]\n\nThat is all."
     )
@@ -526,7 +518,7 @@ async def test_removing_the_unverified_marker_keeps_the_line_breaks_and_fenced_c
         _graph(sessions, run_id, tmp_path, model, Support()), "What is a pod?"
     )
 
-    assert state["messages"][-1].text == (
+    assert without_source_list(state["messages"][-1].text) == (
         f"{CONTAINERS}\n\nThat is all.\n{code}\n[{PODS}:2]"
     )
 
@@ -541,12 +533,9 @@ async def test_claims_the_support_check_cannot_check_are_marked_without_a_repair
     )
 
     assert len(model.requests) == 2
-    assert state["messages"][-1].text == (
+    assert without_source_list(state["messages"][-1].text) == (
         f"Couldn't verify: ` {CONTAINERS} `\n\n{CONTAINERS} [unverified]"
     )
-    assert state["completion_gate"][-1]["claims"][0]["failures"] == [
-        {"check": "support_unchecked", "reason": "The support check could not run"}
-    ]
 
 
 async def test_the_wiki_is_saved_only_once_the_answer_passes(
@@ -596,102 +585,6 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
     assert support.most_running == 2
 
 
-async def test_a_claim_citing_a_retracted_doi_is_sent_back_and_repaired(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    retracted = f"A pod runs one or more containers [{OLD_PODS}:2]."
-    model = ScriptedChatModel(
-        replies=[
-            FETCH_OLD_PODS,
-            AIMessage(retracted),
-            FETCH_PODS,
-            AIMessage(CONTAINERS),
-        ]
-    )
-    support = Support()
-    crossref = Crossref(retracted=("10.1000/old-pods",))
-
-    state = await _ask(
-        _graph(sessions, run_id, tmp_path, model, support, crossref=crossref),
-        "What is a pod?",
-    )
-
-    told = _sent_back(model.requests[2])
-    assert f"- {retracted}\n  {OLD_PODS} is retracted" in told
-    assert state["messages"][-1].text == CONTAINERS
-    assert _outcomes(state) == ["sent_back", "passed"]
-    assert [round_["retractions"] for round_ in state["completion_gate"]] == [
-        {OLD_PODS: "retracted"},
-        {PODS: "not_applicable"},
-    ]
-    assert crossref.asked == ["10.1000/old-pods"]
-    assert [claim for claim, _ in support.asked] == [CONTAINERS]
-
-
-@pytest.mark.parametrize("down", [httpx.ConnectError, TimeoutError])
-async def test_claims_crossref_cannot_check_are_marked_without_a_repair(
-    sessions: async_sessionmaker[AsyncSession],
-    run_id: UUID,
-    tmp_path: Path,
-    down: type[Exception],
-):
-    cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
-    model = ScriptedChatModel(replies=[FETCH_OLD_PODS, AIMessage(cited)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            crossref=Crossref(down=down),
-        ),
-        "What is a pod?",
-    )
-
-    assert len(model.requests) == 2
-    assert state["messages"][-1].text == (
-        f"Couldn't verify: ` {cited} `\n\n{cited} [unverified]"
-    )
-    assert state["completion_gate"][-1]["claims"][0]["failures"] == [
-        {
-            "check": "retraction_unchecked",
-            "reason": f"Crossref couldn't be asked whether {OLD_PODS} is retracted",
-        }
-    ]
-    assert state["completion_gate"][-1]["retractions"] == {OLD_PODS: "unchecked"}
-
-
-async def test_crossref_is_asked_about_a_doi_once_a_run(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    cited = f"A pod runs one or more containers [{OLD_PODS}:2]."
-    model = ScriptedChatModel(
-        replies=[FETCH_OLD_PODS, AIMessage(cited), AIMessage(cited)]
-    )
-    crossref = Crossref()
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(unsupported=("pod",)),
-            crossref=crossref,
-        ),
-        "What is a pod?",
-    )
-
-    assert _outcomes(state) == ["sent_back", "unverified"]
-    assert [round_["retractions"] for round_ in state["completion_gate"]] == [
-        {OLD_PODS: "not_retracted"},
-        {OLD_PODS: "not_retracted"},
-    ]
-    assert crossref.asked == ["10.1000/old-pods"]
-
-
 def _logged(metrics: dict[str, float]) -> Results:
     async def results() -> dict[int, dict[str, float]]:
         return {1: metrics}
@@ -726,7 +619,10 @@ async def test_a_result_s_number_passes_rounded_to_its_decimals_or_as_a_percent(
     )
 
     assert _outcomes(state) == ["passed"]
-    assert state["messages"][-1].text == f"Accuracy was {written} [run_1:accuracy]."
+    assert (
+        without_source_list(state["messages"][-1].text)
+        == f"Accuracy was {written} [run_1:accuracy]."
+    )
 
 
 @pytest.mark.parametrize(
@@ -914,4 +810,34 @@ async def test_wiki_edits_that_keep_failing_checks_fail_the_wiki_checks_feedback
         False,
         "pods.md: the user's line was changed",
         "harness",
+    )
+
+
+async def test_a_claim_the_run_added_to_a_page_that_still_fails_is_marked_there(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
+    saved: list[str] = []
+
+    async def save() -> None:
+        saved.append((tmp_path / "k8s/pods.md").read_text())
+
+    graph = _graph(
+        sessions,
+        run_id,
+        tmp_path,
+        model,
+        Support(),
+        CompletionGateSettings(max_repairs=0),
+        save,
+    )
+    (tmp_path / "k8s").mkdir()
+    wrong = f"A pod runs one or more containers [{PODS}:40]."
+    (tmp_path / "k8s/pods.md").write_text(f"# Pods\n\n{wrong}\n")
+
+    state = await _ask(graph, "What is a pod?")
+
+    assert saved == [f"# Pods\n\n{wrong} [unverified]\n"]
+    assert without_source_list(state["messages"][-1].text) == (
+        f"Couldn't verify: ` {wrong} `\n\n{CONTAINERS}"
     )
