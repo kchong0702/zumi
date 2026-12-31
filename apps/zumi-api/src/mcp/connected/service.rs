@@ -42,6 +42,7 @@ use super::{
 const MARKETPLACE_ITEM: &str = "com.zumi/marketplace-item";
 const HINDSIGHT: &str = "hindsight";
 const HINDSIGHT_TOOL: &str = "hindsight_";
+const RETAIN_MISSION: &str = include_str!("retain_mission.md");
 
 type Listed = Arc<Vec<Tool>>;
 
