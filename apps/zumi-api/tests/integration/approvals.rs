@@ -77,7 +77,6 @@ async fn tells_the_harness_which_cards_the_app_can_draw() {
 }
 
 #[tokio::test]
-
 async fn asks_the_harness_nothing_for_a_name_no_tool_has() {
     let env = Env::start().await;
 
