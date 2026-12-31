@@ -9,12 +9,12 @@ flowchart LR
   subgraph runtime[agent-runtime]
     runs[RunService] --> storage[storage: queue and end procedure]
     threads[ThreadService] --> storage
-    worker[WorkerService: leases, heartbeat, sweep] --> storage
+    worker[WorkerService: leases, run ends, heartbeat, sweep] --> storage
     checkpoints[CheckpointService] --> storage
     signals[signals: one LISTEN connection]
   end
   storage --> db[(agent_runtime schema)]
-  db -- "NOTIFY run_pending, run_cancels, run_events, ended_runs" --> signals
+  db -- "NOTIFY run_pending, run_cancels, run_events, run_ends" --> signals
   signals --> worker
   signals --> runs
 ```
@@ -23,13 +23,13 @@ flowchart LR
 
 The contract is in `proto/agent_runtime/`, a versioned package per domain whose folder matches its name, as [AIP-191](https://google.aip.dev/191) and [Buf's style guide](https://buf.build/docs/best-practices/style-guide/) say: `agent_runtime.thread.v1`, `agent_runtime.run.v1`, `agent_runtime.checkpoint.v1` and `agent_runtime.worker.v1`. Each has a file per resource, such as `run/v1/run.proto`, and a file per service, such as `run/v1/run_service.proto`, whose calls each take a `<Call>Request` and return a `<Call>Response`. An enum lives with its domain, and `WorkerService` imports the run and checkpoint types it carries. `buf lint` checks these rules. Ids are UUIDs that the caller chooses.
 
-| Service             | Calls                                                                                                                           | What they do                                                                                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RunService`        | `CreateRun`, `GetRun`, `ListRuns`, `UpdateRun`, `SendRunNow`, `CancelRun`, `StreamRun`, `PullEndedRuns`, `AcknowledgeEndedRuns` | Add a run to a thread's queue, read and page through runs, change or stop one, follow its events, and hand out the ended runs whose end the harness has not handled yet |
-| `ThreadService`     | `GetThread`, `CancelThread`, `ReleaseThread`, `DeleteThread`                                                                    | Read a thread, cancel all its runs, lift its pause, or delete it                                                                                                        |
-| `WorkerService`     | `Lease`                                                                                                                         | Hand a pending run to a worker, and carry its events, checkpoints, steers and end                                                                                       |
-| `CheckpointService` | `GetCheckpointTuple`, `ListCheckpoints`, `GetDeltaChannelHistory`, `PutCheckpoint`, `PutWrites`, `DeleteThreadCheckpoints`      | LangGraph's checkpointer, for reads and for writes made outside a run                                                                                                   |
-| `Health`            | `Check`, `Watch`                                                                                                                | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                                                                                                    |
+| Service             | Calls                                                                                                                      | What they do                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RunService`        | `CreateRun`, `GetRun`, `ListRuns`, `UpdateRun`, `SendRunNow`, `CancelRun`, `StreamRun`                                     | Add a run to a thread's queue, read and page through runs, change or stop one, and follow its events                                         |
+| `ThreadService`     | `GetThread`, `CancelThread`, `ReleaseThread`, `DeleteThread`                                                               | Read a thread, cancel all its runs, lift its pause, or delete it                                                                             |
+| `WorkerService`     | `Lease`, `PullRunEnds`, `AcknowledgeRunEnds`                                                                               | Hand a pending run to a worker, carry its events, checkpoints, steers and end, and hand out the run ends the worker has not acknowledged yet |
+| `CheckpointService` | `GetCheckpointTuple`, `ListCheckpoints`, `GetDeltaChannelHistory`, `PutCheckpoint`, `PutWrites`, `DeleteThreadCheckpoints` | LangGraph's checkpointer, for reads and for writes made outside a run                                                                        |
+| `Health`            | `Check`, `Watch`                                                                                                           | `SERVING` while the runtime takes calls, `NOT_SERVING` once it stops                                                                         |
 
 A refused call carries a gRPC code and an `ErrorInfo` with the domain `agent-runtime` and one of these reasons:
 
@@ -68,7 +68,7 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 
 The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into a `now` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
-Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `ended_runs` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
+Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 
 ## Leases
 
@@ -98,11 +98,11 @@ The sweep runs every `leases.sweep_interval` in every process. It hands back run
 
 `StreamRun` sends a `Status` frame first, with the run's status, attempt and last event id, then every event after `after_event_id` in order. It follows the run live and sends `Status` again whenever the status or attempt changes. When the run has ended and its events are sent, it sends `End` with the run and closes. `events_pruned` in `End` says the run ended more than `streams.events_retention` ago, so the sweep deletes or already deleted its events. The stream wakes on events written in the same process, on `run_events` notices, and every `streams.poll_interval`.
 
-## End notices
+## Run ends
 
-A run that ends gets `end_due_at = now()`. `PullEndedRuns` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `ended_runs.retry_after`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `ended_runs` notice when none are due. `AcknowledgeEndedRuns` clears `end_due_at` once the harness handled them.
+A run's end is delivered like a message of a [Pub/Sub pull subscription](https://cloud.google.com/pubsub/docs/pull): a run that ends gets `end_due_at = now()`. `WorkerService.PullRunEnds` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `worker.ack_deadline`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. Its response carries the deadline as `retry_after`. `AcknowledgeRunEnds` clears `end_due_at` once the harness handled them.
 
-`DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeEndedRuns` of its last run.
+`DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeRunEnds` of its last run.
 
 ## Checkpoints
 
@@ -114,10 +114,10 @@ A write through `PutCheckpoint` or `PutWrites` is refused with `THREAD_NOT_IDLE`
 
 ## Signals
 
-One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`, `run_events` and `ended_runs`, and passes each notice to every waiting call. When the connection drops and comes back, waiting calls are told they may have missed notices and read the tables again, and they read them every `streams.poll_interval` anyway.
+One `LISTEN` connection per process hears `<schema>.run_pending`, `run_cancels`, `run_events` and `run_ends`, and passes each notice to every waiting call. When the connection drops and comes back, waiting calls are told they may have missed notices and read the tables again, and they read them every `streams.poll_interval` anyway.
 
 ## Start and stop
 
 On start the runtime refuses to serve if an embedded migration is missing from the database or differs from the one applied. A database ahead of the binary is fine. It removes a stale socket file only if it is a socket, binds the socket with mode `0600`, and serves.
 
-With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and stops when its stdin closes, which happens when the harness exits. Without it, it stops on SIGINT or SIGTERM. When it stops it reports `NOT_SERVING`, answers waiting `PullEndedRuns` calls with nothing, sends `Stopped` to workers waiting for a run, gives back the runs it leased and tells their workers `Lost`, ends `StreamRun` calls with `UNAVAILABLE`, waits up to `server.shutdown_timeout` for calls in flight, closes the pool and removes the socket.
+With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and stops when its stdin closes, which happens when the harness exits. Without it, it stops on SIGINT or SIGTERM. When it stops it reports `NOT_SERVING`, answers waiting `PullRunEnds` calls with nothing, sends `Stopped` to workers waiting for a run, gives back the runs it leased and tells their workers `Lost`, ends `StreamRun` calls with `UNAVAILABLE`, waits up to `server.shutdown_timeout` for calls in flight, closes the pool and removes the socket.

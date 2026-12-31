@@ -4,7 +4,6 @@ package agent_runtime.run.v1;
 
 import "agent_runtime/run/v1/event.proto";
 import "agent_runtime/run/v1/run.proto";
-import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 service RunService {
@@ -15,8 +14,6 @@ service RunService {
   rpc SendRunNow(SendRunNowRequest) returns (SendRunNowResponse);
   rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
   rpc StreamRun(StreamRunRequest) returns (stream StreamRunResponse);
-  rpc PullEndedRuns(PullEndedRunsRequest) returns (PullEndedRunsResponse);
-  rpc AcknowledgeEndedRuns(AcknowledgeEndedRunsRequest) returns (AcknowledgeEndedRunsResponse);
 }
 
 message CreateRunRequest {
@@ -109,20 +106,3 @@ message StreamRunResponse {
     End end = 3;
   }
 }
-
-message PullEndedRunsRequest {
-  repeated string graph_ids = 1;
-  int32 limit = 2;
-  google.protobuf.Duration wait = 3;
-}
-
-message PullEndedRunsResponse {
-  repeated Run runs = 1;
-  google.protobuf.Duration retry_after = 2;
-}
-
-message AcknowledgeEndedRunsRequest {
-  repeated string run_ids = 1;
-}
-
-message AcknowledgeEndedRunsResponse {}

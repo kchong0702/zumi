@@ -15,26 +15,30 @@ use tracing::{error, warn};
 
 use crate::{
     config::{self, Streams},
-    models::{Lease, ThreadId},
+    models::{Lease, Run, RunId, ThreadId},
     proto::{
         self,
         run::v1::Event,
         worker::v1::{
-            LeaseRequest, LeaseResponse, lease_request,
+            AcknowledgeRunEndsRequest, AcknowledgeRunEndsResponse, LeaseRequest, LeaseResponse,
+            PullRunEndsRequest, PullRunEndsResponse, lease_request,
             lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
             worker_service_server,
         },
     },
     signals::{self, Channel, Signals},
     storage::{
+        StorageError,
         events::{Save, save},
-        runs::take_steers,
+        runs::{self, take_steers},
     },
     worker::{
         Claim, Closing, Control, Leases, WorkerError, close_lease, ending, fail_stop,
         listen_for_cancels, renew_leases, sweep,
     },
 };
+
+use super::error::parse_id;
 
 const LEASE_FRAMES_BUFFER: usize = 16;
 
@@ -432,6 +436,33 @@ async fn lease(worker: WorkerService, mut inbound: Streaming<LeaseRequest>, outb
     worker.leases.release(lease);
 }
 
+async fn pull(
+    worker: &WorkerService,
+    graph_ids: &[String],
+    limit: i64,
+    wait: Duration,
+) -> Result<Vec<Run>, sqlx::Error> {
+    let deadline = Instant::now() + wait;
+    let mut receiver = worker.signals.subscribe();
+
+    loop {
+        let runs = runs::pull_ends(&worker.pool, graph_ids, limit, worker.ack_deadline).await?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+
+        if !runs.is_empty() || remaining.is_zero() || worker.stopping.is_cancelled() {
+            return Ok(runs);
+        }
+
+        tokio::select! {
+            () = signals::next(&mut receiver, Channel::RunEnds, |graph_id| {
+                graph_ids.iter().any(|id| id == graph_id)
+            }) => {}
+            () = sleep(remaining.min(worker.streams.poll_interval)) => {}
+            () = worker.stopping.cancelled() => {}
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WorkerService {
     pool: PgPool,
@@ -439,6 +470,7 @@ pub struct WorkerService {
     leases: Leases,
     settings: config::Leases,
     streams: Streams,
+    ack_deadline: Duration,
     tasks: TaskTracker,
     stopping: CancellationToken,
 }
@@ -450,6 +482,7 @@ impl WorkerService {
         signals: Signals,
         settings: config::Leases,
         streams: Streams,
+        ack_deadline: Duration,
         tasks: TaskTracker,
         stopping: CancellationToken,
     ) -> Self {
@@ -459,6 +492,7 @@ impl WorkerService {
             leases: Leases::default(),
             settings,
             streams,
+            ack_deadline,
             tasks,
             stopping,
         };
@@ -508,6 +542,56 @@ impl worker_service_server::WorkerService for WorkerService {
             .spawn(lease(self.clone(), request.into_inner(), outbound));
 
         Ok(Response::new(ReceiverStream::new(frames)))
+    }
+
+    async fn pull_run_ends(
+        &self,
+        request: Request<PullRunEndsRequest>,
+    ) -> Result<Response<PullRunEndsResponse>, Status> {
+        let request = request.into_inner();
+
+        if request.graph_ids.is_empty() {
+            return Err(Status::invalid_argument("graph_ids must not be empty"));
+        }
+
+        if request.limit < 1 {
+            return Err(Status::invalid_argument("limit must be at least 1"));
+        }
+
+        let wait = request
+            .wait
+            .map(Duration::try_from)
+            .transpose()
+            .map_err(|_| Status::invalid_argument("wait must not be negative"))?
+            .unwrap_or_default();
+
+        let runs = pull(self, &request.graph_ids, i64::from(request.limit), wait)
+            .await
+            .map_err(StorageError::from)?;
+
+        let retry_after = prost_types::Duration::try_from(self.ack_deadline)
+            .map_err(|_| Status::internal("worker.ack_deadline is too long to send"))?;
+
+        Ok(Response::new(PullRunEndsResponse {
+            runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
+            retry_after: Some(retry_after),
+        }))
+    }
+
+    async fn acknowledge_run_ends(
+        &self,
+        request: Request<AcknowledgeRunEndsRequest>,
+    ) -> Result<Response<AcknowledgeRunEndsResponse>, Status> {
+        let run_ids: Vec<RunId> = request
+            .get_ref()
+            .run_ids
+            .iter()
+            .map(|id| parse_id("run_ids", id))
+            .collect::<Result<_, _>>()?;
+
+        runs::acknowledge_ends(&self.pool, &run_ids).await?;
+
+        Ok(Response::new(AcknowledgeRunEndsResponse {}))
     }
 }
 

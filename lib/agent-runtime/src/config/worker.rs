@@ -5,7 +5,7 @@ use validator::Validate;
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
-pub struct EndedRuns {
+pub struct Worker {
     #[serde(with = "humantime_serde")]
-    pub retry_after: Duration,
+    pub ack_deadline: Duration,
 }

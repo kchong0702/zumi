@@ -302,7 +302,7 @@ pub(crate) async fn end(
         return Ok(());
     }
 
-    signals::notify(connection, Channel::EndedRuns, &run.graph_id).await?;
+    signals::notify(connection, Channel::RunEnds, &run.graph_id).await?;
     signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
 
     if run.status.is_active() {
@@ -983,11 +983,11 @@ pub(crate) async fn expired(
         .collect())
 }
 
-pub(crate) async fn pull_ended(
+pub(crate) async fn pull_ends(
     pool: &PgPool,
     graph_ids: &[String],
     limit: i64,
-    retry_after: Duration,
+    ack_deadline: Duration,
 ) -> Result<Vec<Run>, sqlx::Error> {
     sqlx::query_as!(
         Run,
@@ -1009,16 +1009,13 @@ pub(crate) async fn pull_ended(
         "#,
         graph_ids,
         limit,
-        retry_after.as_secs_f64()
+        ack_deadline.as_secs_f64()
     )
     .fetch_all(pool)
     .await
 }
 
-pub(crate) async fn acknowledge_ended(
-    pool: &PgPool,
-    run_ids: &[RunId],
-) -> Result<(), StorageError> {
+pub(crate) async fn acknowledge_ends(pool: &PgPool, run_ids: &[RunId]) -> Result<(), StorageError> {
     let mut transaction = pool.begin().await?;
 
     let deleted_threads = sqlx::query_scalar!(

@@ -36,5 +36,5 @@ batch_bytes = 4_194_304
 batch_linger = "50ms"
 events_retention = "7d"
 
-[ended_runs]
-retry_after = "60s"
+[worker]
+ack_deadline = "60s"

@@ -112,7 +112,6 @@ pub async fn serve(
         pool.clone(),
         signals.clone(),
         config.streams,
-        config.ended_runs.retry_after,
         tasks.clone(),
         stopping.clone(),
     );
@@ -122,6 +121,7 @@ pub async fn serve(
         signals,
         config.leases,
         config.streams,
+        config.worker.ack_deadline,
         tasks.clone(),
         stopping.clone(),
     );

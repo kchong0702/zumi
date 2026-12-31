@@ -37,7 +37,7 @@ Router::new()
 
 Add `OtelAxumLayer` after `http_metrics()`, as here. The other way round, the metrics layer hides the caller's trace and the request's span is dropped.
 
-A gRPC server adds `OtelGrpcLayer` instead. It names the span after the called method, such as `agent_runtime.v1.RunService/CreateRun`, and joins the caller's trace in the same way.
+A gRPC server adds `OtelGrpcLayer` instead. It names the span after the called method, such as `agent_runtime.run.v1.RunService/CreateRun`, and joins the caller's trace in the same way.
 
 ```rust
 Server::builder()

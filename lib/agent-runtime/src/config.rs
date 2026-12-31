@@ -1,9 +1,9 @@
 mod database;
-mod ended_runs;
 mod leases;
 mod server;
 mod streams;
 mod validation;
+mod worker;
 
 use anyhow::Context;
 use figment::{
@@ -14,10 +14,10 @@ use serde::Deserialize;
 use validator::{Validate, ValidationError};
 
 pub use database::Database;
-pub use ended_runs::EndedRuns;
 pub use leases::Leases;
 pub use server::{Environment, Server};
 pub use streams::Streams;
+pub use worker::Worker;
 
 const DEFAULTS: &str = include_str!("../config.toml");
 
@@ -26,8 +26,8 @@ fn validate_sections(config: &Config) -> Result<(), ValidationError> {
         "streams.poll_interval must be less than leases.dead_after"
     } else if config.streams.batch_bytes >= config.server.max_message_size {
         "streams.batch_bytes must be less than server.max_message_size"
-    } else if config.ended_runs.retry_after < config.leases.heartbeat {
-        "ended_runs.retry_after must be at least leases.heartbeat"
+    } else if config.worker.ack_deadline < config.leases.heartbeat {
+        "worker.ack_deadline must be at least leases.heartbeat"
     } else {
         return Ok(());
     };
@@ -50,7 +50,7 @@ pub struct Config {
     #[validate(nested)]
     pub streams: Streams,
     #[validate(nested)]
-    pub ended_runs: EndedRuns,
+    pub worker: Worker,
 }
 
 impl Config {
@@ -129,9 +129,9 @@ mod tests {
             "streams.batch_bytes must be less than server.max_message_size",
         ),
         (
-            "an end retried faster than a heartbeat",
-            ("AGENT_RUNTIME_ENDED_RUNS__RETRY_AFTER", "5s"),
-            "ended_runs.retry_after must be at least leases.heartbeat",
+            "an ack deadline shorter than a heartbeat",
+            ("AGENT_RUNTIME_WORKER__ACK_DEADLINE", "5s"),
+            "worker.ack_deadline must be at least leases.heartbeat",
         ),
     ];
 
@@ -153,7 +153,7 @@ mod tests {
             assert_eq!(config.database.schema_name, "agent_runtime");
             assert_eq!(config.leases.dead_after, Duration::from_secs(30));
             assert_eq!(config.streams.events_retention.as_secs(), 7 * 86_400);
-            assert_eq!(config.ended_runs.retry_after, Duration::from_mins(1));
+            assert_eq!(config.worker.ack_deadline, Duration::from_mins(1));
 
             Ok(())
         });

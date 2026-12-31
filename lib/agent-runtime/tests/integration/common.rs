@@ -4,7 +4,7 @@ use std::{
 };
 
 use agent_runtime::{
-    config::{Config, Database, EndedRuns, Environment, Leases, Server, Streams},
+    config::{Config, Database, Environment, Leases, Server, Streams, Worker},
     proto::{
         checkpoint::v1::checkpoint_service_client::CheckpointServiceClient,
         run::v1::{
@@ -40,7 +40,7 @@ use uuid::Uuid;
 
 pub const WAIT: Duration = Duration::from_secs(5);
 pub const MAX_MESSAGE_SIZE: usize = 16 << 20;
-pub const RETRY_AFTER: Duration = Duration::from_millis(500);
+pub const ACK_DEADLINE: Duration = Duration::from_millis(500);
 pub const SCHEMA: &str = "agent_runtime";
 pub const GRAPH: &str = "agent";
 
@@ -89,8 +89,8 @@ pub fn config(socket: PathBuf) -> Config {
             batch_linger: Duration::from_millis(10),
             events_retention: Duration::from_hours(168),
         },
-        ended_runs: EndedRuns {
-            retry_after: RETRY_AFTER,
+        worker: Worker {
+            ack_deadline: ACK_DEADLINE,
         },
     }
 }

@@ -1,10 +1,10 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::{
     sync::mpsc::{self, Sender},
-    time::{Instant, sleep},
+    time::sleep,
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -12,15 +12,14 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     config::Streams,
-    models::{self, Run, RunId},
+    models::{self, RunId},
     proto::{
         self,
         run::v1::{
-            AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, CancelRunRequest,
-            CancelRunResponse, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
-            ListRunsRequest, ListRunsResponse, PullEndedRunsRequest, PullEndedRunsResponse,
-            SendRunNowRequest, SendRunNowResponse, StreamRunRequest, StreamRunResponse,
-            UpdateRunRequest, UpdateRunResponse, run_service_server,
+            CancelRunRequest, CancelRunResponse, CreateRunRequest, CreateRunResponse,
+            GetRunRequest, GetRunResponse, ListRunsRequest, ListRunsResponse, SendRunNowRequest,
+            SendRunNowResponse, StreamRunRequest, StreamRunResponse, UpdateRunRequest,
+            UpdateRunResponse, run_service_server,
             stream_run_response::{self, End},
         },
     },
@@ -138,7 +137,6 @@ pub struct RunService {
     pool: PgPool,
     signals: Signals,
     streams: Streams,
-    retry_after: Duration,
     tasks: TaskTracker,
     stopping: CancellationToken,
 }
@@ -149,7 +147,6 @@ impl RunService {
         pool: PgPool,
         signals: Signals,
         streams: Streams,
-        retry_after: Duration,
         tasks: TaskTracker,
         stopping: CancellationToken,
     ) -> Self {
@@ -157,7 +154,6 @@ impl RunService {
             pool,
             signals,
             streams,
-            retry_after,
             tasks,
             stopping,
         }
@@ -240,33 +236,6 @@ impl RunService {
     async fn follow(self, run_id: RunId, after_event_id: i64, outbound: Outbound) {
         if let Err(status) = self.follow_run(run_id, after_event_id, &outbound).await {
             outbound.send(Err(status)).await.ok();
-        }
-    }
-
-    async fn pull(
-        &self,
-        graph_ids: &[String],
-        limit: i64,
-        wait: Duration,
-    ) -> Result<Vec<Run>, sqlx::Error> {
-        let deadline = Instant::now() + wait;
-        let mut receiver = self.signals.subscribe();
-
-        loop {
-            let runs = runs::pull_ended(&self.pool, graph_ids, limit, self.retry_after).await?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-
-            if !runs.is_empty() || remaining.is_zero() || self.stopping.is_cancelled() {
-                return Ok(runs);
-            }
-
-            tokio::select! {
-                () = signals::next(&mut receiver, Channel::EndedRuns, |graph_id| {
-                    graph_ids.iter().any(|id| id == graph_id)
-                }) => {}
-                () = sleep(remaining.min(self.streams.poll_interval)) => {}
-                () = self.stopping.cancelled() => {}
-            }
         }
     }
 }
@@ -387,56 +356,5 @@ impl run_service_server::RunService for RunService {
         );
 
         Ok(Response::new(ReceiverStream::new(frames)))
-    }
-
-    async fn pull_ended_runs(
-        &self,
-        request: Request<PullEndedRunsRequest>,
-    ) -> Result<Response<PullEndedRunsResponse>, Status> {
-        let request = request.into_inner();
-
-        if request.graph_ids.is_empty() {
-            return Err(Status::invalid_argument("graph_ids must not be empty"));
-        }
-
-        if request.limit < 1 {
-            return Err(Status::invalid_argument("limit must be at least 1"));
-        }
-
-        let wait = request
-            .wait
-            .map(Duration::try_from)
-            .transpose()
-            .map_err(|_| Status::invalid_argument("wait must not be negative"))?
-            .unwrap_or_default();
-
-        let runs = self
-            .pull(&request.graph_ids, i64::from(request.limit), wait)
-            .await
-            .map_err(StorageError::from)?;
-
-        let retry_after = prost_types::Duration::try_from(self.retry_after)
-            .map_err(|_| Status::internal("ended_runs.retry_after is too long to send"))?;
-
-        Ok(Response::new(PullEndedRunsResponse {
-            runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
-            retry_after: Some(retry_after),
-        }))
-    }
-
-    async fn acknowledge_ended_runs(
-        &self,
-        request: Request<AcknowledgeEndedRunsRequest>,
-    ) -> Result<Response<AcknowledgeEndedRunsResponse>, Status> {
-        let run_ids: Vec<RunId> = request
-            .get_ref()
-            .run_ids
-            .iter()
-            .map(|id| parse_id("run_ids", id))
-            .collect::<Result<_, _>>()?;
-
-        runs::acknowledge_ended(&self.pool, &run_ids).await?;
-
-        Ok(Response::new(AcknowledgeEndedRunsResponse {}))
     }
 }
