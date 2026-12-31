@@ -24,7 +24,7 @@ from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.subagents import researcher_subagent
 from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
-    CompletionGateSettings,
+    CitationSettings,
     DeepResearchSettings,
     ResearchLimitSettings,
     WikiSettings,
@@ -145,7 +145,7 @@ def _graph(
         wiki,
         reader,
         save,
-        gate=CompletionGateSettings(max_repairs=1),
+        citations=CitationSettings(max_repairs=1),
         support=Support(),
         results=_no_results,
     )
