@@ -303,7 +303,7 @@ sequenceDiagram
   R->>P: DELETE the outbox row
   J->>C: runs.started
   C->>R: GET /runs/{runId}/events
-  Note over R: once Zumi's thread is free, a worker runs the wake: AsyncTasksMiddleware reads the task's latest run
+  Note over R: once Zumi's thread is free, a worker runs the wake: TaskService.news reads the task's latest run
   R-->>C: the wake run's events until it ends
 ```
 
