@@ -1,5 +1,3 @@
-max_tokens = 32000
-
 [app]
 name = "harness"
 env = "dev"
@@ -29,21 +27,34 @@ url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
 
-[models]
-glm = ["glm-5.3"]
-claude = ["claude-opus-5-5", "claude-sonnet-5-5"]
-openai = ["gpt-6-luna"]
+[models."glm-5.3"]
+family = "glm"
+provider = "gateway"
+max_tokens = 32000
+
+[models.claude-opus-5-5]
+family = "claude"
+provider = "anthropic"
+max_tokens = 32000
+
+[models.claude-sonnet-5-5]
+family = "claude"
+provider = "anthropic"
+max_tokens = 32000
+
+[models.gpt-6-luna]
+family = "openai"
+provider = "openai"
+max_tokens = 32000
 
 [[agents]]
 name = "sothoth"
 path = "src/agents/sothoth/profile.yaml"
-family = "openai"
 model = "gpt-6-luna"
 reasoning_effort = "low"
 
 [[agents]]
 name = "zumi"
 path = "src/agents/zumi/profile.yaml"
-family = "openai"
 model = "gpt-6-luna"
 reasoning_effort = "low"

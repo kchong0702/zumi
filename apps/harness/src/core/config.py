@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, override
+from typing import Literal, Self, override
 
 from dotenv import load_dotenv
 from pydantic import (
@@ -38,7 +38,10 @@ LogFormat = Literal["json", "console"]
 Instrumentation = Literal["langchain"]
 
 Family = Literal["claude", "glm", "openai"]
-"""A model family, which picks the provider its models run on"""
+"""Who made a model, wherever its calls go"""
+
+Provider = Literal["anthropic", "gateway", "openai"]
+"""Where a model's calls go"""
 
 ReasoningEffort = Literal["low", "medium", "high"]
 """How hard a claude or openai model reasons before answering"""
@@ -196,6 +199,22 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
 
+class ModelSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    family: Family
+    """Who made the model, which picks the agent's prompt variant"""
+
+    provider: Provider
+    """Where the model's calls go, which picks its client"""
+
+    max_tokens: int = Field(default=32_000, gt=0)
+    """Most tokens one call may write, its reasoning included, unless the agent sets its
+    own; an answer that reaches it is cut there"""
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -208,15 +227,16 @@ class AgentSettings(BaseModel):
     """The agent's profile.yaml, relative to the app folder; its folder holds
     system.md and skills/"""
 
-    family: Family
-    """Model family the model belongs to, such as openai, which picks its provider"""
-
     model: str
     """Exact model the agent runs on, such as gpt-6-luna; one [models] offers"""
 
     reasoning_effort: ReasoningEffort = "low"
     """How hard the agent's model, fallbacks and choices reason before answering;
     glm ignores it"""
+
+    max_tokens: int | None = Field(default=None, gt=0)
+    """Most tokens one call of the agent's model may write; None keeps the model's
+    own"""
 
     @field_validator("path")
     @classmethod
@@ -236,8 +256,8 @@ class ModelGatewaySettings(BaseSettings):
     url: HttpUrl | None = Field(
         default=None, validation_alias=AliasChoices("AIGW_BASE_URL", "url")
     )
-    """OpenAI-compatible gateway the glm family and later our own router, such as a
-    LiteLLM proxy, serve"""
+    """OpenAI-compatible gateway, such as a LiteLLM proxy, that serves the models whose
+    provider is gateway"""
 
     key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("AIGW_API_KEY", "key")
@@ -269,18 +289,25 @@ class Settings(BaseSettings):
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     """The Postgres that keeps threads, runs, transcripts and checkpoints"""
 
-    models: dict[Family, tuple[str, ...]] = {}
-    """The models agents can run on, by family, read from config.toml's [models]"""
+    models: dict[str, ModelSettings] = {}
+    """The models agents can run on, by exact name, read from config.toml's
+    [models.<name>] tables"""
 
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
 
-    max_tokens: int = Field(default=32_000, gt=0)
-    """Most tokens one model call may write, its reasoning included; an answer that
-    reaches it is cut there"""
-
     model_gateway: ModelGatewaySettings = Field(default_factory=ModelGatewaySettings)
-    """The model gateway glm models go through"""
+    """The model gateway that models whose provider is gateway go through"""
+
+    @model_validator(mode="after")
+    def _agents_run_offered_models(self) -> Self:
+        """Refuses an agent on a model [models] does not offer"""
+        for agent in self.agents:
+            if agent.model not in self.models:
+                raise ValueError(
+                    f"{agent.name} runs {agent.model}, which [models] does not offer"
+                )
+        return self
 
     @classmethod
     @override

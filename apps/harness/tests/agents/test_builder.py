@@ -7,7 +7,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import Agent, build_agent
-from src.core.config import AgentSettings
+from src.core.config import AgentSettings, ModelSettings
 from src.core.wiki import WIKI_PERMISSIONS
 from tests.conftest import ScriptedChatModel
 
@@ -15,9 +15,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 GREETER = AgentSettings(
     name="greeter",
     path=FIXTURES / "greeter/profile.yaml",
-    family="openai",
     model="gpt-6-luna",
 )
+GPT = ModelSettings(family="openai", provider="openai")
 
 
 @tool
@@ -40,7 +40,7 @@ def _call(name: str, **args) -> AIMessage:
 
 async def _ask(model: ScriptedChatModel, **build) -> dict:
     agent = build_agent(
-        Agent.load(GREETER),
+        Agent.load(GREETER, GPT),
         model=model,
         recursion_limit=25,
         tools=(look_up_name,),
@@ -114,7 +114,7 @@ async def test_a_skill_tool_is_offered_only_after_the_agent_reads_the_skill():
 
 async def test_a_profile_description_replaces_the_tools_own():
     model = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
-    agent = Agent.load(GREETER)
+    agent = Agent.load(GREETER, GPT)
     agent = agent.model_copy(
         update={
             "profile": agent.profile.model_copy(
@@ -133,7 +133,7 @@ async def test_a_profile_description_replaces_the_tools_own():
 async def test_history_summarised_away_stays_in_the_thread_not_on_disk(tmp_path: Path):
     shutil.copytree(FIXTURES / "greeter", tmp_path / "greeter")
     agent = Agent.load(
-        GREETER.model_copy(update={"path": tmp_path / "greeter/profile.yaml"})
+        GREETER.model_copy(update={"path": tmp_path / "greeter/profile.yaml"}), GPT
     )
     graph = build_agent(
         agent,
@@ -260,16 +260,16 @@ async def test_agent_writes_no_dot_path_outside_its_wiki_or_in_a_git_folder(
     )
 
     result = await build_agent(
-        Agent.load(greeter),
+        Agent.load(greeter, GPT),
         model=model,
         recursion_limit=25,
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
         permissions=WIKI_PERMISSIONS,
     ).ainvoke({"messages": [HumanMessage("Greet Lovelace")]})
     next_run = ScriptedChatModel(replies=[AIMessage("Hello, Ada!")])
-    await build_agent(Agent.load(greeter), model=next_run, recursion_limit=25).ainvoke(
-        {"messages": [HumanMessage("Greet Lovelace")]}
-    )
+    await build_agent(
+        Agent.load(greeter, GPT), model=next_run, recursion_limit=25
+    ).ainvoke({"messages": [HumanMessage("Greet Lovelace")]})
 
     written = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert [m.status for m in written] == ["error"] * len(paths)
