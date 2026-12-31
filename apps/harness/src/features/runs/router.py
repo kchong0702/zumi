@@ -1,9 +1,18 @@
+import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Annotated
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import (
+    AudioPart,
+    DocumentPart,
+    FileSource,
+    ImagePart,
+    RunAgentInput,
+    UserMessage,
+    VideoPart,
+)
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials
@@ -44,9 +53,36 @@ def get_run_service(
     )
 
 
+def _checked(message: UserMessage) -> UserMessage:
+    """message when each picture and file in it is an upload with its type and name;
+    415 for audio or video, 422 for another picture or file"""
+    if isinstance(message.content, str):
+        return message
+    for part in message.content:
+        if isinstance(part, AudioPart | VideoPart):
+            raise HTTPException(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                "Audio and video can't be sent yet",
+            )
+        if isinstance(part, ImagePart | DocumentPart) and not (
+            isinstance(part.source, FileSource)
+            and part.source.provider == "zumi"
+            and re.fullmatch("[0-9a-f]{64}", part.source.value)
+            and part.source.mime_type
+            and isinstance(part.metadata, dict)
+            and isinstance(part.metadata.get("filename"), str)
+        ):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "A picture or file must be an upload: a zumi file source with its "
+                "SHA-256 and mimeType, and metadata with its filename",
+            )
+    return message
+
+
 def user_message(run: RunAgentInput) -> UserMessage | None:
-    """The client's last user message, the only one a run takes, none for a run that
-    resumes the thread with the user's decision; 422 when it sent neither"""
+    """The client's last user message, checked, the only one a run takes, none for a
+    run that resumes the thread with the user's decision; 422 when it sent neither"""
     if run.resume:
         return None
     message = next(
@@ -61,7 +97,7 @@ def user_message(run: RunAgentInput) -> UserMessage | None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "A run needs a user message"
         )
-    return message
+    return _checked(message)
 
 
 def forwarded_props(
