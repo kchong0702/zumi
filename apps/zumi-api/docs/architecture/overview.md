@@ -31,6 +31,9 @@ flowchart LR
     wiki -- "a note's sources" --> history
     learner[learner] --> history
     approvals[approvals] --> history
+    approvals -- "always-allowed tools" --> preferences[preferences]
+    schedules -- "the run's settings" --> preferences
+    refreshes -- "the run's settings" --> preferences
     usage[usage] --> history
     mcp -- "schedule tools" --> schedules[schedules]
     mcp -- "the user's skills and connected items" --> marketplace[marketplace]
@@ -52,7 +55,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /usage, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET /usage, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
@@ -155,8 +158,7 @@ The harness is the only store of threads, messages and deep research. The Zumi A
 - **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","scheduled","createdAt"}]`, where `role` is `user` or `assistant`, `content` is the text, or for a user message with pictures or files the list of AG-UI content parts, passed on as the harness sends it, and `scheduled` is true on a user message a [scheduled job](#scheduled-jobs) sent. To page back, send the oldest message's `createdAt` as `before`.
 - **Deep research.** The user's deep research that waits for their OK on its plan or is going on, newest first: `[{"threadId","runId","status","question","elapsedS","steps":[{"question","status"}],"round","maxRounds","note","interruptId"}]`. `status` is `awaiting_approval`, `registering`, `pending` or `running`, and a step's `status` is `open`, `answered` or `not_found`. `steps`, `round`, `maxRounds` and `note` are null until the plan is written, and `round` is 0 until the research starts. `elapsedS` counts from the user's question. `interruptId` is set while the plan waits: the app sends it to the channel service with the user's decision. The harness reads the list from its tables on every call, so it is right after the app or a service restarts.
-- **Preferences.** The user's preferences, one set for every chat: `{"followUp","approvals","capabilitiesOff","runLimit","dailyLimit"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call), and `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event), `capabilitiesOff` lists what the user switched off, `research` or the ids of marketplace items, and `runLimit` and `dailyLimit` are the most one run and one day may cost, in the `currency` that [`GET /api/usage`](#usage) answers. The harness checks the last three and holds their defaults. `PUT` saves those it is given and answers them all.
-- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
+- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
 
@@ -247,7 +249,7 @@ Errors are those of [chat history](#chat-history), with 502 `approvals_not_loade
 - **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
 - **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
 - **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
-- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none; those they set are in the [preferences](#chat-history).
+- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none; those they set are in the [preferences](#preferences). The harness still answers both, from its own config.
 - **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
 
 Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.
