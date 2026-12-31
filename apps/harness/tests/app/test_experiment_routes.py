@@ -1020,7 +1020,7 @@ async def test_a_page_of_messages_brings_only_the_experiments_of_its_runs(
             text(
                 "INSERT INTO messages"
                 " (id, thread_id, run_id, role, content, created_at)"
-                " SELECT gen_random_uuid(), thread_id, id, 'user', 'Hi', created_at"
+                " SELECT gen_random_uuid(), thread_id, id, 'user', '\"Hi\"', created_at"
                 " FROM runs"
             )
         )
