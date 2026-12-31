@@ -54,6 +54,7 @@ pub(crate) struct ConnectedTools {
     pub(crate) marketplace: Marketplace,
     connections: Connections,
     limits: Arc<config::Connections>,
+    hindsight: Arc<config::HindsightServer>,
     calls: ToolCallRepository,
     listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
     failed: Arc<Mutex<HashMap<(Uuid, String), Instant>>>,
@@ -97,6 +98,7 @@ impl ConnectedTools {
         marketplace: Marketplace,
         connections: Connections,
         limits: config::Connections,
+        hindsight: config::HindsightServer,
         pool: PgPool,
     ) -> Self {
         tls::install_provider();
@@ -105,6 +107,7 @@ impl ConnectedTools {
             marketplace,
             connections,
             limits: Arc::new(limits),
+            hindsight: Arc::new(hindsight),
             calls: ToolCallRepository::new(pool),
             listed: Arc::default(),
             failed: Arc::default(),
@@ -441,6 +444,35 @@ impl ConnectedTools {
         }
 
         Ok(result)
+    }
+
+    async fn remember(
+        &self,
+        user: Uuid,
+        tool: String,
+        mut request: CallToolRequestParams,
+    ) -> CallToolResponse {
+        let Some(server) = self.memory(user) else {
+            return problem("Memory didn't answer. Try again later.".to_owned());
+        };
+
+        request.name = tool.into();
+
+        match self
+            .ask(user, &server, |peer| {
+                let request = request.clone();
+                async move { peer.call_tool_once(request).await }
+            })
+            .await
+        {
+            Ok(response) => response,
+            Err(Failure::Ask(ServiceError::McpError(error))) => problem(error.message.into_owned()),
+            Err(error) => {
+                tracing::warn!(error = error.reason(), "a memory tool failed");
+
+                problem("Memory didn't answer. Try again later.".to_owned())
+            }
+        }
     }
 
     pub(crate) async fn call(

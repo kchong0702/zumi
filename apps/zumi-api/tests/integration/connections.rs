@@ -1451,3 +1451,78 @@ async fn an_older_client_is_refused_the_servers_question(
         })
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn every_run_gets_the_memory_tools_of_its_own_users_bank(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    api.memory = true;
+    api.restart().await;
+    api.accounts.state.lock().unwrap().allow(HINDSIGHT_KEY);
+
+    assert_eq!(
+        api.names(ME, "openid connections").await,
+        [
+            "hindsight_search",
+            "hindsight_send",
+            "hindsight_post",
+            "hindsight_purge"
+        ]
+    );
+    assert_eq!(api.names(ME, "openid search").await, ["web_search"]);
+
+    let recalled = api.search("hindsight_search").await;
+
+    let theirs = api
+        .mcp(
+            SOMEONE_ELSE,
+            "openid connections",
+            "tools/call",
+            json!({ "name": "hindsight_search", "arguments": { "query": "lunch" } }),
+        )
+        .await;
+
+    assert_eq!(
+        said(&recalled),
+        (format!("{ME} found lunch").as_str(), false)
+    );
+    assert_eq!(
+        said(&theirs),
+        (format!("{SOMEONE_ELSE} found lunch").as_str(), false)
+    );
+    assert!(
+        api.accounts
+            .state
+            .lock()
+            .unwrap()
+            .asked
+            .iter()
+            .all(
+                |(bank, _, token)| [ME.to_string(), SOMEONE_ELSE.to_string()].contains(bank)
+                    && token == HINDSIGHT_KEY
+            )
+    );
+    assert_eq!(api.stored().await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn memory_that_refuses_the_key_takes_away_only_its_own_tools(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    api.memory = true;
+    api.restart().await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+
+    let failed = api.search("hindsight_search").await;
+
+    assert_eq!(
+        said(&failed),
+        ("Memory didn't answer. Try again later.", true)
+    );
+}
