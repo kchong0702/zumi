@@ -34,7 +34,13 @@ from tests.agents.zumi.test_zumi import (
     api,
 )
 from tests.clients.test_zumi_api import ZumiApiStandIn, _serve
-from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel, WaitingChatModel
+from tests.conftest import (
+    DATABASE_URL,
+    Realm,
+    ScriptedChatModel,
+    WaitingChatModel,
+    unstamped,
+)
 from tests.features.conftest import Event, _events, _rows, _text, _thread
 
 __all__ = ["api"]
@@ -340,7 +346,7 @@ def test_a_rewrite_the_user_already_said_yes_to_is_sent_without_a_second_card(
         },
         {"from": "user", "text": "yes, make it shorter"},
     ]
-    assert [m.text for m in zumi.requests[1] if m.type == "human"][-1] == (
+    assert [unstamped(m.text) for m in zumi.requests[1] if m.type == "human"][-1] == (
         "yes, make it shorter"
     )
 

@@ -1,7 +1,14 @@
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from ag_ui.core import ResumeEntry, RunAgentInput, UserMessage
+from ag_ui.core import (
+    InputContent,
+    ResumeEntry,
+    RunAgentInput,
+    TextInputContent,
+    UserMessage,
+)
 from agent_runtime import (
     MultitaskStrategy,
     RunNotQueued,
@@ -48,11 +55,22 @@ from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
 from src.shared.background_work.enums import BackgroundWork
+from src.shared.time_stamp import time_stamp
 
 _APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
     Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
 )
 """How a user answers an action that waits for them"""
+
+
+def _stamped(
+    content: str | list[InputContent], at: datetime, timezone: str | None
+) -> str | list[InputContent]:
+    """content after when the user sent it, at, where they are"""
+    stamp = time_stamp(at, timezone)
+    if isinstance(content, str):
+        return f"{stamp} {content}"
+    return [TextInputContent(text=f"{stamp} "), *content]
 
 
 class RunService:
@@ -242,9 +260,13 @@ class RunService:
             else [
                 UserMessage(
                     id=run.run_id,
-                    content=scheduled_job(user_text(message))
-                    if scheduled
-                    else message.content,
+                    content=_stamped(
+                        scheduled_job(user_text(message))
+                        if scheduled
+                        else message.content,
+                        datetime.now(UTC),
+                        props.timezone,
+                    ),
                 )
             ],
             resume=answered.resume or None,
@@ -317,7 +339,16 @@ class RunService:
                         "turn": queued.turn.model_copy(
                             update={
                                 "messages": [
-                                    UserMessage(id=str(run.id), content=message.content)
+                                    UserMessage(
+                                        id=str(run.id),
+                                        content=_stamped(
+                                            message.content,
+                                            run.created_at,
+                                            (queued.turn.forwarded_props or {}).get(
+                                                "timezone"
+                                            ),
+                                        ),
+                                    )
                                 ]
                             }
                         ),

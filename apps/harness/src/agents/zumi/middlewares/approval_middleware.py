@@ -1,6 +1,7 @@
 import asyncio
 import operator
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from typing import Annotated, Any, NotRequired, TypedDict, override
 from uuid import UUID
 
@@ -24,10 +25,10 @@ from src.agents.zumi.checks.approval_choices import (
     list_always_allowed,
 )
 from src.agents.zumi.checks.approval_policy import POLICY
-from src.agents.zumi.middlewares.tell_time import user_time
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.shown import Shown, dump_shown
 from src.infrastructure import PRIVATE
+from src.shared.time_stamp import time_stamp
 
 
 class CheckedCall(TypedDict):
@@ -62,6 +63,9 @@ class ApprovalState(AgentState):
 
     actions_ran: Annotated[NotRequired[list[ActionRan]], operator.add]
     """The calls that ran without asking since the agent last started"""
+
+    timezone: NotRequired[str]
+    """The IANA name of the timezone the user last wrote from"""
 
 
 class ApprovalMiddleware(HumanInTheLoopMiddleware):
@@ -140,9 +144,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         ]
         if not calls:
             return None
-        timezone = state.get("timezone")
-        now, known = user_time(timezone)
-        now = f"{now} {timezone if known else 'UTC'}"
+        now = time_stamp(datetime.now(UTC), state.get("timezone"))
         mode = await get_approval_mode(self._store, self._user_id)
         always_allowed = await list_always_allowed(self._store, self._user_id)
         checked = await asyncio.gather(
