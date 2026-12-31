@@ -106,12 +106,11 @@ def e2b_api_key(
 
 
 async def under_daily_limit(
-    request: Request,
     user: Annotated[User, Depends(current_user)],
     service: Annotated[ExperimentService, Depends(experiments)],
 ) -> None:
     """Refuses the caller's run with 402 once they reached their daily limit"""
-    refusal = await service.daily_limit_refusal(request.app.state.store, user.id)
+    refusal = await service.daily_limit_refusal(user.id)
     if refusal is not None:
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
 

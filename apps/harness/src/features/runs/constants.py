@@ -11,6 +11,9 @@ MEMORY_AGENT = "memory"
 """The agent the calls Hindsight's model makes are saved as, each with its id in
 Hindsight as run_id"""
 
+RESEARCH = "research"
+"""The capability that is the research agent, in capabilities_off"""
+
 HARNESS_CLIENT = "harness"
 """The client of a run the harness starts for a task"""
 
