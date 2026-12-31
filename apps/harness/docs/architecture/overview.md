@@ -176,7 +176,7 @@ The verdict's `message` is the approval's `reason`, which the app shows on the c
 | `{"type":"reject"}`                | Doesn't run it, and tells Zumi the user said no                                                                                                                   |
 | `{"type":"choose","choice":"..."}` | Gives the account's provider this answer to its own question; the only answer that question takes                                                                 |
 
-**The provider's own question.** After the user allowed a call, the account's provider may ask them itself, as Google does before an email goes to someone else. The MCP server then answers the call with `structuredContent.question` (see the Zumi API's [overview](../../../zumi-api/docs/architecture/overview.md#connected-items)), and the tool interceptor `ask_account_question` (`src/agents/zumi/checks/account_question.py`) interrupts the call with it. The question joins the approval of the call it is about, which takes the new interrupt's id and waits again, so the user sees one card. The run that takes the answer repeats the call with the choice in the `Choice` header. A choice of kind `deny` settles the approval as `denied`, any other as `allowed`. Zumi never answers for the user, also when they always allow the tool: then only the provider's question shows. A plain yes picks the choice of kind `once`.
+**The provider's own question.** After the user allowed a call, the account's provider may ask them itself, as Google does before an email goes to someone else. The MCP server then answers the call with MCP's `InputRequiredResult` (see the Zumi API's [overview](../../../zumi-api/docs/architecture/overview.md#connected-items)), and `langchain.mcp` interrupts the call with an `mcp_elicitation` interrupt and, once the run is resumed with the user's answer, calls the tool again with it. The FastMCP client answers it only at MCP protocol `2026-07-28` or later.
 
 A message can answer too: `forwardedProps.approval` names the action the user was shown when they sent it. When the whole message is a plain yes, by the exact list in `approval_reply.py`, it counts as `approve`. Any other message, and one that names no action, turns down every waiting action of the thread and runs as a normal message. ag-ui-langgraph answers a message on an interrupted thread with the interrupt again, so `agent_events` first adds a result to each unfinished tool call that says it didn't finish, in a checkpoint whose metadata names no run, since LangGraph would otherwise take the run as a resume and drop the message. It doesn't resume the graph for that: LangGraph keeps a yes it was already given, so an action the user allowed and then stopped would run again. An answer never queues: on a busy thread it gets 409 and the action goes on waiting.
 
@@ -210,14 +210,6 @@ sequenceDiagram
     U->>A: Allow once
     A->>H: POST /runs, resume approve
     H->>G: gmail_send_message
-    opt Google asks too
-      G-->>H: question
-      H-->>A: RUN_FINISHED, interrupt outcome, the same action waits
-      A-->>U: the same card with Google's question
-      U->>A: a choice
-      A->>H: POST /runs, resume choose
-      H->>G: gmail_send_message, Choice
-    end
   else yes, make it shorter
     U->>A: yes, make it shorter
     A->>H: POST /runs, approval = card's id
