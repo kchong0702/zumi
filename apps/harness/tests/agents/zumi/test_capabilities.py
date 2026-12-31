@@ -210,7 +210,10 @@ def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none
 
 def _refused(response: Response) -> bool:
     """Whether the run was refused for Research being off"""
-    return response.status_code == 409 and response.json()["detail"] == RESEARCH_OFF
+    return response.status_code == 409 and response.json()["detail"] == {
+        "code": "research_off",
+        "message": RESEARCH_OFF,
+    }
 
 
 @pytest.mark.parametrize(

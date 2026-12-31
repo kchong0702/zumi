@@ -26,6 +26,9 @@ class DailyLimitReached(ServiceException):
 
 
 class ResearchOff(Conflict):
+    code = "research_off"
+    """What the response says the refusal is, beside its text"""
+
     def __init__(self) -> None:
         """Says the run needs research, which the user switched off"""
         super().__init__(
