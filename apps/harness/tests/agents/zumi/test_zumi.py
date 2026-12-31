@@ -898,11 +898,10 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
     assert mcp.ran == ["list_events"]
     assert "c-list_events" in mcp.keys
+    marked = f"<list_events untrusted private>\n{json.dumps(EVENTS)}\n</list_events>"
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
-    assert result["content"] == json.dumps(EVENTS)
-    assert [m.text for m in zumi.requests[1] if isinstance(m, ToolMessage)] == [
-        f"<list_events untrusted private>\n{json.dumps(EVENTS)}\n</list_events>"
-    ]
+    assert result["content"] == marked
+    assert [m.text for m in zumi.requests[1] if isinstance(m, ToolMessage)] == [marked]
     assert api.issued[0] == mcp.seen[0]
     assert set(mcp.seen) == set(api.issued)
     assert set(mcp.run_ids) == {run_id}
