@@ -36,6 +36,7 @@ from tests.conftest import (
     Realm,
     ScriptedChatModel,
     crash,
+    unstamped,
 )
 from tests.features.conftest import (
     CONNECTION_DROPPED,
@@ -219,7 +220,7 @@ def test_a_run_streams_the_reply_as_sse_with_ids_its_replay_repeats(
     assert _text(events) == "Hello, Ada!"
     assert all(isinstance(e["timestamp"], int) for e in events)
     assert {e["metadata"]["agent"] for e in events} == {"greeter"}
-    assert model.requests[0][-1].text == "Hi, I'm Ada"
+    assert unstamped(model.requests[0][-1].text) == "Hi, I'm Ada"
 
 
 def test_a_valid_token_reaches_the_agent_and_the_keys_are_fetched_once(
@@ -445,7 +446,7 @@ def test_an_agent_remembers_earlier_turns_when_the_client_sends_only_the_new_one
     with TestClient(_app(model)) as client:
         _run(client, realm, "What's my name?")
 
-    assert [m.text for m in model.requests[1][-3:]] == [
+    assert [unstamped(m.text) for m in model.requests[1][-3:]] == [
         "Hi, I'm Ada",
         "Hello, Ada!",
         "What's my name?",
@@ -475,7 +476,9 @@ def test_only_the_clients_last_user_message_reaches_the_thread(
         _events(response)
         transcript = client.get(f"/threads/{thread}/messages", headers=realm.headers())
 
-    assert [m.text for m in model.requests[0] if m.type != "system"] == ["Hi"]
+    assert [unstamped(m.text) for m in model.requests[0] if m.type != "system"] == [
+        "Hi"
+    ]
     assert [(m["role"], m["content"]) for m in transcript.json()] == [
         ("user", "Hi"),
         ("assistant", "Hello!"),

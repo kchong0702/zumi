@@ -25,7 +25,7 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, ModelSettings
 from src.features.threads.enums import ThreadKind
-from tests.conftest import Realm, ScriptedChatModel
+from tests.conftest import Realm, ScriptedChatModel, unstamped
 
 GREETER = AgentSettings(
     name="greeter",
@@ -259,7 +259,7 @@ def _ended(client: TestClient, realm: Realm, run_id: str, **claims: object) -> E
 
 
 def _human(model: ScriptedChatModel, request: int) -> list[str]:
-    return [m.text for m in model.requests[request] if m.type == "human"]
+    return [unstamped(m.text) for m in model.requests[request] if m.type == "human"]
 
 
 def _rows(database: Engine, query: str, **params: object) -> list[dict[str, object]]:
