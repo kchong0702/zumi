@@ -119,6 +119,7 @@ class Container(containers.DeclarativeContainer):
         relay=relay,
         database=settings.provided.database,
         settings=settings.provided.runs,
+        mcp=settings.provided.mcp,
         on_end=providers.Factory(
             partial,
             record_cited_sources,
@@ -145,7 +146,6 @@ class Container(containers.DeclarativeContainer):
         registry=registry,
         checkpointer=checkpointer,
         sessions=sessions,
-        memory=clients.memory,
         label_model=label_model.provider,
         experiment_slots=experiment_slots,
     )
@@ -156,8 +156,6 @@ class Container(containers.DeclarativeContainer):
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
-        memory=clients.memory,
-        label_model=label_model.provider,
         open_research_agent=sothoth.agent_executable.provided.open_graph,
         sessions=sessions,
         runner=runner.provider,
