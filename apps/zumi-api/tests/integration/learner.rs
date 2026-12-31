@@ -22,7 +22,7 @@ pub struct Env {
 }
 
 impl Env {
-    pub async fn start() -> Self {
+    async fn serve(pool: PgPool) -> Self {
         let keycloak = FakeKeycloak::start().await;
         let harness = FakeHarness::start(Vec::new(), Vec::new()).await;
 
