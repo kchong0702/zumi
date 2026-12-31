@@ -77,6 +77,8 @@ pub(crate) enum Error {
     Harness(#[from] reqwest::Error),
     #[error("the harness answered {0}")]
     Refused(StatusCode),
+    #[error("could not load the user's settings: {0}")]
+    Settings(#[from] sqlx::Error),
     #[error("{error}")]
     Unavailable { error: Box<Error>, code: ErrorCode },
 }
@@ -193,6 +195,10 @@ impl IntoResponse for Error {
             Self::AlreadyAnswered => (StatusCode::CONFLICT, ErrorCode::AlreadyAnswered),
             Self::ResultEdited => (StatusCode::CONFLICT, ErrorCode::ResultEdited),
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidRequest),
+            Self::Settings(_) => {
+                tracing::warn!(%error, "the user's settings are unavailable");
+                (StatusCode::SERVICE_UNAVAILABLE, unavailable)
+            }
             Self::Exchange(_) | Self::Harness(_) | Self::Refused(_) | Self::Unavailable { .. } => {
                 tracing::warn!(%error, "the harness is unavailable");
                 (StatusCode::BAD_GATEWAY, unavailable)

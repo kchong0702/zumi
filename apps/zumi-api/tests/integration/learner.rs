@@ -34,7 +34,7 @@ impl Env {
         );
 
         let background = Background::default();
-        let router = common::router_with(config, unused.clone(), &background).unwrap();
+        let router = common::router_with(config, pool, &background).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

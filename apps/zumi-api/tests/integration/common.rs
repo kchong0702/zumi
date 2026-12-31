@@ -589,7 +589,12 @@ async fn run_experiment(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    harness.record(uri.path().to_owned(), None, &headers, None);
+    harness.record(
+        uri.path().to_owned(),
+        uri.query().map(ToOwned::to_owned),
+        &headers,
+        None,
+    );
 
     if let Some(answer) = harness.scripted() {
         return ([(RETRY_AFTER, "5")], answer).into_response();

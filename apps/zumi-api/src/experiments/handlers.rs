@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     clients::harness::{Error, Harness},
     history::MessagesQuery,
+    preferences::Preferences,
     state::AppState,
 };
 
@@ -103,12 +104,21 @@ async fn experiment(
 
 async fn run_experiment(
     State(harness): State<Arc<Harness>>,
+    State(preferences): State<Preferences>,
     State(stopping): State<CancellationToken>,
     user: User,
     name: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Error> {
-    let request =
-        experiment_request(&harness, Method::POST, name, "/runs")?.timeout(harness.run_timeout());
+    let request = experiment_request(&harness, Method::POST, name, "/runs")?;
+
+    let settings = preferences
+        .settings(user.id)
+        .await
+        .map_err(|error| Error::from(error).running_experiment())?;
+
+    let request = request
+        .query(&[("dailyLimit", settings.daily_limit)])
+        .timeout(harness.run_timeout());
 
     let events = harness
         .response(&user, request)

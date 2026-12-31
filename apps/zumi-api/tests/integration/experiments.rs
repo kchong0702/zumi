@@ -5,6 +5,7 @@ use reqwest::{
     header::{CONTENT_TYPE, RETRY_AFTER},
 };
 use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 use crate::learner::Env;
@@ -212,9 +213,12 @@ async fn shows_an_experiments_runs_and_what_the_user_edited() {
     assert_eq!(requests[0].claims["sub"], ME.to_string());
 }
 
-#[tokio::test]
-async fn streams_a_rerun_as_it_happens_and_stops_it_when_the_app_leaves() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn streams_a_rerun_as_it_happens_and_stops_it_when_the_app_leaves(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::with_database(options).await;
 
     let mut response = env.respond(Method::POST, RUNS, None).await;
     let first = response.chunk().await.unwrap().unwrap();
@@ -225,6 +229,10 @@ async fn streams_a_rerun_as_it_happens_and_stops_it_when_the_app_leaves() {
     assert_eq!(
         env.harness.requests()[0].path,
         "/experiments/modulo-hits/runs"
+    );
+    assert_eq!(
+        env.harness.requests()[0].query.as_deref(),
+        Some("dailyLimit=5.0")
     );
     assert_eq!(env.harness.requests()[0].claims["sub"], ME.to_string());
     assert!(!env.harness.run_stopped.load(Ordering::SeqCst));
@@ -240,9 +248,12 @@ async fn streams_a_rerun_as_it_happens_and_stops_it_when_the_app_leaves() {
     .expect("the run stops");
 }
 
-#[tokio::test]
-async fn ends_a_rerun_still_streaming_when_the_service_stops() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn ends_a_rerun_still_streaming_when_the_service_stops(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::with_database(options).await;
 
     let mut response = env.respond(Method::POST, RUNS, None).await;
     response.chunk().await.unwrap().unwrap();
@@ -256,9 +267,12 @@ async fn ends_a_rerun_still_streaming_when_the_service_stops() {
     assert_eq!(rest.unwrap(), None);
 }
 
-#[tokio::test]
-async fn says_why_an_experiment_could_not_be_run_again() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn says_why_an_experiment_could_not_be_run_again(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::with_database(options).await;
 
     for (harness, status, code, retry_after) in [
         (

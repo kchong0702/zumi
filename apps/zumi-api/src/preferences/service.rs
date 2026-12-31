@@ -21,6 +21,10 @@ impl Preferences {
         }
     }
 
+    pub(crate) fn default_daily_limit(&self) -> f64 {
+        self.default_daily_limit
+    }
+
     pub(crate) async fn settings(&self, user_id: Uuid) -> Result<Settings, sqlx::Error> {
         let saved = PreferencesRepository::new(&mut *self.pool.acquire().await?)
             .find(user_id)

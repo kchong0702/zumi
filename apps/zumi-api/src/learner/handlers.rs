@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     clients::harness::{Error, Harness},
+    preferences::Preferences,
     state::AppState,
 };
 
@@ -61,6 +62,7 @@ async fn quizzes(
 
 async fn answer_quiz(
     State(harness): State<Arc<Harness>>,
+    State(preferences): State<Preferences>,
     user: User,
     quiz: Result<Path<Uuid>, PathRejection>,
     answers: Result<Json<Vec<Answer>>, JsonRejection>,
@@ -68,8 +70,14 @@ async fn answer_quiz(
     let Path(quiz) = quiz?;
     let Json(answers) = answers?;
 
+    let settings = preferences
+        .settings(user.id)
+        .await
+        .map_err(|error| Error::from(error).recording_answers())?;
+
     let request = harness
         .request(Method::POST, &format!("learner/quizzes/{quiz}/answers"))
+        .query(&[("dailyLimit", settings.daily_limit)])
         .timeout(harness.answer_timeout())
         .json(&answers);
 
