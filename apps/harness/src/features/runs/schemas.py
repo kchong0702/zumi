@@ -1,15 +1,18 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from ag_ui.core import InputContent, ResumeEntry, RunAgentInput, TextInputContent
+import z0_guardrail
+from ag_ui.core import RunAgentInput
 from agent_runtime import RunStatus
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from pydantic.alias_generators import to_camel
 
 from src.agents.enums import Mode
+from src.core.config import get_settings
+from src.features.runs.enums import Delivery
 
 
 class ModelUsage(BaseModel):
@@ -53,6 +56,33 @@ class ModelUsage(BaseModel):
 
     currency: str
     """The currency of the cost, such as USD"""
+
+
+class MemoryCall(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    id: UUID
+    """The call's id in Hindsight, which never changes"""
+
+    model: str | None
+    """The model called, such as glm-5.3"""
+
+    ended_at: datetime
+    """When the call ended"""
+
+    input_tokens: int | None
+    """Every prompt token, cached ones included, none when none were reported"""
+
+    output_tokens: int | None
+    """The generated tokens without reasoning, none when none were reported"""
+
+    cached_tokens: int | None
+    """Input tokens read from the provider's cache, none when none were reported"""
+
+    thoughts_tokens: int | None
+    """Output tokens spent on reasoning, none when none were reported"""
 
 
 class ToolUsage(BaseModel):
@@ -139,13 +169,6 @@ class RunEventRead(BaseModel):
     """The AG-UI event as JSON"""
 
 
-def user_text(content: str | list[InputContent]) -> str:
-    """The text of a user message's content, without its pictures and files"""
-    if isinstance(content, str):
-        return content
-    return "".join(part.text for part in content if isinstance(part, TextInputContent))
-
-
 class RunInputWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -160,9 +183,8 @@ class RunInputWrite(BaseModel):
     client_id: str
     """The client that sent the run, or the harness for a run it started"""
 
-    user_content: str | list[InputContent] | None
-    """The user's message as they sent it, for the transcript, none for a run without
-    one"""
+    user_text: str | None
+    """The text of the user's message for the transcript, none for a run without one"""
 
     registered: bool
     """Whether the Zumi API registered the run, which only a user's run needs"""
@@ -212,8 +234,33 @@ class UserSettings(BaseModel):
         populate_by_name=True,
     )
 
-    daily_limit: float = Field(gt=0, allow_inf_nan=False)
+    approvals: z0_guardrail.Mode = z0_guardrail.Mode.auto
+    """When Zumi asks the user before it changes something"""
+
+    follow_up: Literal[Delivery.queue, Delivery.steer] = Delivery.queue
+    """What a message the user sends while a run holds its thread does: waits for the
+    run to end, or joins the run before its next model call"""
+
+    capabilities_off: tuple[
+        Annotated[str, StringConstraints(min_length=1, max_length=100)], ...
+    ] = Field(default=(), max_length=100)
+    """What the user switched off: research, or marketplace items by their ids"""
+
+    always_allowed_tools: tuple[
+        Annotated[str, StringConstraints(min_length=1, max_length=200)], ...
+    ] = Field(default=(), max_length=1000)
+    """The tools the user lets Zumi call without asking"""
+
+    daily_limit: float = Field(
+        default_factory=lambda: get_settings().spend.daily_limit,
+        gt=0,
+        allow_inf_nan=False,
+    )
     """The most the user's runs may spend in a UTC day"""
+
+
+class ForwardedProps(UserSettings):
+    model_config = ConfigDict(extra="forbid")
 
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
@@ -255,7 +302,8 @@ class Allow(BaseModel):
     """The user lets the action run as shown"""
 
     always: bool = False
-    """Whether every later call of the tool may run without asking"""
+    """Whether the user lets every later call of the tool run without asking, which
+    the Zumi API keeps; the run only goes on"""
 
 
 class AllowEdited(BaseModel):
@@ -277,15 +325,3 @@ class Deny(BaseModel):
 
     type: Literal["reject"]
     """The user says no"""
-
-
-class Answers(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    resume: list[ResumeEntry]
-    """The answer to each interrupt, as the agent's graph takes it"""
-
-    always_allowed: frozenset[str] = frozenset()
-    """The tools the user allows from now on"""

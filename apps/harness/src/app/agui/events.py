@@ -170,9 +170,8 @@ class _ResumingAgent(LangGraphAgent):
     def langgraph_default_merge_state(
         self, state: State, messages: list[BaseMessage], input: RunAgentInput
     ) -> State:
-        """Merges the turn's messages, with the user's pictures and files, marking a due
-        job's as not typed by the user, then a wake's task notification, and has the
-        agent load its skills again"""
+        """Merges the turn's messages with their pictures and files, a due job's marked,
+        then a wake's task notification, and has the agent load its skills again"""
         messages = _with_user_content(messages, input.messages)
         if (input.forwarded_props or {}).get("source") == SCHEDULE:
             messages = [

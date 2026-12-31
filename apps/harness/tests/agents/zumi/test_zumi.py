@@ -446,10 +446,9 @@ def _app(
     classifier: Callable[[], ScriptedChatModel] | None = None,
     **settings: object,
 ) -> TestClient:
-    """The app with Zumi and the research agent on scripted models, the research
-    agent's browser at browser, tagger naming topics, none by default, writer writing note
-    sections, check judging Zumi's actions, Zumi's other models by name in models, its
-    model router's classifier made by classifier and settings changed"""
+    """The app with Zumi and the research agent on scripted models, the browser at
+    browser, Zumi's other models in models, its checker, classifier and settings
+    changed"""
     container = Container()
     container.settings.override(
         providers.Object(
