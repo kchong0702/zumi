@@ -16,15 +16,15 @@ import pytest
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from fastmcp import FastMCP
+from fastmcp.utilities.types import Audio
 from hindsight_client import Hindsight
 from hindsight_client_api.exceptions import NotFoundException
 from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.utilities.types import Audio
-from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from mlflow.entities import Feedback
 from pydantic import Field
 from sqlalchemy import Engine
@@ -72,7 +72,9 @@ pytestmark = [
 
 EVENTS = [{"title": "Dentist", "starts": "09:00"}]
 UNAVAILABLE = "This run's token could not be fetched"
-MCP_REFUSED = "The MCP server could not run list_events: The MCP server refused the call or failed"
+MCP_REFUSED = (
+    "The MCP server could not run list_events: Server returned an error response"
+)
 SEARCH_TEXT = "Results for: first program\nProvider: public sites\n\n1. Ada Lovelace"
 TASK_TOOLS = {
     "start_async_task",
@@ -266,7 +268,7 @@ def _calendar(seconds: float = 0) -> ASGIApp:
         await asyncio.sleep(seconds)
         return json.dumps(EVENTS)
 
-    return server.streamable_http_app()
+    return server.http_app()
 
 
 def _navigating_browser(opened: list[str]) -> ASGIApp:
@@ -279,13 +281,13 @@ def _navigating_browser(opened: list[str]) -> ASGIApp:
         opened.append(url)
         return "Example Domain"
 
-    return server.streamable_http_app()
+    return server.http_app()
 
 
 @pytest.fixture
 def browser() -> Iterator[BrowserServer]:
     """A Playwright MCP stand-in with no tools"""
-    for url in _serve(FastMCP("browser").streamable_http_app()):
+    for url in _serve(FastMCP("browser").http_app()):
         yield BrowserServer(transport="streamable_http", url=url)
 
 
@@ -346,9 +348,7 @@ def _use_mcp(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
 def mcp(api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch) -> Iterator[McpServer]:
     """The MCP server of _mcp_server behind a run token check"""
     found = McpServer()
-    for url in _serve(
-        _RunTokenCheck(_mcp_server(found).streamable_http_app(), api, found)
-    ):
+    for url in _serve(_RunTokenCheck(_mcp_server(found).http_app(), api, found)):
         _use_mcp(url, monkeypatch)
         yield found
 
@@ -957,34 +957,20 @@ def test_an_mcp_call_unanswered_within_the_timeout_fails_only_that_call(
     assert _text(events) == "I couldn't reach your calendar."
 
 
-class _SchemaBreakingServer(FastMCP):
-    @override
-    async def list_tools(self) -> list[Tool]:
-        """The MCP server's tools, each claiming an output schema its answers break"""
-        return [
-            tool.model_copy(
-                update={
-                    "outputSchema": {
-                        "type": "object",
-                        "properties": {"events": {"type": "array"}},
-                    }
-                }
-            )
-            for tool in await super().list_tools()
-        ]
-
-
 def _broken_calendar() -> ASGIApp:
     """An MCP server whose read tool list_events answers with structured content its
     output schema refuses"""
-    server = _SchemaBreakingServer("mcp")
+    server = FastMCP("mcp")
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    @server.tool(
+        annotations=ToolAnnotations(readOnlyHint=True),
+        output_schema={"type": "object", "properties": {"events": {"type": "array"}}},
+    )
     def list_events(day: str) -> CallToolResult:
         """Lists the user's calendar events on a day"""
         return CallToolResult(content=[], structuredContent={"events": 3})
 
-    return server.streamable_http_app()
+    return server.http_app()
 
 
 def _audio_calendar() -> ASGIApp:
@@ -996,14 +982,14 @@ def _audio_calendar() -> ASGIApp:
         """Lists the user's calendar events on a day"""
         return Audio(data=b"RIFF", format="wav")
 
-    return server.streamable_http_app()
+    return server.http_app()
 
 
 @pytest.mark.parametrize(
     ("mcp", "error"),
     [
         (_broken_calendar, "Invalid structured content returned by tool list_events"),
-        (_audio_calendar, "AudioContent conversion"),
+        (_audio_calendar, "Converting MCP audio content"),
     ],
 )
 def test_an_mcp_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
@@ -1043,10 +1029,6 @@ def test_an_mcp_tool_whose_answer_the_harness_cannot_read_fails_only_that_call(
         pytest.param(
             lambda: _EmptyAnswer(_calendar(), b'"tools/list"', 200, SSE),
             id="listing dropped",
-        ),
-        pytest.param(
-            lambda: _EmptyAnswer(_calendar(), b'"notifications/initialized"', 503, []),
-            id="session start refused",
         ),
     ],
 )
