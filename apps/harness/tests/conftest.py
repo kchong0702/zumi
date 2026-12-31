@@ -339,16 +339,12 @@ def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessag
     )
 
 
-def topic_tags(topics: Sequence[str] = (), claimed: Sequence[str] = ()) -> AIMessage:
-    """A labels model's reply naming topics and those the user claims"""
+def topic_tags(topics: Sequence[str] = ()) -> AIMessage:
+    """A labels model's reply naming topics"""
     return AIMessage(
         content="",
         tool_calls=[
-            {
-                "name": "TopicTags",
-                "args": {"topics": list(topics), "claimed": list(claimed)},
-                "id": "tags",
-            }
+            {"name": "TopicTags", "args": {"topics": list(topics)}, "id": "tags"}
         ],
     )
 
