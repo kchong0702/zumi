@@ -18,7 +18,7 @@ from src.agents.sothoth.checks.citation_checker import (
     notice,
     unmarked,
 )
-from src.core.config import CompletionGateSettings
+from src.core.config import CitationSettings
 from src.features.sources.schemas import SourceRead
 from src.infrastructure.sources import claims
 from src.infrastructure.sources.reader import SourceReader
@@ -90,7 +90,7 @@ async def _gated(answer: str, results: Results = _no_results) -> tuple[str, list
     text = unmarked(answer)
     found = await asyncio.to_thread(claims, text)
     checked = await CitationChecker(
-        _NothingRead(), _down, results, CompletionGateSettings(max_repairs=0)
+        _NothingRead(), _down, results, CitationSettings(max_repairs=0)
     ).check(found, {})
     failing = [
         claim

@@ -49,9 +49,9 @@ async def test_the_configured_support_model_tells_supported_from_unsupported():
 
     def model():
         return llm_provider(
-            settings.completion_gate.support_model,
+            settings.citations.support_model,
             models=settings.models,
-            reasoning_effort=settings.completion_gate.support_reasoning_effort,
+            reasoning_effort=settings.citations.support_reasoning_effort,
             gateway=settings.model_gateway,
         )
 

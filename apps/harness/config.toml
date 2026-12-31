@@ -130,7 +130,7 @@ max_video_parts = 5
 upload_max_bytes = 20000000
 upload_max_pages = 300
 
-[completion_gate]
+[citations]
 max_cited_lines = 3
 max_repairs = 2
 max_concurrent_checks = 4

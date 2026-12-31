@@ -681,7 +681,7 @@ class SourcesSettings(BaseModel):
     """Most pages a PDF the user uploads may have"""
 
 
-class CompletionGateSettings(BaseModel):
+class CitationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
@@ -926,9 +926,7 @@ class Settings(BaseSettings):
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     """How the research agent fetches and reads its sources"""
 
-    completion_gate: CompletionGateSettings = Field(
-        default_factory=CompletionGateSettings
-    )
+    citations: CitationSettings = Field(default_factory=CitationSettings)
     """How the research agent's answers are checked before the user sees them"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
@@ -970,10 +968,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"{agent.name} runs {agent.model}, which [models] does not offer"
                 )
-        gate = self.completion_gate
-        if gate.support_model not in self.models:
+        citations = self.citations
+        if citations.support_model not in self.models:
             raise ValueError(
-                f"support checks run {gate.support_model}, which [models] does not offer"
+                f"support checks run {citations.support_model}, which [models] does not offer"
             )
         if self.sources.note_model not in self.models:
             raise ValueError(

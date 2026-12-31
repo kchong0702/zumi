@@ -118,7 +118,7 @@ def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
 def test_a_support_model_the_config_does_not_offer_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setenv("ZUMI_HARNESS_COMPLETION_GATE__SUPPORT_MODEL", "glm-9")
+    monkeypatch.setenv("ZUMI_HARNESS_CITATIONS__SUPPORT_MODEL", "glm-9")
 
     with pytest.raises(ValidationError, match="support checks run glm-9"):
         Settings()

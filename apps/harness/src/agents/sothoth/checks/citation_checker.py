@@ -13,7 +13,7 @@ from openai import OpenAIError
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.checks.check_support import SupportVerdict
-from src.core.config import CompletionGateSettings
+from src.core.config import CitationSettings
 from src.infrastructure import log_check
 from src.infrastructure.experiments import rendered
 from src.infrastructure.sources import (
@@ -25,15 +25,15 @@ from src.infrastructure.sources import (
 )
 
 UNVERIFIED = "[unverified]"
-"""What follows each claim of the answer the user sees that failed the gate, but a
+"""What follows each claim of the answer the user sees that failed its checks, but a
 fenced code block"""
 
 NOTICE = "Couldn't verify:"
-"""What starts the paragraph the gate puts first in an answer it shows with claims
-that failed it, listing each of them"""
+"""What starts the paragraph the checks put first in an answer they show with claims
+that failed them, listing each of them"""
 
 _WRITTEN = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
-"""What the gate writes in an answer: UNVERIFIED, with the spaces and tabs before it,
+"""What the checks write in an answer: UNVERIFIED, with the spaces and tabs before it,
 matched only from the first of them, so a long run of them is read once"""
 
 CitationCheck = Literal[
@@ -319,7 +319,7 @@ class CitationChecker:
         reader: SourceReader,
         check_support: CheckSupport | None,
         results: Results,
-        settings: CompletionGateSettings,
+        settings: CitationSettings,
     ) -> None:
         """Checks claims in code, with results for each cited experiment result, and
         then with check_support, when given"""

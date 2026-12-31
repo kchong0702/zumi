@@ -34,7 +34,7 @@ from src.agents.sothoth.middlewares.sources_middleware import without_source_lis
 from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
-    CompletionGateSettings,
+    CitationSettings,
     SourceRefreshSettings,
     WikiSettings,
     get_settings,
@@ -64,7 +64,7 @@ OLD_PODS = source_id(text_sha256("\n".join(["Old pods", *ARTICLE_LINES[1:]])))
 FETCH_OLD_PODS = _call("fetch_source", "call-old", url="https://example.org/old-pods")
 CONTAINERS = f"A pod runs one or more containers [{PODS}:2]."
 NODES = source_id(text_sha256("\n".join(["Nodes", *ARTICLE_LINES[1:]])))
-ONE_REPAIR = CompletionGateSettings(max_repairs=1)
+ONE_REPAIR = CitationSettings(max_repairs=1)
 
 
 @dataclass
@@ -97,7 +97,7 @@ def _graph(
     wiki: Path,
     model: ScriptedChatModel,
     support: Support | None,
-    gate: CompletionGateSettings = ONE_REPAIR,
+    citations: CitationSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
     tools: Sequence[BaseTool] = (),
     results: Results | None = None,
@@ -127,7 +127,7 @@ def _graph(
             reader,
             support,
             results or partial(list_run_results, sessions, run_id),
-            gate,
+            citations,
         ),
         SourceRefreshMiddleware(
             reader,
@@ -145,8 +145,8 @@ def _graph(
             "settings": WikiSettings(),
             "save": save,
         },
-        gate,
-        None if support is None else gate.support_model,
+        citations,
+        None if support is None else citations.support_model,
     ).compile(checkpointer=InMemorySaver())
 
 
@@ -305,7 +305,7 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
             tmp_path,
             model,
             support,
-            gate=CompletionGateSettings(max_repairs=0),
+            citations=CitationSettings(max_repairs=0),
         ),
         "When did Kubernetes come out?",
     )
@@ -494,7 +494,7 @@ async def test_only_the_checks_write_the_unverified_marker(
             tmp_path,
             model,
             support,
-            gate=CompletionGateSettings(max_repairs=0),
+            citations=CitationSettings(max_repairs=0),
         ),
         "What is a pod?",
     )
@@ -583,7 +583,7 @@ async def test_at_most_max_concurrent_checks_support_checks_run_at_once(
             tmp_path,
             model,
             support,
-            gate=CompletionGateSettings(max_concurrent_checks=2),
+            citations=CitationSettings(max_concurrent_checks=2),
         ),
         "What is a pod?",
     )
@@ -835,7 +835,7 @@ async def test_a_claim_the_run_added_to_a_page_that_still_fails_is_marked_there(
         tmp_path,
         model,
         Support(),
-        CompletionGateSettings(max_repairs=0),
+        CitationSettings(max_repairs=0),
         save,
     )
     (tmp_path / "k8s").mkdir()
@@ -943,7 +943,7 @@ async def _marked_page(
         wiki,
         model,
         Support(),
-        CompletionGateSettings(max_repairs=0),
+        CitationSettings(max_repairs=0),
         save,
     )
     (wiki / "k8s").mkdir()

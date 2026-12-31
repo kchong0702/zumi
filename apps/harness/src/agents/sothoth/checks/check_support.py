@@ -53,9 +53,7 @@ async def check_support(
                     )
                 )
             ],
-            config={
-                "metadata": {"lc_source": "completion_gate", **internal_call_metadata()}
-            },
+            config={"metadata": {"lc_source": "citations", **internal_call_metadata()}},
         )
     )
     return SupportVerdict.model_validate(verdict)
