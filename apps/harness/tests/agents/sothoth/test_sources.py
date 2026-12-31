@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
@@ -13,18 +14,25 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from z0_guardrail import untrusted
 
 from src.agents import build_agent, load_agents
+from src.agents.sothoth.checks.citation_checker import (
+    CheckSupport,
+    CitationChecker,
+    Results,
+)
+from src.agents.sothoth.graph import sothoth_graph
 from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
+from src.agents.sothoth.middlewares.source_refresh_middleware import (
+    SourceRefreshMiddleware,
+)
 from src.agents.sothoth.middlewares.sources_middleware import (
-    CitedReadsMiddleware,
-    SourcesMiddleware,
     UnreadSearchResultsMiddleware,
 )
-from src.agents.sothoth.middlewares.wiki_middleware import WikiMiddleware
 from src.agents.sothoth.tools import (
     fetch_source_tool,
     reuse_source_tool,
@@ -32,12 +40,21 @@ from src.agents.sothoth.tools import (
     write_quiz_tool,
 )
 from src.agents.sothoth.tools.write_page_note import write_page_note
-from src.core.config import LearnerSettings, QuizSettings, SourcesSettings, get_settings
+from src.core.config import (
+    CompletionGateSettings,
+    LearnerSettings,
+    QuizSettings,
+    SourceRefreshSettings,
+    SourcesSettings,
+    WikiSettings,
+    get_settings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
+from src.features.experiments.repository import list_run_results
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.reader import WriteNote
-from src.infrastructure.wiki import PagesFailedChecks
+from src.infrastructure.wiki import Checkout, PagesFailedChecks
 from tests.conftest import DATABASE_URL, USER, KeptUsage, ScriptedChatModel, topic_tags
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
 from tests.infrastructure.sources.test_reuse import _run_of
@@ -60,10 +77,6 @@ PAGES: dict[str, bytes] = {
         b"<title>", b'<meta name="citation_doi" content="10.1000/old-pods"><title>'
     ),
 }
-
-
-async def _saved_nothing(state: object) -> dict[str, Any]:
-    return {}
 
 
 def _call(name: str, call_id: str, **args: Any) -> AIMessage:
@@ -141,6 +154,57 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
+NO_REPAIRS = CompletionGateSettings(max_repairs=0)
+
+
+def _wrapped(
+    agent: CompiledStateGraph,
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki: Path,
+    reader: SourceReader,
+    save: Callable[[], Awaitable[None]] | None = None,
+    gate: CompletionGateSettings = NO_REPAIRS,
+    support: CheckSupport | None = None,
+    results: Results | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
+    checkout: Checkout | None = None,
+) -> CompiledStateGraph:
+    """agent in Sothoth's graph, on a wiki at wiki, or checkout when given, that save
+    saves, given one"""
+    if save is not None and checkout is None:
+        subprocess.run(["git", "init", "--quiet", str(wiki)], check=True)
+    return sothoth_graph(
+        agent,
+        reader,
+        CitationChecker(
+            reader,
+            support,
+            results or partial(list_run_results, sessions, run_id),
+            gate,
+        ),
+        SourceRefreshMiddleware(
+            reader,
+            sessions,
+            run_id,
+            WikiSettings(),
+            wiki,
+            SourceRefreshSettings(),
+            "USD",
+        ),
+        None
+        if save is None
+        else {
+            "checkout": checkout
+            or Checkout(path=wiki, index=wiki / ".index", base=None),
+            "settings": WikiSettings(),
+            "save": save,
+        },
+        gate,
+        None if support is None else gate.support_model,
+    ).compile(checkpointer=checkpointer or InMemorySaver())
+
+
 async def _run(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
@@ -154,13 +218,14 @@ async def _run(
     listed_pages: int = 100,
     usage: KeptUsage | None = None,
     section: str | None = None,
+    gate: CompletionGateSettings = NO_REPAIRS,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki, write_note, page_chars)
     model = ScriptedChatModel(replies=replies)
     snippets = UnreadSearchResultsMiddleware(reader)
-    state = (
-        await build_agent(
+    state = await _wrapped(
+        build_agent(
             load_agents(settings.agents, settings.models)["sothoth"],
             model=model,
             recursion_limit=load_agents(settings.agents, settings.models)[
@@ -185,14 +250,7 @@ async def _run(
                 ),
             ],
             middleware=[
-                CitedReadsMiddleware(reader),
                 snippets,
-                *(
-                    []
-                    if save is None
-                    else [WikiMiddleware(save, 2, _saved_nothing, _saved_nothing)]
-                ),
-                SourcesMiddleware(reader),
                 *(
                     []
                     if section is None
@@ -212,15 +270,20 @@ async def _run(
             ],
             routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
-        )
-        .copy(update={"checkpointer": checkpointer})
-        .ainvoke(
-            {"messages": [HumanMessage(prompt)]},
-            {
-                "configurable": {"thread_id": "t"},
-                "callbacks": [] if usage is None else [usage],
-            },
-        )
+        ),
+        sessions,
+        run_id,
+        wiki,
+        reader,
+        save,
+        gate,
+        checkpointer=checkpointer,
+    ).ainvoke(
+        {"messages": [HumanMessage(prompt)]},
+        {
+            "configurable": {"thread_id": "t"},
+            "callbacks": [] if usage is None else [usage],
+        },
     )
     return state, model
 
@@ -688,31 +751,41 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
 ):
     reader = _reader(sessions, run_id, tmp_path)
     snippets = UnreadSearchResultsMiddleware(reader)
-    state = await build_agent(
-        load_agents(get_settings().agents, get_settings().models)["sothoth"],
-        model=ScriptedChatModel(
-            replies=[
-                _call("fetch_source", "call-1", url="https://example.org/pods"),
-                _call("web_search", "call-2", query="pods"),
-                AIMessage("Found."),
-            ]
-        ),
-        recursion_limit=load_agents(get_settings().agents, get_settings().models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        tools=[
-            fetch_source_tool(reader, 80, 100),
-            StructuredTool.from_function(
-                _mcp_search, name="web_search", response_format="content_and_artifact"
+    state = await _wrapped(
+        build_agent(
+            load_agents(get_settings().agents, get_settings().models)["sothoth"],
+            model=ScriptedChatModel(
+                replies=[
+                    _call("fetch_source", "call-1", url="https://example.org/pods"),
+                    _call("web_search", "call-2", query="pods"),
+                    AIMessage("Found."),
+                ]
             ),
-        ],
-        middleware=[snippets, SourcesMiddleware(reader)],
-        subagents=[
-            {**GENERAL_PURPOSE_SUBAGENT, "skills": ["/"], "middleware": [snippets]}
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=tmp_path, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).ainvoke({"messages": [HumanMessage("Find pods.")]})
+            recursion_limit=load_agents(get_settings().agents, get_settings().models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=[
+                fetch_source_tool(reader, 80, 100),
+                StructuredTool.from_function(
+                    _mcp_search,
+                    name="web_search",
+                    response_format="content_and_artifact",
+                ),
+            ],
+            middleware=[snippets],
+            subagents=[
+                {**GENERAL_PURPOSE_SUBAGENT, "skills": ["/"], "middleware": [snippets]}
+            ],
+            routes={"/wiki/": FilesystemBackend(root_dir=tmp_path, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+        ),
+        sessions,
+        run_id,
+        tmp_path,
+        reader,
+    ).ainvoke(
+        {"messages": [HumanMessage("Find pods.")]}, {"configurable": {"thread_id": "t"}}
+    )
 
     searched = state["messages"][4]
     assert isinstance(searched, ToolMessage)
@@ -935,6 +1008,7 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
             AIMessage(f"Pods run containers [{pods_id}:2]."),
         ],
         save,
+        gate=CompletionGateSettings(),
         section=f"A pod runs containers [{pods_id}:2].",
     )
 

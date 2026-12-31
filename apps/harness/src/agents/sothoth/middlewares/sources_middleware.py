@@ -1,12 +1,11 @@
 import re
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import UTC
 from typing import Any, NotRequired, override
 
 import structlog
 from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.runtime import Runtime
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -16,7 +15,6 @@ from src.infrastructure.sources import (
     SourceUnreadable,
     canonical,
     fenced,
-    links,
     open_fence,
 )
 
@@ -112,7 +110,25 @@ def without_source_list(answer: str) -> str:
     return answer[: listed.start()]
 
 
-def _answer(state: SourcesState) -> str:
+async def list_cited_sources(reader: SourceReader, answer: str) -> str:
+    """answer with the source list at its end replaced by one of the snapshots it
+    cites, in order, each with its title, address and the time the run read it"""
+    text = without_source_list(answer)
+    reads = {read.snapshot_id: read for read in await reader.reads()}
+    listed = "".join(
+        f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
+        f"{read.normalized_address}, read "
+        f"{read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
+        for source_id in dict.fromkeys(CITATION.findall(text))
+        if (read := reads.get(source_id)) is not None
+    )
+    if not listed:
+        return text
+    fence = open_fence(text)
+    return f"{f'{text}\n{fence}' if fence else text}{_SOURCE_LIST}{listed.rstrip()}"
+
+
+def turn_answer(state: Mapping[str, Any]) -> str:
     """The text, without source lists, of every message the agent wrote since the
     message it started on"""
     messages = state["messages"]
@@ -200,96 +216,3 @@ class UnreadSearchResultsMiddleware(AgentMiddleware[SourcesState]):
                     "a search result's address can't be read", url=hit.url
                 )
         return result
-
-
-class SourcesMiddleware(AgentMiddleware[SourcesState]):
-    state_schema = SourcesState
-
-    def __init__(self, reader: SourceReader) -> None:
-        """Notes the user's links and takes the snapshots the agent read that no wiki
-        page cites out of the wiki when it ends"""
-        super().__init__()
-        self._reader = reader
-        """Reads and records the run's sources"""
-
-    @override
-    async def abefore_agent(
-        self, state: SourcesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Notes the message the agent starts on, adding the links in it, which the
-        user gave, to those of the thread's earlier ones"""
-        message = state["messages"][-1]
-        return {
-            "turn_message_id": message.id,
-            "pasted_links": sorted(
-                {
-                    *state.get("pasted_links", ()),
-                    *(links(message.text) if isinstance(message, HumanMessage) else ()),
-                }
-            ),
-        }
-
-    @override
-    async def aafter_agent(
-        self, state: SourcesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Leaves in the wiki only the snapshots this reader wrote that the wiki's
-        pages cite"""
-        await self._reader.keep_cited_snapshots()
-        return None
-
-
-class CitedReadsMiddleware(AgentMiddleware[SourcesState]):
-    state_schema = SourcesState
-
-    def __init__(self, reader: SourceReader) -> None:
-        """Marks cited the run's reads of the snapshots the agent's answer and the
-        wiki's notes cite when it ends"""
-        super().__init__()
-        self._reader = reader
-        """Reads and records the run's sources"""
-
-    @override
-    async def aafter_agent(
-        self, state: SourcesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Marks cited the run's reads of the snapshots the answer, unless the run is a
-        refresh, and the wiki's pages cite or show"""
-        await self._reader.mark_cited("" if state.get("refresh") else _answer(state))
-        return None
-
-
-class SourceListMiddleware(AgentMiddleware[SourcesState]):
-    state_schema = SourcesState
-
-    def __init__(self, reader: SourceReader) -> None:
-        """Lists after the answer the sources it cites, with when each was read"""
-        super().__init__()
-        self._reader = reader
-        """Reads and records the run's sources"""
-
-    @override
-    async def aafter_agent(
-        self, state: SourcesState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Replaces the source list at the end of the answer with one of the snapshots
-        it cites, in order, each with its title, address and the time the run read
-        it"""
-        answer = state["messages"][-1]
-        if not isinstance(answer, AIMessage) or not answer.text:
-            return None
-        text = without_source_list(answer.text)
-        reads = {read.snapshot_id: read for read in await self._reader.reads()}
-        listed = "".join(
-            f"- {source_id}: {' '.join((read.title or '').split()) or 'untitled'}, "
-            f"{read.normalized_address}, read "
-            f"{read.read_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC\n"
-            for source_id in dict.fromkeys(CITATION.findall(text))
-            if (read := reads.get(source_id)) is not None
-        )
-        fence = open_fence(text)
-        closed = f"{text}\n{fence}" if fence else text
-        content = f"{closed}{_SOURCE_LIST}{listed.rstrip()}" if listed else text
-        if content == answer.text:
-            return None
-        return {"messages": [answer.model_copy(update={"content": content})]}
